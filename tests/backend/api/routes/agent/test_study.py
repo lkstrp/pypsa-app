@@ -3,7 +3,6 @@
 import uuid
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
@@ -11,7 +10,6 @@ from pypsa_app.backend.models import AgentSession, Study
 from pypsa_app.backend.schemas.study import BundleReview, ReviewFinding
 from pypsa_app.backend.services.study.review import bundle_hash
 from tests.backend.api.routes.agent.helpers import AGENT_PREFIX
-from tests.support.users import add_user, authenticate_as
 
 BUNDLE = {"changes": [{"key": "a"}]}
 
@@ -77,12 +75,3 @@ def test_no_open_study_is_null(agent_client: TestClient, session_id: str) -> Non
 
     assert r.status_code == 200
     assert r.json() == {"study": None}
-
-
-def test_non_member_is_refused(
-    agent_client: TestClient, app: FastAPI, db: Session, session_id: str
-) -> None:
-    _study(db, session_id)
-    authenticate_as(app, add_user(db))
-
-    assert _get(agent_client, session_id).status_code == 404

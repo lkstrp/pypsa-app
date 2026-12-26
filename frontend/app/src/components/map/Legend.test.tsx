@@ -87,12 +87,6 @@ describe("Legend", () => {
     expect(screen.getByText("380 kV")).toBeInTheDocument()
   })
 
-  it("renders the ladder's reference labels", () => {
-    render(<Legend name="Supply" ladder={ladder} />)
-    expect(screen.getByText("900 MW")).toBeInTheDocument()
-    expect(screen.getByText("500 MW")).toBeInTheDocument()
-  })
-
   it("renders swatches, a ramp, a ladder and the hint together", () => {
     render(
       <Legend
@@ -106,6 +100,7 @@ describe("Legend", () => {
     expect(screen.getByText("Wind")).toBeInTheDocument()
     expect(screen.getByText("12 GW")).toBeInTheDocument()
     expect(screen.getByText("900 MW")).toBeInTheDocument()
+    expect(screen.getByText("500 MW")).toBeInTheDocument()
     expect(screen.getByText("Click to hide")).toBeInTheDocument()
     expect(screen.getByRole("separator")).toBeInTheDocument()
   })

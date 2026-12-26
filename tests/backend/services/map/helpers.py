@@ -5,6 +5,8 @@ from __future__ import annotations
 import pandas as pd
 import pypsa
 
+from tests.support.networks import solved
+
 
 def _catalog_network() -> pypsa.Network:
     """A small network exercising every source-spec shape the catalog needs.
@@ -63,3 +65,7 @@ def _dispatch_network() -> pypsa.Network:
     n.add("Generator", "g1", bus="b1", p_nom=50.0, marginal_cost=1.0, carrier="gas")
     n.add("Load", "load0", bus="b0", p_set=10.0)
     return n
+
+
+def solved_dispatch() -> pypsa.Network:
+    return solved(_dispatch_network())

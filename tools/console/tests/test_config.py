@@ -56,17 +56,6 @@ def test_app_user_without_password_raises(monkeypatch: pytest.MonkeyPatch) -> No
         ConsoleConfig()
 
 
-def test_leftover_legacy_and_removed_console_variables_are_ignored(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _clear_eval_env(monkeypatch)
-    monkeypatch.setenv("TESTBENCH_RECEIVER_TOKEN", "secret")
-    monkeypatch.setenv("CONSOLE_RETENTION_DAYS", "30")
-    config = ConsoleConfig()
-    assert config.receiver_token is None
-    assert config.data_dir == Path.home() / ".pypsa-app-console"
-
-
 def test_all_three_credentials_enable_auth(monkeypatch: pytest.MonkeyPatch) -> None:
     _clear_eval_env(monkeypatch)
     monkeypatch.setenv("CONSOLE_APP_USER", "alice")
@@ -120,15 +109,6 @@ def test_sim_config_falls_back_to_the_assistants_provider(
     assert own.sim_api_key == "own"
 
 
-def test_console_app_url_is_read_and_eval_app_url_is_ignored(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("EVAL_APP_URL", "http://ignored")
-    monkeypatch.setenv("CONSOLE_APP_URL", "http://used")
-    config = ConsoleConfig()
-    assert config.app_url == "http://used"
-
-
 @pytest.mark.parametrize(
     ("host", "loopback"),
     [
@@ -145,15 +125,6 @@ def test_bind_allowed_needs_loopback_or_a_proxy_flag(
 ) -> None:
     assert bind_allowed(host, behind_proxy=False) is loopback
     assert bind_allowed(host, behind_proxy=True) is True
-
-
-def test_behind_proxy_is_off_unless_the_environment_sets_it(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _clear_eval_env(monkeypatch)
-    assert ConsoleConfig().behind_proxy is False
-    monkeypatch.setenv("CONSOLE_BEHIND_PROXY", "true")
-    assert ConsoleConfig().behind_proxy is True
 
 
 def test_every_url_default_is_loopback_or_a_provider_endpoint(

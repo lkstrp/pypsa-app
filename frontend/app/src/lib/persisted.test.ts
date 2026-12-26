@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 import { persisted } from "./persisted"
 
 interface S {
@@ -25,13 +25,6 @@ describe("persisted", () => {
       ...current,
       count: 5,
     })
-  })
-
-  it("hands the raw blob to parse", () => {
-    const parse = vi.fn(() => ({ count: 2 }))
-    const raw = { anything: [1] }
-    persisted<S, { count: number }>("k", parse, (s) => ({ count: s.count })).merge!(raw, current)
-    expect(parse).toHaveBeenCalledWith(raw)
   })
 
   it("carries the name and partialize and no version or migrate", () => {

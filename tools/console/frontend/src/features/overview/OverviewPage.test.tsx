@@ -98,16 +98,10 @@ function renderPage(client = testQueryClient()) {
 }
 
 describe("OverviewPage", () => {
-  it("shows a loading state until the overview arrives", async () => {
+  it("shows a loading state, then says there are no tiers, sources or running batch", async () => {
     http.route("/api/overview", EMPTY);
     renderPage();
     expect(screen.getByRole("status")).toBeInTheDocument();
-    await screen.findByText(/no tiers/i);
-  });
-
-  it("shows an empty message for no tiers, no sources and no running batch", async () => {
-    http.route("/api/overview", EMPTY);
-    renderPage();
     expect(await screen.findByText(/no tiers/i)).toBeInTheDocument();
     expect(screen.getByText(/no sources/i)).toBeInTheDocument();
     expect(screen.getByText(/no batch is running/i)).toBeInTheDocument();

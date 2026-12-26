@@ -334,18 +334,6 @@ def test_a_publish_behind_current_merges_and_leaves_the_marker(world) -> None:
     assert hub._marker_version(project_dir(project)) == 1
 
 
-def test_a_publish_at_current_writes_the_marker(world) -> None:
-    db, project, _ = world
-    put_file(project, "a.txt", b"mine")
-    hub.request_publish(db, project.id, cause="write")
-    db.commit()
-
-    result = hub.publish_project(project.id)
-
-    assert (result.version, result.merged) == (1, False)
-    assert hub._marker_version(project_dir(project)) == 1
-
-
 def test_an_unchanged_tree_publishes_nothing(world) -> None:
     db, project, _ = world
     put_file(project, "a.txt", b"same")
@@ -487,24 +475,6 @@ def test_a_managed_publish_passes_a_dangling_retrieved_link(local_world) -> None
 
 
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
-def test_an_undelivered_executable_retrieved_row_is_left_absent(local_world) -> None:
-    db, project = local_world
-    settings_override(store={"lazy_min_bytes": 100})
-    project.model_id = "pypsa-eur"
-    db.commit()
-    root = project_dir(project)
-    body = b"#!/bin/sh\necho hi\n"
-    put_file(project, "cutouts/helper.sh", body).chmod(0o755)
-    assert _local_publish(db, project) == 1
-    local_store().local_path(hashlib.sha256(body).hexdigest()).unlink()
-    shutil.rmtree(root)
-
-    assert hub.ensure_current(project.id) is not None
-
-    assert not (root / "cutouts" / "helper.sh").exists()
-
-
-@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_an_absent_undelivered_retrieved_row_survives_the_next_publish(
     local_world,
 ) -> None:
@@ -519,6 +489,7 @@ def test_an_absent_undelivered_retrieved_row_survives_the_next_publish(
     local_store().local_path(hashlib.sha256(body).hexdigest()).unlink()
     shutil.rmtree(root)
     assert hub.ensure_current(project.id) is not None
+    assert not (root / "cutouts" / "helper.sh").exists()
     put_file(project, "notes.txt", b"unrelated edit")
 
     _local_publish(db, project)

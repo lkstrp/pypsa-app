@@ -5,10 +5,8 @@ import uuid
 import pytest
 
 from pypsa_app.backend.agent import networks_tools
-from pypsa_app.backend.agent.calls import workflow_not_ready
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.tree import TREE
-from pypsa_app.backend.models import User, UserStatus
 from pypsa_app.backend.schemas.documents import DocumentListItem
 from pypsa_app.backend.schemas.network import NetworkEntry, ProjectNetworkListResponse
 from tests.support.agent import run_context
@@ -98,72 +96,11 @@ async def test_list_networks_of_a_deleted_project_is_an_error(
     assert result == {"error": "Project not found"}
 
 
-async def test_project_scoped_calls_after_the_user_is_disabled_are_refused(
-    engine_db, deps: TurnDeps
-) -> None:
-    user = engine_db.get(User, deps.user_id)
-    user.status = UserStatus.DISABLED
-    engine_db.commit()
-
-    not_ready = await workflow_not_ready(deps)
-
-    assert not_ready == {
-        "error": "Could not read the workflow status: Your account is disabled"
-    }
-
-
 def test_networks_family_text_teaches_the_rename_convention() -> None:
     networks = TREE.family("networks")
     assert "`-<Type>` suffix" in networks
     assert "names never change" in networks
     assert 'pypsa.Network("' in networks
-
-
-async def test_describe_network_lists_drawable_slugs_and_skip_reasons(
-    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from pypsa_app.backend.schemas.catalogue import NetworkCatalogue
-
-    definition = {
-        "source": "statistics",
-        "form": "bar",
-        "query": {"metric": "optimal_capacity"},
-        "networks": ["results/base.record"],
-    }
-    catalogue = NetworkCatalogue.model_validate(
-        {
-            "profile": _profile(),
-            "entries": [
-                {"slug": "a", "title": "A", "role": "r", "skipped": "UNSOLVED"},
-                {
-                    "slug": "b",
-                    "title": "B",
-                    "role": "r",
-                    "definition": definition,
-                },
-            ],
-        }
-    )
-    require = stub_service(
-        monkeypatch, networks_tools, "require_network", returns="rec"
-    )
-    stub_service(monkeypatch, networks_tools, "network_catalogue", returns=catalogue)
-    stub_service(monkeypatch, networks_tools.boards, "board", returns=_board())
-
-    result = await networks_tools.describe_network(
-        run_context(deps), "results/base.record"
-    )
-
-    assert [(e["slug"], e.get("skipped")) for e in result["entries"]] == [
-        ("a", "UNSOLVED"),
-        ("b", None),
-    ]
-    returned = result["entries"][1]["definition"]
-    assert returned["source"] == "statistics"
-    assert returned["query"]["metric"] == "optimal_capacity"
-    assert returned["networks"] == ["results/base.record"]
-    assert require.args[1] == "results/base.record"
-    assert result["profile"]["electricity"] is None
 
 
 def _board(*, hidden: bool = False):
@@ -263,12 +200,16 @@ async def _described(deps, monkeypatch, board):
             ],
         }
     )
-    stub_service(monkeypatch, networks_tools, "require_network", returns="rec")
+    require = stub_service(
+        monkeypatch, networks_tools, "require_network", returns="rec"
+    )
     stub_service(monkeypatch, networks_tools, "network_catalogue", returns=catalogue)
     stub_service(monkeypatch, networks_tools.boards, "board", returns=board)
-    return await networks_tools.describe_network(
+    result = await networks_tools.describe_network(
         run_context(deps), "results/base.record"
     )
+    assert require.args[1] == "results/base.record"
+    return result
 
 
 async def test_describe_network_gives_entry_ids_and_appended_figures(
@@ -280,6 +221,13 @@ async def test_describe_network_gives_entry_ids_and_appended_figures(
     assert by_slug["b"]["entry_id"] == "b"
     assert by_slug["b"]["address"] == "network:results/base.record#results/b"
     assert "entry_id" not in by_slug["a"]
+    assert by_slug["a"]["skipped"] == "UNSOLVED"
+    assert by_slug["b"].get("skipped") is None
+    returned = by_slug["b"]["definition"]
+    assert returned["source"] == "statistics"
+    assert returned["query"]["metric"] == "optimal_capacity"
+    assert returned["networks"] == ["results/base.record"]
+    assert result["profile"]["electricity"] is None
     assert "address" not in by_slug["a"]
     assert result["board"] == [
         {

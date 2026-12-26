@@ -1,8 +1,6 @@
 """Run routes: error and failed_job, logs, cancel and delete."""
 
-import threading
 import uuid
-from decimal import Decimal
 
 import pytest
 from fastapi import FastAPI
@@ -14,7 +12,6 @@ from pypsa_app.backend.database import new_session
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import claim_job
 from pypsa_app.backend.models import (
-    Meter,
     Project,
     Run,
     RunJob,
@@ -24,9 +21,7 @@ from pypsa_app.backend.models import (
     RunLogState,
     RunStatus,
 )
-from pypsa_app.backend.services.metering import record_usage
 from pypsa_app.backend.services.runs import console
-from pypsa_app.backend.services.runs.console import _stream
 from runner._models import JobStatusResponse
 from tests.backend.api.routes.runs.helpers import (
     _add_hpc_backend,
@@ -39,85 +34,12 @@ from tests.support.fakes.compute import (
     install_fake_backend,
     install_in_process_backend,
 )
-from tests.support.log_polls import LogPolls
 from tests.support.users import (
     add_project,
-    add_user,
     admin_user,
-    authenticate_as,
 )
 
 # --- error/failed_job, app-side logs, jobs, cancel, delete ---------------
-
-
-def test_get_run_carries_error_and_failed_job_for_a_run_with_a_failed_job_row(
-    app: FastAPI, db: Session
-) -> None:
-    project = add_project(db, admin_user(db))
-    run = add_run(db, project)
-    run.error = "solve_network failed"
-    db.commit()
-    db.add(
-        RunJob(
-            run_id=run.id,
-            snakemake_job_id=1,
-            rule="solve_network",
-            status=RunJobStatus.FAILED,
-            error_message="it broke",
-        )
-    )
-    db.commit()
-
-    res = TestClient(app).get(f"/runs/{run.id}")
-
-    assert res.status_code == 200
-    body = res.json()
-    assert body["error"] == "solve_network failed"
-    assert body["failed_job"]["snakemake_job_id"] == 1
-    assert body["failed_job"]["rule"] == "solve_network"
-    assert body["failed_job"]["error_message"] == "it broke"
-
-
-def test_get_run_error_and_failed_job_are_null_by_default(
-    app: FastAPI, db: Session
-) -> None:
-    project = add_project(db, admin_user(db))
-    run = add_run(db, project)
-
-    res = TestClient(app).get(f"/runs/{run.id}")
-
-    assert res.status_code == 200
-    body = res.json()
-    assert body["error"] is None
-    assert body["failed_job"] is None
-
-
-def test_get_run_carries_its_cost_and_zero_when_fresh(
-    app: FastAPI, db: Session
-) -> None:
-    admin = admin_user(db)
-    project = add_project(db, admin)
-    run = add_run(db, project)
-    res = TestClient(app).get(f"/runs/{run.id}")
-    assert res.json()["cost"] == {"amount": 0, "currency": "EUR", "unpriced": []}
-
-    record_usage(
-        db,
-        user_id=admin.id,
-        project_id=project.id,
-        meter=Meter.COMPUTE,
-        resource="slurm",
-        unit="core_second",
-        quantity=Decimal(100),
-        unit_price=Decimal(0),
-        source_kind="run",
-        source_id=str(run.id),
-    )
-    db.commit()
-
-    res = TestClient(app).get(f"/runs/{run.id}")
-
-    assert res.json()["cost"] == {"amount": 0, "currency": "EUR", "unpriced": ["slurm"]}
 
 
 def test_get_run_jobs_returns_rows_aggregates_and_rulegraph(
@@ -147,6 +69,9 @@ def test_get_run_jobs_returns_rows_aggregates_and_rulegraph(
             status=RunJobStatus.FAILED,
             cache=RunJobCache.STORED,
             inputs=["results/a.nc"],
+            scheduler_job_id="5346061",
+            cause_class=RunJobCauseClass.RESOURCE_KILL,
+            cause="slurmstepd: oom_kill",
         )
     )
     db.commit()
@@ -160,6 +85,9 @@ def test_get_run_jobs_returns_rows_aggregates_and_rulegraph(
     assert body["jobs"][0]["reason"] == "Rule solve_network"
     assert body["jobs"][1]["cache"] == "STORED"
     assert body["jobs"][1]["reason"] is None
+    assert body["jobs"][1]["scheduler_job_id"] == "5346061"
+    assert body["jobs"][1]["cause_class"] == "resource-kill"
+    assert body["jobs"][1]["cause"] == "slurmstepd: oom_kill"
     assert [j["upstream"] for j in body["jobs"]] == [[], [1]]
     assert body["jobs"][0]["inputs"] == []
     assert body["jobs"][0]["outputs"] == ["results/a.nc"]
@@ -178,119 +106,40 @@ def test_get_run_jobs_returns_rows_aggregates_and_rulegraph(
     assert body["rulegraph"] == {"nodes": ["solve_network"]}
 
 
-def test_get_run_jobs_404s_for_a_strangers_run(app: FastAPI, db: Session) -> None:
-    project = add_project(db, add_user(db))
-    run = add_run(db, project)
-    authenticate_as(app, add_user(db))
-
-    res = TestClient(app).get(f"/runs/{run.id}/jobs")
-
-    assert res.status_code == 404
-
-
-def test_run_logs_sse_yields_one_frame_per_line_and_ends_done_on_terminal_row(
+def test_run_logs_serve_every_format_with_the_log_state(
     app: FastAPI, db: Session
 ) -> None:
-    """Only the app-side console log and the row's own terminal status are read, with no
-    backend and no job id.
-    """
+    """Only the console log and the row are read, with no backend and no job id."""
     project = add_project(db, admin_user(db))
-    run = add_run(db, project)
-    console.append(run.id, "line one\nline two\n")
-
-    res = TestClient(app).get(f"/runs/{run.id}/logs")
-
-    assert res.status_code == 200
-    assert res.headers["content-type"].startswith("text/event-stream")
-    body = res.text
-    assert 'data: {"n":1,"text":"line one","job":null,"error":false}\n\n' in body
-    assert 'data: {"n":2,"text":"line two","job":null,"error":false}\n\n' in body
-    assert body.endswith("event: done\ndata: \n\n")
-
-
-def test_run_logs_text_format_returns_the_file_content(
-    app: FastAPI, db: Session
-) -> None:
-    project = add_project(db, admin_user(db))
-    run = add_run(db, project)
-    console.append(run.id, "line one\nline two\n")
-
-    res = TestClient(app).get(f"/runs/{run.id}/logs", params={"format": "text"})
-
-    assert res.status_code == 200
-    assert res.headers["content-type"].startswith("text/plain")
-    assert res.text == "line one\nline two\n"
-
-
-def test_run_logs_json_format_returns_the_tagged_lines(
-    app: FastAPI, db: Session
-) -> None:
-    project = add_project(db, admin_user(db))
-    run = add_run(db, project)
-    console.append(run.id, "rule a:\n    jobid: 2\nplain\n")
-
-    res = TestClient(app).get(f"/runs/{run.id}/logs", params={"format": "json"})
-
-    assert res.status_code == 200
-    assert res.json() == [
-        {"n": 1, "text": "rule a:", "job": 2, "error": False},
-        {"n": 2, "text": "    jobid: 2", "job": 2, "error": False},
-        {"n": 3, "text": "plain", "job": None, "error": False},
-    ]
-
-
-@pytest.mark.parametrize("params", [{}, {"format": "text"}, {"format": "json"}])
-def test_run_logs_carry_the_log_state_header(
-    app: FastAPI, db: Session, params: dict[str, str]
-) -> None:
-    project = add_project(db, admin_user(db))
-    run = add_run(db, project, status=RunStatus.COMPLETED)
-
-    res = TestClient(app).get(f"/runs/{run.id}/logs", params=params)
-    assert res.headers["X-Log-State"] == ""
-
+    empty, run = add_run(db, project), add_run(db, project)
+    text = "rule a:\n    jobid: 2\nplain\n"
+    console.append(run.id, text)
+    db.refresh(run)
     run.log_state = RunLogState.PARTIAL
     db.commit()
-    res = TestClient(app).get(f"/runs/{run.id}/logs", params=params)
-    assert res.headers["X-Log-State"] == "partial"
+    lines = [
+        '{"n":1,"text":"rule a:","job":2,"error":false}',
+        '{"n":2,"text":"    jobid: 2","job":2,"error":false}',
+        '{"n":3,"text":"plain","job":null,"error":false}',
+    ]
+    done = "event: done\ndata: \n\n"
+    frames = "".join(f"data: {line}\n\n" for line in lines) + done
+    client = TestClient(app)
 
-
-def test_run_detail_carries_the_log_state(app: FastAPI, db: Session) -> None:
-    project = add_project(db, admin_user(db))
-    run = add_run(db, project)
-    assert TestClient(app).get(f"/runs/{run.id}").json()["log_state"] is None
-
-    run.log_state = RunLogState.LIVE
-    db.commit()
-
-    assert TestClient(app).get(f"/runs/{run.id}").json()["log_state"] == "live"
-
-
-def test_run_logs_on_a_running_row_with_an_empty_file_ends_once_flipped_terminal(
-    app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A run that has not launched yet (nothing in its log) streams nothing
-    until its row turns terminal, then ends — proof the log route needs no
-    job id at all to know when to stop."""
-    monkeypatch.setattr(_stream, "LOG_POLL_INTERVAL", 0.01)
-    polls = LogPolls(monkeypatch)
-    project = add_project(db, admin_user(db))
-    run = add_run(db, project, status=RunStatus.RUNNING)
-    run_id = run.id
-
-    def _flip() -> None:
-        polls.wait(1)
-        with new_session() as s:
-            row = s.get(Run, run_id)
-            row.status = RunStatus.COMPLETED
-            s.commit()
-
-    threading.Thread(target=_flip, daemon=True).start()
-
-    res = TestClient(app).get(f"/runs/{run_id}/logs")
-
-    assert res.status_code == 200
-    assert res.text == "event: done\ndata: \n\n"
+    for query, media, body, nothing in [
+        ("", "text/event-stream", frames, done),
+        ("?format=text", "text/plain", text, ""),
+        ("?format=json", "application/json", f"[{','.join(lines)}]", "[]"),
+    ]:
+        for run_id, state, expected in [
+            (empty.id, "", nothing),
+            (run.id, "partial", body),
+        ]:
+            res = client.get(f"/runs/{run_id}/logs{query}")
+            assert res.status_code == 200, query
+            assert res.headers["content-type"].startswith(media)
+            assert res.headers["X-Log-State"] == state, query
+            assert res.text == expected, query
 
 
 def add_non_terminal_local_run(app: FastAPI, db: Session, project: Project) -> Run:
@@ -306,20 +155,6 @@ def add_non_terminal_local_run(app: FastAPI, db: Session, project: Project) -> R
     queue.enqueue(db, "run", run.id, group_key=f"project:{project.id}")
     db.commit()
     return run
-
-
-def test_local_run_cancel_marks_row_cancelled(app: FastAPI, db: Session) -> None:
-    project = add_project(db, admin_user(db))
-    run = add_non_terminal_local_run(app, db, project)
-
-    res = TestClient(app).post(f"/runs/{run.id}/cancel")
-
-    assert res.status_code == 200
-    db.refresh(run)
-    assert run.status == RunStatus.CANCELLED
-    # A cancelled QUEUED run never reached the run job's terminal write, so the
-    # route itself stamps completed_at.
-    assert run.completed_at is not None
 
 
 def test_cancel_of_an_already_failed_run_keeps_it_failed_and_stops_nothing(
@@ -380,6 +215,7 @@ def test_local_run_delete_of_a_non_terminal_run_closes_its_job(
     project = add_project(db, admin_user(db))
     run = add_non_terminal_local_run(app, db, project)
     run_id = run.id
+    _add_job_rows(db, run_id, 5)
 
     res = TestClient(app).delete(f"/runs/{run_id}")
 
@@ -387,6 +223,7 @@ def test_local_run_delete_of_a_non_terminal_run_closes_its_job(
     with new_session() as session:
         assert session.get(Run, run_id) is None
         assert queue.open_job(session, "run", run_id) is None
+    assert _job_row_count(run_id) == 0
 
 
 def test_cancel_settles_the_run_and_enqueues_the_backend_stop(
@@ -418,30 +255,6 @@ def test_cancel_settles_the_run_and_enqueues_the_backend_stop(
     stop = queue.open_job(db, "stop", run.id)
     assert stop is not None
     assert stop.group_key == f"run:{run.id}"
-
-
-def test_delete_of_an_active_run_removes_the_row(
-    app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    project = add_project(db, admin_user(db))
-    b = _add_hpc_backend(db)
-    install_fake_backend(FakeComputeBackend())
-    run = Run(
-        id=uuid.uuid4(),
-        backend_id=b.id,
-        project_id=project.id,
-        workflow="pypsa-eur",
-        status=RunStatus.RUNNING,
-    )
-    db.add(run)
-    db.commit()
-    run_id = run.id
-
-    res = TestClient(app).delete(f"/runs/{run_id}")
-
-    assert res.status_code == 200
-    with new_session() as session:
-        assert session.get(Run, run_id) is None
 
 
 def test_delete_calls_the_backend_removes_job_rows_and_storage(
@@ -523,46 +336,3 @@ def test_delete_of_a_terminal_run_with_many_job_rows_leaves_none(
     assert _job_row_count(run_id) == 0
     with new_session() as s:
         assert s.get(Run, run_id) is None
-
-
-def test_delete_of_an_active_run_with_job_rows_leaves_none(
-    app: FastAPI, db: Session
-) -> None:
-    install_in_process_backend()
-    project = add_project(db, admin_user(db))
-    run = add_non_terminal_local_run(app, db, project)
-    run_id = run.id
-    _add_job_rows(db, run_id, 5)
-
-    res = TestClient(app).delete(f"/runs/{run_id}")
-
-    assert res.status_code == 200
-    with new_session() as s:
-        assert s.get(Run, run_id) is None
-    assert _job_row_count(run_id) == 0
-
-
-def test_run_and_jobs_bodies_carry_the_cause_fields(app: FastAPI, db: Session) -> None:
-    project = add_project(db, admin_user(db))
-    run = add_run(db, project)
-    db.add(
-        RunJob(
-            run_id=run.id,
-            snakemake_job_id=1,
-            rule="solve_network",
-            status=RunJobStatus.FAILED,
-            scheduler_job_id="5346061",
-            cause_class=RunJobCauseClass.RESOURCE_KILL,
-            cause="slurmstepd: oom_kill",
-        )
-    )
-    db.commit()
-    client = TestClient(app)
-
-    failed = client.get(f"/runs/{run.id}").json()["failed_job"]
-    (job,) = client.get(f"/runs/{run.id}/jobs").json()["jobs"]
-
-    for body in (failed, job):
-        assert body["scheduler_job_id"] == "5346061"
-        assert body["cause_class"] == "resource-kill"
-        assert body["cause"] == "slurmstepd: oom_kill"

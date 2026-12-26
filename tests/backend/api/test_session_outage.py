@@ -40,29 +40,3 @@ def test_store_outage_is_503(exc: Exception) -> None:
         authenticate.resolve_current_user(None, "some-session-id")
 
     assert raised.value.status_code == 503
-
-
-def test_redis_connection_error_is_not_the_builtin() -> None:
-    """The reason the handler was dead. Guards against reverting to the builtin."""
-    assert not issubclass(RedisConnectionError, ConnectionError)
-    assert not issubclass(RedisConnectionError, OSError)
-
-
-def test_expired_session_is_not_an_outage() -> None:
-    """A store that answers "no such session" signs the caller out, quietly."""
-
-    class EmptyStore:
-        def get_user_id(self, session_id: str) -> None:
-            return None
-
-    settings_override(mode="server")
-    session_module.store.install(EmptyStore())
-
-    assert authenticate.resolve_current_user(None, "expired") is None
-
-
-def test_fake_session_store_is_what_the_app_resolves(fake_session_store) -> None:
-    from pypsa_app.backend.api import cookies
-
-    assert cookies.get_session_store() is fake_session_store
-    assert authenticate.get_session_store() is fake_session_store

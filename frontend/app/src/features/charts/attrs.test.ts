@@ -159,7 +159,8 @@ describe("definitionFromAttrs", () => {
     )
   })
 
-  it("refuses a missing form", () => {
+  it("refuses a missing source or form", () => {
+    expect(definitionFromAttrs({ networks: '["a.record"]' }).problem).toBe("no source")
     const parsed = definitionFromAttrs({ source: "sankey", networks: '["a.record"]' })
     expect(parsed.definition).toBeNull()
     expect(parsed.problem).toBe("no form")

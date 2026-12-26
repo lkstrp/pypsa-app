@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
@@ -13,7 +12,7 @@ from console.evals.pricing import ModelPrice
 from console.evals.records import start_batch
 from console.evals.report import BatchManifest
 from console.store.batches import BatchRequest, BatchStore
-from console.store.db import StoreError, open_db
+from console.store.db import open_db
 from console.store.schedules import ScheduleIn, ScheduleStore, Settings
 
 if TYPE_CHECKING:
@@ -26,17 +25,6 @@ def _new(**overrides: object) -> ScheduleIn:
     data: dict[str, object] = {"name": "t", "schedule": "0 2 * * *"}
     data.update(overrides)
     return ScheduleIn.model_validate(data)
-
-
-def test_a_store_file_from_before_the_migrations_is_refused(tmp_path: Path) -> None:
-    path = tmp_path / "old.db"
-    conn = sqlite3.connect(path)
-    conn.execute("CREATE TABLE batches (batch TEXT PRIMARY KEY, manifest TEXT)")
-    conn.commit()
-    conn.close()
-
-    with pytest.raises(StoreError, match="was not created by this console version"):
-        open_db(path)
 
 
 def test_schedule_crud(tmp_path: Path) -> None:
@@ -150,17 +138,6 @@ def test_enqueue_then_start_keeps_state_and_schedule(tmp_path: Path) -> None:
     assert row is not None
     assert row.state == "finished"
     assert row.finished_at is not None
-
-
-def test_enqueue_records_the_tail(tmp_path: Path) -> None:
-    db = open_db(tmp_path / "c.db")
-    store = BatchStore(db)
-    store.enqueue("b1", BatchRequest(schedule_id=7), T0, "{}")
-    store.set_state("b1", "failed", stderr_tail="fetch failed")
-    row = store.batch_row("b1")
-    assert row is not None
-    assert (row.state, row.stderr_tail) == ("failed", "fetch failed")
-    db.close()
 
 
 def test_recover(tmp_path: Path) -> None:

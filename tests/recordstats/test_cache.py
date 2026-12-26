@@ -20,17 +20,19 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
+# The records are written once, in one worker.
+pytestmark = pytest.mark.xdist_group("recordstats-cache")
+
 QUERY = StatisticsQuery(metric="supply", networks=["n"])
 
 
 @pytest.fixture(scope="module")
 def paths(tmp_path_factory: pytest.TempPathFactory) -> list[Path]:
     root = tmp_path_factory.mktemp("cache")
-    out = []
-    for name in ("a", "b", "c"):
-        path = root / name
-        write_record_dir(dispatch_network(), path)
-        out.append(path)
+    out = [root / name for name in ("a", "b", "c")]
+    write_record_dir(dispatch_network(), out[0])
+    for path in out[1:]:
+        shutil.copytree(out[0], path)
     return out
 
 

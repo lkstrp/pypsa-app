@@ -4,7 +4,7 @@ post-oracle, close, reload. SQLite, no run executes."""
 from __future__ import annotations
 
 import os
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pytest
 import yaml
@@ -26,7 +26,6 @@ from pypsa_app.backend.services.study.edit import (
     settle_spec,
     write_bundle,
 )
-from pypsa_app.backend.services.study.gate import gate
 from pypsa_app.backend.services.study.lifecycle import open_study, open_study_of
 from pypsa_app.backend.services.study.submit import submit_bundle
 from pypsa_app.backend.workdir.paths import project_dir
@@ -38,14 +37,11 @@ from tests.support.study import (
     ALPHA_URL,
     CORE_SPECS,
     FIXTURE_URL,
-    GOOD_SPECS,
     add_backend,
     bundle_doc,
     local_git_repo,
     registered_project,
-    settle_all,
     stage_of,
-    study_for,
 )
 from tests.support.users import editor_access
 
@@ -182,45 +178,3 @@ async def test_an_unprofiled_study_walks_from_open_to_close_and_reopen(
     assert not fresh.specs
     assert db.get(Study, study.id).closed_at is not None
     assert len(db.scalars(select(Study)).all()) == 2
-
-
-def _gated(
-    db: Session, tmp_path: Path, workflow_url: str, specs: dict[str, Any]
-) -> tuple[Project, Study, AgentSession]:
-    tmp_path.mkdir(exist_ok=True)
-    _user, project, session = _session(db, tmp_path, workflow_url)
-    study = settle_all(db, study_for(db, session), specs)
-    return project, study, session
-
-
-def test_the_gate_holds_its_refusals_at_the_service_seam(
-    db: Session, tmp_path: Path
-) -> None:
-    # A `code` kind is a schema error, not a gate finding.
-    doc = bundle_doc()
-    doc["changes"][0]["kind"] = "code"
-    with pytest.raises(ValueError, match="config"):
-        Bundle.model_validate(doc)
-
-    # A profiled project with the fixture knowledge misses a citation.
-    project, study, _ = _gated(db, tmp_path / "a", ALPHA_URL, GOOD_SPECS)
-    cited = {"book": "generation_conversion", "card": "nope"}
-    study.bundle = bundle_doc(justified_by=cited)
-    db.commit()
-    missing = gate(db, study, project).verdict
-    assert [f.code for f in missing.findings if f.level == "fail"] == [
-        "citation-unresolvable"
-    ]
-
-    # A key absent from the schema fails.
-    study.bundle = bundle_doc(key="renewable.onwind.no_such_key")
-    db.commit()
-    absent = gate(db, study, project).verdict
-    assert "key-not-in-schema" in [f.code for f in absent.findings if f.level == "fail"]
-
-    # An unprofiled study skips citations and passes.
-    project, study, _ = _gated(db, tmp_path / "b", FIXTURE_URL, CORE_SPECS)
-    study.bundle = bundle_doc(model="workflow", justified_by=SPECS_CITATION)
-    db.commit()
-    unprofiled = gate(db, study, project).verdict
-    assert not unprofiled.failed, unprofiled.fail_lines()

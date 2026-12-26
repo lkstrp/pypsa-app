@@ -9,13 +9,13 @@ from console.evals import digest as digest_module
 from console.evals.branching import BranchNode
 from console.evals.digest import aa_split, interval
 from console.evals.gate import GateResult, regression_gate
-from console.evals.report import BatchManifest, CommitDrift
 from tests.helpers.trial_rows import batch_manifest, trial_row
 
 if TYPE_CHECKING:
     import pytest
 
     from console.evals.records import TrialRow
+    from console.evals.report import BatchManifest
 
 
 def build(
@@ -111,32 +111,23 @@ def _many() -> list[TrialRow]:
     return rows
 
 
-def test_shrink_step_one_turns_failed_names_into_counts(
+def test_shrink_turns_failed_names_into_counts_then_drops_passing_cases(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     full = build(batch_manifest(), _many())
     assert "charts, report" in full
+
     monkeypatch.setattr(digest, "BUDGET", len(full) - 1)
-    text = build(batch_manifest(), _many())
-    assert "charts, report" not in text
-    assert "| fail-00 | capability | 1 | 0 | 2 failed |" in text
-    assert "pass-00" in text
+    counts = build(batch_manifest(), _many())
+    assert "charts, report" not in counts
+    assert "| fail-00 | capability | 1 | 0 | 2 failed |" in counts
+    assert "pass-00" in counts
 
-
-def test_shrink_step_two_drops_passing_cases(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(digest, "BUDGET", 1)
-    probe = build(batch_manifest(), _many())
-    assert "pass-00" not in probe
-    # find a budget where only step 1 is not enough but step 2 is
-    monkeypatch.setattr(digest, "BUDGET", 10_000)
-    sizes = []
-    for budget in range(600, 3000, 25):
-        monkeypatch.setattr(digest, "BUDGET", budget)
-        text = build(batch_manifest(), _many())
-        sizes.append(("pass-00" in text, "fail-09" in text, "more case" in text))
-    assert (False, True, False) in sizes
+    monkeypatch.setattr(digest, "BUDGET", len(counts) - 1)
+    failing = build(batch_manifest(), _many())
+    assert "pass-00" not in failing
+    assert "| fail-09 | capability | 1 | 0 | 2 failed |" in failing
+    assert "more case" not in failing
 
 
 def test_shrink_step_three_cuts_the_table_with_a_marker_and_keeps_totals(
@@ -157,20 +148,6 @@ def test_reused_rows_are_marked() -> None:
     assert "| a | capability | 1 | 1 |  | reused |" in text
 
 
-def test_head_names_the_unpriced_models_or_says_none() -> None:
-    from console.evals.pricing import ModelPrice
-
-    manifest = batch_manifest()
-    assert "unpriced: judge-1, sim-1" in build(manifest, [trial_row("a")])
-
-    price = ModelPrice(input=1, output=1, cache_read=1, cache_write=1)
-    manifest.prices = {"sim-1": price}
-    assert "unpriced: judge-1" in build(manifest, [trial_row("a")])
-
-    manifest.prices["judge-1"] = price
-    assert "unpriced: none" in build(manifest, [trial_row("a")])
-
-
 def test_unpriced_line_unions_app_reported_names_and_a_missing_judge_rate() -> None:
     from console.evals.pricing import CostParts, ModelPrice
 
@@ -184,7 +161,7 @@ def test_unpriced_line_unions_app_reported_names_and_a_missing_judge_rate() -> N
         ),
         trial_row("c"),
     ]
-    assert "unpriced: backend-a, gpt-x, judge-1" in build(manifest, rows)
+    assert "unpriced: backend-a, gpt-x, judge-1\n" in build(manifest, rows)
 
 
 def _aa_rows() -> list[TrialRow]:
@@ -205,20 +182,13 @@ def _aa_rows() -> list[TrialRow]:
 def test_aa_split_assigns_odd_indexes_to_a_and_even_to_b() -> None:
     split = aa_split(_aa_rows(), seed=1)
     assert split is not None
+    assert split == aa_split(_aa_rows(), seed=1)
     assert (split.n_a, split.n_b) == (4, 4)
     assert split.rate_a == 1.0
     assert split.rate_b == 0.25
     assert split.diff == 0.75
-
-
-def test_aa_split_interval_is_deterministic_for_a_seed() -> None:
-    first = aa_split(_aa_rows(), seed=7)
-    again = aa_split(_aa_rows(), seed=7)
-    assert first is not None
-    assert first == again
-    assert first.interval is not None
-    low, high = first.interval
-    assert low <= first.diff <= high
+    assert split.interval is not None
+    assert split.interval[0] <= split.diff <= split.interval[1]
 
 
 def test_aa_split_is_none_without_counted_trials_in_both_halves() -> None:
@@ -243,13 +213,6 @@ def test_gate_head_line_is_inert_or_names_the_share() -> None:
     assert "gate: inert (k or threshold unset)" in build(batch_manifest(), rows)
     text = build(batch_manifest(), rows, regression_gate(rows, 1, 0.8))
     assert "gate: 1/2 cases pass^1 (50%) below threshold 80%: failed" in text
-
-
-def test_drift_head_line_names_both_commits() -> None:
-    manifest = batch_manifest()
-    assert "commit drift" not in build(manifest, [trial_row("a", 0)])
-    manifest.commit_drift = CommitDrift(pinned="abc123", seen="def456")
-    assert "commit drift: abc123 -> def456" in build(manifest, [trial_row("a", 0)])
 
 
 def _node(

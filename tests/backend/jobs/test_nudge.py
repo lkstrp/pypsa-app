@@ -12,18 +12,17 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.database import new_session
+from pypsa_app.backend.jobs import nudge as job_nudge
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.nudge import (
     JobNudge,
     MemoryJobNudge,
     RedisJobNudge,
     build_job_nudge,
-    current,
     install,
 )
 from pypsa_app.backend.models import Job
 from pypsa_app.backend.settings import JOB_KINDS, JobKind
-from pypsa_app.backend.settings import current as current_settings
 from tests.support.settings import settings_override
 from tests.support.waiting import async_wait_for
 
@@ -125,7 +124,7 @@ async def test_a_job_wait_does_not_consume_a_settings_nudge(nudge: JobNudge) -> 
 async def test_a_settings_nudge_does_not_wake_a_job_wait(nudge: JobNudge) -> None:
     nudge.publish_settings()
 
-    assert await _timed_wait(nudge, 0.3) >= 0.29
+    assert 0.29 <= await _timed_wait(nudge, 0.3) < 1.0
 
 
 async def test_a_nudge_between_two_waits_is_not_lost(nudge: JobNudge) -> None:
@@ -140,12 +139,6 @@ async def test_a_nudge_between_two_waits_is_not_lost(nudge: JobNudge) -> None:
     )
 
     assert await _timed_wait(nudge, 10.0) < 1.0
-
-
-async def test_a_wait_without_a_nudge_returns_at_its_timeout(nudge: JobNudge) -> None:
-    elapsed = await _timed_wait(nudge, 0.2)
-
-    assert 0.19 <= elapsed < 1.0
 
 
 async def test_a_kind_outside_the_served_set_is_dropped(nudge: JobNudge) -> None:
@@ -225,7 +218,9 @@ async def test_a_restored_subscription_logs_once_and_rearms_the_warning(
 
 
 async def test_build_picks_redis_in_server_mode_and_memory_in_local() -> None:
-    assert isinstance(build_job_nudge(current_settings().infra), MemoryJobNudge)
+    # A process that installed none builds its own on first use.
+    job_nudge.nudge.reset()
+    assert isinstance(job_nudge.current(), MemoryJobNudge)
     server = build_job_nudge(
         settings_override(
             mode="server",
@@ -239,14 +234,6 @@ async def test_build_picks_redis_in_server_mode_and_memory_in_local() -> None:
         assert isinstance(server, RedisJobNudge)
     finally:
         await server.aclose()
-
-
-def test_install_then_current_returns_the_installed_nudge() -> None:
-    nudge = MemoryJobNudge()
-
-    install(nudge)
-
-    assert current() is nudge
 
 
 class _RecordingNudge(MemoryJobNudge):
@@ -273,27 +260,18 @@ def recorder() -> _RecordingNudge:
     return nudge
 
 
-def test_a_committed_enqueue_publishes_its_kind_once(
+def test_a_commit_publishes_each_enqueued_kind_once_and_only_after_it(
     engine_db: Session, recorder: _RecordingNudge
 ) -> None:
-    queue.enqueue(engine_db, "turn", uuid.uuid4(), group_key=None)
+    queue.enqueue(engine_db, "run", uuid.uuid4(), group_key=None)
+    queue.enqueue(engine_db, "run", uuid.uuid4(), group_key=None)
+    queue.enqueue(engine_db, "clone", uuid.uuid4(), group_key=None)
     assert recorder.published == []
 
     engine_db.commit()
 
-    assert recorder.published == ["turn"]
-
-
-def test_one_commit_publishes_each_kind_once(
-    engine_db: Session, recorder: _RecordingNudge
-) -> None:
-    queue.enqueue(engine_db, "run", uuid.uuid4(), group_key=None)
-    queue.enqueue(engine_db, "run", uuid.uuid4(), group_key=None)
-    queue.enqueue(engine_db, "task", uuid.uuid4(), group_key=None)
-
-    engine_db.commit()
-
-    assert recorder.published == ["run", "task"]
+    assert recorder.published == ["clone", "run"]
+    assert recorder.visible == [True, True]
 
 
 def test_a_rolled_back_enqueue_publishes_nothing(
@@ -304,13 +282,3 @@ def test_a_rolled_back_enqueue_publishes_nothing(
     engine_db.commit()
 
     assert recorder.published == []
-
-
-def test_the_publish_happens_after_the_commit(
-    engine_db: Session, recorder: _RecordingNudge
-) -> None:
-    queue.enqueue(engine_db, "turn", uuid.uuid4(), group_key=None)
-
-    engine_db.commit()
-
-    assert recorder.visible == [True]

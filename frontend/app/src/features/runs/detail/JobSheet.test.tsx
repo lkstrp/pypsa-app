@@ -126,15 +126,18 @@ describe("JobSheet", () => {
     expect(onTab).toHaveBeenCalledWith("command")
   })
 
-  it("shows only the job's own lines on the Log tab, with the log-file link", () => {
+  it("shows only the job's own lines on the Log tab, with a new-tab link to the run's version of the log", () => {
     mount({ tab: "log", job: { ...job, log_path: "logs/b.log" } })
     expect(screen.getByText("own line")).toBeInTheDocument()
     expect(screen.queryByText("other job line")).toBeNull()
     expect(screen.queryByText("unscoped")).toBeNull()
-    expect(screen.getByRole("link", { name: /open job log/i })).toHaveAttribute(
+    const link = screen.getByRole("link", { name: /open job log/i })
+    expect(link).toHaveAttribute(
       "href",
-      expect.stringContaining("logs/b.log"),
+      `/api/v1/projects/${RUN.project_id}/files/logs/b.log?at=run%3A${RUN.id}&as=text`,
     )
+    expect(link).toHaveAttribute("target", "_blank")
+    expect(link).toHaveAttribute("rel", "noopener")
     expect(screen.getByRole("button", { name: /copy/i })).toBeInTheDocument()
   })
 
@@ -144,16 +147,5 @@ describe("JobSheet", () => {
       job: { ...job, shellcmd: "python solve.py --x 1" },
     })
     expect(screen.getByText("python solve.py --x 1")).toBeInTheDocument()
-  })
-
-  it("opens the job log in a new tab from a plain link to the run's version", () => {
-    mount({ tab: "log", job: { ...job, log_path: "logs/b.log" } })
-    const link = screen.getByRole("link", { name: /open job log/i })
-    expect(link).toHaveAttribute(
-      "href",
-      `/api/v1/projects/${RUN.project_id}/files/logs/b.log?at=run%3A${RUN.id}&as=text`,
-    )
-    expect(link).toHaveAttribute("target", "_blank")
-    expect(link).toHaveAttribute("rel", "noopener")
   })
 })

@@ -6,10 +6,6 @@ beforeEach(() => {
 })
 
 describe("dialog store", () => {
-  it("starts with nothing open", () => {
-    expect(useDialogStore.getState().open).toBeNull()
-  })
-
   it("holds one dialog at a time — a second request replaces the first", () => {
     showDialog({ kind: "upload-network" })
     showDialog({ kind: "open-local" })
@@ -35,15 +31,5 @@ describe("dialog store", () => {
     showDialog({ kind: "upload-network" })
     useDialogStore.getState().close()
     expect(useDialogStore.getState().open).toBeNull()
-  })
-
-  it("closing when nothing is open is harmless", () => {
-    useDialogStore.getState().close()
-    expect(useDialogStore.getState().open).toBeNull()
-  })
-
-  it("accepts the open-local request kind", () => {
-    showDialog({ kind: "open-local" })
-    expect(useDialogStore.getState().open).toEqual({ kind: "open-local" })
   })
 })

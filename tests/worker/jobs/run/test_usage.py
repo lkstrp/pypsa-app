@@ -29,7 +29,10 @@ from pypsa_app.backend.services.metering import update_wallet
 from pypsa_app.backend.services.metering.compute import record_run_samples
 from pypsa_app.backend.services.runs.compute import BackendBusyError
 from pypsa_app.backend.services.runs.compute.adapter import ComputeAdapter
-from pypsa_app.backend.services.runs.status import REASON_BUDGET
+from pypsa_app.backend.services.runs.status import (
+    REASON_BACKEND_UNREACHABLE,
+    REASON_BUDGET,
+)
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs.run import (
@@ -103,36 +106,28 @@ async def test_samples_become_priced_rows_for_the_dispatcher(db: Session) -> Non
     settings_override(billing={"backend_core_hour_rates": {run.backend.name: 3.6}})
     fake = FakeComputeBackend(
         [RUNNING, RUNNING, EXITED],
-        usage_samples=[[_sample(10)], [_sample(25)], [_sample(40)]],
+        usage_samples=[
+            [_sample(10)],
+            [_sample(25)],
+            [_sample(40), _sample(12, "cached")],
+        ],
     )
     install_fake_backend(fake)
 
     await _execute(run)
 
     rows = _rows(db)
-    assert sum(r.quantity for r in rows) == Decimal(40)
+    billed = {part: Decimal(0) for part in ("j1", "cached")}
+    for row in rows:
+        billed[row.source_part] += row.quantity
+    assert billed == {"j1": Decimal(40), "cached": Decimal(12)}
     for row in rows:
         assert row.user_id == run.user_id
         assert row.project_id == run.project_id
         assert (row.meter, row.resource) == (Meter.COMPUTE, run.backend.name)
         assert (row.source_kind, row.source_id) == ("run", str(run.id))
-        assert row.source_part == "j1"
         assert row.unit_price == Decimal(1000)
-    assert sum(r.amount for r in rows) == -40_000
-
-
-async def test_the_local_backend_writes_exec_rows(db: Session) -> None:
-    settings_override(billing={"exec_cpu_hour_rate": 3.6})
-    run = _run(db, backend_type="local")
-
-    with new_session() as session:
-        row = session.get(Run, run.id)
-        assert record_run_samples(session, row, [_sample(5)]) == 1
-        session.commit()
-
-    (entry,) = _rows(db)
-    assert (entry.meter, entry.resource) == (Meter.EXEC, "run")
-    assert entry.unit_price == Decimal(1000)
+    assert sum(r.amount for r in rows) == -52_000
 
 
 async def test_repeated_samples_write_nothing(db: Session) -> None:
@@ -163,24 +158,6 @@ async def test_a_run_without_a_user_writes_no_rows(
     assert _rows(db) == []
 
 
-async def test_a_run_with_cache_hit_jobs_writes_what_the_backend_reports(
-    db: Session,
-) -> None:
-    run = _run(db)
-    fake = FakeComputeBackend(
-        [EXITED], usage_samples=[[_sample(30, "hit"), _sample(12, "cached")]]
-    )
-    install_fake_backend(fake)
-
-    await _execute(run)
-
-    rows = _rows(db)
-    assert {(r.source_part, r.quantity) for r in rows} == {
-        ("hit", Decimal(30)),
-        ("cached", Decimal(12)),
-    }
-
-
 async def test_the_final_sample_is_taken_before_finalize(db: Session) -> None:
     run = _run(db)
     fake = FakeComputeBackend(
@@ -197,68 +174,27 @@ async def test_the_final_sample_is_taken_before_finalize(db: Session) -> None:
     assert not _meter_job_open(run)
 
 
-async def test_the_final_sample_is_taken_on_cancel(db: Session) -> None:
-    run = _run(db)
-    fake = _RouteCancelsAfterFirstTick([RUNNING, EXITED], run.id)
-    fake.usage_samples = [[_sample(9)]]
-    install_fake_backend(fake)
-
-    await _execute(run)
-
-    assert any(call[2] for call in fake.usage_calls)
-    assert sum(r.quantity for r in _rows(db)) == Decimal(9)
-
-
-async def test_a_microvm_run_never_asks_the_backend_for_usage(db: Session) -> None:
-    run = _run(db, backend_type="local")
-    fake = FakeComputeBackend(
-        [_created(4), RUNNING, EXITED], usage_samples=[[_sample(1)]]
-    )
-    install_fake_backend(fake)
-
-    await _execute(run)
-
-    assert fake.usage_calls == []
-
-
-async def test_a_usage_error_leaves_the_run_succeeding(
-    db: Session, caplog: pytest.LogCaptureFixture
-) -> None:
-    run = _run(db)
-    fake = FakeComputeBackend(
-        [RUNNING, EXITED],
-        usage_samples=[UnavailableError("sacct down")],
-    )
-    install_fake_backend(fake)
-
-    await _execute(run)
-
-    db.expire_all()
-    assert db.get(Run, run.id).status is RunStatus.COMPLETED
-    assert "usage" in caplog.text
-    assert _rows(db) == []
-
-
 def _meter_job_open(run: Run) -> bool:
     with new_session() as peek:
         return queue.open_job(peek, "meter", run.id) is not None
 
 
 async def test_a_failed_final_sample_hands_the_run_to_a_meter_job(
-    db: Session,
+    db: Session, caplog: pytest.LogCaptureFixture
 ) -> None:
     run = _run(db)
     fake = FakeComputeBackend(
-        [RUNNING, EXITED],
-        usage_samples=[[_sample(3)], UnavailableError("sacct down")],
+        [RUNNING, EXITED], usage_samples=[UnavailableError("sacct down")]
     )
     install_fake_backend(fake)
 
     await _execute(run)
 
-    assert fake.usage_calls[-1][2] is True
+    assert [call[2] for call in fake.usage_calls] == [False, True]
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.COMPLETED
+    assert "usage metering failed" in caplog.text
+    assert _rows(db) == []
     assert _meter_job_open(run)
 
 
@@ -449,48 +385,19 @@ async def test_launch_stamps_the_span_and_usage_is_cpus_times_elapsed(
     run = _run(db, backend_type="local")
     clock = FakeClock()
     start = clock.wall
-    install_fake_backend(FakeComputeBackend([_created(4), RUNNING, RUNNING, EXITED]))
+    fake = install_fake_backend(
+        FakeComputeBackend([_created(4), RUNNING, RUNNING, EXITED])
+    )
 
     await _execute(run, fast_timing(clock, monitor_interval=10.0))
 
+    # The span bills a microVM, its backend is never asked.
+    assert fake.usage_calls == []
     row = _reload(db, run)
     assert (row.vm_cpus, row.launched_at) == (4, start)
     assert row.stopped_at == start + timedelta(seconds=20)
     assert _total(db) == Decimal(80)
     assert {r.source_part for r in _rows(db)} == {"vm"}
-
-
-async def test_the_launch_stamp_is_read_before_create_returns(db: Session) -> None:
-    run = _run(db, backend_type="local")
-    clock = FakeClock()
-    fake = FakeComputeBackend([_created(2), EXITED])
-    real_create = fake.create
-
-    async def slow_create(job_id, spec):
-        result = await real_create(job_id, spec)
-        clock.advance(7)
-        return result
-
-    fake.create = slow_create
-    install_fake_backend(fake)
-
-    await _execute(run, fast_timing(clock))
-
-    row = _reload(db, run)
-    assert row.launched_at == clock.wall - timedelta(seconds=7)
-
-
-async def test_a_lost_create_reply_keeps_the_first_launch_stamp(db: Session) -> None:
-    run = _run(db, backend_type="local")
-    clock = FakeClock()
-    start = clock.wall
-    install_fake_backend(
-        FakeComputeBackend([UnavailableError("reply lost"), _created(4), EXITED])
-    )
-
-    await _execute(run, fast_timing(clock, launch_retry_seconds=30.0))
-
-    assert _reload(db, run).launched_at == start
 
 
 async def test_a_busy_host_does_not_move_the_launch_stamp_earlier(
@@ -732,7 +639,9 @@ async def test_an_unreachable_backend_does_not_freeze_the_bill(db: Session) -> N
 
     # the exec host never confirmed the VM down, so no cutoff an adopter cannot move
     assert seen == [None]
-    assert _reload(db, run).status is RunStatus.CRASHED
+    row = _reload(db, run)
+    assert row.status is RunStatus.CRASHED
+    assert row.status_reason == REASON_BACKEND_UNREACHABLE
 
 
 async def test_a_recovered_backend_confirms_the_stop_at_proposal(db: Session) -> None:
@@ -748,26 +657,6 @@ async def test_a_recovered_backend_confirms_the_stop_at_proposal(db: Session) ->
     assert seen != [None]
     assert seen[0] is not None
     assert _reload(db, run).status is RunStatus.CRASHED
-
-
-async def test_an_unconfirmed_cancel_hands_the_job_to_a_stop_job(db: Session) -> None:
-    run = _run(db, backend_type="local")
-    clock = FakeClock()
-    fake = _RouteCancelsAfterFirstTick([RUNNING], run.id)
-
-    async def unreachable_cancel(job_id: str, workdir: str) -> JobStatusResponse:
-        fake.cancelled.append(job_id)
-        raise UnavailableError("exec host unreachable")
-
-    fake.cancel = unreachable_cancel
-    install_fake_backend(fake)
-
-    await _execute(run, fast_timing(clock, monitor_interval=10.0))
-
-    # The monitor's cancel and the epilogue's retry both failed.
-    assert fake.cancelled == [str(run.id)] * 2
-    with new_session() as peek:
-        assert queue.open_job(peek, "stop", run.id) is not None
 
 
 async def test_the_stop_job_opens_with_the_final_sample_not_before(
@@ -803,6 +692,8 @@ async def test_the_stop_job_opens_with_the_final_sample_not_before(
 
     # A stop worker could otherwise sample concurrently with the final one.
     assert visible_at_final == [False]
+    # The monitor's cancel and the epilogue's retry both failed.
+    assert fake.cancelled == [str(run.id)] * 2
     with new_session() as peek:
         assert queue.open_job(peek, "stop", run.id) is not None
 

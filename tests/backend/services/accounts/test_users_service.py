@@ -55,36 +55,18 @@ def _params(filter_q: str | None = None) -> FilteredListParams:
 # --- list_users_page ----------------------------------------------------------
 
 
-def test_list_users_page_returns_all_users_with_correct_total(db: Session) -> None:
-    add_alice(db)
-    add_user(db, username="bob", email="bob@example.com", password=GOOD_PASSWORD)
-
-    result = users_service.list_users_page(db, _params())
-
-    assert result.meta.total == 3  # system + alice + bob
-    assert {u.username for u in result.data} == {"system", "alice", "bob"}
-
-
-@pytest.mark.parametrize(
-    ("extra", "field", "value", "expected"),
-    [
-        ({"role": UserRole.ADMIN}, "role", "admin", {"system", "other"}),
-        ({"status": UserStatus.PENDING}, "status", "pending", {"other"}),
-    ],
-)
-def test_list_users_page_filter_narrows(
-    db: Session, extra: dict, field: str, value: str, expected: set[str]
-) -> None:
-    add_user(
-        db, username="other", email="o@example.com", password=GOOD_PASSWORD, **extra
-    )
+def test_the_users_page_filters_by_role_and_status(db: Session) -> None:
+    add_user(db, username="boss", role=UserRole.ADMIN)
+    add_user(db, username="late", status=UserStatus.PENDING)
     add_alice(db)
 
-    result = users_service.list_users_page(
-        db, _params(f'{{"type": "in", "field": "{field}", "values": ["{value}"]}}')
-    )
-
-    assert {u.username for u in result.data} == expected
+    for field, value, expected in (
+        ("role", "admin", {"system", "boss"}),
+        ("status", "pending", {"late"}),
+    ):
+        node = f'{{"type": "in", "field": "{field}", "values": ["{value}"]}}'
+        page = users_service.list_users_page(db, _params(node))
+        assert {u.username for u in page.data} == expected
 
 
 def test_list_users_page_text_search_matches_username_and_email(db: Session) -> None:
@@ -104,27 +86,27 @@ def test_list_users_page_text_search_matches_username_and_email(db: Session) -> 
 # --- create_user ----------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("username", "email", "detail"),
-    [
-        ("taken", "other@example.com", "Username already taken"),
-        ("fresh", "taken@example.com", "Email already taken"),
-    ],
-)
-def test_create_user_duplicate_is_409(
-    db: Session, username: str, email: str, detail: str
-) -> None:
+def test_create_user_refuses_a_taken_name_or_email(db: Session) -> None:
     actor = admin_user(db)
     add_user(db, username="taken", email="taken@example.com", password=GOOD_PASSWORD)
+    name, email = "Username already taken", "Email already taken"
+    expected = {
+        ("taken", "other@example.com"): name,
+        ("TAKEN", "other@example.com"): name,
+        ("Taken", "other@example.com"): name,
+        (" taken ", "other@example.com"): name,
+        ("fresh", "taken@example.com"): email,
+    }
+    refused = {}
 
-    with pytest.raises(ConflictError) as exc_info:
-        users_service.create_user(
-            db,
-            UserCreate(username=username, password=GOOD_PASSWORD, email=email),
-            actor=actor,
-        )
+    for username, address in expected:
+        body = UserCreate(username=username, password=GOOD_PASSWORD, email=address)
+        try:
+            users_service.create_user(db, body, actor=actor)
+        except ConflictError as exc:
+            refused[username, address] = exc.detail
 
-    assert exc_info.value.detail == detail
+    assert refused == expected
 
 
 def test_create_user_succeeds_as_an_active_member_with_zero_projects(
@@ -163,6 +145,8 @@ def test_update_role_demoting_the_sole_admin_raises_409(db: Session) -> None:
         users_service.update_role(db, admin, UserRole.MEMBER, actor=other)
 
     assert exc_info.value.detail == "Cannot demote the last admin"
+    db.refresh(admin)
+    assert admin.role == UserRole.ADMIN
 
 
 def test_update_role_demoting_an_admin_with_a_spare_succeeds(db: Session) -> None:
@@ -194,6 +178,8 @@ def test_update_role_actor_demoting_self_raises_422(db: Session) -> None:
         users_service.update_role(db, admin, UserRole.MEMBER, actor=admin)
 
     assert exc_info.value.detail == "Cannot remove your own admin role"
+    db.refresh(admin)
+    assert admin.role == UserRole.ADMIN
 
 
 # --- approve_user -------------------------------------------------------------
@@ -207,36 +193,31 @@ def test_approve_user_on_non_pending_raises_422(db: Session) -> None:
         users_service.approve_user(db, user, actor=admin)
 
 
-@pytest.mark.parametrize(
-    ("smtp_host", "email", "queued"),
-    [
-        ("smtp.test", "w@example.com", True),
-        (None, "w@example.com", False),
-        ("smtp.test", None, False),
-    ],
-    ids=["queued", "smtp-off", "no-email"],
-)
-def test_approve_user_sets_active_and_commits_a_notice_only_when_it_can_be_sent(
-    db: Session, smtp_host: str | None, email: str | None, *, queued: bool
+def test_approving_a_user_queues_a_notice_only_when_it_can_be_sent(
+    db: Session,
 ) -> None:
-    settings_override(mode="server", auth={"smtp_host": smtp_host})
     admin = admin_user(db)
-    user = add_user(
-        db,
-        username="waiter",
-        status=UserStatus.PENDING,
-        email=email,
-        password=GOOD_PASSWORD,
-    )
+    for name, smtp_host, email in (
+        ("smtp-off", None, "off@example.com"),
+        ("no-email", "smtp.test", None),
+        ("waiter", "smtp.test", "w@example.com"),
+    ):
+        assert outbox(db) == ([], []), name
+        settings_override(mode="server", auth={"smtp_host": smtp_host})
+        user = add_user(
+            db,
+            username=name,
+            status=UserStatus.PENDING,
+            email=email,
+            password=GOOD_PASSWORD,
+        )
 
-    approved = users_service.approve_user(db, user, actor=admin)
+        approved = users_service.approve_user(db, user, actor=admin)
 
-    assert approved.status == UserStatus.ACTIVE
-    assert approved.role == UserRole.MEMBER
+        assert approved.status == UserStatus.ACTIVE
+        assert approved.role == UserRole.MEMBER
+
     emails, jobs = outbox(db)
-    if not queued:
-        assert (emails, jobs) == ([], [])
-        return
     assert [(e.template, e.ref_id) for e in emails] == [
         (EmailTemplate.ACCOUNT_APPROVED, user.id)
     ]
@@ -289,6 +270,8 @@ def test_disable_user_sole_admin_raises_409(db: Session) -> None:
         users_service.disable_user(db, admin, actor=other)
 
     assert exc_info.value.detail == "Cannot disable the last admin"
+    db.refresh(admin)
+    assert admin.status == UserStatus.ACTIVE
 
 
 def test_disable_user_self_raises_422(db: Session) -> None:

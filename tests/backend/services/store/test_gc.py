@@ -20,7 +20,6 @@ from pypsa_app.backend.bucket.client import (
     Part,
 )
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import (
     Project,
     Run,
@@ -169,17 +168,28 @@ def _two_passes(db: Session, bkt: Bucket) -> None:
     collect(db, bkt, utcnow() + LATER)
 
 
-def test_snapshot_blob_and_bundle_survive(db: Session, bkt: Bucket) -> None:
+def test_every_blob_a_retained_row_names_survives_and_goes_once_unnamed(
+    db: Session, bkt: Bucket
+) -> None:
     project = _project(db, 1)
-    named = _blob(bkt, b"file")
-    bundle = _blob(bkt, b"bundle")
-    _snapshot(db, project, 1, files={"a": named}, bundle=bundle)
+    names = ("file", "bundle", "log", "segment")
+    blobs = {name: _blob(bkt, name.encode()) for name in names}
+    snap = _snapshot(db, project, 1, files={"a": blobs["file"]}, bundle=blobs["bundle"])
+    run = _run(db, project, log_hash=blobs["log"])
+    segment = add_segment(db, run.id, blobs["segment"])
 
     _two_passes(db, bkt)
 
-    assert _exists(bkt, named)
-    assert _exists(bkt, bundle)
+    assert {n for n, d in blobs.items() if _exists(bkt, d)} == set(names)
     assert db.scalars(select(StoreGcCandidate)).all() == []
+
+    db.delete(snap)
+    db.delete(segment)
+    run.log_hash = None
+    db.commit()
+    _two_passes(db, bkt)
+
+    assert {n for n, d in blobs.items() if _exists(bkt, d)} == set()
 
 
 def test_unreferenced_blob_survives_first_pass_and_goes_after_grace(
@@ -204,13 +214,14 @@ def test_unreferenced_blob_survives_first_pass_and_goes_after_grace(
 def test_grace_counts_from_the_candidate_not_from_the_upload(
     db: Session, bkt: Bucket
 ) -> None:
-    """A long-uploaded blob found unreachable just now is not deleted that pass."""
+    """A long-uploaded blob found unreachable just now keeps a whole grace."""
     old = _blob(bkt, b"old")
+    found = utcnow() + LATER
 
-    result = collect(db, bkt, utcnow() + LATER)
-
-    assert result.deleted == 0
+    assert collect(db, bkt, found).deleted == 0
+    assert collect(db, bkt, found + timedelta(seconds=GRACE // 2)).deleted == 0
     assert _exists(bkt, old)
+    assert collect(db, bkt, found + LATER).deleted == 1
 
 
 def test_young_bucket_object_survives_an_old_candidate(
@@ -240,29 +251,31 @@ def test_a_blob_named_again_loses_its_candidate_row(db: Session, bkt: Bucket) ->
     assert db.scalars(select(StoreGcCandidate)).all() == []
 
 
-def test_a_commit_between_the_passes_marks_saves_the_blob(
-    db: Session, bkt: Bucket, monkeypatch: pytest.MonkeyPatch
+def test_a_row_committed_after_the_mark_saves_the_blob_it_names(
+    db: Session, bkt: Bucket, at_checkpoint: Any
 ) -> None:
-    """The mark is read again right before deleting."""
-    digest = _blob(bkt, b"raced")
+    """Whatever names a blob is read again under the lock, right before deleting."""
+    names = ("file", "bundle", "log", "segment", "pending")
+    blobs = {name: _blob(bkt, name.encode()) for name in names}
     collect(db, bkt, utcnow())
     project = _project(db, 1)
-    real = bkt.list_objects
-    calls: list[int] = []
 
-    def _list_then_commit(prefix: str) -> list:
-        calls.append(1)
-        # The third listing is the delete loop's, after the mark was read.
-        if len(calls) == 3:
-            _snapshot(db, project, 1, files={"a": digest})
-        return real(prefix)
+    def _commit() -> None:
+        with new_session() as other:
+            _snapshot(
+                other, project, 1, files={"a": blobs["file"]}, bundle=blobs["bundle"]
+            )
+            run = _run(other, project, log_hash=blobs["log"])
+            add_segment(other, run.id, blobs["segment"])
+            other.add(StorePendingUpload(digest=blobs["pending"], run_id=run.id))
+            other.commit()
 
-    monkeypatch.setattr(bkt, "list_objects", _list_then_commit)
+    at_checkpoint("store.gc.digest_before_lock", _commit)
 
     result = collect(db, bkt, utcnow() + LATER)
 
     assert result.deleted == 0
-    assert _exists(bkt, digest)
+    assert {n for n, d in blobs.items() if _exists(bkt, d)} == set(names)
 
 
 def test_a_commit_during_the_delete_loop_saves_its_blob(
@@ -443,74 +456,6 @@ def test_part_urls_do_not_head_the_parent_blob(
     assert sorted(headed) == sorted([p1, p2])
 
 
-def test_expired_pending_upload_releases_the_blob(db: Session, bkt: Bucket) -> None:
-    project = _project(db)
-    run = _run(db, project)
-    run.status = RunStatus.COMPLETED
-    run.published = True
-    run.completed_at = utcnow() - timedelta(days=30)
-    digest = _blob(bkt, b"gone")
-    db.add(StorePendingUpload(digest=digest, run_id=run.id))
-    db.commit()
-
-    _two_passes(db, bkt)
-
-    assert not _exists(bkt, digest)
-
-
-def test_run_log_is_kept(db: Session, bkt: Bucket) -> None:
-    project = _project(db)
-    log = _blob(bkt, b"console")
-    _run(db, project, log_hash=log)
-
-    _two_passes(db, bkt)
-
-    assert _exists(bkt, log)
-
-
-def test_a_segment_row_added_after_the_mark_keeps_the_digest(
-    db: Session, bkt: Bucket, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The locked re-check names a segment that was unreachable at mark time."""
-    project = _project(db)
-    run = _run(db, project)
-    segment = _blob(bkt, b"late segment")
-    collect(db, bkt, utcnow())
-    real = bkt.list_objects
-    calls: list[int] = []
-
-    def _list_then_segment(prefix: str) -> list:
-        calls.append(1)
-        # The third listing is the delete loop's, after the mark was read.
-        if len(calls) == 3:
-            add_segment(db, run.id, segment)
-        return real(prefix)
-
-    monkeypatch.setattr(bkt, "list_objects", _list_then_segment)
-
-    result = collect(db, bkt, utcnow() + LATER)
-
-    assert result.deleted == 0
-    assert _exists(bkt, segment)
-
-
-def test_a_segment_digest_goes_once_its_row_is_deleted(
-    db: Session, bkt: Bucket
-) -> None:
-    project = _project(db)
-    run = _run(db, project)
-    segment = _blob(bkt, b"compacted")
-    row = add_segment(db, run.id, segment)
-    _two_passes(db, bkt)
-    assert _exists(bkt, segment)
-
-    db.delete(row)
-    db.commit()
-    _two_passes(db, bkt)
-
-    assert not _exists(bkt, segment)
-
-
 def test_chunked_blob_kept_while_named_and_removed_with_parts_when_not(
     db: Session, bkt: Bucket
 ) -> None:
@@ -554,8 +499,8 @@ def test_retention_keeps_current_k_runs_n_days_and_pinned(
 ) -> None:
     project = _project(db, 9)
     day = timedelta(days=1)
-    for v in (1, 2, 3, 4):
-        _snapshot(db, project, v, age=day * 30)  # runs, K=2 keeps 4 and 3
+    for v in (1, 2, 3, 4):  # runs, K=2 keeps 4 and 3
+        _snapshot(db, project, v, age=day * 30, files={f"v{v}": "a" * 64})
     _snapshot(db, project, 5, cause=SnapshotCause.TURN, age=day * 20)  # old
     _snapshot(db, project, 6, cause=SnapshotCause.UPLOAD, age=day * 2)  # young
     _snapshot(db, project, 7, cause=SnapshotCause.WRITE, age=day * 40)  # old
@@ -575,6 +520,7 @@ def test_retention_keeps_current_k_runs_n_days_and_pinned(
     assert result.snapshots == 4
     for v, key in keys.items():
         assert (bkt.get_bytes(key) is not None) == (v in kept)
+    assert set(db.scalars(select(StorePointer.key))) == {"v3", "v4"}
 
 
 def _kept(db: Session, project: Project) -> set[int]:
@@ -632,28 +578,6 @@ def test_retention_keeps_the_base_of_a_run_that_can_still_commit(
     assert _kept(db, project) == kept
 
 
-def test_retention_drops_pointer_rows_with_the_version(
-    db: Session, bkt: Bucket
-) -> None:
-    project = _project(db, 2)
-    digest = _blob(bkt, b"old-file")
-    _snapshot(
-        db,
-        project,
-        1,
-        cause=SnapshotCause.TURN,
-        age=timedelta(days=99),
-        files={"f": digest},
-    )
-    _snapshot(db, project, 2, cause=SnapshotCause.TURN)
-
-    apply_retention(db, utcnow())
-
-    assert db.scalars(select(StorePointer)).all() == []
-    _two_passes(db, bkt)
-    assert not _exists(bkt, digest)
-
-
 def test_cache_cap_evicts_lru_and_the_collector_removes_the_blob(
     db: Session, bkt: Bucket
 ) -> None:
@@ -663,6 +587,7 @@ def test_cache_cap_evicts_lru_and_the_collector_removes_the_blob(
     _cache(db, "new", new, 10, timedelta(days=1))
     for name in ("old", "mid", "new"):
         index.write_pointer_index(bkt, "public", name, [], None, utcnow())
+    assert apply_cache_cap(db).pointers == 0  # no cap is set
     settings_override(mode="server", store={"cache_cap_bytes": 20})
 
     result = apply_cache_cap(db)
@@ -703,23 +628,6 @@ def test_retention_keeps_a_version_whose_index_delete_failed_and_retries(
     assert apply_retention(db, utcnow()).snapshots == 1
     assert _kept(db, project) == {2}
     assert bkt.get_bytes(key) is None
-
-
-def test_cache_cap_keeps_a_name_whose_index_delete_failed_and_retries(
-    db: Session, bkt: Bucket, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _cache(db, "only", _blob(bkt, b"a" * 10), 10, timedelta(days=3))
-    index.write_pointer_index(bkt, "public", "only", [], None, utcnow())
-    settings_override(mode="server", store={"cache_cap_bytes": 5})
-    real = bkt.delete_keys
-    _refuse_deletes(bkt, monkeypatch)
-
-    assert apply_cache_cap(db).pointers == 0
-    assert set(db.scalars(select(StoreName.name))) == {"only"}
-    monkeypatch.setattr(bkt, "delete_keys", real)
-    assert apply_cache_cap(db).pointers == 1
-    assert set(db.scalars(select(StoreName.name))) == set()
-    assert bkt.get_bytes(index.pointer_index_key("public", "only")) is None
 
 
 def test_one_failing_cap_victim_does_not_stall_the_cap(
@@ -820,12 +728,6 @@ def test_retention_keeps_a_version_published_between_its_reads(
     db.expire_all()
     assert db.scalar(select(Project.snapshot_version)) == 2
     assert 2 in _kept(db, project)
-
-
-def test_cache_cap_unset_evicts_nothing(db: Session, bkt: Bucket) -> None:
-    _cache(db, "x", _blob(bkt, b"x"), 10**9, timedelta(days=9))
-
-    assert apply_cache_cap(db).pointers == 0
 
 
 def test_lookup_touches_last_used_at_at_most_hourly(db: Session, bkt: Bucket) -> None:
@@ -965,21 +867,6 @@ def test_a_blob_the_collector_deleted_first_is_not_reported_present(
     result = request_upload(db, UploadRequest(hash=digest, size=len(data)), run.id)
 
     assert result.state == "single"
-
-
-def test_a_pointer_naming_a_blob_the_collector_deleted_is_refused(
-    db: Session, bkt: Bucket
-) -> None:
-    project = _project(db)
-    run = _run(db, project)
-    digest = _blob(bkt, b"collected first")
-    _two_passes(db, bkt)
-    assert not _exists(bkt, digest)
-
-    with pytest.raises(UnprocessableError):
-        write_pointer(db, "n", [StoreFile(path="", hash=digest, size=15)], run.id)
-
-    assert not db.scalars(select(StorePointer)).all()
 
 
 def test_a_pointer_commit_removes_the_blobs_candidate_row(

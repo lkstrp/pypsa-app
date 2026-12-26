@@ -10,6 +10,7 @@ outlives the pypsa behaviour it records.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import cache
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -362,14 +363,17 @@ def _system_cost_fom(slug: str, query: dict[str, Any]) -> Divergence:
 _UNWEIGHTED_AGREES = {"carrier-exact", "carrier-regex", "groupby-country"}
 
 
+@cache
+def _multi_period_stand_in() -> SimpleNamespace:
+    """The case queries read carriers off the network, which solving leaves alone."""
+    member = SimpleNamespace(network=multi_period_cost_network())
+    return SimpleNamespace(members=(member,))
+
+
 def _multi_period_queries(metric: str) -> dict[str, dict[str, Any]]:
     """Each parity case of `metric` on `multi_period` that the weighting changes."""
-    # The case queries read carriers off the network, which solving leaves alone.
-    stand_in = SimpleNamespace(
-        members=(SimpleNamespace(network=multi_period_cost_network()),)
-    )
     return {
-        case.slug: case.query(stand_in)
+        case.slug: case.query(_multi_period_stand_in())
         for case in CASES
         if (case.metric, case.fixture) == (metric, "multi_period")
         and case.slug not in _UNWEIGHTED_AGREES
@@ -775,14 +779,14 @@ def in_gate(entry: Divergence) -> bool:
     return entry.fixture in FOCUSED_FIXTURES or entry.query == {}
 
 
-def divergence_params(*, heavy: bool) -> list[ParameterSet]:
-    """`DIVERGENCES` as pytest params, `heavy` ones `slow` off the gate."""
+def divergence_params() -> list[ParameterSet]:
+    """`DIVERGENCES` as pytest params, `slow` off the gate."""
     return [
         pytest.param(
             entry,
             id=entry.slug,
             marks=[group_of(entry.fixture)]
-            + ([pytest.mark.slow] if heavy and not in_gate(entry) else []),
+            + ([] if in_gate(entry) else [pytest.mark.slow]),
         )
         for entry in DIVERGENCES
     ]

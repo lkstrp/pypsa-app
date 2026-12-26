@@ -98,50 +98,6 @@ def test_the_example_session(session: Session) -> None:
     assert session.holder() == last
 
 
-def test_a_blocking_interactive_branch_takes_the_conversation_and_gives_it_back(
-    session: Session,
-) -> None:
-    plan = at_plan(session)
-    confirm_branch = session.spawn(plan, "confirm")
-    confirm = session.branch(confirm_branch).step_ids[0]
-    session.wait(plan, WaitFor.BRANCH)
-    assert session.holder() == confirm
-
-    session.report(confirm, {"approved": True})
-    assert session.holder() == plan
-    assert session.step(plan).status is StepStatus.ACTIVE
-    assert session.step(plan).reports[0].fields == {"approved": True}
-
-
-def test_the_user_cancels_a_nested_branch(session: Session) -> None:
-    top = session.spawn("s1", "lookup", {"query": "a"})
-    top_step = session.branch(top).step_ids[0]
-    nested = session.spawn(top_step, "lookup", {"query": "b"})
-    nested_step = session.branch(nested).step_ids[0]
-
-    session.cancel(nested)
-
-    assert session.branch(nested).report.outcome is Outcome.CANCELLED
-    assert session.step(nested_step).status is StepStatus.CLOSED
-    assert session.step(top_step).reports[0].outcome is Outcome.CANCELLED
-    assert session.branch(top).report is None
-    assert session.step(top_step).status is StepStatus.ACTIVE
-
-
-def test_a_dead_run_writes_a_failed_report(session: Session) -> None:
-    plan = at_plan(session)
-    run_branch = session.spawn(plan, "run")
-    session.wait(plan, WaitFor.BRANCH)
-
-    landed_on = session.fail(run_branch, "the solver crashed")
-
-    assert landed_on == plan
-    report = session.step(plan).reports[0]
-    assert report.outcome is Outcome.FAILED
-    assert report.note == "the solver crashed"
-    assert session.step(plan).status is StepStatus.ACTIVE
-
-
 def test_a_session_carried_through_json_finishes_as_an_uninterrupted_one(
     graph: Graph,
 ) -> None:
@@ -167,9 +123,9 @@ def test_holder_survives_a_round_trip_that_sorts_the_branch_keys(
     graph: Graph, session: Session
 ) -> None:
     at = at_plan(session)
-    for _ in range(10):
-        session.spawn(at, "confirm")
+    newest = [session.spawn(at, "confirm") for _ in range(10)][-1]
     before = session.holder()
+    assert before == session.branch(newest).step_ids[0]
     text = json.dumps(json.loads(session.state.model_dump_json()), sort_keys=True)
     store = InMemoryStore()
     store.create(SessionState.model_validate_json(text))

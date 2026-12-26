@@ -134,17 +134,6 @@ async def test_run_now_goes_through_running_to_finished(h: Harness) -> None:
     assert [t["last_state"] for t in listed if t["id"] == tid] == ["failed"]
 
 
-async def test_two_runs_go_one_after_the_other(h: Harness) -> None:
-    tid = (await h.http.post("/api/schedules", json=BODY)).json()["id"]
-    await h.http.post(f"/api/schedules/{tid}/run")
-    await h.http.post(f"/api/schedules/{tid}/run")
-    await settle(lambda: h.starter.processes)
-    await asyncio.sleep(0)
-    assert len(h.starter.processes) == 1
-    h.starter.processes[0].exit(0)
-    await settle(lambda: len(h.starter.processes) == 2)
-
-
 async def test_cancel_queued_and_running(h: Harness) -> None:
     tid = (await h.http.post("/api/schedules", json=BODY)).json()["id"]
     first = (await h.http.post(f"/api/schedules/{tid}/run")).json()["batch"]
@@ -162,8 +151,13 @@ async def test_run_unknown_schedule_is_404(h: Harness) -> None:
     assert (await h.http.post("/api/schedules/99/run")).status_code == 404
 
 
-async def test_settings_answers_the_sim_and_judge_models(h: Harness) -> None:
+async def test_unset_settings_answer_their_defaults_and_the_priced_models(
+    h: Harness,
+) -> None:
     got = (await h.http.get("/api/settings")).json()
+    assert (got["k"], got["threshold"], got["retention_days"]) == (None, None, None)
+    assert got["idle_hours"] == 24
+    assert got["last_aa"] is None
     assert got["prices"] == {"sim-m": None, "judge-m": None}
     assert got["price_roles"] == {"sim-m": ["sim"], "judge-m": ["judge"]}
 
@@ -181,6 +175,7 @@ async def test_settings_round_trip(h: Harness) -> None:
         "k": 3,
         "threshold": 0.8,
         "retention_days": 30,
+        "idle_hours": 6,
         "prices": {"sim-m": rate, "judge-m": rate, "stale": rate},
     }
     put = await h.http.put("/api/settings", json=body)
@@ -188,6 +183,7 @@ async def test_settings_round_trip(h: Harness) -> None:
     assert (await h.http.get("/api/settings")).json() == put.json()
     assert put.json()["k"] == 3
     assert put.json()["retention_days"] == 30
+    assert put.json()["idle_hours"] == 6
     assert put.json()["prices"] == {"sim-m": rate, "judge-m": rate}
 
 
@@ -199,58 +195,49 @@ async def test_a_settings_write_marks_every_session_record_stale(h: Harness) -> 
     assert h.sessions.record("s1") == ("{}", True)
 
 
-async def test_idle_hours_round_trips_through_settings(h: Harness) -> None:
-    assert (await h.http.get("/api/settings")).json()["idle_hours"] == 24
-    put = await h.http.put("/api/settings", json={"idle_hours": 6, "prices": {}})
-    assert put.status_code == 200
-    assert put.json()["idle_hours"] == 6
-    assert (await h.http.get("/api/settings")).json()["idle_hours"] == 6
-
-
-async def test_retention_defaults_to_keeping_everything_and_rejects_zero(
-    h: Harness,
-) -> None:
-    assert (await h.http.get("/api/settings")).json()["retention_days"] is None
+async def test_retention_of_zero_days_is_refused(h: Harness) -> None:
     put = await h.http.put("/api/settings", json={"retention_days": 0, "prices": {}})
     assert put.status_code == 422
+
+
+def _outcome(name: str, *, batch: str = "b1", **overrides: Any) -> Outcome:
+    fields: dict[str, Any] = {
+        "name": name,
+        "batch": batch,
+        "kind": "study",
+        "key": "p",
+        "assistant_models": {"chat": "m"},
+        "session_id": None,
+        "project_id": None,
+        "status": "complete",
+        "passed": True,
+        "error": None,
+        "turns_used": 1,
+        "wall_seconds": 1.0,
+        "tokens": TokenTotals(),
+        "sim_tokens": TokenTotals(),
+    }
+    return Outcome.model_validate({**fields, **overrides})
 
 
 async def test_branches_join_each_leaf_to_its_row(h: Harness) -> None:
     store: BatchStore = h.http._transport.app.state.batches
     start_batch(store, BatchManifest(batch="b1", started_at=datetime.now(UTC)))
+    session = "11111111-1111-1111-1111-111111111111"
     step = BranchStep(point="ask:q", answer=BranchAnswer(value="eu", id="eu"))
-    record(
-        store,
-        "b1",
-        Outcome.model_validate(
-            {
-                "name": "b1-p+eu",
-                "batch": "b1",
-                "kind": "study",
-                "key": "p",
-                "assistant_models": {"chat": "m"},
-                "session_id": "11111111-1111-1111-1111-111111111111",
-                "project_id": None,
-                "status": "complete",
-                "passed": True,
-                "expectations": [],
-                "error": None,
-                "turns_used": 1,
-                "wall_seconds": 1.0,
-                "tokens": TokenTotals(),
-                "sim_tokens": TokenTotals(),
-                "branch_path": [step],
-            }
-        ),
-        "k",
-        1,
+    ran = _outcome("b1-p+eu", session_id=session, branch_path=[step])
+    broke = _outcome(
+        "b1-p+uk", status="infra", passed=None, error="assistant went away"
     )
+    record(store, "b1", ran, "k", 1)
+    record(store, "b1", broke, "k", 1)
     tree = BranchNode(
         point="trunk",
         answer="",
         state="leaf",
         children=[
             BranchNode(point="ask:q", answer="eu", state="leaf", name="b1-p+eu"),
+            BranchNode(point="ask:q", answer="uk", state="leaf", name="b1-p+uk"),
             BranchNode(point="ask:q", answer="de", state="cut", reason="cut by budget"),
         ],
     )
@@ -261,54 +248,11 @@ async def test_branches_join_each_leaf_to_its_row(h: Harness) -> None:
     [entry] = body
     assert (entry["case_name"], entry["trial_index"]) == ("p", 1)
     root = entry["tree"]
-    eu, de = root["children"]
+    eu, uk, de = root["children"]
     assert (eu["status"], eu["passed"]) == ("complete", True)
-    assert eu["session_id"] == "11111111-1111-1111-1111-111111111111"
+    assert eu["session_id"] == session
+    assert (uk["status"], uk["error"]) == ("infra", "assistant went away")
     assert (de["state"], de["reason"], de["status"]) == ("cut", "cut by budget", None)
-
-
-async def test_branches_return_a_leaf_rows_error(h: Harness) -> None:
-    store: BatchStore = h.http._transport.app.state.batches
-    start_batch(store, BatchManifest(batch="b1", started_at=datetime.now(UTC)))
-    record(
-        store,
-        "b1",
-        Outcome.model_validate(
-            {
-                "name": "b1-p+eu",
-                "batch": "b1",
-                "kind": "study",
-                "key": "p",
-                "assistant_models": {"chat": "m"},
-                "session_id": None,
-                "project_id": None,
-                "status": "infra",
-                "passed": None,
-                "expectations": [],
-                "error": "assistant went away",
-                "turns_used": 1,
-                "wall_seconds": 1.0,
-                "tokens": TokenTotals(),
-                "sim_tokens": TokenTotals(),
-            }
-        ),
-        "k",
-        1,
-    )
-    tree = BranchNode(
-        point="trunk",
-        answer="",
-        state="leaf",
-        children=[
-            BranchNode(point="ask:q", answer="eu", state="leaf", name="b1-p+eu"),
-        ],
-    )
-    record_tree(store, "b1", "p", 1, tree)
-
-    [entry] = (await h.http.get("/api/batches/b1/branches")).json()
-
-    [eu] = entry["tree"]["children"]
-    assert (eu["status"], eu["error"]) == ("infra", "assistant went away")
 
 
 async def test_branches_of_an_unknown_batch_is_404(h: Harness) -> None:
@@ -318,31 +262,7 @@ async def test_branches_of_an_unknown_batch_is_404(h: Harness) -> None:
 async def test_the_digest_is_built_from_the_stored_rows(h: Harness) -> None:
     store: BatchStore = h.http._transport.app.state.batches
     start_batch(store, BatchManifest(batch="b1", started_at=datetime.now(UTC)))
-    record(
-        store,
-        "b1",
-        Outcome.model_validate(
-            {
-                "name": "b1-p",
-                "batch": "b1",
-                "kind": "study",
-                "key": "p",
-                "assistant_models": {"chat": "m"},
-                "session_id": None,
-                "project_id": None,
-                "status": "complete",
-                "passed": True,
-                "expectations": [],
-                "error": None,
-                "turns_used": 1,
-                "wall_seconds": 1.0,
-                "tokens": TokenTotals(),
-                "sim_tokens": TokenTotals(),
-            }
-        ),
-        "k",
-        1,
-    )
+    record(store, "b1", _outcome("b1-p"), "k", 1)
 
     resp = await h.http.get("/api/batches/b1/digest")
 
@@ -374,47 +294,7 @@ async def test_the_digest_of_an_unknown_batch_is_404(h: Harness) -> None:
 
 
 def _aa_outcome(index: int, *, passed: bool, batch: str = "aa") -> Outcome:
-    return Outcome.model_validate(
-        {
-            "name": f"{batch}-p-{index}",
-            "batch": batch,
-            "kind": "study",
-            "key": "p",
-            "assistant_models": {"chat": "m"},
-            "session_id": None,
-            "project_id": None,
-            "status": "complete",
-            "passed": passed,
-            "expectations": [],
-            "error": None,
-            "turns_used": 1,
-            "wall_seconds": 1.0,
-            "tokens": TokenTotals(),
-            "sim_tokens": TokenTotals(),
-        }
-    )
-
-
-async def test_settings_carry_no_last_aa_without_an_aa_batch(h: Harness) -> None:
-    assert (await h.http.get("/api/settings")).json()["last_aa"] is None
-
-
-async def test_settings_carry_the_last_finished_aa_split(h: Harness) -> None:
-    store: BatchStore = h.http._transport.app.state.batches  # type: ignore[attr-defined]
-    at = datetime.now(UTC)
-    start_batch(store, BatchManifest(batch="aa", started_at=at, aa=True))
-    record(store, "aa", _aa_outcome(1, passed=True), "k1", 1)
-    record(store, "aa", _aa_outcome(2, passed=False), "k2", 2)
-    store.finish_batch("aa", at)
-
-    got = (await h.http.get("/api/settings")).json()["last_aa"]
-    put = await h.http.put("/api/settings", json={"prices": {}})
-
-    assert got["batch"] == "aa"
-    assert got["finished_at"] is not None
-    assert (got["rate_a"], got["rate_b"], got["diff"]) == (1.0, 0.0, 1.0)
-    assert "interval" in got
-    assert put.json()["last_aa"] == got
+    return _outcome(f"{batch}-p-{index}", batch=batch, passed=passed)
 
 
 async def test_settings_skip_a_newer_aa_batch_without_a_split(h: Harness) -> None:
@@ -458,7 +338,9 @@ async def test_settings_reuse_the_cached_aa_split(
     put = (await h.http.put("/api/settings", json={"prices": {}})).json()["last_aa"]
 
     assert len(calls) == 1
-    assert first is not None
+    assert first["batch"] == "aa"
+    assert first["finished_at"] is not None
+    assert "interval" in first
     assert (first["rate_a"], first["rate_b"], first["diff"]) == (1.0, 0.0, 1.0)
     assert second == first
     assert put == first

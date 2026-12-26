@@ -3,10 +3,10 @@
  * and the bare admin path are contracts with bookmarks, so they are pinned here.
  */
 import { reportDoc } from "@/test/fixtures/documents"
-import type { ReactNode } from "react"
+import { useEffect, type ReactNode } from "react"
 import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { useLocation, useNavigate, useNavigationType } from "react-router"
+import { type NavigateFunction, useLocation, useNavigate, useNavigationType } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { useLastSettingsSection } from "@/features/settings"
 import { useDialogStore } from "@/lib/stores/dialogs"
@@ -62,10 +62,15 @@ beforeEach(() => {
   clearChatDraft(newChatDraftKey())
 })
 
+let goTo: NavigateFunction
+
 function LocationProbe() {
   const { pathname, search } = useLocation()
   const navType = useNavigationType()
   const navigate = useNavigate()
+  useEffect(() => {
+    goTo = navigate
+  }, [navigate])
   return (
     <>
       <button type="button" onClick={() => void navigate(-1)}>
@@ -157,13 +162,6 @@ const setup = (path: string, extra?: (http: FetchStub) => void) => {
 const location = () => screen.getByTestId("location").textContent
 
 describe("AppRoutes", () => {
-  it("records the pathname in the route history", async () => {
-    resetEvidenceForTests()
-    setup("/nonsense")
-    expect(await screen.findByText(/page not found/i)).toBeInTheDocument()
-    expect(snapshotEvidence().recent_routes).toEqual(["/nonsense"])
-  })
-
   it.each([
     ["one project", 1],
     ["no projects", 0],
@@ -178,59 +176,45 @@ describe("AppRoutes", () => {
     expect(screen.getByTestId("navtype").textContent).toBe("REPLACE")
   })
 
-  it("says so on the withdrawn networks list route", async () => {
-    setup("/networks")
-    expect(await screen.findByText(/page not found/i)).toBeInTheDocument()
-    expect(location()).toBe("/networks")
-  })
-
-  it("says so on the withdrawn standalone network route", async () => {
-    setup("/networks/n1")
-    expect(await screen.findByText(/page not found/i)).toBeInTheDocument()
-    expect(location()).toBe("/networks/n1")
-  })
-
   it("mounts the workspace under a project, the chat alone", async () => {
     setup("/projects/p1")
     expect(await screen.findByText(/ask your admin to enable a model/i)).toBeInTheDocument()
     expect(location()).toBe("/projects/p1")
   })
-
-  it("says so on the withdrawn reports page", async () => {
-    setup("/reports")
-    expect(await screen.findByText(/page not found/i)).toBeInTheDocument()
+  it("answers an unknown path with a titled 404 that names it, a way back and a route record", async () => {
+    resetEvidenceForTests()
+    setup("/nonsense")
+    expect(await screen.findByText("Page not found")).toBeInTheDocument()
+    expect(within(screen.getByRole("main")).getByText("/nonsense")).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Go to projects" })).toHaveAttribute(
+      "href",
+      "/projects",
+    )
+    expect(location()).toBe("/nonsense")
+    expect(snapshotEvidence().recent_routes).toEqual(["/nonsense"])
+    await waitFor(() => expect(document.title).toBe("Not found · PyPSA App"))
   })
 
-  it("says so on the withdrawn assistant page", async () => {
-    setup("/assistant")
-    expect(await screen.findByText(/page not found/i)).toBeInTheDocument()
+  it("answers each withdrawn path with the 404, keeping the URL", async () => {
+    setup("/networks")
+    for (const path of [
+      "/networks",
+      "/networks/n1",
+      "/reports",
+      "/assistant",
+      "/runs",
+      "/runs/j1",
+    ]) {
+      act(() => void goTo(path))
+      expect(await screen.findByText(path, { selector: "main *" })).toBeInTheDocument()
+      expect(screen.queryByText("Page not found"), path).toBeInTheDocument()
+      expect(location()).toBe(path)
+    }
   })
 
   it("sends the bare admin path to its first resource", async () => {
     setup("/admin")
     await waitFor(() => expect(location()).toBe("/admin/users"))
-  })
-
-  it("says so on a path nothing matches, keeping the URL", async () => {
-    setup("/nonsense")
-    expect(await screen.findByText(/page not found/i)).toBeInTheDocument()
-    expect(location()).toBe("/nonsense")
-  })
-
-  it("titles a path nothing matches", async () => {
-    setup("/nonsense")
-    await waitFor(() => expect(document.title).toBe("Not found · PyPSA App"))
-  })
-
-  it("says so on the withdrawn standalone run route", async () => {
-    setup("/runs/j1")
-    expect(await screen.findByText(/page not found/i)).toBeInTheDocument()
-    expect(location()).toBe("/runs/j1")
-  })
-
-  it("says so on the withdrawn runs list route", async () => {
-    setup("/runs")
-    expect(await screen.findByText(/page not found/i)).toBeInTheDocument()
   })
 })
 
@@ -241,14 +225,26 @@ describe("AppRoutes global pages", () => {
       meta: { ...LIST_META, total: 1, count: 1 },
     })
 
-  it("renders the projects list with one New project button and no assistant column", async () => {
-    setup("/projects", oneProject)
+  it("lists the projects without the project controls, and its New project button posts nothing", async () => {
+    setup("/projects", (h) => {
+      h.route("/api/v1/version/", { ...VERSION, runs_enabled: true })
+      oneProject(h)
+    })
     expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument()
     expect(await screen.findByText("Acme")).toBeInTheDocument()
     expect(screen.getAllByRole("button", { name: "New project" })).toHaveLength(1)
     expect(screen.queryByRole("button", { name: /create project/i })).not.toBeInTheDocument()
     expect(screen.queryByRole("combobox", { name: "Model" })).not.toBeInTheDocument()
     expect(screen.queryByPlaceholderText(/ask/i)).not.toBeInTheDocument()
+
+    await account()
+    for (const name of ["Switch project", "Undo", "Redo"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument()
+    }
+
+    await userEvent.click(screen.getByRole("button", { name: "New project" }))
+    await waitFor(() => expect(location()).toBe("/projects/new"))
+    expect(http.requests.filter((r) => r.method === "POST")).toEqual([])
   })
 
   it("renders Admin without the assistant column or a composer", async () => {
@@ -292,16 +288,6 @@ describe("AppRoutes global pages", () => {
   it("offers search on the rail of /projects", async () => {
     setup("/projects")
     expect(await screen.findByRole("button", { name: "Search and commands" })).toBeInTheDocument()
-  })
-
-  it("renders the 404 with the path and a way back", async () => {
-    setup("/nonsense")
-    expect(await screen.findByText("Page not found")).toBeInTheDocument()
-    expect(within(screen.getByRole("main")).getByText("/nonsense")).toBeInTheDocument()
-    expect(screen.getByRole("link", { name: "Go to projects" })).toHaveAttribute(
-      "href",
-      "/projects",
-    )
   })
 })
 
@@ -494,21 +480,6 @@ describe("AppRoutes bare project route", () => {
     expect(await screen.findByRole("textbox")).toHaveValue("Half a thought")
   })
 
-  it("opens /projects/new from the New project button without a POST", async () => {
-    setup("/projects", (h) =>
-      h.route("/api/v1/projects/", {
-        data: [projectRow("p1", "Acme")],
-        meta: { ...LIST_META, total: 1, count: 1 },
-      }),
-    )
-    const { default: userEvent } = await import("@testing-library/user-event")
-
-    await userEvent.click(await screen.findByRole("button", { name: "New project" }))
-
-    await waitFor(() => expect(location()).toBe("/projects/new"))
-    expect(http.requests.filter((r) => r.method === "POST")).toEqual([])
-  })
-
   it("renders no overview content on the withdrawn overview route", async () => {
     setup("/projects/p1/overview", (h) => {
       h.route("/api/v1/projects/p1", POPULATED_PROJECT)
@@ -604,13 +575,14 @@ const runRef = (over: Partial<{ status: typeof RUN.status; configfile: string | 
 })
 
 describe("AppRoutes run page", () => {
-  it("renders the run inside an editor group, its tab labelled by the config basename", async () => {
+  it("renders the run inside an editor group, titled and labelled by the config basename, without a breadcrumb", async () => {
     setup(`/projects/p1/runs/${RUN_ID}`, (h) => {
       h.route("/api/v1/version/", { ...VERSION, runs_enabled: true })
       h.route(`/api/v1/runs/${RUN_ID}`, {
         ...RUN,
         configfile: "config/test/config.validator.yaml",
       })
+      h.route("/api/v1/projects/p1", { ...PROJECT, id: "p1", name: "Acme" })
       h.route("/api/v1/projects/p1/contents", {
         ...EMPTY_CONTENTS,
         runs: [runRef({ configfile: "config/test/config.validator.yaml" })],
@@ -630,6 +602,8 @@ describe("AppRoutes run page", () => {
     )
     // The entry link is normalised to the layout form: the path names the project only.
     await waitFor(() => expect(location()).toBe("/projects/p1"))
+    await waitFor(() => expect(document.title).toBe("config.validator.yaml · Acme · PyPSA App"))
+    expect(screen.queryByRole("navigation", { name: /breadcrumb/i })).not.toBeInTheDocument()
   })
 
   it("selects the Config tab from ?section=config", async () => {
@@ -695,31 +669,6 @@ describe("AppRoutes run page", () => {
     expect(screen.queryByRole("tab", { name: /^jobs$/i })).toBeNull()
   })
 
-  it("renders no breadcrumb on a desktop workspace, the tab strip is the header", async () => {
-    setup(`/projects/p1/runs/${RUN_ID}`, (h) => {
-      h.route("/api/v1/version/", { ...VERSION, runs_enabled: true })
-      h.route(`/api/v1/runs/${RUN_ID}`, RUN)
-      h.route("/api/v1/projects/p1", {
-        id: "p1",
-        name: "Acme",
-        effective_role: "owner",
-        instance_visible: false,
-        via_admin: false,
-        path_missing: false,
-        name_is_default: false,
-        created_at: "2026-01-01T00:00:00Z",
-        updated_at: "2026-01-01T00:00:00Z",
-      })
-      h.route("/api/v1/projects/p1/contents", {
-        ...EMPTY_CONTENTS,
-        runs: [runRef()],
-      })
-    })
-
-    await screen.findByRole("tab", { name: /overview/i })
-    expect(screen.queryByRole("navigation", { name: /breadcrumb/i })).not.toBeInTheDocument()
-  })
-
   it("keeps the project switcher reachable on mobile run pages, named after the project", async () => {
     const width = window.innerWidth
     window.innerWidth = 500
@@ -739,33 +688,6 @@ describe("AppRoutes run page", () => {
     } finally {
       window.innerWidth = width
     }
-  })
-
-  it("titles the tab from the run's config basename", async () => {
-    setup(`/projects/p1/runs/${RUN_ID}`, (h) => {
-      h.route("/api/v1/version/", { ...VERSION, runs_enabled: true })
-      h.route(`/api/v1/runs/${RUN_ID}`, {
-        ...RUN,
-        configfile: "config/test/config.validator.yaml",
-      })
-      h.route("/api/v1/projects/p1", {
-        id: "p1",
-        name: "Acme",
-        effective_role: "owner",
-        instance_visible: false,
-        via_admin: false,
-        path_missing: false,
-        name_is_default: false,
-        created_at: "2026-01-01T00:00:00Z",
-        updated_at: "2026-01-01T00:00:00Z",
-      })
-      h.route("/api/v1/projects/p1/contents", {
-        ...EMPTY_CONTENTS,
-        runs: [runRef({ configfile: "config/test/config.validator.yaml" })],
-      })
-    })
-
-    await waitFor(() => expect(document.title).toBe("config.validator.yaml · Acme · PyPSA App"))
   })
 })
 

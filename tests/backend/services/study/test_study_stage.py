@@ -95,31 +95,6 @@ def _settle_run(db: Session, run: Run, verdict: str = "pass") -> None:
     db.commit()
 
 
-def test_no_study_is_scoping(db: Session) -> None:
-    _, _, session = _session(db)
-    assert stage_of(db, session) == "scoping"
-
-
-def test_a_study_without_specs_is_scoping(db: Session) -> None:
-    _, _, session = _session(db)
-    _study(db, session)
-    assert stage_of(db, session) == "scoping"
-
-
-def test_failing_specs_is_scoping(db: Session) -> None:
-    _, _, session = _session(db)
-    _study(db, session, {"question": {"value": "", "why": "verbatim"}})
-    assert stage_of(db, session) == "scoping"
-
-
-def test_valid_specs_missing_a_pre_bundle_key_is_scoping(db: Session) -> None:
-    _, _, session = _session(db)
-    _study(
-        db, session, {k: v for k, v in GOOD_SPECS.items() if k != "emissions_target"}
-    )
-    assert stage_of(db, session) == "scoping"
-
-
 def test_unprofiled_project_reaches_pre_bundle_on_core_keys_alone(
     db: Session,
 ) -> None:
@@ -134,35 +109,16 @@ def test_profiled_project_needs_the_profiled_keys_for_pre_bundle(db: Session) ->
     assert stage_of(db, session) == "scoping"
 
 
-def test_a_project_without_a_model_needs_the_core_keys_only(
-    db: Session,
-) -> None:
-    _, _, session = _session(db, None)
-    _study(db, session, CORE_SPECS)
-    assert stage_of(db, session) == "pre-bundle"
-
-
-def test_passing_specs_is_pre_bundle(db: Session) -> None:
+def test_any_settled_verdict_is_post_oracle(db: Session) -> None:
     _, _, session = _session(db)
-    _study(db, session, GOOD_SPECS)
-    assert stage_of(db, session) == "pre-bundle"
+    run = study_run(db, study=_study(db, session))
 
+    stages = {}
+    for verdict in ("pass", "fail", "transient", "infra-error"):
+        _settle_run(db, run, verdict)
+        stages[verdict] = stage_of(db, session)
 
-@pytest.mark.parametrize("verdict", ["pass", "fail", "transient", "infra-error"])
-def test_a_settled_verdict_row_is_post_oracle(db: Session, verdict: str) -> None:
-    _, _, session = _session(db)
-    study = _study(db, session)
-    _settle_run(db, study_run(db, study=study), verdict)
-
-    assert stage_of(db, session) == "post-oracle"
-
-
-def test_an_unsettled_run_is_not_post_oracle(db: Session) -> None:
-    _, _, session = _session(db)
-    study = _study(db, session, GOOD_SPECS)
-    study_run(db, study=study, status=RunStatus.RUNNING)
-
-    assert stage_of(db, session) == "pre-bundle"
+    assert stages == dict.fromkeys(stages, "post-oracle")
 
 
 def test_a_completed_run_with_no_verdict_yet_is_not_post_oracle(db: Session) -> None:
@@ -199,20 +155,6 @@ def test_study_stage_takes_the_profile_it_is_given(db: Session) -> None:
 
     assert study_stage(db, study, profile_for_project(project)) == "scoping"
     assert study_stage(db, study, None) == "pre-bundle"
-
-
-def test_build_turn_request_carries_the_specs_block(db: Session) -> None:
-    runtime_settings.write(db, {"agent.llm_api_key": "sk-test"}, actor="test")
-    seed_agent_models(db, "default-model")
-    _, _, session = _session(db)
-    _study(db, session, GOOD_SPECS)
-
-    request = turn_input_for(db, session)
-
-    assert request.project is not None
-    assert request.project.specs_block is not None
-    assert "question:" in request.project.specs_block
-    assert "Settled:" in request.project.specs_block
 
 
 async def test_a_study_session_walks_through_its_stages(db: Session) -> None:
@@ -256,6 +198,7 @@ async def test_a_study_session_walks_through_its_stages(db: Session) -> None:
     settle_all(db, study, GOOD_SPECS)
     stage, names, text = await next_turn()
     assert stage == "pre-bundle"
+    assert "Settled:\nquestion: What is the cheapest way" in text
     assert "submit_bundle" in names
     assert "close_study" not in names
     assert check_study(db, session).stage == "pre-bundle"
@@ -315,6 +258,7 @@ async def test_a_profiled_project_turn_carries_its_knowledge_model(db: Session) 
 
 
 async def test_an_unbound_project_turn_has_the_general_only_handle(db: Session) -> None:
+    settings_override(app={"default_model": "pypsa-eur"})
     request = _turn_for(db, FIXTURE_URL)
 
     assert request.knowledge is not None
@@ -324,13 +268,3 @@ async def test_an_unbound_project_turn_has_the_general_only_handle(db: Session) 
     assert request.project.model_id is None
     text = await _project_text(request)
     assert TREE.render("unprofiled") in text
-
-
-def test_a_project_without_a_model_gets_the_general_only_handle(db: Session) -> None:
-    settings_override(app={"default_model": "pypsa-eur"})
-    request = _turn_for(db, None)
-
-    assert request.knowledge is not None
-    assert request.knowledge.model is None
-    assert request.project is not None
-    assert request.project.model_id is None

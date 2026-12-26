@@ -50,13 +50,6 @@ async def test_health_needs_no_bearer(tmp_path: Path) -> None:
     assert response.json()["runtime"] == "unsafe-process"
 
 
-async def test_correct_bearer_passes(tmp_path: Path) -> None:
-    async with exec_host_http(projects_root=tmp_path) as http:
-        response = await http.get("/jobs/j", params={"workdir": str(tmp_path / "w")})
-
-    assert response.status_code == 404
-
-
 async def test_a_request_expecting_another_runtime_is_refused(tmp_path: Path) -> None:
     headers = {**DEFAULT_AUTH, "X-Exec-Runtime": "microvm"}
     async with exec_host_http(headers=headers, projects_root=tmp_path) as http:

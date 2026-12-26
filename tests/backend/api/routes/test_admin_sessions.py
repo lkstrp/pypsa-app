@@ -43,30 +43,22 @@ def add_session(
 def test_admin_lists_sessions_across_users_and_projects(
     app: FastAPI, db: Session
 ) -> None:
-    user_a = add_user(db)
-    add_session(db, add_project(db, user_a, name="private-a"), user_a)
-    user_b = add_user(db)
-    add_session(db, add_project(db, user_b, name="private-b"), user_b)
+    sessions = []
+    for name in ("private-a", "private-b"):
+        user = add_user(db)
+        sessions.append(add_session(db, add_project(db, user, name=name), user))
 
     res = TestClient(app).get("/admin/sessions")
 
     assert res.status_code == 200
     assert res.json()["meta"]["total"] == 2
-
-
-def test_admin_session_listing_never_carries_messages(
-    app: FastAPI, db: Session
-) -> None:
-    user = add_user(db)
-    session = add_session(db, add_project(db, user), user)
-
-    res = TestClient(app).get("/admin/sessions")
-
-    assert res.status_code == 200
-    [row] = [s for s in res.json()["data"] if s["id"] == str(session.id)]
-    assert "messages" not in row
-    assert row["project_id"] == str(session.project_id)
-    assert row["user_id"] == str(session.user_id)
+    rows = {row["id"]: row for row in res.json()["data"]}
+    assert set(rows) == {str(session.id) for session in sessions}
+    for session in sessions:
+        row = rows[str(session.id)]
+        assert row["project_id"] == str(session.project_id)
+        assert row["user_id"] == str(session.user_id)
+        assert "messages" not in row
 
 
 def test_admin_sessions_filter_q_matches_by_name(app: FastAPI, db: Session) -> None:
@@ -86,18 +78,6 @@ def test_admin_sessions_filter_q_matches_by_name(app: FastAPI, db: Session) -> N
 # --- DELETE /admin/sessions/{id} ---------------------------------------------
 
 
-def test_admin_delete_removes_a_session(app: FastAPI, db: Session) -> None:
-    user = add_user(db)
-    session = add_session(db, add_project(db, user), user)
-    session_id = session.id
-
-    res = TestClient(app).delete(f"/admin/sessions/{session_id}")
-
-    assert res.status_code == 204
-    with new_session() as fresh:
-        assert fresh.get(AgentSession, session_id) is None
-
-
 def test_admin_delete_unknown_session_is_404(app: FastAPI) -> None:
     res = TestClient(app).delete(f"/admin/sessions/{uuid.uuid4()}")
 
@@ -110,16 +90,18 @@ def test_admin_delete_emits_the_audit_event(
     admin = admin_user(db)
     owner = add_user(db)
     project = add_project(db, owner)
-    session = add_session(db, project, owner)
+    session_id = add_session(db, project, owner).id
 
     with caplog.at_level("INFO", logger=AUDIT_LOGGER):
-        res = TestClient(app).delete(f"/admin/sessions/{session.id}")
+        res = TestClient(app).delete(f"/admin/sessions/{session_id}")
 
     assert res.status_code == 204
     [record] = [r for r in caplog.records if r.message == "admin.override"]
     assert record.actor_id == str(admin.id)
     assert record.project_id == str(project.id)
     assert record.action == "delete session"
+    with new_session() as fresh:
+        assert fresh.get(AgentSession, session_id) is None
 
 
 @pytest.mark.parametrize(

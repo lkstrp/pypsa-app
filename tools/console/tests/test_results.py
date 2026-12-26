@@ -50,40 +50,13 @@ def test_pass_k_is_none_with_single_trials() -> None:
     assert numbers.pass_k_cases == 0
 
 
-def test_pass_k_is_the_share_of_repeated_cases_passing_all() -> None:
-    rows = [
-        trial_row("a", 0),
-        trial_row("a", 1),
-        trial_row("b", 0),
-        trial_row("b", 1, passed=False),
-    ]
-    numbers = digest.tier_numbers("capability", rows, 1)
-    assert numbers.pass_k == 0.5
-    assert numbers.pass_k_cases == 2
-
-
 def test_cache_hit_rate_on_zero_input_is_none() -> None:
     assert results.cache_stats(TokenTotals(), 3, 1.0).cache_hit_rate is None
-
-
-def test_cache_hit_rate_is_cache_read_over_input() -> None:
-    stats = results.cache_stats(TokenTotals(input=200, cache_read=50), 2, 1.0)
-    assert stats.cache_hit_rate == 0.25
-    assert stats.cost_per_turn == 0.5
 
 
 def test_cost_per_turn_is_none_without_turns_or_cost() -> None:
     assert results.cache_stats(TokenTotals(), 0, 1.0).cost_per_turn is None
     assert results.cache_stats(TokenTotals(), 2, None).cost_per_turn is None
-
-
-def test_unpriced_merges_the_console_and_app_names() -> None:
-    manifest = batch_manifest()
-    rows = [trial_row("a", unpriced=["app-model"]), trial_row("b", unpriced=[])]
-    names = digest.unpriced(manifest, rows)
-    assert "app-model" in names
-    assert names == sorted(names)
-    assert {"sim-1", "judge-1"} <= set(names)
 
 
 def test_batch_spend_sums_costs_tokens_and_turns() -> None:

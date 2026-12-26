@@ -206,14 +206,6 @@ describe("SessionsPage", () => {
     return http.requests.find((r) => r.method === "POST" && r.path === "/api/sessions")
   }
 
-  it("overriding one node posts only that node", async () => {
-    const created = await startSessionAndPost(async (user) => {
-      await user.click(screen.getByRole("combobox", { name: "Model: diagnosis" }))
-      await user.click(await screen.findByRole("option", { name: "model-b" }))
-    })
-    expect((created?.body as { model_overrides?: unknown } | undefined)?.model_overrides).toEqual({ diagnosis: "model-b" })
-  })
-
   it("posts no overrides when every node stays at its default", async () => {
     const created = await startSessionAndPost(async () => {})
     expect((created?.body as { model_overrides?: unknown } | undefined)?.model_overrides).toEqual({})

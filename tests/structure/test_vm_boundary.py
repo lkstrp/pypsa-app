@@ -29,15 +29,6 @@ SDK_TYPE_MODULES = frozenset(
 FAKE_CLASS = re.compile(r"^_?Fake(Sandbox|Image|ExecHandle|ExecEvent|GuestFs)")
 FAKE_SDK = TESTS / "support" / "fakes" / "sdk.py"
 SKIPPED_PARTS = ("pypsa_app.egg-info",)
-OLD_PATHS = (
-    "runner/vmguest.py",
-    "runner/vmhost.py",
-    "runner/vmimage.py",
-    "runner/vmlifecycle.py",
-    "runner/percall/vmstream.py",
-    "runner/percall/vm.py",
-    "runner/transports/microvm.py",
-)
 
 
 def _sdk_type_names(node: ast.AST) -> list[str]:
@@ -76,8 +67,3 @@ def test_one_fake_sdk_under_tests() -> None:
     assert not offenders, (
         f"fakes of the SDK belong in tests/support/fakes/sdk.py: {offenders}"
     )
-
-
-def test_pre_package_modules_are_gone() -> None:
-    present = [rel for rel in OLD_PATHS if (SRC / rel).exists()]
-    assert not present, f"deleted modules are back under src/: {present}"

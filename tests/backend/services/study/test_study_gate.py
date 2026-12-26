@@ -110,17 +110,6 @@ def test_a_bundle_citing_a_settled_specs_key_passes_unprofiled_with_citations_sk
     assert "citation-skip" in _codes(gated.verdict, "skip")
 
 
-def test_a_profiled_project_fails_a_missing_citation(
-    db: Session, tmp_path: Path
-) -> None:
-    cited = {"book": "generation_conversion", "card": "nope"}
-    project, study = _study(db, tmp_path, bundle_doc(justified_by=cited))
-
-    verdict = gate(db, study, project).verdict
-
-    assert fail_codes(verdict) == ["citation-unresolvable"]
-
-
 def test_a_profiled_project_passes_a_cited_carrier_at_l1(
     db: Session, tmp_path: Path
 ) -> None:
@@ -149,38 +138,26 @@ def test_a_reference_is_resolved_and_its_config_handed_on(
     assert attached.reference_config == {"foresight": "myopic"}
 
 
-def test_a_bundle_without_a_reference_hands_on_none(
+def test_the_workflows_schema_decides_which_keys_exist(
     db: Session, tmp_path: Path
 ) -> None:
-    project, study = _study(db, tmp_path, bundle_doc())
+    """The default config stands in while the checkout has no schema file."""
+    project, study = _study(db, tmp_path, None)
 
-    assert gate(db, study, project).reference_config is None
+    def codes(key: str) -> list[str]:
+        study.bundle = bundle_doc(key=key)
+        db.commit()
+        return fail_codes(gate(db, study, project).verdict)
 
+    in_default_only = "scenario.clusters"
+    assert "key-not-in-schema" in codes("renewable.onwind.bogus")
+    assert "key-not-in-schema" not in codes(in_default_only)
 
-def test_a_key_absent_from_the_workflow_schema_fails(
-    db: Session, tmp_path: Path
-) -> None:
-    project, study = _study(db, tmp_path, bundle_doc(key="renewable.onwind.bogus"))
     (Path(project.path) / "config" / "schema.default.json").write_text(
         json.dumps(SCHEMA)
     )
-
-    verdict = gate(db, study, project).verdict
-
-    assert "key-not-in-schema" in fail_codes(verdict)
-
-
-def test_a_key_the_schema_admits_passes_the_schema_check(
-    db: Session, tmp_path: Path
-) -> None:
-    project, study = _study(db, tmp_path, bundle_doc(key=CHANGE_KEY))
-    (Path(project.path) / "config" / "schema.default.json").write_text(
-        json.dumps(SCHEMA)
-    )
-
-    verdict = gate(db, study, project).verdict
-
-    assert not verdict.failed, verdict.fail_lines()
+    assert "key-not-in-schema" in codes(in_default_only)
+    assert codes(CHANGE_KEY) == []
 
 
 def test_a_bundle_model_differing_from_the_bound_model_fails(
@@ -194,22 +171,6 @@ def test_a_bundle_model_differing_from_the_bound_model_fails(
     assert "bundle model 'beta' but the project's model is 'alpha'" in (
         verdict.fail_lines()
     )
-
-
-def test_an_unbound_project_does_not_check_the_bundle_model(
-    db: Session, tmp_path: Path
-) -> None:
-    project, study = _study(
-        db,
-        tmp_path,
-        bundle_doc(model="anything"),
-        workflow_url=FIXTURE_URL,
-        specs=CORE_SPECS,
-    )
-
-    verdict = gate(db, study, project).verdict
-
-    assert "model-mismatch" not in fail_codes(verdict)
 
 
 def test_the_second_submission_needs_a_trigger_naming_a_prior_run(

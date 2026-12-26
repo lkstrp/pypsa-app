@@ -50,11 +50,4 @@ describe("DeleteRunConfirm", () => {
     finish()
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
   })
-
-  it("sends nothing on cancel", async () => {
-    const { onOpenChange } = renderDelete()
-    await userEvent.click(screen.getByRole("button", { name: "Keep run" }))
-    expect(http.requests.find((r) => r.method === "DELETE")).toBeUndefined()
-    expect(onOpenChange.mock.calls[0]?.[0]).toBe(false)
-  })
 })

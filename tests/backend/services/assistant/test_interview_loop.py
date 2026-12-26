@@ -5,8 +5,8 @@ resume, results, post-oracle check. Drives the tool impls directly, the way the
 model would call them turn by turn, over the services they call
 (`agent.calls`). No LLM anywhere.
 
-The fake pixi shim writes the fixture network to both of the run's verify
-targets, so settlement finds every declared network present.
+The fake pixi shim writes a file to both of the run's verify targets, so
+settlement finds every declared network present.
 """
 
 import asyncio
@@ -52,7 +52,6 @@ from tests.support.jobs import terminal_run
 from tests.support.knowledge import FIXTURE_TREE, fixture_knowledge, fixture_policy
 from tests.support.study import GOOD_SPECS, bundle_doc
 
-FIXTURE_NETWORK = Path(__file__).parents[3] / "fixtures" / "networks" / "eur_mini.nc"
 # The pypsa-eur profile's composed target for the workdir's run.name "test"
 # and horizon 2050. The solved half matches RENDERED_TARGET in
 # test_agent_bundle.py.
@@ -116,7 +115,7 @@ case " $* " in
 esac
 for target in "{PREPARED_PATH}" "{SOLVED_PATH}"; do
   mkdir -p "$(dirname "$target")"
-  cp "{FIXTURE_NETWORK}" "$target"
+  echo network > "$target"
 done
 echo "snakemake starting"
 echo "snakemake done"
@@ -217,7 +216,6 @@ async def test_interview_loop_walks_policy_to_post_oracle(
     assert "error" not in submitted, submitted
     run_id = uuid.UUID(submitted["run_id"])
 
-    # The fake pixi shim drops the fixture network at the run's prepared target.
     settled = await asyncio.to_thread(terminal_run, run_id)
     assert settled.status is RunStatus.COMPLETED
 

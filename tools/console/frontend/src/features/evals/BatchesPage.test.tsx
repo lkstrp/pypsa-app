@@ -73,17 +73,12 @@ function renderPage(client = testQueryClient()) {
 }
 
 describe("BatchesPage", () => {
-  it("shows a loading state until the batches arrive", async () => {
+  it("loads the newest 100 batches and says when there are none", async () => {
     http.route("/api/batches", [])
     renderPage()
     expect(screen.getByRole("status")).toBeInTheDocument()
-    await screen.findByText(/no batches/i)
-  })
-
-  it("shows an empty message when there are no batches", async () => {
-    http.route("/api/batches", [])
-    renderPage()
     expect(await screen.findByText(/no batches/i)).toBeInTheDocument()
+    expect(new URL(http.requests.find((r) => r.path === "/api/batches")!.url).searchParams.get("limit")).toBe("100")
   })
 
   it("shows the error state and retries", async () => {
@@ -103,13 +98,6 @@ describe("BatchesPage", () => {
     await refetchAll(client)
     expect(screen.queryByRole("alert")).not.toBeInTheDocument()
     expect(screen.getByText(/no batches/i)).toBeInTheDocument()
-  })
-
-  it("asks for the newest 100 batches", async () => {
-    http.route("/api/batches", [])
-    renderPage()
-    await screen.findByText(/no batches/i)
-    expect(new URL(http.requests.find((r) => r.path === "/api/batches")!.url).searchParams.get("limit")).toBe("100")
   })
 
   it("renders a row with its numbers", async () => {

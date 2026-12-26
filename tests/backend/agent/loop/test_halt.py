@@ -20,6 +20,8 @@ from tests.support.agent import call_delta, collect_events, of
 from tests.support.agent_llm import patch_build_model
 from tests.support.agent_services import stub_service
 
+pytestmark = pytest.mark.usefixtures("rows")
+
 
 async def test_a_halt_ends_the_turn_with_a_notice_and_a_valid_history(
     monkeypatch: pytest.MonkeyPatch,

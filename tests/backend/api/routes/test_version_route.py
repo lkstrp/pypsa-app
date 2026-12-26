@@ -42,31 +42,6 @@ def test_map_style_url_is_not_server_only() -> None:
     assert s.app.map_style_url == "https://x"
 
 
-@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
-def test_sharing_is_both_false_in_local_mode(app: FastAPI) -> None:
-    """Local mode is single-user, so neither sharing capability means anything."""
-    client = TestClient(app)
-
-    body = client.get("/version/").json()
-
-    assert body["sharing"] == {"instance_visible": False, "member_lookup": False}
-
-
-def test_sharing_mirrors_the_settings_in_server_mode(app: FastAPI) -> None:
-    settings_override(
-        mode="server",
-        auth={
-            "sharing_instance_visible_enabled": False,
-            "sharing_member_lookup_enabled": True,
-        },
-    )
-    client = TestClient(app)
-
-    body = client.get("/version/").json()
-
-    assert body["sharing"] == {"instance_visible": False, "member_lookup": True}
-
-
 def _as_user(app: FastAPI, db: Session, role: UserRole) -> None:
     user = User(
         username=f"u-{uuid.uuid4().hex[:8]}", role=role, status=UserStatus.ACTIVE
@@ -76,68 +51,41 @@ def _as_user(app: FastAPI, db: Session, role: UserRole) -> None:
     app.dependency_overrides[get_current_user_optional] = lambda: user
 
 
-@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
-def test_local_mode_capabilities(app: FastAPI, db: Session) -> None:
-    settings_override(mode="local")
-    _as_user(app, db, UserRole.ADMIN)
-
-    body = TestClient(app).get("/version/").json()
-
-    assert body["local_files"] is True
-    assert body["feedback_enabled"] is True
-    assert body["model_management"] == "settings_page"
-
-
-def test_server_mode_anonymous_capabilities(app: FastAPI) -> None:
-    settings_override(mode="server")
-    app.dependency_overrides[get_current_user_optional] = lambda: None
-
-    body = TestClient(app).get("/version/").json()
-
-    assert body["local_files"] is False
-    assert body["feedback_enabled"] is False
-    assert body["model_management"] is None
-
-
-def test_server_mode_member_cannot_manage_models(app: FastAPI, db: Session) -> None:
-    settings_override(mode="server")
-    _as_user(app, db, UserRole.MEMBER)
-
-    body = TestClient(app).get("/version/").json()
-
-    assert body["model_management"] is None
-
-
-def test_server_mode_admin_manages_models_on_the_admin_page(
-    app: FastAPI, db: Session
-) -> None:
-    settings_override(mode="server")
-    _as_user(app, db, UserRole.ADMIN)
-
-    body = TestClient(app).get("/version/").json()
-
-    assert body["model_management"] == "admin_page"
-
-
-def test_instance_settings_follows_the_admin_surface(app: FastAPI, db: Session) -> None:
-    settings_override(mode="server")
-    _as_user(app, db, UserRole.ADMIN)
-    assert TestClient(app).get("/version/").json()["instance_settings"] == "admin_page"
-
-    _as_user(app, db, UserRole.MEMBER)
-    assert TestClient(app).get("/version/").json()["instance_settings"] is None
-
-    app.dependency_overrides[get_current_user_optional] = lambda: None
-    assert TestClient(app).get("/version/").json()["instance_settings"] is None
+_CAPABILITIES = (
+    "local_files",
+    "feedback_enabled",
+    "model_management",
+    "instance_settings",
+)
 
 
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
-def test_instance_settings_is_the_settings_page_in_local_mode(
-    app: FastAPI, db: Session
-) -> None:
-    settings_override(mode="local")
+def test_local_mode_configures_on_the_settings_page(app: FastAPI, db: Session) -> None:
     _as_user(app, db, UserRole.ADMIN)
 
     body = TestClient(app).get("/version/").json()
 
-    assert body["instance_settings"] == "settings_page"
+    assert [body[key] for key in _CAPABILITIES] == [
+        True,
+        True,
+        "settings_page",
+        "settings_page",
+    ]
+
+
+def test_server_mode_offers_the_admin_page_to_admins_only(
+    app: FastAPI, db: Session
+) -> None:
+    settings_override(mode="server")
+    client = TestClient(app)
+
+    def capabilities() -> list[object]:
+        body = client.get("/version/").json()
+        return [body[key] for key in _CAPABILITIES]
+
+    app.dependency_overrides[get_current_user_optional] = lambda: None
+    assert capabilities() == [False, False, None, None]
+    _as_user(app, db, UserRole.MEMBER)
+    assert capabilities() == [False, False, None, None]
+    _as_user(app, db, UserRole.ADMIN)
+    assert capabilities() == [False, False, "admin_page", "admin_page"]

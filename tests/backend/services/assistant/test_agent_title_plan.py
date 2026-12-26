@@ -3,7 +3,6 @@
 import uuid
 from typing import Any
 
-import pytest
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.models import (
@@ -78,10 +77,10 @@ def test_a_second_exchange_is_no_first_exchange(db: Session) -> None:
     assert _plan(db, session.id) is None
 
 
-@pytest.mark.parametrize("source", [TitleSource.USER, TitleSource.GENERATED])
-def test_a_named_session_gets_no_plan(db: Session, source: TitleSource) -> None:
+def test_a_session_with_a_name_of_its_own_gets_no_plan(db: Session) -> None:
     _, session, _ = seed_first_exchange_session(db)
     session.name = "My study"
-    session.title_source = source
-    db.commit()
-    assert _plan(db, session.id) is None
+    for source in (TitleSource.USER, TitleSource.GENERATED):
+        session.title_source = source
+        db.commit()
+        assert _plan(db, session.id) is None, source

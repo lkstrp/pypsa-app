@@ -14,12 +14,28 @@ daemon, a KVM host or the compose stack. Markers and their defaults are in `pypr
 - A status-only or existence-only test is redundant when another test already covers its path.
 - There is no line-count or file-size rule.
 
+## Costly setup
+
+Converting a network to a record takes seconds of CPU, copying one takes milliseconds.
+`built_once` in `tests/support/shared.py` lets the first worker that asks build a folder and hands
+it to every worker of the session. Copy from it, never write to it.
+
+- `tests/support/networks.py` and `tests/support/record_copies.py` hold the ready made records.
+- The statistics fixtures (`tests/recordstats/fixtures.py`) are shared the same way. `group_of`
+  keeps the tests of a fixture on one worker, where they share its open records and answers. Costly
+  tests name a `part` to get a group of their own, since the longest group bounds a run.
+
 ## Real backends
 
 Tests that touch the database run on both dialects (`[sqlite]` and `[postgres]`), and the tests
 that use redis run against a real server when one is available, the in-memory `FakeRedis`
 otherwise. The session starts Postgres, redis and Garage (S3) itself with testcontainers, once
 per session and shared by every xdist worker.
+
+Each worker runs the alembic migration once per dialect. `engine_db` then starts every test on a
+fresh copy of that schema (`install_schema` in `tests/support/schema.py`), a new Postgres database
+made from a template or a new SQLite file. A test about the migration itself takes `db_engine`, an
+empty database, and migrates it for real.
 
 - **Auto-detect.** With a reachable docker daemon all real legs are on. Without one, and
   without a pin, they skip and the session prints one summary line naming the skipped legs and the

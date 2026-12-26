@@ -147,57 +147,36 @@ def _status(db: Session, run_id: uuid.UUID) -> RunStatus:
 
 
 @pytest.mark.usefixtures("_caps")
-async def test_an_unclaimed_queued_run_past_the_cap_fails_without_a_worker(
+async def test_the_queue_age_sweep_settles_only_orphaned_aged_runs(
     engine_db: Session,
 ) -> None:
-    run_id = _run(engine_db, status=RunStatus.QUEUED, created_age=3600)
+    names: dict[uuid.UUID, str] = {}
 
+    def queued(name: str, **run_args: object) -> None:
+        run_args = {"created_age": 3600, **run_args}
+        names[_run(engine_db, status=RunStatus.QUEUED, **run_args)] = name
+
+    def failed() -> set[str]:
+        return {names[run_id] for run_id in _failed(engine_db)}
+
+    queued("within the cap", created_age=1)
+    queued("claimed", claimed=True)
+    queued("no open job", job=False)
+    queued("lapsed", claimed=True, lapsed=True)
     assert await reconcile.sweep_stuck_runs() == 1
+    assert failed() == {"lapsed"}
 
-    assert _failed(engine_db) == {run_id}
-    assert _stop_groups(engine_db) == []
-    engine_db.expire_all()
-    row = engine_db.get(Run, run_id)
-    assert (row.status, row.status_reason) == (RunStatus.FAILED, REASON_NO_WORKER)
+    _worker(engine_db, kinds=",task,")
+    queued("beside a tasks-only worker")
+    assert await reconcile.sweep_stuck_runs() == 1
+    assert failed() == {"lapsed", "beside a tasks-only worker"}
 
-
-@pytest.mark.parametrize(
-    ("run_args", "worker_kinds", "swept"),
-    [
-        pytest.param({"created_age": 1}, None, 0, id="within-the-cap"),
-        pytest.param({}, ",run,", 0, id="a-live-run-worker-keeps-an-aged-run"),
-        pytest.param({}, ",task,", 1, id="a-tasks-only-worker-does-not"),
-        pytest.param({"claimed": True}, None, 0, id="claimed-without-a-worker"),
-        pytest.param({"claimed": True}, ",run,", 0, id="claimed-with-a-worker"),
-        pytest.param(
-            {"claimed": True, "lapsed": True}, None, 1, id="lapsed-and-no-run-worker"
-        ),
-        pytest.param(
-            {"claimed": True, "lapsed": True},
-            ",run,",
-            0,
-            id="lapsed-with-a-live-worker",
-        ),
-        pytest.param({"job": False}, None, 0, id="no-open-job"),
-    ],
-)
-@pytest.mark.usefixtures("_caps")
-async def test_the_queue_age_sweep_settles_only_an_orphaned_aged_run(
-    engine_db: Session,
-    run_args: dict[str, object],
-    worker_kinds: str | None,
-    swept: int,
-) -> None:
-    run_id = _run(
-        engine_db, status=RunStatus.QUEUED, **{"created_age": 3600, **run_args}
-    )
-    if worker_kinds:
-        _worker(engine_db, kinds=worker_kinds)
-
-    assert await reconcile.sweep_stuck_runs() == swept
-    assert _status(engine_db, run_id) == (
-        RunStatus.FAILED if swept else RunStatus.QUEUED
-    )
+    _worker(engine_db)
+    queued("unclaimed beside a run worker")
+    queued("claimed beside a run worker", claimed=True)
+    queued("lapsed beside a run worker", claimed=True, lapsed=True)
+    assert await reconcile.sweep_stuck_runs() == 0
+    assert failed() == {"lapsed", "beside a tasks-only worker"}
 
 
 @pytest.mark.usefixtures("_caps")
@@ -278,15 +257,6 @@ async def test_a_run_deleted_mid_sweep_is_skipped_and_the_others_still_settle(
 
 
 @pytest.mark.usefixtures("_caps")
-async def test_a_settled_run_is_not_swept_twice(engine_db: Session) -> None:
-    run_id = _run(engine_db, status=RunStatus.RUNNING, started_age=3600)
-
-    assert await reconcile.sweep_stuck_runs() == 1
-    assert await reconcile.sweep_stuck_runs() == 0
-    assert _stop_groups(engine_db) == [f"run:{run_id}"]
-
-
-@pytest.mark.usefixtures("_caps")
 async def test_one_sweep_settles_aged_queued_and_over_long_running_runs_together(
     engine_db: Session,
 ) -> None:
@@ -305,6 +275,8 @@ async def test_one_sweep_settles_aged_queued_and_over_long_running_runs_together
     ]:
         row = engine_db.get(Run, run_id)
         assert (row.status, row.status_reason) == (RunStatus.FAILED, reason)
+
+    assert await reconcile.sweep_stuck_runs() == 0
 
 
 # --- lifespan wiring ---------------------------------------------------------
@@ -325,8 +297,7 @@ def test_lifespan_server_boot_with_a_backends_file_syncs_the_slurm_ssh_backend(
     fake_session_store,
     tmp_path: Path,
 ) -> None:
-    """A one-entry backends file syncs into a single slurm-ssh row, and the
-    boot syncs exactly that row."""
+    """The boot syncs the file's backend and the exec runtime's own `local` row."""
     monkeypatch.setattr(boot, "check_server_infrastructure", lambda _settings: None)
     backends_path = tmp_path / "backends.yaml"
     backends_path.write_text(
@@ -341,21 +312,24 @@ def test_lifespan_server_boot_with_a_backends_file_syncs_the_slurm_ssh_backend(
     )
     settings_override(
         infra={"redis_url": "redis://:pw@localhost:6379/0", "ratelimit_enabled": False},
-        runs={"backends_file": str(backends_path)},
+        runs={
+            "exec_runtime": "unsafe-process",
+            "backends_file": str(backends_path),
+        },
     )
     cache_module.service.install(SimpleNamespace(ping=lambda: True))
     install_fake_backend(FakeComputeBackend())
 
     app = create_app(worker_factory=IdleWorker, serve_file_host=False)
     with TestClient(app):
-        assert _active_backend_names() == {"cluster"}
+        assert _active_backend_names() == {"cluster", LOCAL_BACKEND_NAME}
 
     with new_session() as db:
-        row = db.scalars(
-            select(ComputeBackendRow).where(ComputeBackendRow.name == "cluster")
-        ).one()
-        assert row.type == "slurm-ssh"
-        assert row.is_active is True
+        rows = db.scalars(select(ComputeBackendRow)).all()
+        assert {row.name: (row.type, row.is_active) for row in rows} == {
+            "cluster": ("slurm-ssh", True),
+            LOCAL_BACKEND_NAME: ("local", True),
+        }
 
 
 def test_lifespan_server_boot_with_no_backends_file_deactivates_stale_rows(
@@ -364,9 +338,8 @@ def test_lifespan_server_boot_with_no_backends_file_deactivates_stale_rows(
     fake_session_store,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """No backends file on disk still calls `sync_backends(db, [])`, so a row
-    from a previous boot's file deactivates instead of lingering active, and
-    no backend stays active."""
+    """No backends file on disk still calls `sync_backends(db, [])`, so the rows
+    of an earlier boot's file and exec runtime deactivate instead of lingering."""
     monkeypatch.setattr(boot, "check_server_infrastructure", lambda _settings: None)
     settings_override(
         infra={"redis_url": "redis://:pw@localhost:6379/0", "ratelimit_enabled": False}
@@ -374,6 +347,7 @@ def test_lifespan_server_boot_with_no_backends_file_deactivates_stale_rows(
     assert settings_module.settings.runs_enabled is False
     with new_session() as db:
         db.add(ComputeBackendRow(name="stale", type="slurm-ssh"))
+        db.add(ComputeBackendRow(name=LOCAL_BACKEND_NAME, type="local"))
         db.commit()
     cache_module.service.install(SimpleNamespace(ping=lambda: True))
 
@@ -383,68 +357,11 @@ def test_lifespan_server_boot_with_no_backends_file_deactivates_stale_rows(
     assert "No compute backends configured" in caplog.text
 
     with new_session() as db:
-        row = db.scalars(
-            select(ComputeBackendRow).where(ComputeBackendRow.name == "stale")
-        ).one()
-        assert row.is_active is False
-
-
-def test_lifespan_server_boot_with_exec_runtime_syncs_the_local_sentinel(
-    engine_db: Session,
-    monkeypatch: pytest.MonkeyPatch,
-    fake_session_store,
-) -> None:
-    """A configured exec runtime alone syncs the `local` backend row in server mode."""
-    monkeypatch.setattr(boot, "check_server_infrastructure", lambda _settings: None)
-    settings_override(
-        infra={"redis_url": "redis://:pw@localhost:6379/0", "ratelimit_enabled": False},
-        runs={"exec_runtime": "unsafe-process"},
-    )
-    cache_module.service.install(SimpleNamespace(ping=lambda: True))
-
-    app = create_app(worker_factory=IdleWorker, serve_file_host=False)
-    with TestClient(app):
-        assert _active_backend_names() == {LOCAL_BACKEND_NAME}
-
-    with new_session() as db:
-        row = db.scalars(
-            select(ComputeBackendRow).where(
-                ComputeBackendRow.name == LOCAL_BACKEND_NAME
-            )
-        ).one()
-        assert row.type == "local"
-        assert row.is_active is True
-
-
-def test_lifespan_server_boot_deactivates_the_local_sentinel_once_exec_runtime_disabled(
-    engine_db: Session,
-    monkeypatch: pytest.MonkeyPatch,
-    fake_session_store,
-) -> None:
-    """Turning the exec runtime off retires the sentinel row."""
-    monkeypatch.setattr(boot, "check_server_infrastructure", lambda _settings: None)
-    settings_override(
-        infra={"redis_url": "redis://:pw@localhost:6379/0", "ratelimit_enabled": False},
-        runs={"exec_runtime": "unsafe-process"},
-    )
-    cache_module.service.install(SimpleNamespace(ping=lambda: True))
-
-    with TestClient(create_app(worker_factory=IdleWorker, serve_file_host=False)):
-        pass
-
-    settings_override(runs={"exec_runtime": "disabled"})
-    assert settings_module.settings.runs_enabled is False
-
-    with TestClient(create_app(worker_factory=IdleWorker, serve_file_host=False)):
-        pass
-
-    with new_session() as db:
-        row = db.scalars(
-            select(ComputeBackendRow).where(
-                ComputeBackendRow.name == LOCAL_BACKEND_NAME
-            )
-        ).one()
-        assert row.is_active is False
+        rows = db.scalars(select(ComputeBackendRow)).all()
+        assert {row.name: row.is_active for row in rows} == {
+            "stale": False,
+            LOCAL_BACKEND_NAME: False,
+        }
 
 
 def test_lifespan_server_boot_with_local_off_fails_a_queued_local_run(
@@ -533,41 +450,6 @@ class TestLocalBoot:
             pytest.raises(RuntimeError, match="PYPSA_APP_RUNS_EXEC_RUNTIME"),
             TestClient(app),
         ):
-            pass
-
-    def test_lifespan_local_boot_with_a_backends_file_syncs_sentinel_and_slurm_ssh(
-        self, engine_db: Session, tmp_path: Path
-    ) -> None:
-        """Local mode's sentinel and a file-configured slurm-ssh backend are not
-        mutually exclusive, both sync as active rows."""
-        backends_path = tmp_path / "backends.yaml"
-        backends_path.write_text(
-            "backends:\n"
-            "  - name: cluster\n"
-            "    type: slurm-ssh\n"
-            "    host: cluster.invalid\n"
-            "    user: runner\n"
-            "    key_path: /keys/id_ed25519\n"
-            "    known_hosts: /keys/known_hosts\n"
-            "    remote_root: /scratch/pypsa-app\n"
-        )
-        settings_override(runs={"backends_file": str(backends_path)})
-
-        app = create_app(worker_factory=IdleWorker, serve_file_host=False)
-        with TestClient(app):
-            assert _active_backend_names() == {"local", "cluster"}
-
-    def test_lifespan_local_boot_with_a_malformed_backends_file_refuses_to_boot(
-        self, engine_db: Session, tmp_path: Path
-    ) -> None:
-        """A malformed backends file fails boot the same way a bad setting does,
-        local mode included even though its own sentinel needs no file at all."""
-        backends_path = tmp_path / "backends.yaml"
-        backends_path.write_text("not-a-backends-document: true\n")
-        settings_override(runs={"backends_file": str(backends_path)})
-
-        app = create_app(worker_factory=IdleWorker, serve_file_host=False)
-        with pytest.raises(UnavailableError, match="backends"), TestClient(app):
             pass
 
 

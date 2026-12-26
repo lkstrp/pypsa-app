@@ -143,101 +143,59 @@ def test_verification_link_matches_the_stored_hash_and_retries_replace_it(
     assert pending.expires_at > utcnow() + timedelta(hours=23)
 
 
-def test_a_second_run_mints_a_new_link_and_only_it_matches(
+def test_a_failed_send_waits_out_a_backoff_and_stores_no_password(
     smtp: FakeSmtp,
 ) -> None:
-    email_id, pending_id = _verification()
-    _run(email_id)
-    first = smtp.token()
-    # The same row sent again, as after a crash before the sent stamp.
-    with new_session() as db:
-        row = db.get_one(Email, email_id)
-        row.sent_at = None
-        queue.enqueue(db, "email", email_id, group_key=None)
-        db.commit()
-    _run(email_id)
-    second = smtp.token()
-    assert first != second
-    with new_session() as db:
-        pending = db.get_one(PendingSignup, pending_id)
-        assert pending.token_hash == digest(second)
-        assert pending.token_hash != digest(first)
-
-
-@pytest.mark.parametrize(
-    "exc",
-    [
-        OSError("connection refused"),
-        smtplib.SMTPAuthenticationError(535, b"bad credentials"),
-    ],
-)
-def test_a_failed_send_keeps_the_row_open_with_backoff(
-    smtp: FakeSmtp, exc: Exception
-) -> None:
     email_id = _queued(EmailTemplate.SIGNUP_ATTEMPT, recipient="a@example.com")
-    smtp.failure = exc
+    smtp.failure = smtplib.SMTPAuthenticationError(535, f"no {PASSWORD}".encode())
+
     _run(email_id)
+
     row, job = _state(email_id)
-    assert row.sent_at is None
-    assert row.failed_at is None
-    assert row.attempts == 1
+    assert (row.sent_at, row.failed_at, row.attempts) == (None, None, 1)
     assert row.last_error
+    assert PASSWORD not in row.last_error
     assert job is not None
     assert job.claimed_by is None
     assert job.run_after > utcnow()
 
 
-def test_last_error_is_scrubbed(smtp: FakeSmtp) -> None:
-    email_id = _queued(EmailTemplate.SIGNUP_ATTEMPT, recipient="a@example.com")
-    smtp.failure = OSError(f"login failed with {PASSWORD}")
-    _run(email_id)
-    row, _ = _state(email_id)
-    assert row.last_error
-    assert PASSWORD not in row.last_error
-
-
-def test_a_missing_signup_fails_the_row(smtp: FakeSmtp) -> None:
-    email_id = _queued(EmailTemplate.VERIFICATION, ref_id=uuid.uuid4())
-    _run(email_id)
-    row, job = _state(email_id)
-    assert row.failed_at is not None
-    assert row.last_error == "signup no longer pending"
-    assert job is None
-    assert smtp.sent == []
-
-
-def test_an_expired_signup_fails_the_row(smtp: FakeSmtp) -> None:
-    email_id, pending_id = _verification()
+def test_a_mail_with_nobody_left_to_send_it_to_fails_its_row(smtp: FakeSmtp) -> None:
+    """Each reason leaves the job closed and nothing sent."""
+    missing = uuid.uuid4()
+    expired, pending_id = _verification()
+    approved, demoted = _admin_notices("stays@example.com", "goes@example.com")
     with new_session() as db:
         db.get_one(PendingSignup, pending_id).expires_at = utcnow() - timedelta(
             minutes=1
         )
+        goes = db.scalars(select(User).where(User.email == "goes@example.com")).one()
+        goes.role = UserRole.MEMBER
+        mute = add_user(db).id
         db.commit()
-    _run(email_id)
-    row, job = _state(email_id)
-    assert row.last_error == "signup no longer pending"
-    assert job is None
+    reasons = {
+        _queued(EmailTemplate.VERIFICATION, ref_id=missing): "signup no longer pending",
+        expired: "signup no longer pending",
+        _queued(EmailTemplate.ACCOUNT_APPROVED, ref_id=missing): "user deleted",
+        _queued(EmailTemplate.ACCOUNT_APPROVED, ref_id=mute): "user has no email",
+        demoted: "recipient no longer an admin",
+    }
 
-
-def test_a_deleted_user_fails_the_row(smtp: FakeSmtp) -> None:
-    email_id = _queued(EmailTemplate.ACCOUNT_APPROVED, ref_id=uuid.uuid4())
-    _run(email_id)
-    row, job = _state(email_id)
-    assert row.failed_at is not None
-    assert row.last_error == "user deleted"
-    assert job is None
-
-
-def test_an_approved_user_without_an_address_fails_the_row(
-    smtp: FakeSmtp,
-) -> None:
+    for email_id in reasons:
+        _run(email_id)
     with new_session() as db:
-        user_id = add_user(db).id
-    email_id = _queued(EmailTemplate.ACCOUNT_APPROVED, ref_id=user_id)
-    _run(email_id)
-    row, _ = _state(email_id)
-    assert row.last_error == "user has no email"
-    assert row.failed_at is not None
+        user_id = db.get_one(Email, approved).ref_id
+        db.get_one(User, user_id).status = UserStatus.ACTIVE
+        db.commit()
+    _run(approved)
+    reasons[approved] = "user no longer pending"
+
+    for email_id, reason in reasons.items():
+        row, job = _state(email_id)
+        assert row.last_error == reason
+        assert row.failed_at is not None
+        assert job is None
+    assert smtp.sent == []
 
 
 def test_account_approved_sends_to_the_user(smtp: FakeSmtp) -> None:
@@ -267,33 +225,6 @@ def test_a_refused_admin_retries_alone(smtp: FakeSmtp) -> None:
     _run(second)
     _run(first, attempts=2)
     assert sorted(m["To"] for m in smtp.sent) == ["bad@example.com", "ok@example.com"]
-
-
-def test_new_user_pending_skips_a_user_approved_meanwhile(smtp: FakeSmtp) -> None:
-    (email_id,) = _admin_notices("admin@example.com")
-    with new_session() as db:
-        row = db.get_one(Email, email_id)
-        db.get_one(User, row.ref_id).status = UserStatus.ACTIVE
-        db.commit()
-    _run(email_id)
-    row, job = _state(email_id)
-    assert smtp.sent == []
-    assert row.last_error == "user no longer pending"
-    assert job is None
-
-
-def test_new_user_pending_skips_a_demoted_admin(smtp: FakeSmtp) -> None:
-    (email_id,) = _admin_notices("old@example.com")
-    with new_session() as db:
-        db.scalars(
-            select(User).where(User.email == "old@example.com")
-        ).one().role = UserRole.MEMBER
-        db.commit()
-    _run(email_id)
-    row, job = _state(email_id)
-    assert smtp.sent == []
-    assert row.last_error == "recipient no longer an admin"
-    assert job is None
 
 
 def test_the_final_attempt_fails_the_row_and_warns(

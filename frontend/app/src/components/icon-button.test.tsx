@@ -18,23 +18,16 @@ const hover = async (name: string) => {
 }
 
 describe("IconButton", () => {
-  it("names the button after its label", () => {
-    setup(
-      <IconButton label="Search commands">
-        <Search />
-      </IconButton>,
-    )
-    expect(screen.getByRole("button", { name: "Search commands" })).toBeInTheDocument()
-    expect(tooltip()).toBeNull()
-  })
-
   it("shows the label on hover", async () => {
     setup(
       <IconButton label="Search commands">
         <Search />
       </IconButton>,
     )
-    expect(await hover("Search commands")).toHaveTextContent("Search commands")
+    expect(tooltip()).toBeNull()
+    const shown = await hover("Search commands")
+    expect(shown).toHaveTextContent("Search commands")
+    expect(shown.querySelector("kbd")).toBeNull()
   })
 
   it("renders a bound shortcut as a kbd inside the tooltip", async () => {
@@ -44,15 +37,6 @@ describe("IconButton", () => {
       </IconButton>,
     )
     expect((await hover("Search commands")).querySelector("kbd")).toHaveTextContent("⌘K")
-  })
-
-  it("leaves the tooltip free of a kbd when nothing is bound", async () => {
-    setup(
-      <IconButton label="Search commands">
-        <Search />
-      </IconButton>,
-    )
-    expect((await hover("Search commands")).querySelector("kbd")).toBeNull()
   })
 
   it("passes the click and the button props through", async () => {

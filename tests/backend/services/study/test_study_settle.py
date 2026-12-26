@@ -170,36 +170,35 @@ def test_a_completed_run_without_verify_skips(db: Session, tmp_path: Path) -> No
     assert _codes(row) == [("skip", "no-network-declared")]
 
 
-@pytest.mark.parametrize(
-    ("cause_class", "verdict"),
-    [
-        (RunJobCauseClass.EXTERNAL_TRANSIENT, "transient"),
-        (RunJobCauseClass.SCHEDULER_INFRA, "infra-error"),
-        (RunJobCauseClass.CONFIG, "fail"),
-        (RunJobCauseClass.INPUT_DATA, "fail"),
-        (RunJobCauseClass.SOLVER, "fail"),
-        (RunJobCauseClass.RESOURCE_KILL, "fail"),
-        (RunJobCauseClass.UNKNOWN, "fail"),
-    ],
-)
-def test_a_failed_run_takes_its_verdict_from_the_failed_jobs_cause_class(
-    db: Session,
-    tmp_path: Path,
-    cause_class: RunJobCauseClass,
-    verdict: str,
+def test_the_failed_jobs_cause_class_decides_the_verdict(
+    db: Session, tmp_path: Path
 ) -> None:
+    detail = "HTTP 503 from the data server"
     run, _project, _session = failed_run_with_job(
-        db, tmp_path, cause_class, "HTTP 503 from the data server"
+        db, tmp_path, RunJobCauseClass.UNKNOWN, detail
     )
+    (job,) = run.jobs
 
-    row = settle_study_run(db, run)
+    settled = {}
+    for cause_class in RunJobCauseClass:
+        job.cause_class = cause_class
+        db.commit()
+        row = settle_study_run(db, run)
+        settled[cause_class] = row.verdict
+        assert row.cause == cause_class
+        assert row.findings == [
+            {"level": "warn", "code": cause_class.value, "msg": detail}
+        ]
 
-    assert row.verdict == verdict
-    assert row.cause == cause_class
-    (finding,) = row.findings
-    assert finding["level"] == "warn"
-    assert finding["code"] == cause_class.value
-    assert finding["msg"] == "HTTP 503 from the data server"
+    assert settled == {
+        RunJobCauseClass.EXTERNAL_TRANSIENT: "transient",
+        RunJobCauseClass.SCHEDULER_INFRA: "infra-error",
+        RunJobCauseClass.CONFIG: "fail",
+        RunJobCauseClass.INPUT_DATA: "fail",
+        RunJobCauseClass.SOLVER: "fail",
+        RunJobCauseClass.RESOURCE_KILL: "fail",
+        RunJobCauseClass.UNKNOWN: "fail",
+    }
 
 
 def test_a_failed_job_without_a_cause_text_still_names_one(

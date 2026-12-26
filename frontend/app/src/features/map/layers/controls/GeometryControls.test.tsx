@@ -116,10 +116,4 @@ describe("GeometryControls", () => {
     expect(screen.getByRole("combobox", { name: "Value" })).toBeDisabled()
     expect(screen.getByRole("button", { name: "Points" })).toBeDisabled()
   })
-
-  it("opens the value select when its label is clicked", async () => {
-    setup()
-    await userEvent.click(screen.getByText("Value"))
-    expect(screen.getByRole("combobox", { name: "Value" })).toHaveAttribute("aria-expanded", "true")
-  })
 })

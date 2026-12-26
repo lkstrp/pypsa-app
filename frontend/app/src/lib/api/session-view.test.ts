@@ -167,8 +167,14 @@ describe("apply", () => {
 
   it("replaces a row by id, bumps parts_seq to the frame id", () => {
     const old = view([row("m1", { status: "streaming" }), row("m2")])
-    const next = apply(old, message(row("m1", { status: "complete", parts_seq: "0" })), "4-0")
-    expect(next.messages).toEqual([row("m1", { status: "complete", parts_seq: "4-0" }), row("m2")])
+    const settled: Partial<AgentMessageResponse> = {
+      status: "error",
+      failure: { kind: "provider", message: "boom", status: 500 },
+      input_tokens: 3,
+      output_tokens: 4,
+    }
+    const next = apply(old, message(row("m1", { ...settled, parts_seq: "0" })), "4-0")
+    expect(next.messages).toEqual([row("m1", { ...settled, parts_seq: "4-0" }), row("m2")])
     expect(next.messages?.[1]).toBe(old.messages?.[1])
     expect(next.seq).toBe("4-0")
   })

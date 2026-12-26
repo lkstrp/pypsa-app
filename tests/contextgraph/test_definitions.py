@@ -15,7 +15,6 @@ from contextgraph import (
     Job,
     Next,
     Node,
-    NodeKind,
     Spawn,
 )
 from contextgraph.nodes import HandleField, handle_fields
@@ -110,11 +109,6 @@ def test_spawn_report_must_be_a_fields_subclass() -> None:
         Spawn("x", blocking=True, report=BaseModel)
 
 
-def test_next_takes_its_target_positionally() -> None:
-    assert Next("x").target == "x"
-    assert Next("x").when is None
-
-
 def test_same_target_on_next_and_spawn() -> None:
     node = Interactive(
         id="plan",
@@ -128,18 +122,6 @@ def test_node_is_frozen() -> None:
     node = Interactive(id="plan")
     with pytest.raises(ValidationError):
         node.entry = True
-
-
-@pytest.mark.parametrize(
-    ("cls", "kind"),
-    [
-        (Interactive, NodeKind.INTERACTIVE),
-        (Autonomous, NodeKind.AUTONOMOUS),
-        (Job, NodeKind.JOB),
-    ],
-)
-def test_kind_per_subclass(cls: type[Node], kind: NodeKind) -> None:
-    assert cls(id="n").kind is kind
 
 
 def test_tools_pass_through_untouched() -> None:

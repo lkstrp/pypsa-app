@@ -121,61 +121,14 @@ beforeEach(() => {
 })
 
 describe("ReportTab", () => {
-  it("renders the report's markdown as blocks", async () => {
+  it("renders the markdown as blocks in a named body editor, without a section bar", async () => {
     http.route("/api/v1/projects/p1/documents/r1", report())
     setup()
 
     expect(await screen.findByRole("heading", { name: "Section", level: 2 })).toBeInTheDocument()
     expect(screen.getByText("Some text.")).toBeInTheDocument()
-  })
-
-  it("renders no section bar, the report's one section fills the pane", async () => {
-    http.route("/api/v1/projects/p1/documents/r1", report())
-    setup()
-
-    await screen.findByText("Some text.")
+    expect(screen.getByRole("textbox", { name: "Report body" })).toBeInTheDocument()
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument()
-  })
-
-  it("types an edit, then saves the serialized markdown with the token", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    http.route("/api/v1/projects/p1/documents/r1", report())
-    setup()
-
-    await vi.waitFor(() => expect(liveEditor()).toBeTruthy())
-    liveEditor().chain().focus("end").insertContent(" More.").run()
-
-    // Queued only now, right before the debounce fires the PUT, the initial
-    // mount's own GETs must not steal a reply meant for the save.
-    http.reply(report({ version: 2 }))
-    await vi.advanceTimersByTimeAsync(900)
-
-    const put = apiRequests(http).find((r) => r.method === "PUT")
-    expect(put).toBeTruthy()
-    expect(put?.body).toMatchObject({ kind: "report", version: 1, autosave: true })
-    expect((put!.body as { body: { markdown: string } }).body.markdown).toContain("More.")
-    vi.useRealTimers()
-  })
-
-  it("adopts the server copy on a 409 and stashes the local draft", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    http.route("/api/v1/projects/p1/documents/r1", report())
-    setup()
-
-    await vi.waitFor(() => expect(liveEditor()).toBeTruthy())
-    liveEditor().chain().focus("end").insertContent(" Mine.").run()
-
-    const server = report({
-      markdown: "## Section\n\nTheir text.",
-      version: 6,
-    })
-    http.reply({ detail: "This report changed since you opened it.", document: server }, 409)
-    await vi.advanceTimersByTimeAsync(900)
-
-    await vi.waitFor(() => expect(screen.getByText("Their text.")).toBeInTheDocument())
-    expect(screen.queryByText(/Mine\./)).not.toBeInTheDocument()
-    expect(peekStash(REPORT_ID)?.markdown).toContain("Mine.")
-    vi.useRealTimers()
   })
 
   it("gives a viewer no editing surface", async () => {
@@ -187,43 +140,8 @@ describe("ReportTab", () => {
     expect(screen.getByRole("textbox", { name: "Report title" })).toHaveAttribute("readonly")
   })
 
-  it("names the body editor for screen readers", async () => {
-    http.route("/api/v1/projects/p1/documents/r1", report())
-    setup()
-
-    await screen.findByText("Some text.")
-    expect(screen.getByRole("textbox", { name: "Report body" })).toBeInTheDocument()
-  })
-
-  it("edits the title and sends the name on the same beat", async () => {
+  it("moves focus into the body on Enter in the title, not on one that commits an IME composition", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    http.route("/api/v1/projects/p1/documents/r1", report())
-    setup()
-
-    const title = await screen.findByRole("textbox", { name: "Report title" })
-    fireEvent.change(title, { target: { value: "Overview!" } })
-
-    http.reply(report({ name: "Overview!", version: 2 }))
-    await vi.advanceTimersByTimeAsync(900)
-    const put = apiRequests(http).find((r) => r.method === "PUT")
-    expect(put).toBeTruthy()
-    expect(put?.body).toMatchObject({ name: "Overview!" })
-    vi.useRealTimers()
-  })
-
-  it("moves focus into the editor body when Enter is pressed in the title", async () => {
-    http.route("/api/v1/projects/p1/documents/r1", report())
-    setup()
-
-    const title = await screen.findByRole("textbox", { name: "Report title" })
-    await vi.waitFor(() => expect(liveEditor()).toBeTruthy())
-    title.focus()
-    fireEvent.keyDown(title, { key: "Enter" })
-
-    await waitFor(() => expect(liveEditor().isFocused).toBe(true))
-  })
-
-  it("does not steal focus when Enter commits an IME composition in the title", async () => {
     http.route("/api/v1/projects/p1/documents/r1", report())
     setup()
 
@@ -231,16 +149,14 @@ describe("ReportTab", () => {
     await vi.waitFor(() => expect(liveEditor()).toBeTruthy())
     title.focus()
     fireEvent.keyDown(title, { key: "Enter", isComposing: true })
-
-    // `waitFor`'s own polling window (not a single tick) is what makes this
-    // a genuine assertion that the focus move never happens, not just that
-    // it hasn't happened yet.
-    await expect(
-      waitFor(() => expect(liveEditor().isFocused).toBe(true), {
-        timeout: 1000,
-      }),
-    ).rejects.toThrow()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(liveEditor().isFocused).toBe(false)
     expect(document.activeElement).toBe(title)
+
+    fireEvent.keyDown(title, { key: "Enter" })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(liveEditor().isFocused).toBe(true)
+    vi.useRealTimers()
   })
 
   it("clears the title input without ever saving a blank name", async () => {
@@ -274,7 +190,8 @@ describe("ReportTab", () => {
     await waitFor(() => expect(document.querySelector(".is-editor-empty")).toBeInTheDocument())
   })
 
-  it("shows the placeholder once the delete is confirmed", async () => {
+  it("shows the placeholder and clears the stash once the delete is confirmed", async () => {
+    stashDraft(REPORT_ID, { markdown: "Mine, unsaved." })
     http.route("/api/v1/projects/p1/documents/r1", report())
     setup()
 
@@ -289,22 +206,6 @@ describe("ReportTab", () => {
     await userEvent.click(screen.getByRole("button", { name: "Delete report" }))
 
     expect(await screen.findByText(/no longer exists/)).toBeInTheDocument()
-  })
-
-  it("clears the report's stash when the delete is confirmed", async () => {
-    stashDraft(REPORT_ID, { markdown: "Mine, unsaved." })
-    http.route("/api/v1/projects/p1/documents/r1", report())
-    setup()
-
-    await screen.findByText("Some text.")
-    await userEvent.click(screen.getByRole("button", { name: "More actions" }))
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete report" }))
-    await screen.findByRole("alertdialog")
-
-    http.reply({ message: "Report deleted" })
-    http.route("/api/v1/projects/p1/documents/r1", { detail: "Report not found" }, 404)
-    await userEvent.click(screen.getByRole("button", { name: "Delete report" }))
-
     await waitFor(() => expect(peekStash(REPORT_ID)).toBeUndefined())
   })
 

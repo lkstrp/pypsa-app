@@ -13,17 +13,6 @@ if TYPE_CHECKING:
     from tests.fake_app import FakeApp
 
 
-async def test_healthz_returns_ok(
-    console_app: tuple[FastAPI, httpx.AsyncClient, FakeApp],
-) -> None:
-    _app, http_client, _fake = console_app
-
-    response = await http_client.get("/healthz")
-
-    assert response.status_code == httpx.codes.OK
-    assert response.json() == {"status": "ok"}
-
-
 async def test_healthz_skips_the_receiver_token(
     console_app: tuple[FastAPI, httpx.AsyncClient, FakeApp],
 ) -> None:
@@ -33,6 +22,7 @@ async def test_healthz_skips_the_receiver_token(
     response = await http_client.get("/healthz")
 
     assert response.status_code == httpx.codes.OK
+    assert response.json() == {"status": "ok"}
 
 
 async def test_healthz_returns_503_when_the_store_fails(

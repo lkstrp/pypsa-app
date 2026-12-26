@@ -2,7 +2,6 @@
 
 from pathlib import Path
 
-import pytest
 from sqlalchemy import event
 from sqlalchemy.orm import Session
 
@@ -89,20 +88,19 @@ def test_a_streaming_turn_is_interrupted_with_its_parts_kept(
     assert _job_done(engine_db, message)
 
 
-@pytest.mark.parametrize(
-    "status", [MessageStatus.COMPLETE, MessageStatus.CANCELLED, MessageStatus.ERROR]
-)
-def test_a_settled_turn_marks_its_job_done_and_runs_nothing(
-    engine_db: Session, status: MessageStatus
-) -> None:
-    message = _queued(engine_db)
-    message.status = status
-    engine_db.commit()
+def test_a_turn_settled_before_its_job_runs_nothing(engine_db: Session) -> None:
+    for status in (
+        MessageStatus.COMPLETE,
+        MessageStatus.CANCELLED,
+        MessageStatus.ERROR,
+    ):
+        message = _queued(engine_db)
+        message.status = status
+        engine_db.commit()
 
-    assert begin_turn(message.id) is None
-
-    assert _row(engine_db, message).status == status
-    assert _job_done(engine_db, message)
+        assert begin_turn(message.id) is None, status
+        assert _row(engine_db, message).status == status
+        assert _job_done(engine_db, message), status
 
 
 def test_a_deleted_turn_marks_its_job_done(engine_db: Session) -> None:

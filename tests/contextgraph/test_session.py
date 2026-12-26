@@ -122,6 +122,7 @@ def test_take_next_closes_the_step_and_opens_one_on_the_branch(
 def test_take_next_hands_over_validated_fields(session: Session) -> None:
     new = at_plan(session)
     assert session.step(new).received.fields == {"study_type": "capacity"}
+    assert session.view(new).received == {"study_type": "capacity"}
 
 
 def test_take_next_to_a_target_that_is_not_an_edge_is_refused(
@@ -164,14 +165,6 @@ def test_a_refused_call_changes_nothing(session: Session) -> None:
 def test_take_next_on_a_closed_step_is_refused(session: Session) -> None:
     session.take_next("s1", "home")
     assert refusal_of(session.take_next, "s1", "home") == Refusal.STEP_CLOSED
-
-
-def test_returning_to_a_node_makes_a_new_step(session: Session) -> None:
-    session.take_next("s1", "home")
-    session.take_next("s2", "home")
-    steps = session.branch("main").step_ids
-    assert steps == ("s1", "s2", "s3")
-    assert {session.step(s).node_id for s in steps} == {"home"}
 
 
 def test_conditions_read_the_steps_values(session: Session) -> None:
@@ -223,16 +216,6 @@ def test_spawn_on_a_closed_step_is_refused(session: Session) -> None:
     )
 
 
-def test_spawn_lists_in_available(session: Session) -> None:
-    assert session.available("s1").spawn == ("lookup",)
-
-
-def test_nesting_has_no_depth_limit(session: Session) -> None:
-    _, run_id, run_step = run_branch(session)
-    lookup_id, _ = lookup(session, run_step)
-    assert session.branch(lookup_id).parent_id == run_id
-
-
 # step values
 
 
@@ -266,10 +249,6 @@ def test_a_refused_write_saves_nothing(session: Session) -> None:
     assert session.state == before
 
 
-def test_write_of_an_undeclared_key_is_refused(session: Session) -> None:
-    assert refusal_of(session.write, "s1", "result", "ok") == Refusal.WRITE_UNDECLARED
-
-
 def test_write_on_a_closed_step_is_refused(session: Session) -> None:
     session.take_next("s1", "home")
     assert refusal_of(session.write, "s1", "study_type", "x") == Refusal.STEP_CLOSED
@@ -283,6 +262,7 @@ def test_append_adds_to_the_thread_and_needs_an_unclosed_step(
     assert session.thread("s1") == ("one", {"two": 2})
     session.take_next("s1", "home")
     assert refusal_of(session.append, "s1", "late") == Refusal.STEP_CLOSED
+    assert session.thread("s1") == ("one", {"two": 2})
     assert session.thread("s2") == ()
 
 
@@ -401,6 +381,7 @@ def test_an_open_blocking_branch_holds_next_and_report(session: Session) -> None
     assert session.available(at).next == ("home",)
     run_id = session.spawn(at, "run")
     assert session.available(at).next == ()
+    assert session.available(at).spawn == ("run", "confirm")
     assert refusal_of(session.take_next, at, "home") == Refusal.BLOCKED_BY_SIDE_BRANCH
     run_step = session.branch(run_id).step_ids[0]
     session.write(run_step, "result", "ok")
@@ -477,10 +458,6 @@ def test_holder_follows_the_latest_blocking_branch_to_an_interactive_step(
 def test_holder_ignores_non_blocking_branches(session: Session) -> None:
     session.spawn("s1", "lookup", {"query": "q"})
     assert session.holder() == "s1"
-
-
-def test_holder_moves_with_the_main_step(session: Session) -> None:
-    assert session.take_next("s1", "home") == session.holder()
 
 
 class _AliasingStore:

@@ -60,40 +60,29 @@ ACCESS = [
 _MEMBER_ROLES = {"viewer": ProjectRole.VIEWER, "editor": ProjectRole.EDITOR}
 
 
-@pytest.mark.parametrize(
-    ("role", "method", "path", "status", "fragment"),
-    ACCESS,
-    ids=[f"{r}-{m}-{p}" for r, m, p, _s, _f in ACCESS],
-)
-def test_run_routes_by_role(
-    app: FastAPI,
-    db: Session,
-    role: str,
-    method: str,
-    path: str,
-    status: int,
-    fragment: str,
-) -> None:
-    owner = admin_user(db) if role == "admin" else add_user(db)
-    project = add_project(db, owner, instance_visible=role == "visible_stranger")
-    # Cancel needs a live run, a text log read on one would follow it.
-    status_of_run = RunStatus.RUNNING if method == "POST" else RunStatus.COMPLETED
-    run = add_run(db, project, status=status_of_run)
-    run.config_snapshot = "run:\n  name: test\n"
-    db.commit()
-    console.append(run.id, "line one\n")
-    if role in _MEMBER_ROLES:
-        member = add_user(db)
-        add_member(db, project, member, _MEMBER_ROLES[role])
-        authenticate_as(app, member)
-    elif role in {"stranger", "visible_stranger"}:
-        authenticate_as(app, add_user(db))
-    elif role == "pending":
+@pytest.mark.parametrize("role", dict.fromkeys(row[0] for row in ACCESS))
+def test_every_run_route_answers_the_role(app: FastAPI, db: Session, role: str) -> None:
+    caller = admin_user(db) if role == "admin" else add_user(db)
+    owner = caller if role == "admin" else add_user(db)
+    if role == "pending":
         authenticate_as(app, add_user(db, status=UserStatus.PENDING))
     elif role == "anonymous":
         anonymous(app)
+    else:
+        authenticate_as(app, caller)
+    client = TestClient(app)
 
-    res = TestClient(app).request(method, path.format(run=run.id, unknown=uuid.uuid4()))
+    for _, method, path, status, fragment in [r for r in ACCESS if r[0] == role]:
+        project = add_project(db, owner, instance_visible=role == "visible_stranger")
+        if role in _MEMBER_ROLES:
+            add_member(db, project, caller, _MEMBER_ROLES[role])
+        # Cancel needs a live run, a text log read on one would follow it.
+        run_status = RunStatus.RUNNING if method == "POST" else RunStatus.COMPLETED
+        run = add_run(db, project, status=run_status)
+        run.config_snapshot = "run:\n  name: test\n"
+        db.commit()
+        console.append(run.id, "line one\n")
 
-    assert res.status_code == status
-    assert fragment in res.text
+        res = client.request(method, path.format(run=run.id, unknown=uuid.uuid4()))
+
+        assert (res.status_code, fragment in res.text) == (status, True), (method, path)

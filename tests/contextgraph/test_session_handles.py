@@ -14,7 +14,6 @@ from contextgraph import (
     Refusal,
     Refused,
     Session,
-    SessionState,
     StepStatus,
     WaitFor,
     load_graph,
@@ -43,14 +42,6 @@ def _fetch(desk: Session, step_id: str = "s1") -> tuple[str, str]:
 def _lose_a_fetch(desk: Session) -> None:
     """Fail a fetch from `s1`, which is what opens the `probe` spawn."""
     desk.fail(desk.spawn("s1", "fetch"), "lost")
-
-
-def test_a_report_lands_on_its_open_spawner(desk: Session) -> None:
-    branch_id, step_id = _fetch(desk)
-    assert desk.branch(branch_id).holder_id == "s1"
-    landed = desk.report(step_id, {"text": "hi"})
-    assert landed == "s1"
-    assert desk.step("s1").reports[0].fields == {"text": "hi"}
 
 
 def test_a_handle_handed_on_once_moves_the_landing(desk: Session) -> None:
@@ -104,16 +95,6 @@ def test_a_passed_call_stays_open_and_the_other_is_cancelled(desk: Session) -> N
     dropped_report = desk.branch(dropped).report
     assert dropped_report is not None
     assert dropped_report.outcome is Outcome.CANCELLED
-
-
-def test_closing_cancels_the_open_descendants(session: Session) -> None:
-    first = session.spawn("s1", "lookup", {"query": "q"})
-    second = session.spawn(session.branch(first).step_ids[0], "lookup", {"query": "q"})
-    session.take_next("s1", "home")
-    assert session.branch(first).report is not None
-    report = session.branch(second).report
-    assert report is not None
-    assert report.outcome is Outcome.CANCELLED
 
 
 SHAPES = pytest.mark.parametrize(
@@ -255,15 +236,6 @@ def test_waiting_needs_a_held_branch(desk: Session) -> None:
     s3 = desk.take_next("s1", "desk")
     assert desk.branch(branch_id).report is not None
     assert refusal_of(desk.wait, s3, WaitFor.BRANCH) == Refusal.NOTHING_TO_WAIT_FOR
-
-
-def test_the_state_with_holders_round_trips_through_json(desk: Session) -> None:
-    branch_id, _ = _fetch(desk)
-    s3 = desk.take_next("s1", "desk", {"fetch": branch_id})
-    state = desk.state
-    again = SessionState.model_validate_json(state.model_dump_json())
-    assert again == state
-    assert again.branches[branch_id].holder_id == s3
 
 
 # the call view

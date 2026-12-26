@@ -56,25 +56,17 @@ def _package_files(name: str) -> list[Path]:
     return sorted((_ROOT / name).rglob("*.py"))
 
 
-def test_packages_exist() -> None:
-    for name in (*_PACKAGES, "store"):
-        assert _package_files(name), f"console/{name}/ has no modules"
-    for name in _SHARED:
-        assert (_ROOT / f"{name}.py").exists(), f"console/{name}.py is missing"
-
-
-def test_evals_never_imports_api() -> None:
-    assert not _violations(_package_files("evals"), ("api",))
-
-
-def test_ingest_imports_neither_evals_nor_api() -> None:
-    assert not _violations(_package_files("ingest"), ("evals", "api"))
-
-
-def test_store_imports_no_package() -> None:
-    assert not _violations(_package_files("store"), _PACKAGES)
-
-
-@pytest.mark.parametrize("name", _SHARED)
-def test_shared_modules_import_no_package(name: str) -> None:
-    assert not _violations([_ROOT / f"{name}.py"], (*_PACKAGES, "store"))
+@pytest.mark.parametrize(
+    ("layer", "above"),
+    [
+        ("evals", ("api",)),
+        ("ingest", ("evals", "api")),
+        ("store", _PACKAGES),
+        *((f"{name}.py", (*_PACKAGES, "store")) for name in _SHARED),
+    ],
+)
+def test_a_layer_imports_nothing_above_it(layer: str, above: tuple[str, ...]) -> None:
+    path = _ROOT / layer
+    sources = [path] if path.is_file() else _package_files(layer)
+    assert sources, f"console/{layer} has no modules"
+    assert not _violations(sources, above)

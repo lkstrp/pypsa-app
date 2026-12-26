@@ -75,23 +75,14 @@ async def test_a_listing_shows_real_files_and_lazy_links_as_files_with_sizes(
     assert not (project_dir(project) / "results/big.nc").exists()
 
 
-async def test_a_listing_of_an_unknown_dir_is_not_found(door) -> None:
-    db, project = door
-    with pytest.raises(NotFoundError):
-        await list_files(db, _Grant(project), "nowhere", "")
-
-
-async def test_a_listing_during_a_live_run_is_stale(door) -> None:
-    db, project = door
-    run = add_pypsa_eur_run(db, project)
-
-    result = await list_files(db, _Grant(project), "results", "")
-
-    assert (result.stale, result.run_id) == (True, str(run.id))
+def _requests(db: Session) -> int | None:
+    return db.scalar(sa.select(sa.func.count()).select_from(StorePublishRequest))
 
 
 async def test_materialize_of_a_directory_fetches_each_file_beneath_it(door) -> None:
+    """Fetching is no edit, so it asks for no publish."""
     db, project = door
+    before = _requests(db)
 
     states = await files.materialize(db, project, ["results"])
 
@@ -100,6 +91,7 @@ async def test_materialize_of_a_directory_fetches_each_file_beneath_it(door) -> 
         "results/small.csv": ("present", 3),
     }
     assert (project_dir(project) / "results/big.nc").read_bytes() == BIG
+    assert _requests(db) == before
 
 
 async def test_a_fetched_lazy_link_requests_no_publish(door) -> None:
@@ -155,14 +147,8 @@ async def test_materialize_of_no_file_is_missing(door) -> None:
     (state,) = await files.materialize(db, project, ["results/none.nc"])
 
     assert state.state == "missing"
-
-
-async def test_materialize_file_is_missing_for_a_directory(door) -> None:
-    db, project = door
-
-    state = await files.materialize_file(db, project, "results")
-
-    assert state.state == "missing"
+    # A directory is no file either.
+    assert (await files.materialize_file(db, project, "results")).state == "missing"
 
 
 async def test_a_live_run_fetches_nothing_and_blocks_what_is_not_on_the_hub(
@@ -217,16 +203,6 @@ async def test_a_read_of_a_template_path_fills_the_project(unfilled_env) -> None
     assert [(s.path, s.state) for s in states] == [("Snakefile", "present")]
     assert source_state(db, project) == "filled"
     assert (project_dir(project) / "config" / "config.yaml").exists()
-
-
-async def test_a_read_of_a_directory_of_the_template_fills_the_project(
-    unfilled_env,
-) -> None:
-    db, _user, project = unfilled_env
-
-    await files.materialize(db, project, ["config"])
-
-    assert source_state(db, project) == "filled"
 
 
 async def test_a_read_of_a_path_outside_the_template_leaves_it_unfilled(

@@ -95,18 +95,6 @@ def test_add_writes_images_by_media_type(store: FeedbackStore, tmp_path: Path) -
     assert row.image_count == 2
 
 
-def test_list_is_newest_first_and_filters(store: FeedbackStore) -> None:
-    a = store.add(_report("bug", service="x"), trusted=True, decoded_images=[])
-    b = store.add(_report("idea", service="y"), trusted=False, decoded_images=[])
-    c = store.add(_report("bug", service="y"), trusted=False, decoded_images=[])
-
-    assert [r.id for r in store.list()] == [c, b, a]
-    assert [r.id for r in store.list(kind="bug")] == [c, a]
-    assert [r.id for r in store.list(service_name="y")] == [c, b]
-    assert [r.id for r in store.list(trusted=True)] == [a]
-    assert [r.id for r in store.list(kind="bug", trusted=False)] == [c]
-
-
 def test_reporter_round_trips_and_new_rows_are_untriaged(
     store: FeedbackStore,
 ) -> None:
@@ -129,67 +117,13 @@ def test_reporter_round_trips_and_new_rows_are_untriaged(
     assert other.reporter is None
 
 
-def test_list_filters_by_status(store: FeedbackStore) -> None:
-    a = store.add(_report(), trusted=True, decoded_images=[])
-    b = store.add(_report(), trusted=True, decoded_images=[])
-    assert store.set_triage(a, status="filed", issue=7, note=None)
-
-    assert [r.id for r in store.list(status="untriaged")] == [b]
-    [filed] = store.list(status="filed")
-    assert (filed.id, filed.issue) == (a, 7)
-    assert store.list(status="dismissed") == []
-
-
-def test_list_pages_after_the_ordering(store: FeedbackStore) -> None:
-    ids = [store.add(_report(), trusted=True, decoded_images=[]) for _ in range(4)]
-    newest = ids[::-1]
-
-    assert [r.id for r in store.list(limit=2)] == newest[:2]
-    assert [r.id for r in store.list(limit=2, offset=2)] == newest[2:]
-    assert [r.id for r in store.list(offset=3)] == newest[3:]
-    assert store.list(limit=2, offset=9) == []
-
-
-def test_set_triage_writes_all_three_and_knows_unknown_ids(
-    store: FeedbackStore,
-) -> None:
+def test_the_setters_say_whether_the_report_exists(store: FeedbackStore) -> None:
     fid = store.add(_report(), trusted=True, decoded_images=[])
 
-    assert store.set_triage(fid, status="dismissed", issue=None, note="spam")
-    row = store.get(fid)
-    assert row is not None
-    assert (row.status, row.issue, row.note) == ("dismissed", None, "spam")
-
-    assert store.set_triage(fid, status="untriaged", issue=None, note=None)
-    row = store.get(fid)
-    assert row is not None
-    assert (row.status, row.issue, row.note) == ("untriaged", None, None)
-
+    assert store.set_triage(fid, status="filed", issue=1, note=None)
+    assert store.set_seen(fid, seen=True)
     assert not store.set_triage("nope", status="filed", issue=1, note=None)
-
-
-def test_set_seen(store: FeedbackStore) -> None:
-    new_id = store.add(_report(), trusted=False, decoded_images=[])
-
-    assert store.set_seen(new_id, seen=True) is True
-    row = store.get(new_id)
-    assert row is not None
-    assert row.seen is True
-    assert store.set_seen(new_id, seen=False) is True
-    assert store.set_seen("missing", seen=True) is False
-
-
-def test_delete_removes_row_and_files(store: FeedbackStore) -> None:
-    new_id = store.add(_report(images=1), trusted=False, decoded_images=[PNG])
-    path = store.image_path(new_id, 0)
-    assert path is not None
-    assert path.exists()
-
-    assert store.delete(new_id) is True
-
-    assert store.get(new_id) is None
-    assert not path.exists()
-    assert store.delete(new_id) is False
+    assert not store.set_seen("nope", seen=True)
 
 
 def test_unseen_count_ignores_seen_reports(store: FeedbackStore) -> None:

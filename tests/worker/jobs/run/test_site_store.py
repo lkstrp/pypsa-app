@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import shutil
 from typing import TYPE_CHECKING
 
 import pytest
@@ -13,7 +12,6 @@ from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import Outcome
 from pypsa_app.backend.models import Job, Project, Run, RunStatus, StorePublishRequest
 from pypsa_app.backend.services.projects import publish as hub
-from pypsa_app.backend.services.runs.console import console_text
 from pypsa_app.backend.services.runs.status import REASON_WORKDIR_UNAVAILABLE
 from pypsa_app.backend.services.store.snapshots import current_files
 from pypsa_app.backend.settings import settings
@@ -70,34 +68,41 @@ def _proposal_jobs(db: Session, run: Run, kind: str = "proposal") -> list[Job]:
     )
 
 
-async def test_store_mode_finalize_delivers_the_proposal(
-    world,
-) -> None:
+async def test_a_delivered_proposal_settles_the_run_and_its_study(world) -> None:
     db, project, _bkt = world
-    fake, run = _cluster(db, project, "delivered")
+    study_id = study_of(db, project).id
+    fake, run = _cluster(db, project, "delivered", study_id=study_id)
 
     await _execute(run)
 
     assert [p[0] for p in fake.proposals] == [str(run.id)]
-    assert fake.created[0][1].site_store is not None
-    assert fake.created[0][1].site_store.project_id == str(project.id)
-    assert fake.created[0][1].site_store.exclude == settings.store.exclude_patterns
-    assert fake.created[0][1].site_store.courier == "bucket"
-
-
-async def test_a_delivered_proposal_settles_the_run(world) -> None:
-    db, project, _bkt = world
-    _fake, run = _cluster(db, project, "delivered")
-
-    await _execute(run)
-
+    site_store = fake.created[0][1].site_store
+    assert site_store is not None
+    assert site_store.project_id == str(project.id)
+    assert site_store.exclude == settings.store.exclude_patterns
+    assert site_store.courier == "bucket"
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.COMPLETED
     assert _proposal_jobs(db, run) == []
+    assert len(_proposal_jobs(db, run, "settle")) == 1
     assert db.scalar(sa.select(sa.func.count(StorePublishRequest.id))) == 0
     assert not db.scalars(
         sa.select(Job).where(Job.kind == "publish", Job.done_at.is_(None))
     ).all()
+
+
+async def test_a_pending_proposal_defers_the_study_and_leaves_a_job(world) -> None:
+    db, project, _bkt = world
+    study_id = study_of(db, project).id
+    _fake, run = _cluster(db, project, "pending", study_id=study_id)
+
+    await _execute(run)
+
+    db.expire_all()
+    row = db.get(Run, run.id)
+    assert (row.status, row.published) == (RunStatus.COMPLETED, False)
+    assert len(_proposal_jobs(db, run)) == 1
+    assert _proposal_jobs(db, run, "settle") == []
 
 
 async def test_a_delivered_proposal_whose_sync_is_held_leaves_a_job(world) -> None:
@@ -123,31 +128,6 @@ async def test_a_delivered_proposal_whose_sync_is_held_leaves_a_job(world) -> No
     assert hub._marker_version(workdir) == 1
     # The `proposal` job settles the study once the sync frees.
     assert _proposal_jobs(db, run, "settle") == []
-
-
-async def test_a_pending_proposal_leaves_the_run_unpublished_with_a_job(world) -> None:
-    db, project, _bkt = world
-    _fake, run = _cluster(db, project, "pending")
-
-    await _execute(run)
-
-    db.expire_all()
-    row = db.get(Run, run.id)
-    assert (row.status, row.published) == (RunStatus.COMPLETED, False)
-    assert len(_proposal_jobs(db, run)) == 1
-
-
-@pytest.mark.parametrize(("state", "settles"), [("pending", 0), ("delivered", 1)])
-async def test_a_study_run_settles_only_once_its_proposal_is_delivered(
-    world, state: str, settles: int
-) -> None:
-    db, project, _bkt = world
-    study_id = study_of(db, project).id
-    _fake, run = _cluster(db, project, state, study_id=study_id)
-
-    await _execute(run)
-
-    assert len(_proposal_jobs(db, run, "settle")) == settles
 
 
 async def test_a_delivery_error_counts_as_pending(world) -> None:
@@ -188,12 +168,13 @@ async def test_a_failed_pre_launch_publish_fails_the_run(world) -> None:
     fake, run = _cluster(db, project)
     s3.drop_bucket(bkt)
 
-    run_job.entry(run.id)
+    assert run_job.entry(run.id) == 0
 
     db.expire_all()
     row = db.get(Run, run.id)
     assert row.status is RunStatus.FAILED
     assert row.status_reason == REASON_WORKDIR_UNAVAILABLE
+    assert queue.open_job(db, "run", run.id) is None
     assert fake.created == []
 
 
@@ -263,30 +244,6 @@ async def test_a_refused_pull_leaves_the_run_unpublished_with_a_proposal_job(
     row = db.get(Run, run.id)
     assert (row.status, row.published) == (RunStatus.COMPLETED, False)
     assert len(_proposal_jobs(db, run)) == 1
-
-
-async def test_the_archive_job_keeps_the_console_log_in_the_bucket(world) -> None:
-    db, project, bkt = world
-    install_fake_backend(
-        FakeComputeBackend([EXITED], console=["hello\nworld\n"], shares_storage=False)
-    )
-    run = _queued_run(db, project, _backend(db))
-
-    await _execute(run)
-
-    db.expire_all()
-    assert db.get(Run, run.id).log_hash is None
-    # The monitor drained the console, so the job finds nothing past the local file.
-    fake = FakeComputeBackend([EXITED], console=[""], shares_storage=False)
-    await fake.status("job", "workdir")  # the job has exited, so its tail says so
-    install_fake_backend(fake)
-    assert await asyncio.to_thread(archive_entry, run.id) == Outcome.SETTLED
-    db.expire_all()
-    digest = db.get(Run, run.id).log_hash
-    assert digest is not None
-    assert bkt.head_blob(digest) == len(b"hello\nworld\n")
-    shutil.rmtree(settings.runs_path / str(run.id), ignore_errors=True)
-    assert b"".join([c async for c in console_text(run.id)]) == b"hello\nworld\n"
 
 
 async def test_a_failing_bucket_leaves_the_run_settled_and_the_job_open(

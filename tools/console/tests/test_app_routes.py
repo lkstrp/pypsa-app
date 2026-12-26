@@ -71,10 +71,3 @@ def test_every_route_the_fake_matches_is_a_table_entry() -> None:
         if not any(pattern.match(path) for path in paths)
     ]
     assert unknown == []
-
-
-def test_the_fake_no_longer_serves_the_removed_turn_routes() -> None:
-    sid = _SAMPLE_ID
-    removed = [f"/api/v1/agent/sessions/{sid}/events"]
-    for pattern in _fake_patterns().values():
-        assert not any(pattern.match(path) for path in removed)

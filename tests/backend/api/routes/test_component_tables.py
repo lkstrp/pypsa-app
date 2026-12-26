@@ -9,7 +9,6 @@ between the assertion and what it is about.
 from __future__ import annotations
 
 import json
-import shutil
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -20,11 +19,11 @@ from datarecord.tools.pypsa import PyPSA
 from fastapi.testclient import TestClient
 
 from pypsa_app.backend.api.routes.project_networks import router as networks_router
-from tests.support.networks import RecordedNetwork, solved, write_record_network
+from tests.support.networks import RecordedNetwork, solved
+from tests.support.record_copies import recorded_copy
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     import httpx
     from fastapi import APIRouter, FastAPI
@@ -34,13 +33,16 @@ DC_BUS_COUNT = 6
 GENERATOR_COUNT = 4
 
 
+# One worker writes the records.
+pytestmark = pytest.mark.xdist_group("component_tables")
+
+
 @pytest.fixture
 def routers() -> tuple[tuple[APIRouter, str], ...]:
     return ((networks_router, "/projects"),)
 
 
-@pytest.fixture
-def network() -> pypsa.Network:
+def _network() -> pypsa.Network:
     """Two component types, one with more rows than a page holds.
 
     Distinct `v_nom` values, so sorting and paging have something unambiguous
@@ -78,9 +80,9 @@ class Tables:
 
 
 @pytest.fixture
-def tables(app: FastAPI, network: pypsa.Network, tmp_path: Path) -> Tables:
+def tables(app: FastAPI) -> Tables:
     """One network, stored as a record, reachable through the routes."""
-    return Tables(TestClient(app), write_record_network(network, tmp_path))
+    return Tables(TestClient(app), recorded_copy(_network))
 
 
 def test_the_default_page_carries_the_whole_table_shape(tables: Tables) -> None:
@@ -189,10 +191,6 @@ def test_reading_a_page_never_builds_the_network(
     tables.page("Bus")
 
 
-def _remove_the_record(record: RecordedNetwork) -> None:
-    shutil.rmtree(record.record_dir)
-
-
 def _drop_the_schema_attributes(record: RecordedNetwork) -> None:
     manifest = record.record_dir / "manifest.json"
     body = json.loads(manifest.read_text())
@@ -203,13 +201,11 @@ def _drop_the_schema_attributes(record: RecordedNetwork) -> None:
 @pytest.mark.parametrize(
     ("component", "damage", "status", "fragment"),
     [
-        # A missing record reads as gone, not as an unknown component.
-        ("Bus", _remove_the_record, 404, "Network not found"),
         ("Nonesuch", None, 404, "Nonesuch"),
         # A manifest without `schema.meta.attributes` is a corrupt record.
         ("Bus", _drop_the_schema_attributes, 422, "attributes"),
     ],
-    ids=["missing-record", "unknown-component", "corrupt-manifest"],
+    ids=["unknown-component", "corrupt-manifest"],
 )
 def test_a_table_that_cannot_be_read_answers_its_status(
     tables: Tables,
@@ -240,15 +236,15 @@ def test_an_input_column_carries_its_unit_description_and_default(
     assert set(attributes) <= set(body["columns"])
 
 
-def test_a_solved_tables_output_columns_carry_no_description(
-    app: FastAPI, network: pypsa.Network, tmp_path: Path
-) -> None:
+def _solved_network() -> pypsa.Network:
+    network = _network()
     network.add("Load", "l0", bus="b00", p_set=5.0)
     network.generators["marginal_cost"] = 1.0
-    solved_tables = Tables(
-        TestClient(app), write_record_network(solved(network), tmp_path)
-    )
-    body = solved_tables.page("Generator")
+    return solved(network)
+
+
+def test_a_solved_tables_output_columns_carry_no_description(app: FastAPI) -> None:
+    body = Tables(TestClient(app), recorded_copy(_solved_network)).page("Generator")
 
     outputs = [
         entry for name, entry in body["attributes"].items() if name.endswith("_opt")

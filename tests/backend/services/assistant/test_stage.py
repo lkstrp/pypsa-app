@@ -425,40 +425,23 @@ def _run_with_members(db: Session):
     return editor_access(project), str(run_with_members(db, project).id)
 
 
-def test_an_item_resolves_to_its_entry_id(db: Session) -> None:
+def test_an_item_of_a_board_opens_or_is_refused_with_the_way_out(db: Session) -> None:
     access, run_id = _run_with_members(db)
-    figure = next(
-        f for f in boards.board(db, access, "compare", run_id).figures if f.slug
-    )
+    board = boards.board(db, access, "compare", run_id)
+    shown, hidden = [f for f in board.figures if f.slug][:2]
+    boards.remove_entry(db, access, "compare", run_id, hidden.slug)
+    at = f"run:{run_id}#compare/"
 
-    shown = resolve_shown(db, access, f"run:{run_id}#compare/{figure.slug}")
-
-    assert (shown.section, shown.item) == ("compare", figure.entry_id)
-
-
-def test_an_unknown_item_lists_the_entries_on_the_board(db: Session) -> None:
-    access, run_id = _run_with_members(db)
-    figure = next(
-        f for f in boards.board(db, access, "compare", run_id).figures if f.slug
-    )
-
-    with pytest.raises(NotFoundError, match="'nope'") as e:
-        resolve_shown(db, access, f"run:{run_id}#compare/nope")
-
-    assert figure.entry_id in str(e.value)
-
-
-def test_a_hidden_item_must_be_placed_first(db: Session) -> None:
-    access, run_id = _run_with_members(db)
-    figure = next(
-        f for f in boards.board(db, access, "compare", run_id).figures if f.slug
-    )
-    boards.remove_entry(db, access, "compare", run_id, figure.slug)
-
-    with pytest.raises(UnprocessableError, match="place_charts") as e:
-        resolve_shown(db, access, f"run:{run_id}#compare/{figure.slug}")
-
-    assert figure.slug in str(e.value)
+    opened = resolve_shown(db, access, at + shown.slug)
+    assert (opened.section, opened.item) == ("compare", shown.entry_id)
+    with pytest.raises(NotFoundError, match="'nope'") as unknown:
+        resolve_shown(db, access, at + "nope")
+    assert shown.entry_id in str(unknown.value)
+    with pytest.raises(UnprocessableError, match="place_charts") as removed:
+        resolve_shown(db, access, at + hidden.slug)
+    assert hidden.slug in str(removed.value)
+    with pytest.raises(UnprocessableError, match="is skipped"):
+        resolve_shown(db, access, at + board.skipped[0].slug)
 
 
 def test_a_run_inputs_item_goes_through_the_run_folder(db: Session) -> None:

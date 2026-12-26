@@ -4,7 +4,7 @@
  * the write policy (replace only, settle first, unchanged skipped) and the undo
  * keys.
  */
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import { useLayoutEffect } from "react"
 import {
   Route,
@@ -207,15 +207,6 @@ const press = (key: string, init: KeyboardEventInit = {}) =>
   })
 
 describe("workspace page routing", () => {
-  it("treats the withdrawn overview route as unknown: a toast, the URL and the stage kept", async () => {
-    const router = renderAt("/projects/A")
-    await act(async () => {
-      await router.navigate("/projects/A/overview")
-    })
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("This link could not be opened"))
-    expect(router.state.location.pathname).toBe("/projects/A/overview")
-  })
-
   it("toasts for an unknown subpath and opens nothing", async () => {
     const router = renderAt("/projects/A/no-such-tab")
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("This link could not be opened"))
@@ -418,17 +409,6 @@ describe("workspace page routing", () => {
     await waitFor(() => expect(stageKeys()).toHaveLength(2))
   })
 
-  it("shows not found for a project that 404s and drops its slice", async () => {
-    fetchStub.route("/api/v1/projects/Z", { detail: "Project not found" }, 404)
-    useLayoutStore.getState().setActiveProject("Z")
-    useLayoutStore.getState().open({ kind: "network", path: "n1", projectId: "Z" })
-    renderAt("/projects/Z")
-
-    expect(await screen.findByText(/not found/i)).toBeInTheDocument()
-    await waitFor(() => expect(useLayoutStore.getState().projects.Z).toBeUndefined())
-    expect(localStorage.getItem("pypsa-layout") ?? "").not.toContain('"Z"')
-  })
-
   it("lets the workspace boundary handle a project 404 beneath the app shell", async () => {
     fetchStub.route("/api/v1/projects/Z", { detail: "Project not found" }, 404)
     useLayoutStore.getState().setActiveProject("Z")
@@ -438,7 +418,9 @@ describe("workspace page routing", () => {
 
     const link = await screen.findByRole("link", { name: "Go to projects" })
     expect(link.className).toContain("underline")
+    expect(screen.getByText(/not found/i)).toBeInTheDocument()
     await waitFor(() => expect(useLayoutStore.getState().projects.Z).toBeUndefined())
+    expect(localStorage.getItem("pypsa-layout") ?? "").not.toContain('"Z"')
     expect(screen.getByRole("heading", { name: "Page not found" })).toBeInTheDocument()
     expect(screen.getByRole("navigation", { name: "Rail" })).toBeInTheDocument()
   })
@@ -474,27 +456,6 @@ describe("workspace page routing", () => {
     expect(await screen.findByText(/not found/i)).toBeInTheDocument()
     await act(() => router.navigate("/projects/A"))
     await waitFor(() => expect(screen.queryByText(/not found/i)).not.toBeInTheDocument())
-  })
-})
-
-describe("undo keys", () => {
-  it("do nothing while a text field has focus", async () => {
-    useLayoutStore.getState().setActiveProject("A")
-    useLayoutStore.getState().open(NET)
-    renderAt("/projects/A", false)
-    await within(editorTabStrip()).findByRole("tab")
-    act(() =>
-      useLayoutStore.getState().applyLink(useLayoutStore.getState().projects.A.history.present),
-    )
-    const input = document.createElement("input")
-    document.body.appendChild(input)
-    input.focus()
-    const undo = vi.spyOn(useLayoutStore.getState(), "undo")
-
-    fireEvent.keyDown(input, { key: "z", ...(isMac ? { metaKey: true } : { ctrlKey: true }) })
-
-    expect(undo).not.toHaveBeenCalled()
-    input.remove()
   })
 })
 

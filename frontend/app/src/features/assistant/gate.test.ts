@@ -1,35 +1,27 @@
 import { describe, expect, it } from "vitest"
-import type { AgentState, ModelManagement } from "@/lib/stores/auth"
-import { assistantGate, type AssistantGate, type ChatListState } from "./gate"
-
-const agents: AgentState[] = ["ready", "unconfigured"]
-const pixis = [true, false]
-const modes: ModelManagement[] = ["settings_page", "admin_page", null]
-const lists: ChatListState[] = ["pending", "empty", "some"]
-
-const grid = agents.flatMap((agent) =>
-  pixis.flatMap((pixiAvailable) =>
-    modes.flatMap((modelManagement) =>
-      lists.map((list) => ({ agent, pixiAvailable, modelManagement, list })),
-    ),
-  ),
-)
+import type { AgentState } from "@/lib/stores/auth"
+import { assistantGate, type ChatListState } from "./gate"
 
 describe("assistantGate", () => {
-  it.each(grid)(
-    "agent $agent, pixi $pixiAvailable, $modelManagement, list $list",
-    ({ agent, pixiAvailable, modelManagement, list }) => {
-      const condition = agent === "unconfigured" || !pixiAvailable
-      const expected: AssistantGate["kind"] =
-        !condition || list === "some" ? "none" : list === "pending" ? "undecided" : "gate"
-      const gate = assistantGate({ agent, pixiAvailable, modelManagement, list })
-      expect(gate.kind).toBe(expected)
-      if (gate.kind === "gate") {
-        expect(gate.pixi).toBe(!pixiAvailable)
-        expect(gate.model === null).toBe(agent === "ready")
-      }
-    },
-  )
+  // What shows per agent, pixi and chat list. A gate names whether it covers the model and pixi.
+  it.each<[AgentState, boolean, ChatListState, string]>([
+    ["ready", true, "pending", "none"],
+    ["ready", true, "empty", "none"],
+    ["ready", true, "some", "none"],
+    ["ready", false, "pending", "undecided"],
+    ["ready", false, "empty", "gate: pixi"],
+    ["ready", false, "some", "none"],
+    ["unconfigured", true, "pending", "undecided"],
+    ["unconfigured", true, "empty", "gate: model"],
+    ["unconfigured", true, "some", "none"],
+    ["unconfigured", false, "pending", "undecided"],
+    ["unconfigured", false, "empty", "gate: model pixi"],
+    ["unconfigured", false, "some", "none"],
+  ])("with a %s agent, pixi %s and a list %s shows %s", (agent, pixiAvailable, list, expected) => {
+    const gate = assistantGate({ agent, pixiAvailable, modelManagement: "admin_page", list })
+    const covers = gate.kind === "gate" && [gate.model && "model", gate.pixi && "pixi"]
+    expect(covers ? `gate: ${covers.filter(Boolean).join(" ")}` : gate.kind).toBe(expected)
+  })
 
   it.each([
     [
@@ -60,11 +52,5 @@ describe("assistantGate", () => {
     expect(
       assistantGate({ agent: "unconfigured", pixiAvailable: true, modelManagement, list: "empty" }),
     ).toEqual({ kind: "gate", model, pixi: false })
-  })
-
-  it("shows the pixi notice alone when only pixi is missing", () => {
-    expect(
-      assistantGate({ agent: "ready", pixiAvailable: false, modelManagement: null, list: "empty" }),
-    ).toEqual({ kind: "gate", model: null, pixi: true })
   })
 })

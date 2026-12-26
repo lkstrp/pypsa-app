@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from typing import TYPE_CHECKING
 
 import pytest
@@ -157,11 +158,12 @@ async def test_workflow_status_is_absent_with_nothing(db: Session) -> None:
     assert info.status == "absent"
 
 
-def test_a_provisioned_checkout_without_a_sha_is_not_ready(db: Session) -> None:
+
+
+def test_a_provisioned_checkout_without_a_sha_is_not_ready(tmp_path: Path) -> None:
     """A `git init` has landed but the sha is not recorded yet."""
-    project = Project(name="p")
-    db.add(project)
-    db.commit()
+    settings_override(app={"data_dir": str(tmp_path)})
+    project = Project(id=uuid.uuid4(), name="p")
     mark_checkout(project_dir(project))
 
     assert not has_workflow(project)
@@ -170,15 +172,11 @@ def test_a_provisioned_checkout_without_a_sha_is_not_ready(db: Session) -> None:
     assert has_workflow(project)
 
 
-def test_a_registered_checkout_without_a_sha_is_ready(
-    db: Session, tmp_path: Path
-) -> None:
+def test_a_registered_checkout_without_a_sha_is_ready(tmp_path: Path) -> None:
     """Registration records no sha for an unborn HEAD."""
     root = tmp_path / "registered"
     mark_checkout(root)
     project = Project(name="p", path=str(root))
-    db.add(project)
-    db.commit()
 
     assert project.workflow_sha is None
     assert has_workflow(project)

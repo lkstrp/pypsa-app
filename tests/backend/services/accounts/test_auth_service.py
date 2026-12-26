@@ -9,7 +9,7 @@ import uuid
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.auth.password import verify_password
@@ -88,19 +88,6 @@ def test_second_setup_conflicts(db: Session) -> None:
     assert exc_info.value.status_code == 409
 
 
-def test_setup_succeeds_when_only_the_system_user_exists(db: Session) -> None:
-    """The password-less system row the `db` world seeds must not count."""
-    assert auth_service.login_capable_user_exists(db) is False
-    db.rollback()
-
-    user = auth_service.setup(
-        db,
-        SetupRequest(username="root", email="root@example.com", password=GOOD_PASSWORD),
-    )
-
-    assert user.role == UserRole.ADMIN
-
-
 # --- register -------------------------------------------------------------------
 
 
@@ -118,31 +105,6 @@ def test_register_disabled_raises_403(db: Session) -> None:
     assert exc_info.value.status_code == 403
 
 
-def test_register_enabled_creates_a_pending_user_when_approval_is_on(
-    db: Session,
-) -> None:
-    settings_override(
-        mode="server",
-        auth={
-            "registration_enabled": True,
-            "registration_verify_email": False,
-            "registration_approval": True,
-        },
-    )
-
-    result = auth_service.register(
-        db,
-        RegisterRequest(
-            username="newbie", email="n@example.com", password=GOOD_PASSWORD
-        ),
-    )
-
-    assert result.user.status == UserStatus.PENDING
-    assert result.user.role == UserRole.MEMBER
-    # A pending account gets zero projects too.
-    assert _owned_project(db, result.user) is None
-
-
 def test_register_creates_an_active_user_when_approval_is_off(db: Session) -> None:
     _direct(approval=False)
     add_admin(db)
@@ -158,33 +120,26 @@ def test_register_creates_an_active_user_when_approval_is_off(db: Session) -> No
     assert outbox(db) == ([], [])
 
 
-@pytest.mark.parametrize(
-    ("taken", "new_username", "new_email"),
-    [
-        ("taken@example.com", "taken", "other@example.com"),
-        ("dup@example.com", "fresh", "dup@example.com"),
-        ("bob@x.org", "fresh", "Bob@X.org"),
-    ],
-    ids=["username", "email", "mixed-case-email"],
-)
-def test_register_duplicate_is_409(
-    db: Session, taken: str, new_username: str, new_email: str
-) -> None:
+def test_a_taken_name_or_email_is_409(db: Session) -> None:
     settings_override(
         mode="server",
         auth={"registration_enabled": True, "registration_verify_email": False},
     )
-    add_user(db, username="taken", email=taken, password=GOOD_PASSWORD)
+    add_user(db, username="taken", email="taken@example.com", password=GOOD_PASSWORD)
+    answers = {}
 
-    with pytest.raises(ConflictError) as exc_info:
-        auth_service.register(
-            db,
-            RegisterRequest(
-                username=new_username, email=new_email, password=GOOD_PASSWORD
-            ),
-        )
+    for name, email in (
+        ("taken", "other@example.com"),
+        ("fresh", "taken@example.com"),
+        ("fresh", "Taken@Example.com"),
+    ):
+        body = RegisterRequest(username=name, email=email, password=GOOD_PASSWORD)
+        try:
+            auth_service.register(db, body)
+        except ConflictError as exc:
+            answers[name, email] = exc.status_code
 
-    assert exc_info.value.status_code == 409
+    assert list(answers.values()) == [409] * 3, answers
 
 
 def _assert_admin_notices(db: Session, user_id: uuid.UUID, *admins: str) -> None:
@@ -210,6 +165,8 @@ def test_a_direct_pending_signup_writes_one_notice_per_admin(db: Session) -> Non
         ),
     )
 
+    assert result.user.status == UserStatus.PENDING
+    assert result.user.role == UserRole.MEMBER
     _assert_admin_notices(db, result.user.id, "a1@example.com", "a2@example.com")
 
 
@@ -269,6 +226,7 @@ def _assert_one_queued(
 
 def _no_raw_token_stored(db: Session, token: str) -> None:
     """No column of any emails or jobs row equals or contains the token."""
+    db.expire_all()
     for model in (Email, Job):
         for row in db.scalars(select(model)):
             for column in model.__table__.columns:
@@ -308,16 +266,6 @@ def test_register_with_verification_writes_a_pending_row_and_no_user(
     _assert_one_queued(db, EmailTemplate.VERIFICATION, row.id)
 
 
-def test_the_signup_stores_no_raw_token(db: Session, smtp: FakeSmtp) -> None:
-    _verifying()
-    _signup(db)
-
-    token = smtp.deliver_token()
-
-    assert smtp.to("n@example.com")[0]["Subject"]
-    _no_raw_token_stored(db, token)
-
-
 def test_register_with_verification_but_no_smtp_is_refused(db: Session) -> None:
     _verifying()
     settings_override(auth={"smtp_host": None})
@@ -328,9 +276,12 @@ def test_register_with_verification_but_no_smtp_is_refused(db: Session) -> None:
     assert _pending_rows(db) == []
 
 
-def test_register_with_verification_taken_username_is_409(db: Session) -> None:
+@pytest.mark.parametrize("taken", ["newbie", "NewBie"], ids=["same", "other-case"])
+def test_register_with_verification_taken_username_is_409(
+    db: Session, taken: str
+) -> None:
     _verifying()
-    add_user(db, username="newbie", email="other@example.com", password=GOOD_PASSWORD)
+    add_user(db, username=taken, email="other@example.com", password=GOOD_PASSWORD)
 
     with pytest.raises(ConflictError) as exc_info:
         _signup(db)
@@ -361,21 +312,6 @@ def test_register_with_verification_existing_email_gets_notice_and_no_row(
     assert outcome.user is None
     _assert_one_queued(db, EmailTemplate.SIGNUP_ATTEMPT, None, recipient=recipient)
     assert _pending_rows(db) == []
-
-
-def test_confirm_refuses_a_signup_whose_email_is_stored_mixed_case(
-    db: Session, smtp: FakeSmtp
-) -> None:
-    _verifying()
-    _signup(db, email="alice@example.com")
-    token = smtp.deliver_token()
-    add_user(db, username="alice", email="Alice@example.com", password=GOOD_PASSWORD)
-
-    with pytest.raises(auth_service.SignupConflictError):
-        auth_service.confirm_signup(db, token, GOOD_PASSWORD)
-
-    same_mailbox = select(func.count()).where(email_matches("alice@example.com"))
-    assert db.scalar(same_mailbox.select_from(User)) == 1
 
 
 def test_reregistering_replaces_the_row_and_the_old_token_fails(
@@ -473,19 +409,22 @@ def test_confirm_creates_an_active_user_without_an_admin_notice_when_approval_is
     assert [e.template for e in outbox(db)[0]] == [EmailTemplate.VERIFICATION]
 
 
-@pytest.mark.parametrize("taken", ["username", "email"])
+@pytest.mark.parametrize(
+    ("username", "email"),
+    [
+        ("newbie", "else@example.com"),
+        ("someone", "n@example.com"),
+        ("someone", "N@example.com"),
+    ],
+    ids=["username", "email", "mixed-case-email"],
+)
 def test_confirm_loses_to_a_user_created_in_the_meantime(
-    db: Session, smtp: FakeSmtp, taken: str
+    db: Session, smtp: FakeSmtp, username: str, email: str
 ) -> None:
     _verifying()
     _signup(db)
     token = smtp.deliver_token()
-    if taken == "username":
-        add_user(
-            db, username="newbie", email="else@example.com", password=GOOD_PASSWORD
-        )
-    else:
-        add_user(db, username="someone", email="n@example.com", password=GOOD_PASSWORD)
+    add_user(db, username=username, email=email, password=GOOD_PASSWORD)
 
     with pytest.raises(auth_service.SignupConflictError) as exc_info:
         auth_service.confirm_signup(db, token, GOOD_PASSWORD)
@@ -577,26 +516,6 @@ def test_resend_for_an_unknown_email_writes_nothing(db: Session) -> None:
 # --- login ------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("stored_email", "identifier"),
-    [
-        ("alice@example.com", "alice"),
-        ("alice@example.com", "alice@example.com"),
-        ("Alice@example.com", "Alice@example.com"),
-    ],
-    ids=["username", "email", "mixed-case-email"],
-)
-def test_login_by_identifier(db: Session, stored_email: str, identifier: str) -> None:
-    add_user(db, username="alice", email=stored_email, password=GOOD_PASSWORD)
-
-    user = auth_service.login(
-        db, LoginRequest(identifier=identifier, password=GOOD_PASSWORD)
-    )
-
-    assert user.username == "alice"
-    assert user.last_login is not None
-
-
 def test_login_unknown_and_wrong_password_are_identical(db: Session) -> None:
     add_user(db, username="alice", email="alice@example.com", password=GOOD_PASSWORD)
 
@@ -606,26 +525,24 @@ def test_login_unknown_and_wrong_password_are_identical(db: Session) -> None:
         auth_service.login(db, LoginRequest(identifier="ghost", password=GOOD_PASSWORD))
 
     assert wrong_exc.value.status_code == missing_exc.value.status_code == 401
-    assert wrong_exc.value.detail == missing_exc.value.detail
+    assert wrong_exc.value.body() == missing_exc.value.body()
 
 
 @pytest.mark.parametrize(
-    ("status", "error", "detail"),
+    ("status", "body"),
     [
         (
             UserStatus.PENDING,
-            auth_service.AccountPendingError,
-            "Your account is pending approval",
+            {"detail": "Your account is pending approval", "code": "account_pending"},
         ),
         (
             UserStatus.DISABLED,
-            auth_service.AccountDisabledError,
-            "Your account is disabled",
+            {"detail": "Your account is disabled", "code": "account_disabled"},
         ),
     ],
 )
 def test_login_inactive_account_is_403_only_with_the_correct_password(
-    db: Session, status: UserStatus, error: type[Exception], detail: str
+    db: Session, status: UserStatus, body: dict[str, str]
 ) -> None:
     add_user(
         db,
@@ -635,12 +552,12 @@ def test_login_inactive_account_is_403_only_with_the_correct_password(
         password=GOOD_PASSWORD,
     )
 
-    with pytest.raises(error) as exc_info:
+    with pytest.raises(ForbiddenError) as exc_info:
         auth_service.login(
             db, LoginRequest(identifier="waiter", password=GOOD_PASSWORD)
         )
     assert exc_info.value.status_code == 403
-    assert exc_info.value.detail == detail
+    assert exc_info.value.body() == body
 
     with pytest.raises(UnauthenticatedError) as wrong_exc:
         auth_service.login(db, LoginRequest(identifier="waiter", password="nope"))

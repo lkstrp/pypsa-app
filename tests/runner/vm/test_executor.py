@@ -354,6 +354,8 @@ async def test_a_failed_exec_start_still_destroys_the_vm(
     assert result.exit_code == -1
     assert "could not be started" in result.stderr
     assert "MicrosandboxError" in result.stderr
+    assert result.vm_seconds > 0
+    assert result.vm_cpus > 0
     [vm] = created
     assert vm.destroy_calls == 1
     _assert_clean(started_host)
@@ -567,18 +569,6 @@ async def test_a_vm_call_result_carries_the_vm_seconds_and_class_cpus(
 
     assert result.vm_seconds > 0
     assert result.vm_cpus == started_host.settings.dryrun_cpus
-
-
-async def test_a_start_failure_result_still_carries_the_vm_metering(
-    runtime: MicroVMRuntime, fake_sdk: FakeSandboxSDK, workdir: Path
-) -> None:
-    fake_sdk.exec_error = MicrosandboxError("no exec")
-
-    result = await collect(runtime.surface().executor, _call(["echo", "hi"], workdir))
-
-    assert result.exit_code == -1
-    assert result.vm_seconds > 0
-    assert result.vm_cpus > 0
 
 
 @pytest.mark.parametrize("exec_fails", [False, True])

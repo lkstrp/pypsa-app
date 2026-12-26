@@ -351,19 +351,13 @@ def test_git_failure_surfaces_as_git_error(
 def test_a_registered_project_reads_its_own_directory(
     project: tuple[Project, Path], tmp_path: Path
 ) -> None:
-    # The same checkout, reached through Project.path instead of the id-keyed dir.
+    # The same clone, reached through Project.path instead of the id-keyed dir.
     _proj, wd = project
     registered = Project(id=uuid.uuid4(), name="r", path=str(wd))
 
     assert has_workflow(registered) is True
     assert current_branch(registered) == "main"
     assert project_dir(registered) == wd
-
-
-def test_current_branch_returns_the_branch_name(project: tuple[Project, Path]) -> None:
-    proj, wd = project
-
-    assert current_branch(proj) == git("rev-parse", "--abbrev-ref", "HEAD", cwd=wd)
 
 
 def test_current_branch_is_none_when_detached(project: tuple[Project, Path]) -> None:

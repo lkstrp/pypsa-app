@@ -233,24 +233,6 @@ def world(engine_db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     return World(engine_db, tmp_path, monkeypatch)
 
 
-async def test_a_complete_review_is_stored_with_the_hash_read_by_read_bundle(
-    world: World,
-) -> None:
-    bundle = world.bundle()
-
-    events = await world.run()
-
-    review, reviewed_hash = world.stored()
-    assert reviewed_hash == bundle_hash(bundle)
-    assert BundleReview.model_validate(review).plain_summary == SUMMARY
-    assert review["outcome"] == "reviewed"
-    assert review["findings"][0]["target"] == "frame"
-    outer = next(c for c in tool_calls(events) if c.name == "bundle_review")
-    child = [c for c in tool_calls(events) if c.agent == "bundle_review"]
-    assert {c.name for c in child} == {"read_bundle"}
-    assert all(c.parent_id == outer.id for c in child)
-
-
 async def test_the_review_adds_its_report_part_after_the_reviewers_calls(
     world: World,
 ) -> None:
@@ -277,10 +259,10 @@ async def test_the_review_adds_its_report_part_after_the_reviewers_calls(
     assert all(parts.index(c) < parts.index(part) for c in child)
 
 
-async def test_read_bundle_hands_the_reviewer_its_material(world: World) -> None:
-    world.bundle()
+async def test_a_review_is_stored_and_reported_over_what_it_read(world: World) -> None:
+    bundle = world.bundle()
 
-    await world.run()
+    events = await world.run()
 
     material = SCRIPT.read_result
     assert material["question"] == GOOD_SPECS["question"]["value"]
@@ -288,6 +270,24 @@ async def test_read_bundle_hands_the_reviewer_its_material(world: World) -> None
     assert "topic_card: heat-decarbonisation" in material["cited_ids"]
     assert "generation_conversion/wind" in " ".join(material["cited_ids"])
     assert material["check_study_verdict"]
+
+    review, reviewed_hash = world.stored()
+    assert reviewed_hash == bundle_hash(bundle)
+    assert BundleReview.model_validate(review).plain_summary == SUMMARY
+    assert review["outcome"] == "reviewed"
+    assert review["findings"][0]["target"] == "frame"
+    outer = next(c for c in tool_calls(events) if c.name == "bundle_review")
+    child = [c for c in tool_calls(events) if c.agent == "bundle_review"]
+    assert {c.name for c in child} == {"read_bundle"}
+    assert all(c.parent_id == outer.id for c in child)
+
+    (report,) = world.reports()
+    assert report.outcome is Outcome.DONE
+    assert report.fields == SCRIPT.returned["report"]
+    stored = BundleReviewReport.model_validate_json(json.dumps(report.fields))
+    assert stored.plain_summary == SUMMARY
+    (result,) = tool_results(events, "bundle_review")
+    assert '"outcome": "done"' in result.summary
 
 
 async def test_the_bundle_changing_after_the_read_keeps_the_read_hash(
@@ -356,20 +356,6 @@ async def test_with_no_bundle_read_bundle_errors_and_the_report_is_not_reviewabl
     assert "no bundle to review" in SCRIPT.read_result["error"]
     assert SCRIPT.returned["report"]["outcome"] == "not_reviewable"
     assert world.stored() == (None, None)
-
-
-async def test_chats_tool_result_and_the_stored_report_match(world: World) -> None:
-    world.bundle()
-
-    events = await world.run()
-
-    (report,) = world.reports()
-    assert report.outcome is Outcome.DONE
-    assert report.fields == SCRIPT.returned["report"]
-    stored = BundleReviewReport.model_validate_json(json.dumps(report.fields))
-    assert stored.plain_summary == SUMMARY
-    (result,) = tool_results(events, "bundle_review")
-    assert '"outcome": "done"' in result.summary
 
 
 async def test_the_dry_run_folds_the_bundle_to_the_review_path(world: World) -> None:
@@ -448,8 +434,7 @@ async def test_the_knowledge_tools_hide_without_knowledge() -> None:
 
 
 def test_the_spawn_tool_stales_the_study_its_review_writes() -> None:
-    # `on_report` stores the review, so the client must refetch the study
-    # that marks the review stale in the timeline.
+    # `on_report` stores the review, so the client must refetch the study card.
     tool = spawn_tools(chat_graph(), "chat", FAMILIES).tools["bundle_review"]
     assert "study" in tool.tool_def.metadata["touches"]  # type: ignore[index]
 

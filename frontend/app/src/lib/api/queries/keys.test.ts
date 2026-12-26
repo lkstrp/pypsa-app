@@ -62,10 +62,6 @@ describe("keys", () => {
     ])
   })
 
-  it("keeps the session view off the session-list prefix", () => {
-    expect(agentKeys.session("s1")[0]).not.toBe(agentKeys.sessions()[0])
-  })
-
   it("keys every network read under one version of one record", () => {
     expect(networkKeys.list("p1")).toEqual(["project-networks", "p1"])
     expect(networkKeys.project("p1")).toEqual(["network-data", "p1"])
@@ -122,13 +118,6 @@ describe("keys", () => {
       "map-sources",
       "AC",
     ])
-  })
-
-  it("moves every read of a record to a new key when its version moves", () => {
-    expect(hashKey(networkKeys.detail("p1", "n1", "v1"))).not.toBe(
-      hashKey(networkKeys.detail("p1", "n1", "v2")),
-    )
-    expect(networkKeys.detail("p1", "n1", "v1").slice(0, 2)).toEqual(networkKeys.project("p1"))
   })
 
   it("keeps the project roots disjoint and nested as the invalidations expect", () => {

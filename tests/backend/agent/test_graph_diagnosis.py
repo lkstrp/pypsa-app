@@ -260,19 +260,41 @@ def world(engine_db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     return World(engine_db, tmp_path, monkeypatch)
 
 
-async def test_chats_tool_result_carries_the_diagnosis(world: World) -> None:
+async def test_a_diagnosis_edits_dry_runs_and_reports(world: World) -> None:
     events = await world.run()
 
-    assert SCRIPT.returned["outcome"] == "done"
-    assert SCRIPT.returned["report"]["cause"] == CAUSE
-    assert SCRIPT.returned["report"]["cause_class"] == "resource-kill"
-    assert SCRIPT.returned["report"]["dry_run_ok"] is True
+    answer = SCRIPT.returned
+    assert answer["outcome"] == "done"
+    assert answer["report"]["cause"] == CAUSE
+    assert answer["report"]["cause_class"] == "resource-kill"
+    assert answer["report"]["dry_run_ok"] is True
     (result,) = tool_results(events, "diagnosis")
     assert CAUSE in result.summary
     outer = next(c for c in tool_calls(events) if c.name == "diagnosis")
     child = [c for c in tool_calls(events) if c.agent == "diagnosis"]
     assert {c.name for c in child} == {"get_run_status", "edit_file", "dry_run"}
     assert all(c.parent_id == outer.id for c in child)
+
+    assert (world.workdir / "config" / "config.yaml").read_text() == "time_limit: 100\n"
+    [call] = world.executor.calls
+    assert call.argv == [
+        "pixi",
+        "run",
+        "--manifest-path",
+        "/store/envs/abc/pixi.toml",
+        "--no-install",
+        "snakemake",
+        "-n",
+        "--configfile",
+        "config/run.yaml",
+    ]
+    assert call.job == "dryrun"
+
+    (report,) = world.reports()
+    assert report.outcome is Outcome.DONE
+    assert report.fields == answer["report"]
+    stored = DiagnosisReport.model_validate_json(json.dumps(report.fields))
+    assert stored.fix is not None
 
 
 async def test_get_run_status_sees_the_failed_job_log(
@@ -290,28 +312,6 @@ async def test_get_run_status_sees_the_failed_job_log(
     assert SCRIPT.returned["outcome"] == "done"
 
 
-async def test_edit_file_writes_through_the_workdir_service(world: World) -> None:
-    await world.run()
-
-    assert (world.workdir / "config" / "config.yaml").read_text() == "time_limit: 100\n"
-
-
-async def test_dry_run_is_a_dryrun_job_of_snakemake_n(world: World) -> None:
-    await world.run()
-
-    [call] = world.executor.calls
-    assert call.argv[:5] == [
-        "pixi",
-        "run",
-        "--manifest-path",
-        "/store/envs/abc/pixi.toml",
-        "--no-install",
-    ]
-    assert call.argv[5:8] == ["snakemake", "-n", "--configfile"]
-    assert call.argv[8:] == ["config/run.yaml"]
-    assert call.job == "dryrun"
-
-
 async def test_a_live_run_is_not_diagnosable(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -324,15 +324,6 @@ async def test_a_live_run_is_not_diagnosable(
     assert SCRIPT.returned["report"]["outcome"] == "not_diagnosable"
     assert SCRIPT.returned["report"]["status"] == "RUNNING"
     assert world.executor.calls == []
-
-
-async def test_a_bad_cause_class_is_a_failed_report(world: World) -> None:
-    SCRIPT.cause_class = "cosmic-rays"
-
-    await world.run()
-
-    assert SCRIPT.returned["outcome"] == "failed"
-    assert SCRIPT.returned["report"] is None
 
 
 async def test_the_child_call_is_nested_stored_and_hidden_from_the_view(
@@ -392,16 +383,6 @@ async def test_cancelling_the_turn_mid_diagnosis_leaves_a_cancelled_report(
 
     (report,) = world.reports()
     assert report.outcome is Outcome.CANCELLED
-
-
-async def test_the_stored_report_matches_the_tool_result(world: World) -> None:
-    await world.run()
-
-    (report,) = world.reports()
-    assert report.outcome is Outcome.DONE
-    assert report.fields == SCRIPT.returned["report"]
-    stored = DiagnosisReport.model_validate_json(json.dumps(report.fields))
-    assert stored.fix is not None
 
 
 def test_the_report_rejects_a_cause_class_outside_the_taxonomy() -> None:

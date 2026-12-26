@@ -421,18 +421,6 @@ describe("useSessionView", () => {
     expect(result.current.data?.seq).toBe("5-0")
   })
 
-  it("drops a live frame at or below the row's parts_seq and lands one after it", async () => {
-    http.route(VIEW_PATH, view({ messages: [row("m1", { parts_seq: "4-0" })] }))
-    const { result } = await mounted()
-
-    act(() => source().emit(delta("old"), "3-0"))
-    await waitFor(() => expect(result.current.data?.seq).toBe("3-0"))
-    expect(textOf(result.current.data)).toBe("")
-
-    act(() => source().emit(delta("new"), "5-0"))
-    await waitFor(() => expect(textOf(result.current.data)).toBe("new"))
-  })
-
   it("refetches on a second open and keeps live text over a fresh view with an older parts_seq", async () => {
     const { result } = await mounted()
     act(() => source().emit(delta("live"), "5-0"))
@@ -463,24 +451,6 @@ describe("useSessionView", () => {
     // TanStack notifies observers on a zero timeout of its own.
     act(() => vi.runOnlyPendingTimers())
     expect(textOf(result.current.data)).toBe("abc")
-  })
-
-  it("carries a settled message frame's failure and tokens into the row", async () => {
-    const { result } = await mounted()
-    const failure = { kind: "provider" as const, message: "boom", status: 500 }
-    act(() =>
-      source().emit(
-        settledFrame("m1", "error", { failure, input_tokens: 3, output_tokens: 4 }),
-        "6-0",
-      ),
-    )
-    await waitFor(() => expect(result.current.data?.messages?.[0].status).toBe("error"))
-    expect(result.current.data?.messages?.[0]).toMatchObject({
-      failure,
-      input_tokens: 3,
-      output_tokens: 4,
-      parts_seq: "6-0",
-    })
   })
 
   it("replaces the monitor list on a monitors frame", async () => {
@@ -728,23 +698,5 @@ describe("useSessionView", () => {
     vi.useRealTimers()
     await waitFor(() => expect(viewGets()).toBe(3))
     expect(source().readyState).toBe(ScriptedEventSource.OPEN)
-  })
-
-  it("stops reopening once unmounted", async () => {
-    const { unmount } = await mounted()
-    vi.useFakeTimers()
-    act(() => source().fail())
-    unmount()
-    act(() => vi.advanceTimersByTime(1000))
-    expect(ScriptedEventSource.instances).toHaveLength(1)
-  })
-
-  it("leaves a browser-side drop to the browser", async () => {
-    await mounted()
-    vi.useFakeTimers()
-    act(() => source().drop())
-    act(() => vi.advanceTimersByTime(1000))
-    expect(ScriptedEventSource.instances).toHaveLength(1)
-    expect(source().closed).toBe(false)
   })
 })

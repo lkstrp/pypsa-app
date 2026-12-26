@@ -35,6 +35,7 @@ def test_a_read_before_settle_comes_from_the_local_file(
 
     assert console.read(run.id, 2, 3) == b"234"
     assert console.tail(run.id, 100) == "0123456789"
+    assert console.read(make_run().id, 0, 100) == b""
 
 
 def test_a_read_with_the_local_file_gone_streams_the_blob(
@@ -67,16 +68,6 @@ def test_a_failed_cache_fetch_reads_as_empty(
 
     assert console.read(run.id, 0, 100) == b""
     assert console.tail(run.id, 100) == ""
-
-
-def test_a_bucketless_stack_reads_the_local_file(
-    db: Session, make_run: Callable[..., Run]
-) -> None:
-    run = make_run()
-    console.append(run.id, "hello\n")
-
-    assert console.read(run.id, 0, 100) == b"hello\n"
-    assert console.read(make_run().id, 0, 100) == b""
 
 
 def test_a_stream_resolves_the_blob_once(

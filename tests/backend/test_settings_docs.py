@@ -89,11 +89,11 @@ def test_no_sentinel_in_generated_output() -> None:
     assert DERIVED_DATABASE_URL not in generate_docs()
 
 
-def test_every_field_sits_under_its_category_heading() -> None:
+def test_every_field_has_one_docs_row_with_its_category_mode_and_editable() -> None:
     rows = _doc_rows()
     for spec in FIELDS.values():
-        sections = [h for h, cells in rows if cells[0] == spec.env_var]
-        assert sections == [spec.category], spec.name
+        found = [(h, *cells[3:]) for h, cells in rows if cells[0] == spec.env_var]
+        assert found == [(spec.category, spec.scope, spec.editable)], spec.name
     app_sections = [h for h, _ in rows if h in CATEGORY_ORDER]
     ordered = [c for c in CATEGORY_ORDER if c in app_sections]
     assert list(dict.fromkeys(app_sections)) == ordered
@@ -105,34 +105,6 @@ def test_exec_host_rows_keep_their_own_names_next_to_the_app_ones() -> None:
     assert rows["EXEC_HOST_SECRET"] == "exec-host"
     assert rows["PYPSA_APP_RUNS_EXEC_RUNTIME"] == "server"
     assert rows["PYPSA_APP_RUNS_EXEC_HOST_SECRET"] == "server"
-
-
-def test_generated_output_carries_the_worker_section() -> None:
-    env_text = generate_env()
-    docs_text = generate_docs()
-    for key in (
-        "PYPSA_APP_RUNS_WORKER_KINDS",
-        "PYPSA_APP_RUNS_WORKER_RUNS",
-        "PYPSA_APP_RUNS_WORKER_TASKS",
-        "PYPSA_APP_RUNS_WORKER_TURNS",
-        "PYPSA_APP_RUNS_WORKER_IO",
-    ):
-        assert f"{key}=" in env_text
-        assert f"`{key}`" in docs_text
-    assert "Worker" in docs_text
-    assert "WORKER_CONCURRENCY" not in env_text
-
-
-def test_docs_mode_column_matches_field_scopes() -> None:
-    rows = {cells[0]: cells[3] for _, cells in _doc_rows()}
-    for name, spec in FIELDS.items():
-        assert rows.get(spec.env_var) == spec.scope, name
-
-
-def test_docs_editable_column_matches_field_editable() -> None:
-    rows = {cells[0]: cells[4] for _, cells in _doc_rows()}
-    for name, spec in FIELDS.items():
-        assert rows.get(spec.env_var) == spec.editable, name
 
 
 def test_committed_docs_match_the_generator() -> None:

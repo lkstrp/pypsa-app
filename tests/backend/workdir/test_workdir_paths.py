@@ -1,20 +1,13 @@
 """The project root, app dir, sessions, bundle runs and the wiring around them."""
 
 import json
-import shutil
 import uuid
 from pathlib import Path
 
 import pytest
-from fastapi import APIRouter, FastAPI
-from fastapi.testclient import TestClient
 
-from pypsa_app.backend.api.routes.projects import router as projects_router
-from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import NotFoundError
-from pypsa_app.backend.models import Project, ProjectRole
-from pypsa_app.backend.services.networks.reconcile import reconcile
-from pypsa_app.backend.services.projects.delete import delete_project
+from pypsa_app.backend.models import Project
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.networks import upload_listing_rel
 from pypsa_app.backend.workdir.paths import (
@@ -37,15 +30,9 @@ from pypsa_app.backend.workdir.paths import (
 from runner.plugin.pypsa_app_snapshot._rules import is_excluded
 from tests.support.git import mark_checkout
 from tests.support.settings import settings_override
-from tests.support.users import editor_access
 from tests.support.workdir import (
     put_file,
 )
-
-
-@pytest.fixture
-def routers() -> tuple[tuple[APIRouter, str], ...]:
-    return ((projects_router, "/projects"),)
 
 
 def _detached(**kwargs) -> Project:
@@ -56,7 +43,8 @@ def _detached(**kwargs) -> Project:
 # --- resolution -----------------------------------------------------------
 
 
-def test_project_dir_is_keyed_under_projects_path(engine_db) -> None:
+def test_project_dir_is_keyed_under_projects_path(tmp_path: Path) -> None:
+    settings_override(app={"data_dir": str(tmp_path)})
     project = _detached()
 
     path = project_dir(project)
@@ -65,31 +53,28 @@ def test_project_dir_is_keyed_under_projects_path(engine_db) -> None:
     assert not path.exists()
 
 
-def test_project_dir_is_the_registered_path_when_set(engine_db, tmp_path) -> None:
+def test_project_dir_is_the_registered_path_when_set(tmp_path: Path) -> None:
     project = _detached(path=str(tmp_path / "elsewhere" / "wf"))
 
     assert project_dir(project) == tmp_path / "elsewhere" / "wf"
 
 
-def test_explicit_projects_root_wins(engine_db, tmp_path: Path) -> None:
+def test_explicit_projects_root_wins(tmp_path: Path) -> None:
     settings_override(app={"projects_root": str(tmp_path / "proot")}, mode="server")
 
     assert settings.projects_path == tmp_path / "proot"
 
 
-def test_ensure_app_dir_writes_the_project_identity(either_env) -> None:
-    _db, _user, project = either_env
+def test_ensure_app_dir_writes_the_project_identity(either) -> None:
+    path = ensure_app_dir(either)
 
-    path = ensure_app_dir(project)
-
-    assert path == project_dir(project) / ".pypsa-app"
+    assert path == project_dir(either) / ".pypsa-app"
     assert json.loads((path / "project.json").read_text()) == {
-        "project_id": str(project.id)
+        "project_id": str(either.id)
     }
 
 
-def test_ensure_app_dir_leaves_an_existing_identity_alone(store_env) -> None:
-    _db, _user, project = store_env
+def test_ensure_app_dir_leaves_an_existing_identity_alone(project) -> None:
     ensure_app_dir(project)
     (app_dir(project) / "project.json").write_text('{"project_id": "kept"}')
 
@@ -122,8 +107,7 @@ def test_snapshot_marker_lies_under_a_path_snapshots_leave_out(
     assert is_excluded(rel)
 
 
-def test_session_dir_sits_under_the_app_dir(store_env) -> None:
-    _db, _user, project = store_env
+def test_session_dir_sits_under_the_app_dir(project) -> None:
     sid = uuid.uuid4()
 
     path = session_dir(project, sid)
@@ -132,30 +116,26 @@ def test_session_dir_sits_under_the_app_dir(store_env) -> None:
     assert not path.exists()
 
 
-def test_create_session_dir_creates_it(either_env) -> None:
-    _db, _user, project = either_env
+def test_create_session_dir_creates_it(either) -> None:
     sid = uuid.uuid4()
 
-    path = create_session_dir(project, sid)
+    path = create_session_dir(either, sid)
 
-    assert path == session_dir(project, sid)
+    assert path == session_dir(either, sid)
     assert path.is_dir()
-    assert (app_dir(project) / "project.json").exists()
+    assert (app_dir(either) / "project.json").exists()
 
 
 def test_create_session_dir_needs_no_checkout_for_a_provisioned_project(
-    engine_db,
+    tmp_path: Path,
 ) -> None:
-    with new_session() as db:
-        project = Project(name="p")
-        db.add(project)
-        db.commit()
-        db.refresh(project)
+    settings_override(app={"data_dir": str(tmp_path)})
+    project = _detached()
 
-        path = create_session_dir(project, uuid.uuid4())
+    path = create_session_dir(project, uuid.uuid4())
 
-        assert path.is_dir()
-        assert not (project_dir(project) / ".git").exists()
+    assert path.is_dir()
+    assert not (project_dir(project) / ".git").exists()
 
 
 # --- study runs --------------------------------------------------------------
@@ -171,9 +151,8 @@ def test_study_run_configfile_renders_the_posix_relpath() -> None:
 
 
 def test_study_run_config_file_creates_the_run_dir_under_the_session(
-    store_env,
+    project,
 ) -> None:
-    _db, _user, project = store_env
     sid, rid = uuid.uuid4(), uuid.uuid4()
 
     path = study_run_config_file(project, sid, rid)
@@ -185,8 +164,7 @@ def test_study_run_config_file_creates_the_run_dir_under_the_session(
     assert not path.exists()
 
 
-def test_study_run_config_file_matches_the_configfile_relpath(store_env) -> None:
-    _db, _user, project = store_env
+def test_study_run_config_file_matches_the_configfile_relpath(project) -> None:
     sid, rid = uuid.uuid4(), uuid.uuid4()
 
     path = study_run_config_file(project, sid, rid)
@@ -195,100 +173,40 @@ def test_study_run_config_file_matches_the_configfile_relpath(store_env) -> None
 
 
 def test_study_run_config_file_refuses_a_checkout_less_provisioned_project(
-    engine_db,
+    tmp_path: Path,
 ) -> None:
-    with new_session() as db:
-        project = Project(name="p")
-        db.add(project)
-        db.commit()
-        db.refresh(project)
+    settings_override(app={"data_dir": str(tmp_path)})
 
-        with pytest.raises(WorkflowNotReadyError):
-            study_run_config_file(project, uuid.uuid4(), uuid.uuid4())
+    with pytest.raises(WorkflowNotReadyError):
+        study_run_config_file(_detached(), uuid.uuid4(), uuid.uuid4())
 
 
 # --- wiring ---------------------------------------------------------------
 
 
-def test_create_project_route_leaves_only_the_app_dir(app: FastAPI) -> None:
-    client = TestClient(app)
-
-    response = client.post("/projects/", json={"name": "fresh"})
-
-    assert response.status_code == 201
-    project_id = response.json()["id"]
-    workdir = settings.projects_path / project_id
-    # The app-owned container exists the moment the row does, no fill needed.
-    assert (workdir / ".pypsa-app" / "project.json").is_file()
-    # But no workflow content yet, a fill still needs an empty-of-repo target.
-    assert not (workdir / ".git").exists()
-
-
-async def test_cascade_delete_removes_the_workdir(nc_workdir_env) -> None:
-    db, _user, project, _source = nc_workdir_env
-    reconcile(project)
-    db.commit()
-    workdir = project_dir(project)
-
-    await delete_project(
-        db,
-        editor_access(project, role=ProjectRole.OWNER),
-    )
-
-    assert not workdir.exists()
-
-
 def test_delete_project_files_leaves_a_registered_directory_in_place(
-    registered_env,
+    registered,
 ) -> None:
-    _db, _user, project = registered_env
-    ensure_app_dir(project)
-    put_file(project, "Snakefile")
+    ensure_app_dir(registered)
+    put_file(registered, "Snakefile")
 
-    delete_project_files(Path(project.path), registered=True)
+    delete_project_files(Path(registered.path), registered=True)
 
-    assert (Path(project.path) / "Snakefile").exists()
-    assert not (Path(project.path) / ".pypsa-app").exists()
-
-
-async def test_cascade_delete_keeps_a_registered_directory(
-    registered_env, nc_file: Path
-) -> None:
-    db, _user, project = registered_env
-    ensure_app_dir(project)
-    source = Path(project.path) / "results" / "net.nc"
-    source.parent.mkdir(parents=True)
-    shutil.copy(nc_file, source)
-    reconcile(project)
-    promoted = Path(project.path) / "results" / "net.record"
-    db.commit()
-    owned = Path(project.path)
-
-    await delete_project(
-        db,
-        editor_access(project, role=ProjectRole.OWNER),
-    )
-
-    assert owned.is_dir()  # noqa: ASYNC240 single cheap local-FS stat
-    assert source.exists()
-    assert not (owned / ".pypsa-app" / "project.json").exists()
-    # A file inside the user's directory is never unlinked, only forgotten.
-    assert promoted.exists()
+    assert (Path(registered.path) / "Snakefile").exists()
+    assert not (Path(registered.path) / ".pypsa-app").exists()
 
 
 # --- identity ----------------------------------------------------------------
 
 
-def test_read_project_identity_round_trips_write_project_identity(store_env) -> None:
-    _db, _user, project = store_env
+def test_read_project_identity_round_trips_write_project_identity(project) -> None:
 
     write_project_identity(project)
 
     assert read_project_identity(project_dir(project)) == project.id
 
 
-def test_write_project_identity_overwrites_a_stale_id(store_env) -> None:
-    _db, _user, project = store_env
+def test_write_project_identity_overwrites_a_stale_id(project) -> None:
     ensure_app_dir(project)
     stale_id = uuid.uuid4()
     (app_dir(project) / "project.json").write_text(

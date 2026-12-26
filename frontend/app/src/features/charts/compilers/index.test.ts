@@ -20,20 +20,16 @@ describe("compileChart over the gallery fixtures", () => {
     expect(cases.length).toBe(46)
   })
 
-  it.each(cases)("compiles %s in light and dark", (name) => {
+  it.each(cases)("compiles %s in light and dark, with no theme name and no data key", (name) => {
     for (const isDark of [false, true]) {
       const compiled = compileChart(fixture(name), compileOptions(fixture(name), isDark))
       expect(compiled.height).toBeGreaterThanOrEqual(240)
       expect(compiled.option.backgroundColor).toBe("transparent")
       expect(compiled.option.textStyle?.color).toBe(chartTheme(isDark).ink)
+      expect(stringsIn(compiled.option)).not.toContain(BUILTIN_THEME)
+      expect(keysIn(compiled.option).has("colorKey")).toBe(false)
+      expect(keysIn(compiled.option).has("labelKey")).toBe(false)
     }
-  })
-
-  it.each(cases)("%s carries no theme name and no colorKey", (name) => {
-    const { option } = compileChart(fixture(name), compileOptions(fixture(name), true))
-    expect(stringsIn(option)).not.toContain(BUILTIN_THEME)
-    expect(keysIn(option).has("colorKey")).toBe(false)
-    expect(keysIn(option).has("labelKey")).toBe(false)
   })
 
   it.each(cases)("%s lays out into a given height unchanged", (name) => {

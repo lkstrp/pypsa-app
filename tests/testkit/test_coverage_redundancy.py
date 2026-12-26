@@ -17,6 +17,9 @@ from tools.coverage_redundancy import (
     main,
 )
 
+# One worker collects the planted runs once for every test that reads them.
+pytestmark = pytest.mark.xdist_group("coverage-redundancy")
+
 _PYPROJECT = """\
 [project]
 name = "planted"
@@ -104,21 +107,15 @@ def runs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, _Run]:
     return out
 
 
-def test_narrow_is_nominated_with_wide_as_cover(runs: dict[str, _Run]) -> None:
-    by_name = {c.test_id.split("::")[-1]: c for c in runs["full"].analysis.candidates}
-    assert "test_narrow" in by_name
-    assert any("test_wide" in t for t in by_name["test_narrow"].covered_by)
-    assert by_name["test_narrow"].area == "other"
-    assert by_name["test_narrow"].lines == 2
-
-
-def test_wide_is_not_nominated(runs: dict[str, _Run]) -> None:
-    assert all("test_wide" not in c.test_id for c in runs["full"].analysis.candidates)
-
-
-def test_skipped_tests_are_not_nominated(runs: dict[str, _Run]) -> None:
-    names = {c.test_id.split("::")[-1] for c in runs["full"].analysis.candidates}
-    assert not names & {"test_skips_midway", "test_marked_skip"}
+def test_only_the_covered_test_is_nominated_with_its_cover(
+    runs: dict[str, _Run],
+) -> None:
+    # The wide test covers more than the others and the skipped ones never count.
+    [narrow] = runs["full"].analysis.candidates
+    assert narrow.test_id.endswith("::test_narrow")
+    assert [t.split("::")[-1] for t in narrow.covered_by] == ["test_wide"]
+    assert narrow.area == "other"
+    assert narrow.lines == 2
 
 
 def test_baseline_has_package_and_file_entries(runs: dict[str, _Run]) -> None:
@@ -138,15 +135,14 @@ def test_compare_reports_the_lines_only_the_old_run_measured(
     assert lost["pkg/mod.py"].lines == _G_LINES
 
 
-def test_compare_against_itself_reports_nothing(runs: dict[str, _Run]) -> None:
-    data = runs["full"].data
-    assert compare(data, data) == {}
-
-
-def test_compare_cli_exit_codes(runs: dict[str, _Run]) -> None:
+def test_compare_cli_exit_codes(
+    runs: dict[str, _Run], capsys: pytest.CaptureFixture[str]
+) -> None:
     full, narrowed = runs["full"].data, runs["narrowed"].data
     assert main(["compare", str(full), str(narrowed)]) == 1
+    assert capsys.readouterr().out.startswith("pkg/mod.py: lines 6-7; ")
     assert main(["compare", str(full), str(full)]) == 0
+    assert capsys.readouterr().out == ""
 
 
 def test_line_only_data_is_rejected(runs: dict[str, _Run], tmp_path: Path) -> None:

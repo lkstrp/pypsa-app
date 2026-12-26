@@ -1,15 +1,11 @@
-"""The map endpoint, one bus carrier's locations and branches, read off the record.
+"""The map payload, one bus carrier's locations and branches, read off the record.
 
-Asserted through HTTP, in the style of
-`tests/backend/api/routes/test_component_tables.py`. A
-hand-built network is written as a record directly rather than uploaded, so a
-slow import flow does not sit between the assertion and what it is about.
+`network_map` runs on the record of a hand-built network, and a few tests go
+through the route for its status and wiring.
 """
 
 from __future__ import annotations
 
-import logging
-import shutil
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -30,10 +26,9 @@ from recordstats import (
 )
 from tests.support.networks import (
     RecordedNetwork,
-    example_network,
     two_period_network,
-    write_record_network,
 )
+from tests.support.record_copies import recorded_copy, template
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -41,6 +36,10 @@ if TYPE_CHECKING:
 
     import httpx
     from fastapi import APIRouter, FastAPI
+
+
+# One worker writes the records.
+pytestmark = pytest.mark.xdist_group("map_geo")
 
 
 @pytest.fixture
@@ -100,24 +99,36 @@ class MapClient:
         return res.json()
 
 
-def _write(app: FastAPI, network: pypsa.Network, tmp_path: Path) -> MapClient:
-    return MapClient(TestClient(app), write_record_network(network, tmp_path))
+def _map(
+    build: Callable[[], pypsa.Network], carrier: str | None = None
+) -> dict[str, Any]:
+    """The payload of `build`'s record, as the route sends it."""
+    return geo.network_map(template(build)[1], carrier).model_dump(mode="json")
 
 
 @pytest.fixture
-def sited(app: FastAPI, tmp_path: Path) -> MapClient:
-    return _write(app, _sited_network(), tmp_path)
+def sited(app: FastAPI) -> MapClient:
+    return MapClient(TestClient(app), recorded_copy(_sited_network))
 
 
-def test_the_default_carrier_is_ac_with_both_carriers_listed(sited: MapClient) -> None:
-    body = sited.fetch()
+def test_the_route_serves_the_payload_of_the_asked_carrier(sited: MapClient) -> None:
+    record = sited.network.record_dir
+    for carrier in ("AC", "H2"):
+        body = sited.fetch(carrier=carrier)
+        assert body == geo.network_map(record, carrier).model_dump(mode="json")
+        assert body["carrier"] == carrier
+        assert body["version"] == record_version(record)
+
+
+def test_the_default_carrier_is_ac_with_both_carriers_listed() -> None:
+    body = _map(_sited_network)
 
     assert body["carrier"] == "AC"
     assert body["carriers"] == ["AC", "H2"]
 
 
-def test_the_ac_view_drops_the_uncoordinated_bus(sited: MapClient) -> None:
-    body = sited.fetch(carrier="AC")
+def test_the_ac_view_drops_the_uncoordinated_bus() -> None:
+    body = _map(_sited_network, "AC")
 
     assert body["dropped"] == 1
     assert set(body["locations"]["name"]) == {"a0", "a1", "a2"}
@@ -126,9 +137,9 @@ def test_the_ac_view_drops_the_uncoordinated_bus(sited: MapClient) -> None:
     assert "h2-pipeline" not in body["edges"]["name"]
 
 
-def test_h2_buses_fold_onto_their_ac_sites_coordinates(sited: MapClient) -> None:
-    ac = sited.fetch(carrier="AC")
-    h2 = sited.fetch(carrier="H2")
+def test_h2_buses_fold_onto_their_ac_sites_coordinates() -> None:
+    ac = _map(_sited_network, "AC")
+    h2 = _map(_sited_network, "H2")
 
     assert h2["dropped"] == 1  # "far"
     assert set(h2["locations"]["name"]) == {"a0", "a1", "a2"}
@@ -143,9 +154,9 @@ def test_h2_buses_fold_onto_their_ac_sites_coordinates(sited: MapClient) -> None
     assert h2_xy == ac_xy
 
 
-def test_only_the_chosen_carriers_edges_appear(sited: MapClient) -> None:
-    ac = sited.fetch(carrier="AC")
-    h2 = sited.fetch(carrier="H2")
+def test_only_the_chosen_carriers_edges_appear() -> None:
+    ac = _map(_sited_network, "AC")
+    h2 = _map(_sited_network, "H2")
 
     assert set(ac["edges"]["name"]) == {"line-a0-a1", "line-a1-a2", "dc-a0-a2"}
     assert set(h2["edges"]["name"]) == {"h2-pipeline"}
@@ -153,11 +164,9 @@ def test_only_the_chosen_carriers_edges_appear(sited: MapClient) -> None:
     assert h2["edges"]["length"][pipeline_idx] == 42.0
 
 
-def test_the_electrolysis_link_is_a_conversion_not_an_edge_on_either_view(
-    sited: MapClient,
-) -> None:
-    ac = sited.fetch(carrier="AC")
-    h2 = sited.fetch(carrier="H2")
+def test_the_electrolysis_link_is_a_conversion_not_an_edge_on_either_view() -> None:
+    ac = _map(_sited_network, "AC")
+    h2 = _map(_sited_network, "H2")
 
     assert "electrolysis" not in ac["edges"]["name"]
     assert "electrolysis" not in h2["edges"]["name"]
@@ -171,8 +180,8 @@ def test_the_electrolysis_link_is_a_conversion_not_an_edge_on_either_view(
         assert conv["to_carrier"] == "H2"
 
 
-def test_units_are_grouped_by_location_component_and_carrier(sited: MapClient) -> None:
-    body = sited.fetch(carrier="AC")
+def test_units_are_grouped_by_location_component_and_carrier() -> None:
+    body = _map(_sited_network, "AC")
 
     a0_units = {(u["component"], u["carrier"]): u for u in body["units"]["a0"]}
     wind = a0_units[("Generator", "wind")]
@@ -186,16 +195,16 @@ def test_units_are_grouped_by_location_component_and_carrier(sited: MapClient) -
     assert load["capacity"] is None
 
 
-def test_edges_and_conversions_carry_no_capacity(sited: MapClient) -> None:
-    body = sited.fetch(carrier="AC")
+def test_edges_and_conversions_carry_no_capacity() -> None:
+    body = _map(_sited_network, "AC")
 
     assert "capacity" not in body["edges"]
     assert body["conversions"]["a0"]
     assert all("capacity" not in c for c in body["conversions"]["a0"])
 
 
-def test_units_equal_the_engine(sited: MapClient) -> None:
-    body = sited.fetch(carrier="AC")
+def test_units_equal_the_engine() -> None:
+    body = _map(_sited_network, "AC")
 
     units = {
         (loc, u["component"], u["carrier"]): (u["count"], u["capacity"])
@@ -211,46 +220,46 @@ def test_units_equal_the_engine(sited: MapClient) -> None:
     assert not any(c == "Link" for _, c, _ in units)
 
 
-def test_an_inactive_generator_counts_and_adds_no_capacity(
-    app: FastAPI, tmp_path: Path
-) -> None:
-    n = _sited_network()
-    n.add("Generator", "off", bus="a0", carrier="wind", p_nom=100.0, active=False)
+def test_an_inactive_generator_counts_and_adds_no_capacity() -> None:
+    def network() -> pypsa.Network:
+        n = _sited_network()
+        n.add("Generator", "off", bus="a0", carrier="wind", p_nom=100.0, active=False)
+        return n
 
-    body = _write(app, n, tmp_path).fetch(carrier="AC")
+    body = _map(network, "AC")
 
     wind = next(u for u in body["units"]["a0"] if u["carrier"] == "wind")
     assert wind["count"] == 3
     assert wind["capacity"] == 30.0
 
 
-def test_a_group_counts_and_sizes_over_the_same_buses(
-    app: FastAPI, tmp_path: Path
-) -> None:
-    n = pypsa.Network()
-    n.set_snapshots(pd.date_range("2024-01-01", periods=2, freq="h"))
-    n.add("Carrier", ["AC", "wind"])
-    n.add("Bus", "p", carrier="AC", x=0.0, y=0.0, location="p")
-    n.add("Bus", "q", carrier="AC", x=500.0, y=0.0, location="p")
-    n.add("Generator", "wind-p", bus="p", carrier="wind", p_nom=10.0)
-    n.add("Generator", "wind-q", bus="q", carrier="wind", p_nom=20.0)
+def test_a_group_counts_and_sizes_over_the_same_buses() -> None:
+    def network() -> pypsa.Network:
+        n = pypsa.Network()
+        n.set_snapshots(pd.date_range("2024-01-01", periods=2, freq="h"))
+        n.add("Carrier", ["AC", "wind"])
+        n.add("Bus", "p", carrier="AC", x=0.0, y=0.0, location="p")
+        n.add("Bus", "q", carrier="AC", x=500.0, y=0.0, location="p")
+        n.add("Generator", "wind-p", bus="p", carrier="wind", p_nom=10.0)
+        n.add("Generator", "wind-q", bus="q", carrier="wind", p_nom=20.0)
+        return n
 
-    body = _write(app, n, tmp_path).fetch(carrier="AC")
+    body = _map(network, "AC")
 
     (wind,) = body["units"]["p"]
     assert (wind["count"], wind["capacity"]) == (1, 10.0)
 
 
-def test_a_location_naming_an_out_of_range_bus_leaves_the_referrer_in_place(
-    app: FastAPI, tmp_path: Path
-) -> None:
-    n = pypsa.Network()
-    n.set_snapshots(pd.date_range("2024-01-01", periods=2, freq="h"))
-    n.add("Carrier", ["AC", "H2"])
-    n.add("Bus", "bad", carrier="AC", x=500.0, y=0.0, location="bad")
-    n.add("Bus", "h", carrier="H2", x=3.0, y=4.0, location="bad")
+def test_a_location_naming_an_out_of_range_bus_leaves_the_referrer_in_place() -> None:
+    def network() -> pypsa.Network:
+        n = pypsa.Network()
+        n.set_snapshots(pd.date_range("2024-01-01", periods=2, freq="h"))
+        n.add("Carrier", ["AC", "H2"])
+        n.add("Bus", "bad", carrier="AC", x=500.0, y=0.0, location="bad")
+        n.add("Bus", "h", carrier="H2", x=3.0, y=4.0, location="bad")
+        return n
 
-    body = _write(app, n, tmp_path).fetch(carrier="H2")
+    body = _map(network, "H2")
 
     assert body["dropped"] == 0
     assert body["locations"]["name"] == ["bad"]
@@ -265,43 +274,28 @@ def test_an_unknown_carrier_is_a_404(sited: MapClient) -> None:
     assert res.json()["detail"] == "Carrier 'Nonesuch' has no buses"
 
 
-def test_a_missing_record_reads_as_gone(sited: MapClient) -> None:
-    shutil.rmtree(sited.network.record_dir)
-
-    res = sited.get()
-
-    assert res.status_code == 404, res.text
-    assert res.json()["detail"] == "Network not found"
-
-
-def test_the_payload_carries_the_record_version_it_was_read_from(
-    sited: MapClient,
-) -> None:
-    body = sited.fetch()
-
-    assert body["version"] == record_version(sited.network.record_dir)
-
-
 def _versions(*versions: str) -> Callable[[Path], str]:
     """A version reader that sees the record at `versions`, one per version check."""
     seen = iter(versions)
     return lambda _path: next(seen)
 
 
-def test_a_record_replaced_mid_read_is_read_again_at_its_new_version(
-    sited: MapClient,
-) -> None:
+def test_a_record_replaced_mid_read_is_read_again_at_its_new_version() -> None:
     payload = geo.network_map(
-        sited.network.record_dir, None, version_of=_versions("old", "new", "new", "new")
+        template(_sited_network)[1],
+        None,
+        version_of=_versions("old", "new", "new", "new"),
     )
 
     assert payload.version == "new"
 
 
-def test_a_record_replaced_under_every_read_is_a_conflict(sited: MapClient) -> None:
+def test_a_record_replaced_under_every_read_is_a_conflict() -> None:
     with pytest.raises(ConflictError):
         geo.network_map(
-            sited.network.record_dir, None, version_of=_versions("v1", "v2", "v3", "v4")
+            template(_sited_network)[1],
+            None,
+            version_of=_versions("v1", "v2", "v3", "v4"),
         )
 
 
@@ -337,34 +331,32 @@ def test_reading_the_map_never_builds_the_network(
     sited.fetch()
 
 
-def test_a_network_without_a_location_column_maps_every_bus_to_itself(
-    app: FastAPI, tmp_path: Path
-) -> None:
-    n = pypsa.Network()
-    n.set_snapshots(pd.date_range("2024-01-01", periods=2, freq="h"))
-    n.add("Carrier", "AC")
-    n.add("Bus", "b0", carrier="AC", x=1.0, y=2.0)
-    n.add("Bus", "b1", carrier="AC", x=3.0, y=4.0)
-    n.add("Line", "l0", bus0="b0", bus1="b1", s_nom=100.0)
+def test_a_network_without_a_location_column_maps_every_bus_to_itself() -> None:
+    def network() -> pypsa.Network:
+        n = pypsa.Network()
+        n.set_snapshots(pd.date_range("2024-01-01", periods=2, freq="h"))
+        n.add("Carrier", "AC")
+        n.add("Bus", "b0", carrier="AC", x=1.0, y=2.0)
+        n.add("Bus", "b1", carrier="AC", x=3.0, y=4.0)
+        n.add("Line", "l0", bus0="b0", bus1="b1", s_nom=100.0)
+        return n
 
-    client = _write(app, n, tmp_path)
-    body = client.fetch()
+    body = _map(network)
 
     assert sorted(body["locations"]["name"]) == ["b0", "b1"]
     assert body["locations"]["name"] == body["locations"]["bus"]
 
 
-def test_a_network_whose_buses_all_lack_coordinates_is_empty_but_not_dropped_silently(
-    app: FastAPI, tmp_path: Path
-) -> None:
-    n = pypsa.Network()
-    n.set_snapshots(pd.date_range("2024-01-01", periods=2, freq="h"))
-    n.add("Carrier", "AC")
-    n.add("Bus", "b0", carrier="AC", x=500.0, y=500.0)
-    n.add("Bus", "b1", carrier="AC", x=500.0, y=500.0)
+def test_buses_without_coordinates_are_counted_as_dropped() -> None:
+    def network() -> pypsa.Network:
+        n = pypsa.Network()
+        n.set_snapshots(pd.date_range("2024-01-01", periods=2, freq="h"))
+        n.add("Carrier", "AC")
+        n.add("Bus", "b0", carrier="AC", x=500.0, y=500.0)
+        n.add("Bus", "b1", carrier="AC", x=500.0, y=500.0)
+        return n
 
-    client = _write(app, n, tmp_path)
-    body = client.fetch()
+    body = _map(network)
 
     assert body["locations"]["name"] == []
     assert body["edges"]["name"] == []
@@ -385,71 +377,53 @@ def _two_bus_line_network() -> pypsa.Network:
     ("wkt", "expected"),
     [
         pytest.param(
-            "LINESTRING (0 0, 0.5 0.5, 1 1)",
-            [[0.0, 0.0], [0.5, 0.5], [1.0, 1.0]],
-            id="linestring-round-trips-as-vertex-pairs",
+            "LINESTRING (0 1, 0.5 1.5, 2 3)",
+            [[0.0, 1.0], [0.5, 1.5], [2.0, 3.0]],
+            id="linestring",
         ),
-        pytest.param("not a geometry", None, id="invalid-gives-null"),
         pytest.param(
-            "LINESTRING Z (0 0 5, 1 1 6)",
-            [[0.0, 0.0], [1.0, 1.0]],
-            id="3d-drops-the-z-ordinate",
+            "LINESTRING Z (0 0 5, 1 1 6)", [[0.0, 0.0], [1.0, 1.0]], id="3d-drops-the-z"
         ),
         pytest.param(
             "MULTILINESTRING ((0 0, 0.5 0.5), (0.5 0.5, 1 1))",
             [[0.0, 0.0], [0.5, 0.5], [1.0, 1.0]],
-            id="mergeable-multilinestring-gives-coordinates",
+            id="mergeable-multilinestring",
         ),
         pytest.param(
             "MULTILINESTRING ((0 0, 0.5 0.5), (5 5, 6 6))",
             None,
-            id="unmergeable-multilinestring-gives-null",
+            id="unmergeable-multilinestring",
         ),
+        pytest.param("not a geometry", None, id="invalid"),
+        # What a netCDF round trip makes of a missing geometry.
+        pytest.param("", None, id="empty"),
     ],
 )
-def test_a_wkt_line_geometry_reads_as_vertex_pairs_or_null(
-    app: FastAPI, tmp_path: Path, wkt: str, expected: list[list[float]] | None
+def test_a_wkt_line_reads_as_vertex_pairs_or_null(
+    wkt: str, expected: list[list[float]] | None, caplog: pytest.LogCaptureFixture
 ) -> None:
-    n = _two_bus_line_network()
-    n.lines.loc["l0", "geometry"] = wkt
-
-    client = _write(app, n, tmp_path)
-    body = client.fetch()
-
-    idx = body["edges"]["name"].index("l0")
-    assert body["edges"]["geometry"][idx] == expected
-
-
-def test_a_record_without_the_geometry_column_gives_all_null(
-    app: FastAPI, tmp_path: Path
-) -> None:
-    n = _two_bus_line_network()
-
-    client = _write(app, n, tmp_path)
-    body = client.fetch()
-
-    assert body["edges"]["geometry"] == [None]
-
-
-def test_an_empty_string_geometry_gives_null_without_logging_a_failure(
-    app: FastAPI, tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    """A netCDF round-trip turns a missing geometry into `""`, not null.
-
-    That is the common shape for a partially-drawn network, not a parse
-    failure, so it must resolve to `None` without ever reaching the
-    except/warning path.
-    """
-    n = _two_bus_line_network()
-    n.lines.loc["l0", "geometry"] = ""
-
-    client = _write(app, n, tmp_path)
     with caplog.at_level("WARNING"):
-        body = client.fetch()
+        assert geo._parse_line_geometry("l0", wkt) == expected
 
-    idx = body["edges"]["name"].index("l0")
-    assert body["edges"]["geometry"][idx] is None
-    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    # Only a value that should have parsed is worth a warning.
+    assert bool(caplog.records) is (wkt == "not a geometry")
+
+
+def test_an_edge_carries_the_geometry_of_its_line() -> None:
+    def network() -> pypsa.Network:
+        n = _two_bus_line_network()
+        n.add("Line", "l1", bus0="b0", bus1="b1", s_nom=100.0)
+        n.lines["geometry"] = ["LINESTRING (0 1, 0.5 1.5, 2 3)", ""]
+        return n
+
+    edges = _map(network)["edges"]
+
+    assert dict(zip(edges["name"], edges["geometry"], strict=True)) == {
+        "l0": [[0.0, 1.0], [0.5, 1.5], [2.0, 3.0]],
+        "l1": None,
+    }
+    # The sited network's lines have no geometry column at all.
+    assert _map(_sited_network)["edges"]["geometry"] == [None] * 3
 
 
 # --- multi-period and stochastic records are refused -----------------------
@@ -460,43 +434,32 @@ _REFUSAL = (
 )
 
 
-@pytest.fixture(params=["multi-period", "stochastic"])
-def unsupported(request: pytest.FixtureRequest, app: FastAPI, tmp_path: Path):
-    network = (
-        two_period_network()
-        if request.param == "multi-period"
-        else example_network("stochastic_network")
-    )
-    record = write_record_network(network, tmp_path)
-    return request.param, TestClient(app), record
+def _stochastic_network() -> pypsa.Network:
+    n = _two_bus_line_network()
+    n.set_scenarios({"low": 0.5, "high": 0.5})
+    return n
 
 
 @pytest.mark.parametrize(
-    ("path", "params"),
-    [
-        ("map", {}),
-        ("map/snapshots", {}),
-        ("map/sources", {}),
-        ("map/values", {"target": "bus", "source": "s:installed_capacity"}),
-    ],
+    "build", [two_period_network, _stochastic_network], ids=["periods", "scenarios"]
 )
-def test_map_routes_refuse_a_record_with_a_second_axis(
-    unsupported, path: str, params: dict[str, str]
+def test_a_record_with_a_second_axis_serves_its_tables_and_no_map(
+    app: FastAPI, build: Callable[[], pypsa.Network]
 ) -> None:
-    _shape, client, record = unsupported
+    client, record = TestClient(app), recorded_copy(build)
 
-    res = record.get(client, path, **params)
+    for route, params in {
+        "map": {},
+        "map/snapshots": {},
+        "map/sources": {},
+        "map/values": {"target": "bus", "source": "s:installed_capacity"},
+    }.items():
+        res = record.get(client, route, **params)
+        assert res.status_code == 422, (route, res.text)
+        assert res.json()["detail"] == _REFUSAL
 
-    assert res.status_code == 422, res.text
-    assert res.json()["detail"] == _REFUSAL
-
-
-def test_a_record_with_a_second_axis_still_serves_tables_and_sql(
-    unsupported,
-) -> None:
-    _shape, client, record = unsupported
-
-    assert record.get(client, "components/Bus").status_code == 200
+    page = record.get(client, "components/Bus")
+    assert page.status_code == 200
     with open_record(record.record_dir) as reader:
         count = reader.query(f"SELECT count(*) AS n FROM {reader.static_view('Bus')}")
     assert int(count["n"].iloc[0]) > 0

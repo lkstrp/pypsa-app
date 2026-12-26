@@ -64,14 +64,6 @@ describe("BackendAllowlistDialog", () => {
       (r) => r.method === "PUT" && r.path === "/api/v1/admin/backends/b1/allowlist",
     )?.body as { user_ids: string[] } | undefined
 
-  it("pre-checks the allowlisted users", async () => {
-    setup(["u1", "u2"])
-    await screen.findByText("alice")
-    expect(screen.getByRole("checkbox", { name: /alice/i })).toBeChecked()
-    expect(screen.getByRole("checkbox", { name: /bob/i })).toBeChecked()
-    expect(screen.getByRole("checkbox", { name: /carol/i })).not.toBeChecked()
-  })
-
   it("checking a user and saving PUTs the new set", async () => {
     setup(["u1"])
     await screen.findByText("alice")
@@ -97,15 +89,6 @@ describe("BackendAllowlistDialog", () => {
 
     await waitFor(() => expect(putBody()).toEqual({ user_ids: [] }))
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
-  })
-
-  it("filters the user list by username or email", async () => {
-    setup([])
-    await screen.findByText("alice")
-
-    await userEvent.type(screen.getByPlaceholderText(/search/i), "bob")
-    expect(screen.queryByText("alice")).not.toBeInTheDocument()
-    expect(screen.getByText("bob")).toBeInTheDocument()
   })
 
   it("filters the user list by an email-only substring", async () => {

@@ -1,6 +1,6 @@
 import { act, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { RUN } from "@/test/query-harness"
+import { RUN, RUN_JOBS } from "@/test/query-harness"
 import { StatTiles } from "./StatTiles"
 
 describe("StatTiles duration tile", () => {
@@ -45,6 +45,25 @@ describe("StatTiles duration tile", () => {
       await vi.advanceTimersByTimeAsync(5000)
     })
     expect(screen.getByText("1h 12m")).toBeInTheDocument()
+  })
+})
+
+describe("StatTiles jobs and memory tiles", () => {
+  it("shows done of total with the percent", () => {
+    render(<StatTiles run={{ ...RUN, jobs_finished: 1, total_job_count: 4 }} jobs={undefined} />)
+    expect(screen.getByText("1/4")).toBeInTheDocument()
+    expect(screen.getByText("25%")).toBeInTheDocument()
+  })
+
+  it("shows a dash and no benchmarks when no rule has a memory peak", () => {
+    const rules = RUN_JOBS.rules.map((r) => ({ ...r, peak_rss_mb: null }))
+    render(
+      <StatTiles
+        run={{ ...RUN, jobs_finished: 1, total_job_count: 4, started_at: "2026-01-01T00:00:00Z" }}
+        jobs={{ ...RUN_JOBS, rules }}
+      />,
+    )
+    expect(screen.getByText("no benchmarks").previousSibling).toHaveTextContent("–")
   })
 })
 

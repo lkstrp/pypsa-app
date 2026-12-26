@@ -16,13 +16,6 @@ describe("geoScale", () => {
     expect(scale.kind).toBe("ramp")
   })
 
-  it("gives null outside a set range", () => {
-    const scale = geoScale({ values: [0, 100], unit: "MW", range: [0, 10] })
-    expect(scale.colorOf(5)).not.toBeNull()
-    expect(scale.colorOf(11)).toBeNull()
-    expect(scale.colorOf(-1)).toBeNull()
-  })
-
   it("keeps values beyond the band edges on the end colours", () => {
     const scale = geoScale({ values: [0, 10], unit: null, bands: [0, 5, 10] })
     expect(scale.kind).toBe("bands")

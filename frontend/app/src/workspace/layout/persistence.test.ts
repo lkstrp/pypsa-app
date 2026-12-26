@@ -22,7 +22,7 @@ describe("parseStoredWorkspace layout", () => {
     expect(l.groups[1].tabs[0]).toMatchObject({ pinned: false, byAssistant: true })
   })
 
-  it("loads a stored legacy tree as groups", () => {
+  it("loads a stored legacy tree as groups, keeping flags and dropping empty panes", () => {
     const pane = (id: string, tabs: unknown[]) => ({ type: "pane", id, tabs, active: 0 })
     const l = layoutOf({
       root: {
@@ -30,8 +30,9 @@ describe("parseStoredWorkspace layout", () => {
         id: "s1",
         dir: "h",
         children: [
-          { node: pane("p1", [tab("a")]), size: 60 },
-          { node: pane("p2", [tab("b")]), size: 40 },
+          { node: pane("p1", [tab("a", { pinned: true })]), size: 45 },
+          { node: pane("p2", []), size: 25 },
+          { node: pane("p3", [tab("b")]), size: 30 },
         ],
       },
     })
@@ -39,10 +40,25 @@ describe("parseStoredWorkspace layout", () => {
       ["g1", 60, ["a"]],
       ["g2", 40, ["b"]],
     ])
+    expect(l.groups[0].tabs[0]).toMatchObject({ pinned: true, byAssistant: false })
   })
 
   it.each([
     ["a malformed tree", { root: { type: "pane", tabs: "x" } }],
+    [
+      "a tree with a malformed child",
+      {
+        root: {
+          type: "split",
+          id: "s1",
+          dir: "h",
+          children: [
+            { node: { type: "pane", id: "p1", tabs: [tab("a")], active: 0 }, size: 50 },
+            { node: { type: "pane", id: "p2", tabs: "x" }, size: 50 },
+          ],
+        },
+      },
+    ],
     ["a malformed group", { groups: [{ id: "g1", tabs: "x", active: 0, size: 100 }] }],
     ["a group without a size", { groups: [{ id: "g1", tabs: [tab("a")], active: 0 }] }],
     [

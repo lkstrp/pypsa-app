@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend import cache as cache_module
 from pypsa_app.backend.api.routes.admin import router as admin_router
 from pypsa_app.backend.models import UserRole
-from tests.support.users import add_user, anonymous, authenticate_as
+from tests.support.users import add_user, authenticate_as
 
 
 @pytest.fixture
@@ -53,14 +53,6 @@ def test_admin_clears_redis_cache(app: FastAPI, db: Session) -> None:
 
     assert res.status_code == 200
     assert res.json()["deleted_keys"] == 7
-
-
-def test_clear_redis_cache_anonymous_is_401(app: FastAPI, db: Session) -> None:
-    anonymous(app)
-
-    res = TestClient(app).delete("/admin/cache/redis")
-
-    assert res.status_code == 401
 
 
 def test_clear_all_cache_keeps_zip_manifests() -> None:

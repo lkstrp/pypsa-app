@@ -155,7 +155,7 @@ class Setup:
         created = documents.create(db, self.owner, "report", "D", None)
         self.document_id = created.id
         self.document_slug = created.slug
-        backend = ComputeBackendRow(name="stored", type="slurm-ssh")
+        backend = ComputeBackendRow(name=f"stored-{_id().hex[:8]}", type="slurm-ssh")
         db.add(backend)
         db.flush()
         stored = add_run(db, project=self.project)
@@ -677,59 +677,74 @@ def _sentence(minimum: ProjectRole) -> str:
     return f"You need the {minimum.value} role on this project."
 
 
-@pytest.mark.parametrize("name", sorted(GATED))
-async def test_a_gated_service_refuses_below_its_role_before_any_write(
-    name: str, db: Session
+def _is_gate(refusal: object, minimum: ProjectRole) -> bool:
+    return (
+        isinstance(refusal, ForbiddenError)
+        and refusal.status_code == 403
+        and refusal.detail == _sentence(minimum)
+    )
+
+
+async def test_every_gated_service_refuses_below_its_role_before_any_write(
+    db: Session,
 ) -> None:
-    call, minimum = GATED[name]
+    """No refusal writes, so all of them share one project."""
     setup = Setup(db)
     below = {
         VIEWER: [setup.outsider],
         EDITOR: [setup.viewer],
         OWNER: [setup.viewer, setup.editor],
-    }[minimum]
+    }
+    wrong: dict[str, object] = {}
 
-    for access in below:
-        with WriteTrace(setup.project) as trace, pytest.raises(ForbiddenError) as exc:
-            await _call(call, setup, access)
+    for name, (call, minimum) in GATED.items():
+        for access in below[minimum]:
+            refusal: object = "not refused"
+            with WriteTrace(setup.project) as trace:
+                try:
+                    await _call(call, setup, access)
+                except Exception as exc:  # noqa: BLE001 - reported below
+                    refusal = exc
+            if not _is_gate(refusal, minimum):
+                wrong[name] = refusal
+            elif trace.statements or trace.files_changed:
+                wrong[name] = trace.statements or "a file changed"
 
-        assert exc.value.status_code == 403
-        assert exc.value.detail == _sentence(minimum)
-        assert trace.statements == []
-        assert not trace.files_changed
+    assert wrong == {}
 
 
-@pytest.mark.parametrize("name", sorted(GATED))
-async def test_a_gated_service_lets_its_minimum_role_past_the_gate(
-    name: str, db: Session
+async def test_every_gated_service_lets_its_minimum_role_past_the_gate(
+    db: Session,
 ) -> None:
-    call, minimum = GATED[name]
-    setup = Setup(db)
-    access = {VIEWER: setup.viewer, EDITOR: setup.editor, OWNER: setup.owner}[minimum]
+    refused = []
 
-    refusal: Exception | None = None
-    try:
-        await _call(call, setup, access)
-    except Exception as exc:  # noqa: BLE001 - any refusal but the gate's got past it
-        refusal = exc
-
-    assert not (
-        isinstance(refusal, ForbiddenError) and refusal.detail == _sentence(minimum)
-    )
-
-
-@pytest.mark.parametrize("name", sorted(READS))
-async def test_a_read_writes_nothing_for_a_viewer(name: str, db: Session) -> None:
-    setup = Setup(db)
-
-    with WriteTrace(setup.project) as trace:
+    for name, (call, minimum) in GATED.items():
+        setup = Setup(db)
+        access = {VIEWER: setup.viewer, EDITOR: setup.editor, OWNER: setup.owner}
         try:
-            await _call(READS[name], setup, setup.viewer)
-        except DomainError:
-            pass
+            await _call(call, setup, access[minimum])
+        except Exception as exc:  # noqa: BLE001 - any refusal but the gate's got past it
+            if _is_gate(exc, minimum):
+                refused.append(name)
+            db.rollback()
 
-    assert trace.statements == []
-    assert not trace.files_changed
+    assert refused == []
+
+
+async def test_every_read_writes_nothing_for_a_viewer(db: Session) -> None:
+    setup = Setup(db)
+    wrote = {}
+
+    for name, call in READS.items():
+        with WriteTrace(setup.project) as trace:
+            try:
+                await _call(call, setup, setup.viewer)
+            except DomainError:
+                pass
+        if trace.statements or trace.files_changed:
+            wrote[name] = trace.statements
+
+    assert wrote == {}
 
 
 def test_the_tracer_sees_a_write_and_the_snapshot_a_file(db: Session) -> None:

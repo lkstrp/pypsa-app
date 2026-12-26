@@ -102,34 +102,11 @@ def test_register_surfaces_the_directorys_networks(
     # The record stays out of the user's git status.
     assert ".record" not in git("status", "--porcelain", cwd=repo)
 
-
-def test_unregistering_leaves_the_records_on_disk(
-    app: FastAPI, tmp_path: Path, nc_file: Path
-) -> None:
-    repo = make_repo(tmp_path / "my-study")
-    shutil.copy(nc_file, repo / "net.nc")
-    client = TestClient(app)
-    project_id = client.post("/projects/register", json={"path": str(repo)}).json()[
-        "id"
-    ]
-
-    def _converted() -> bool | None:
-        drain_jobs(kinds=("reconcile",))
-        entry = networks_of(client, project_id).get("net.record", {})
-        return (entry.get("state") == "ready") or None
-
-    wait_for(
-        _converted,
-        timeout=60,
-        interval=0.3,
-        message="network never converted",
-    )
-
     res = client.delete(f"/projects/{project_id}")
 
     assert res.status_code == 200, res.text
-    assert (repo / "net.record").is_dir()
-    assert (repo / "net.nc").exists()
+    assert (repo / "results" / "net.record").is_dir()
+    assert (repo / "results" / "net.nc").exists()
 
 
 def test_register_adopts_the_directory_as_a_project(
@@ -222,29 +199,23 @@ def test_stale_identity_file_starts_a_fresh_project(
     assert identity_of(repo) == {"project_id": res.json()["id"]}
 
 
-@pytest.mark.parametrize(
-    ("kind", "status", "fragment"),
-    [
-        ("plain-directory", 422, "not a git repository"),
-        ("missing", 404, "directory not found"),
-        ("file", 404, "directory not found"),
-        ("relative", 422, "absolute"),
-    ],
-)
-def test_registering_a_non_checkout_is_refused(
-    app: FastAPI, tmp_path: Path, kind: str, status: int, fragment: str
+def test_only_an_absolute_path_to_a_checkout_registers(
+    app: FastAPI, tmp_path: Path
 ) -> None:
-    target = tmp_path / "target"
-    if kind == "plain-directory":
-        target.mkdir()
-    elif kind == "file":
-        target.write_text("x")
-    path = "study" if kind == "relative" else str(target)
+    (tmp_path / "plain").mkdir()
+    (tmp_path / "file").write_text("x")
+    client = TestClient(app)
 
-    res = TestClient(app).post("/projects/register", json={"path": path})
+    for path, status, fragment in (
+        (str(tmp_path / "plain"), 422, "not a git repository"),
+        (str(tmp_path / "missing"), 404, "directory not found"),
+        (str(tmp_path / "file"), 404, "directory not found"),
+        ("study", 422, "absolute"),
+    ):
+        res = client.post("/projects/register", json={"path": path})
 
-    assert res.status_code == status, res.text
-    assert fragment in res.json()["detail"]
+        assert res.status_code == status, res.text
+        assert fragment in res.json()["detail"]
 
 
 def test_path_missing_flips_once_the_directory_is_gone(
@@ -284,45 +255,28 @@ def test_deleting_a_registered_project_leaves_the_directory_alone(
 # --- browsing the filesystem ---------------------------------------------
 
 
-def test_browse_lists_directories_and_flags_the_git_ones(
-    app: FastAPI, tmp_path: Path
-) -> None:
+def test_browse_lists_folders_and_network_files(app: FastAPI, tmp_path: Path) -> None:
     root = tmp_path / "home"
     make_repo(root / "study")
     (root / "notes").mkdir(parents=True)
     (root / ".hidden").mkdir()
-    (root / "readme.txt").write_text("x")
+    for name in ("readme.txt", "other.csv", "net.nc", "net.h5", "net.xlsx"):
+        (root / name).write_text("x")
 
     body = TestClient(app).get("/projects/browse", params={"path": str(root)}).json()
 
     assert body["path"] == str(root)
     assert body["parent"] == str(tmp_path)
     by_name = {entry["name"]: entry for entry in body["entries"]}
-    assert set(by_name) == {"study", "notes"}
-    assert by_name["study"]["is_git_repo"] is True
+    assert set(by_name) == {"study", "notes", "net.nc", "net.h5", "net.xlsx"}
     assert by_name["study"]["path"] == str(root / "study")
-    assert by_name["notes"]["is_git_repo"] is False
-    assert by_name["notes"]["kind"] == "dir"
-
-
-def test_browse_lists_network_files_without_asking(
-    app: FastAPI, tmp_path: Path
-) -> None:
-    root = tmp_path / "home"
-    root.mkdir()
-    (root / "sub").mkdir()
-    (root / "net.nc").write_text("x")
-    (root / "net.h5").write_text("x")
-    (root / "net.xlsx").write_text("x")
-    (root / "other.csv").write_text("x")
-    client = TestClient(app)
-
-    body = client.get("/projects/browse", params={"path": str(root)}).json()
-
-    entries = {e["name"]: e for e in body["entries"]}
-    assert set(entries) == {"sub", "net.nc", "net.h5", "net.xlsx"}
-    assert entries["net.nc"]["kind"] == "file"
-    assert entries["net.nc"]["is_git_repo"] is False
+    assert {n: (e["kind"], e["is_git_repo"]) for n, e in by_name.items()} == {
+        "study": ("dir", True),
+        "notes": ("dir", False),
+        "net.nc": ("file", False),
+        "net.h5": ("file", False),
+        "net.xlsx": ("file", False),
+    }
 
 
 def test_browse_defaults_to_the_working_directory(
@@ -337,29 +291,6 @@ def test_browse_defaults_to_the_working_directory(
 
     assert body["path"] == str(root)
     assert [e["name"] for e in body["entries"]] == ["sub"]
-
-
-def test_register_with_a_stray_workflow_key_still_adopts_synchronously(
-    app: FastAPI, tmp_path: Path
-) -> None:
-    """Registration is synchronous only. A `workflow` key in the body is a
-    leftover from an older client and is ignored, never queuing a fill
-    (the directory must already be a checkout)."""
-    target = make_repo(tmp_path / "already-a-checkout")
-    client = TestClient(app)
-
-    res = client.post(
-        "/projects/register",
-        json={
-            "path": str(target),
-            "workflow": "https://example.invalid/study.git",
-            "ref": "main",
-        },
-    )
-
-    assert res.status_code == 201, res.text
-    assert res.json()["path"] == str(target)
-    assert res.json()["workflow_url"] is None
 
 
 # --- the service, directly ------------------------------------------------

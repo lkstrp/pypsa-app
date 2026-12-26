@@ -50,208 +50,94 @@ OWNER_ROLE = "You need the owner role on this project."
 SHARING_OFF = {"sharing_instance_visible_enabled": False}
 
 
-@pytest.mark.parametrize(
-    ("role", "visible", "sharing_off", "method", "route", "kwargs", "status", "body"),
-    [
-        (
-            "stranger",
-            False,
-            False,
-            "GET",
-            "/projects/{id}",
-            {},
-            404,
-            ("Project not found",),
-        ),
-        (
-            "stranger",
-            False,
-            False,
-            "GET",
-            "/projects/{id}/contents",
-            {},
-            404,
-            ("Project not found",),
-        ),
-        ("stranger", True, False, "GET", "/projects/{id}", {}, 200, ('"name":"proj"',)),
-        (
-            "stranger",
-            True,
-            False,
-            "PATCH",
-            "/projects/{id}",
-            {"json": {"name": "hijacked"}},
-            403,
-            (OWNER_ROLE,),
-        ),
-        ("stranger", True, False, "DELETE", "/projects/{id}", {}, 403, (OWNER_ROLE,)),
-        (
-            "stranger",
-            True,
-            False,
-            "POST",
-            "/projects/{id}/workdir/files",
-            UPLOAD,
-            403,
-            ("You need the editor role on this project.",),
-        ),
-        (
-            "viewer",
-            False,
-            False,
-            "PATCH",
-            "/projects/{id}",
-            {"json": {"instance_visible": True}},
-            403,
-            (OWNER_ROLE,),
-        ),
-        (
-            "editor",
-            False,
-            False,
-            "PATCH",
-            "/projects/{id}",
-            {"json": {"name": "hijacked"}},
-            403,
-            (OWNER_ROLE,),
-        ),
-        (
-            "owner",
-            False,
-            False,
-            "PATCH",
-            "/projects/{id}",
-            {"json": {"name": "renamed", "instance_visible": True}},
-            200,
-            ('"name":"renamed"', '"instance_visible":true'),
-        ),
-        (
-            "owner",
-            False,
-            False,
-            "GET",
-            "/projects/{unknown}",
-            {},
-            404,
-            ("Project not found",),
-        ),
-        (
-            "anonymous",
-            False,
-            False,
-            "GET",
-            "/projects/",
-            {},
-            401,
-            ("Authentication required",),
-        ),
-        (
-            "anonymous",
-            False,
-            False,
-            "GET",
-            "/projects/{id}",
-            {},
-            401,
-            ("Authentication required",),
-        ),
-        (
-            "stranger",
-            True,
-            True,
-            "GET",
-            "/projects/{id}",
-            {},
-            404,
-            ("Project not found",),
-        ),
-        (
-            "owner",
-            False,
-            True,
-            "PATCH",
-            "/projects/{id}",
-            {"json": {"instance_visible": True}},
-            422,
-            ("Instance-wide visibility is disabled on this instance",),
-        ),
-        (
-            "owner",
-            False,
-            True,
-            "PATCH",
-            "/projects/{id}",
-            {"json": {"description": "notes"}},
-            200,
-            ('"description":"notes"',),
-        ),
-    ],
-)
-def test_access_to_a_single_project_by_role(
-    app: FastAPI,
-    db: Session,
-    role: str,
-    *,
-    visible: bool,
-    sharing_off: bool,
-    method: str,
-    route: str,
-    kwargs: dict[str, Any],
-    status: int,
-    body: tuple[str, ...],
+def test_who_may_do_what_on_a_single_project(app: FastAPI, db: Session) -> None:
+    owner_only = (OWNER_ROLE,)
+    missing = ("Project not found",)
+    signed_out = ("Authentication required",)
+    one = "/projects/{id}"
+    rename, show = {"json": {"name": "hijacked"}}, {"json": {"instance_visible": True}}
+    both = {"json": {"name": "renamed", "instance_visible": True}}
+    renamed = ('"name":"renamed"', '"instance_visible":true')
+    described = {"json": {"description": "notes"}}
+    editor_only = ("You need the editor role on this project.",)
+    sharing_off = ("Instance-wide visibility is disabled on this instance",)
+    hidden, visible, off = (False, True), (True, True), (True, False)
+    # who, (instance visible, sharing on), request, answer
+    table: list[tuple[Any, ...]] = [
+        ("stranger", hidden, "GET", one, {}, 404, missing),
+        ("stranger", hidden, "GET", one + "/contents", {}, 404, missing),
+        ("stranger", visible, "GET", one, {}, 200, ('"name":"proj"',)),
+        ("stranger", visible, "PATCH", one, rename, 403, owner_only),
+        ("stranger", visible, "DELETE", one, {}, 403, owner_only),
+        ("stranger", visible, "POST", one + "/workdir/files", UPLOAD, 403, editor_only),
+        ("viewer", hidden, "PATCH", one, show, 403, owner_only),
+        ("editor", hidden, "PATCH", one, rename, 403, owner_only),
+        ("owner", hidden, "PATCH", one, both, 200, renamed),
+        ("owner", hidden, "GET", "/projects/{unknown}", {}, 404, missing),
+        ("anonymous", hidden, "GET", "/projects/", {}, 401, signed_out),
+        ("anonymous", hidden, "GET", one, {}, 401, signed_out),
+        ("stranger", off, "GET", one, {}, 404, missing),
+        ("owner", (False, False), "PATCH", one, show, 422, sharing_off),
+        ("owner", (False, False), "PATCH", one, described, 200, ('"notes"',)),
+    ]
+    for role, (shown, sharing), method, route, kwargs, status, body in table:
+        owner = add_user(db)
+        project = add_project(db, owner, instance_visible=shown)
+        settings_override(
+            mode="server", auth={"sharing_instance_visible_enabled": sharing}
+        )
+        if role == "owner":
+            authenticate_as(app, owner)
+        elif role == "anonymous":
+            anonymous(app)
+        else:
+            user = add_user(db)
+            if role != "stranger":
+                add_member(db, project, user, ProjectRole[role.upper()])
+            authenticate_as(app, user)
+
+        res = TestClient(app).request(
+            method, route.format(id=project.id, unknown=uuid.uuid4()), **kwargs
+        )
+
+        asked = (role, shown, sharing, method, route)
+        assert res.status_code == status, asked
+        for fragment in body:
+            assert fragment in res.text, asked
+        if status >= 400:
+            db.refresh(project)
+            assert (project.name, project.instance_visible) == ("proj", shown), asked
+
+
+def test_the_list_names_what_the_caller_shares_and_their_role(
+    app: FastAPI, db: Session
 ) -> None:
-    owner = add_user(db)
-    project = add_project(db, owner, instance_visible=visible)
-    if role == "owner":
-        authenticate_as(app, owner)
-    elif role == "anonymous":
-        anonymous(app)
-    else:
-        user = add_user(db)
-        if role != "stranger":
-            add_member(db, project, user, ProjectRole[role.upper()])
-        authenticate_as(app, user)
-    if sharing_off:
-        settings_override(mode="server", auth=SHARING_OFF)
-
-    res = TestClient(app).request(
-        method, route.format(id=project.id, unknown=uuid.uuid4()), **kwargs
-    )
-
-    assert res.status_code == status
-    for fragment in body:
-        assert fragment in res.text
-    if status >= 400:
-        db.refresh(project)
-        assert project.name == "proj"
-        assert project.instance_visible is visible
-
-
-@pytest.mark.parametrize(
-    ("role", "sharing_off", "expected"),
-    [
-        ("user", False, {"theirs-public", "mine"}),
-        ("user", True, {"mine"}),
-        # The admin bypass widens lookup by id, never the list query.
-        ("admin", False, {"theirs-public", "mine"}),
-    ],
-)
-def test_the_list_shows_own_and_instance_visible_projects_only(
-    app: FastAPI, db: Session, role: str, expected: set[str], *, sharing_off: bool
-) -> None:
+    """The admin bypass widens the role in a listed project, never the list."""
     stranger = add_user(db)
     add_project(db, stranger, name="theirs-private")
     add_project(db, stranger, instance_visible=True, name="theirs-public")
-    caller = admin_user(db) if role == "admin" else add_user(db)
-    add_project(db, caller, name="mine")
-    authenticate_as(app, caller)
-    if sharing_off:
-        settings_override(mode="server", auth=SHARING_OFF)
+    client = TestClient(app)
 
-    res = TestClient(app).get("/projects/")
+    for caller, public in ((add_user(db), "viewer"), (admin_user(db), "owner")):
+        add_project(db, caller, name="mine")
+        add_member(db, add_project(db, stranger, name="joined"), caller)
+        authenticate_as(app, caller)
+        own = {"mine": "owner", "joined": "viewer"}
+        for sharing, expected in (
+            (True, {**own, "theirs-public": public}),
+            (False, own),
+        ):
+            settings_override(
+                mode="server", auth={"sharing_instance_visible_enabled": sharing}
+            )
 
-    assert res.status_code == 200
-    assert {p["name"] for p in res.json()["data"]} == expected
+            res = client.get("/projects/")
+
+            assert res.status_code == 200
+            body = res.json()
+            roles = {p["name"]: p["effective_role"] for p in body["data"]}
+            assert roles == expected
+            assert body["meta"]["total"] == len(expected)
 
 
 def test_patch_flipping_instance_visible_logs_the_event_resend_logs_nothing(
@@ -284,38 +170,35 @@ def test_patch_flipping_instance_visible_logs_the_event_resend_logs_nothing(
         ]
 
 
-@pytest.mark.parametrize(
-    ("visible", "sharing_off", "audited"),
-    [(False, False, True), (True, False, False), (True, True, True)],
-    ids=["hidden", "instance-visible", "instance-visible-with-sharing-off"],
-)
-def test_an_admin_reading_a_project_they_do_not_belong_to_is_audited_as_an_override(
-    app: FastAPI,
-    db: Session,
-    caplog: pytest.LogCaptureFixture,
-    *,
-    visible: bool,
-    sharing_off: bool,
-    audited: bool,
+def test_an_admin_reading_a_project_not_open_to_them_is_audited(
+    app: FastAPI, db: Session, caplog: pytest.LogCaptureFixture
 ) -> None:
     """With sharing off, reading an open project is a genuine override."""
-    project = add_project(db, add_user(db), instance_visible=visible, name="secret")
-    admin = admin_user(db)
+    owner, admin = add_user(db), admin_user(db)
+    hidden = add_project(db, owner, name="hidden")
+    shared = add_project(db, owner, instance_visible=True, name="open")
     authenticate_as(app, admin)
-    if sharing_off:
-        settings_override(mode="server", auth=SHARING_OFF)
 
-    with caplog.at_level(logging.INFO, logger=AUDIT_LOGGER):
-        res = TestClient(app).get(f"/projects/{project.id}")
+    for project, sharing, audited in (
+        (hidden, True, True),
+        (shared, True, False),
+        (shared, False, True),
+    ):
+        settings_override(
+            mode="server", auth={"sharing_instance_visible_enabled": sharing}
+        )
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger=AUDIT_LOGGER):
+            res = TestClient(app).get(f"/projects/{project.id}")
 
-    assert res.status_code == 200
-    records = [r for r in caplog.records if r.message == "admin.override"]
-    if audited:
-        [record] = records
-        assert record.actor_id == str(admin.id)
-        assert record.project_id == str(project.id)
-    else:
-        assert not records
+        assert res.status_code == 200
+        lines = [
+            (r.actor_id, r.project_id)
+            for r in caplog.records
+            if r.message == "admin.override"
+        ]
+        expected = [(str(admin.id), str(project.id))] if audited else []
+        assert lines == expected, (project.name, sharing)
 
 
 def test_response_reports_instance_visible_false_when_disabled_even_if_the_row_is_true(

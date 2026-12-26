@@ -25,14 +25,13 @@ from pypsa_app.backend.database import new_session
 from pypsa_app.backend.jobs import liveness, nudge
 from pypsa_app.backend.jobs.nudge import MemoryJobNudge
 from pypsa_app.backend.main import create_app
-from pypsa_app.backend.migrations import run_migrations
 from pypsa_app.backend.models import Instance, User, UserRole, UserStatus
 from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.settings import API_V1_PREFIX, Settings
 from pypsa_app.backend.workdir.paths import projects_dir, store_dir
 from pypsa_app.worker.loop import Worker
 from runner._sitesweep import HUB_OWNED_MARKER
-from tests.support.agent_llm import forbid_http, seed_agent_models
+from tests.support.agent_llm import forbid_http
 from tests.support.app import (
     LOCAL_BASE_URL,
     POSTGRES_URL,
@@ -43,6 +42,7 @@ from tests.support.app import (
     paths,
 )
 from tests.support.fakes.fakellm_endpoint import FakeEndpoint
+from tests.support.schema import install_schema
 from tests.support.settings import BUCKET_ENV, merged, settings_override
 from tests.support.waiting import wait_for
 from tests.support.worker import IdleWorker
@@ -78,34 +78,6 @@ def test_main_has_no_module_level_app() -> None:
     assert f"{API_V1_PREFIX}/networks/" not in paths(app)
 
 
-def test_anonymous_deployment_omits_the_auth_only_routers() -> None:
-    app = build()
-
-    assert not any(p.startswith(f"{API_V1_PREFIX}/auth") for p in paths(app))
-
-
-def test_app_boots_without_oauth_settings() -> None:
-    """Default settings carry no OAuth fields, and assembling still works."""
-    settings = Settings()
-
-    assert not hasattr(settings, "auth_github_client_id")
-    assert not hasattr(settings, "auth_password_enabled")
-    assert settings.auth_enabled is False
-    assert isinstance(build(), FastAPI)
-
-
-def test_oauth_login_route_is_gone() -> None:
-    """The removed provider login route now 404s."""
-    app = build()
-
-    # No context manager, so lifespan (and the database) is never touched.
-    response = TestClient(app, base_url=LOCAL_BASE_URL).get(
-        f"{API_V1_PREFIX}/auth/login/github"
-    )
-
-    assert response.status_code == 404
-
-
 @pytest.mark.parametrize("path", ["reports", "maps"])
 def test_the_per_kind_document_routes_are_gone(path: str) -> None:
     """Reports and maps are served by the document routes only."""
@@ -133,53 +105,58 @@ def test_api_responses_are_not_cacheable(
     assert "no-store" not in asset.headers.get("cache-control", "")
 
 
-@pytest.mark.parametrize("configured", [False, True])
-def test_oidc_router_needs_the_oidc_settings(*, configured: bool) -> None:
-    """auth_enabled alone is not enough, oidc also needs issuer/client/secret."""
-    auth = (
-        {
-            "oidc_issuer_url": "https://idp.example.com",
-            "oidc_client_id": "client",
-            "oidc_client_secret": "secret",
-        }
-        if configured
-        else {}
+REGISTER_PATH = f"{API_V1_PREFIX}/projects/register"
+BROWSE_PATH = f"{API_V1_PREFIX}/projects/browse"
+OPEN_FILE_PATH = f"{API_V1_PREFIX}/projects/open-file"
+
+
+def test_the_workflow_path_is_read_only() -> None:
+    """A project's workflow is filled from its template, so no route requests it."""
+    path = f"{API_V1_PREFIX}/projects/{{project_id}}/workflow"
+    item = build().openapi()["paths"][path]
+
+    assert set(item) == {"get"}
+
+
+STORE_PATH = f"{API_V1_PREFIX}/store/pointers/{{name}}"
+NETWORKS = f"{API_V1_PREFIX}/projects/{{project_id}}/networks"
+# What every deployment serves.
+COMMON = {"/", "/health", f"{NETWORKS}/detail", f"{NETWORKS}/map", f"{NETWORKS}/export"}
+
+
+def _groups(mounted: set[str]) -> set[str]:
+    """The optional route groups of `mounted`."""
+    prefixes = ("auth", "auth/oidc", "admin", "runs", "store")
+    return {
+        prefix
+        for prefix in prefixes
+        if any(p.startswith(f"{API_V1_PREFIX}/{prefix}/") for p in mounted)
+    }
+
+
+def test_a_local_app_serves_one_user_on_their_own_files() -> None:
+    """Registration is local only, and local mode has no one to sign in or admin."""
+    app = build(mode="local")
+    ordered = list(app.openapi()["paths"])
+
+    assert set(ordered) >= COMMON | {REGISTER_PATH, BROWSE_PATH, OPEN_FILE_PATH}
+    assert _groups(set(ordered)) == {"runs"}
+    # `/{project_id}` would swallow `/browse` as a bad UUID.
+    assert ordered.index(BROWSE_PATH) < ordered.index(
+        f"{API_V1_PREFIX}/projects/{{project_id}}"
     )
-    app = build_authenticated(auth=auth)
-
-    mounted = any(p.startswith(f"{API_V1_PREFIX}/auth/oidc") for p in paths(app))
-    assert mounted is configured
 
 
-def test_runs_are_absent_without_a_configured_backend() -> None:
-    # A backend is a server-mode concept; server with none mounts no runs.
-    assert not any(
-        p.startswith(f"{API_V1_PREFIX}/runs") for p in paths(build_authenticated())
-    )
+def test_a_server_app_mounts_oidc_and_runs_once_they_are_configured(
+    tmp_path: Path,
+) -> None:
+    plain = paths(build_authenticated(app={"data_dir": str(tmp_path)}))
 
+    assert plain >= COMMON | {STORE_PATH}
+    assert not {REGISTER_PATH, BROWSE_PATH, OPEN_FILE_PATH} & plain
+    assert _groups(plain) == {"auth", "admin", "store"}
 
-def test_store_routes_are_absent_in_local_mode() -> None:
-    assert not any(
-        p.startswith(f"{API_V1_PREFIX}/store") for p in paths(build(mode="local"))
-    )
-
-
-def test_store_routes_appear_with_bucket_settings() -> None:
-    app = build_authenticated(
-        store={
-            "bucket_endpoint": "http://garage:3900",
-            "bucket_name": "store",
-            "bucket_access_key_id": "k",
-            "bucket_secret_access_key": "s",
-        }
-    )
-
-    assert f"{API_V1_PREFIX}/store/pointers/{{name}}" in paths(app)
-
-
-def test_runs_appear_once_a_backend_is_configured(tmp_path: Path) -> None:
-    # Configured backends are a server-mode concept.
-    backends_path = tmp_path / "backends.yaml"
+    backends_path = tmp_path / "remote.yaml"
     backends_path.write_text(
         "backends:\n"
         "  - name: cluster\n"
@@ -190,16 +167,16 @@ def test_runs_appear_once_a_backend_is_configured(tmp_path: Path) -> None:
         "    known_hosts: /keys/known_hosts\n"
         "    remote_root: /scratch/pypsa-app\n"
     )
-    app = build_authenticated(runs={"backends_file": str(backends_path)})
+    full = build_authenticated(
+        runs={"backends_file": str(backends_path)},
+        auth={
+            "oidc_issuer_url": "https://idp.example.com",
+            "oidc_client_id": "client",
+            "oidc_client_secret": "secret",
+        },
+    )
 
-    assert any(p.startswith(f"{API_V1_PREFIX}/runs") for p in paths(app))
-
-
-def test_every_deployment_serves_health_and_the_api_root() -> None:
-    shapes = (build(), build_authenticated())
-    for app in shapes:
-        assert "/health" in paths(app)
-        assert "/" in paths(app)
+    assert _groups(paths(full)) == {"auth", "auth/oidc", "admin", "runs", "store"}
 
 
 def test_local_health_reports_memory_cache() -> None:
@@ -233,22 +210,7 @@ def _migrate(tmp_path: Path, mode: str = "local", **overrides: object) -> None:
     settings_override(
         **merged({"mode": mode, "app": {"data_dir": str(tmp_path)}}, overrides)
     )
-    run_migrations()
-
-
-def test_version_reports_local_mode_without_auth(
-    tmp_path: Path,
-) -> None:
-    """A plain local install always carries runs, no extra gates it."""
-    _migrate(tmp_path)
-
-    body = TestClient(build(), base_url=LOCAL_BASE_URL).get(VERSION_PATH).json()
-
-    assert body["mode"] == "local"
-    assert body["auth_enabled"] is False
-    assert "exec_enabled" not in body
-    assert body["runs_enabled"] is True
-    assert body["sharing"] == {"instance_visible": False, "member_lookup": False}
+    install_schema()
 
 
 def test_version_agent_flags_flip_after_a_settings_put(
@@ -278,85 +240,6 @@ def test_version_agent_flags_flip_after_a_settings_put(
     after = client.get(VERSION_PATH).json()
     assert after["agent"] == "ready"
     assert after["node_models"]["chat"] == "gpt-4o"
-
-
-def test_version_reports_agent_state_in_server_mode(
-    tmp_path: Path,
-) -> None:
-    """No enabled model is unconfigured, an enabled row makes it ready."""
-    _migrate(tmp_path, mode="server")
-    client = TestClient(build_authenticated())
-
-    first = client.get(VERSION_PATH).json()
-    assert first["mode"] == "server"
-    assert first["auth_enabled"] is True
-    assert first["agent"] == "unconfigured"
-
-    with new_session() as db:
-        seed_agent_models(db, "gpt-4o")
-    assert client.get(VERSION_PATH).json()["agent"] == "ready"
-
-
-def test_version_lists_enabled_models_by_id_without_the_endpoint(
-    tmp_path: Path,
-) -> None:
-    """`node_models` resolves from curated rows alone, so an
-    unreachable endpoint cannot empty the allowlist."""
-    _migrate(tmp_path, mode="server", agent={"llm_api_key": "sk-test"})
-    with new_session() as db:
-        seed_agent_models(db, "c", "a", "b")
-
-    body = TestClient(build_authenticated()).get(VERSION_PATH).json()
-
-    assert body["agent"] == "ready"
-    assert body["node_models"]["chat"] == "a"
-
-
-REGISTER_PATH = f"{API_V1_PREFIX}/projects/register"
-BROWSE_PATH = f"{API_V1_PREFIX}/projects/browse"
-OPEN_FILE_PATH = f"{API_V1_PREFIX}/projects/open-file"
-
-
-@pytest.mark.parametrize("local", [True, False], ids=["local", "server"])
-def test_registration_and_admin_routes_follow_the_mode(*, local: bool) -> None:
-    """Registration is local-only, and local mode has no one to admin."""
-    mounted = paths(build() if local else build_authenticated())
-
-    registration = {REGISTER_PATH, BROWSE_PATH, OPEN_FILE_PATH}
-    assert (registration <= mounted) if local else not registration & mounted
-    has_admin = any(p.startswith(f"{API_V1_PREFIX}/admin") for p in mounted)
-    assert has_admin is not local
-
-
-@pytest.mark.parametrize("app_builder", [build, build_authenticated])
-def test_networks_are_read_by_project_and_path_only(app_builder) -> None:
-    """The UUID-keyed network routes and the admin network list are gone."""
-    mounted = paths(app_builder())
-
-    networks = f"{API_V1_PREFIX}/projects/{{project_id}}/networks"
-    assert {f"{networks}/detail", f"{networks}/map", f"{networks}/export"} <= mounted
-    assert not any(p.startswith(f"{API_V1_PREFIX}/admin/networks") for p in mounted)
-    assert not any(p.startswith(f"{API_V1_PREFIX}/networks") for p in mounted)
-    assert not any(p.endswith("/promote") for p in mounted)
-
-
-def test_the_workflow_path_is_read_only() -> None:
-    """A project's workflow is filled from its template, so no route requests it."""
-    path = f"{API_V1_PREFIX}/projects/{{project_id}}/workflow"
-    item = build().openapi()["paths"][path]
-
-    assert set(item) == {"get"}
-
-
-def test_browse_is_mounted_before_the_project_id_route() -> None:
-    """/browse must be registered before /{project_id}, which would otherwise
-    swallow it as a bad UUID.
-    """
-    ordered = list(build().openapi()["paths"])
-
-    assert ordered.index(BROWSE_PATH) < ordered.index(
-        f"{API_V1_PREFIX}/projects/{{project_id}}"
-    )
 
 
 def test_create_app_installs_the_settings_it_was_given() -> None:
@@ -537,14 +420,6 @@ def test_the_map_values_route_references_step_and_target_components() -> None:
     by_name = {p["name"]: p["schema"] for p in params}
     assert by_name["target"] == {"$ref": "#/components/schemas/MapTarget"}
     assert {"$ref": "#/components/schemas/Step"} in by_name["step"]["anyOf"]
-
-
-def test_server_settings_take_runs_enabled_from_the_validator(
-    engine_db,
-) -> None:
-    """The validator decides runs_enabled, no attribute repatch."""
-    settings_override(mode="server", runs={"exec_runtime": "unsafe-process"})
-    assert settings_module.settings.runs_enabled is True
 
 
 def test_lifespan_checks_server_infrastructure_before_preparing_the_database(

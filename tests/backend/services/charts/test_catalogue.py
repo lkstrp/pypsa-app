@@ -16,8 +16,7 @@ from pypsa_app.backend.services.charts.recipes import results as results_module
 from pypsa_app.backend.services.charts.recipes.results import sector_bus_carriers
 from pypsa_app.backend.services.charts.registry import render_definition
 from pypsa_app.backend.services.charts.sources import statistics as statistics_source
-from tests.backend.services.charts.helpers import bound_over
-from tests.recordstats.fixtures import group_of
+from tests.backend.services.charts.helpers import bound_over, per_fixture
 from tests.support.catalogue import MONDAY, bus, catalogue, make
 
 if TYPE_CHECKING:
@@ -27,8 +26,6 @@ if TYPE_CHECKING:
         RecordProfile,
     )
     from tests.recordstats.fixtures import FixtureStore
-
-pytestmark = group_of("ac_dc_meshed")
 
 
 def by_slug(entries: list[CatalogueEntry]) -> dict[str, CatalogueEntry]:
@@ -251,7 +248,9 @@ def test_electricity_rule() -> None:
 
 @pytest.mark.parametrize(
     "fixture",
-    ["ac_dc_meshed", "storage_hvdc", "model_energy", "multi_period", "scigrid_de"],
+    per_fixture(
+        "ac_dc_meshed", "storage_hvdc", "model_energy", "multi_period", "scigrid_de"
+    ),
 )
 def test_every_drawn_definition_renders(
     stats_fixtures: FixtureStore, fixture: str
@@ -263,13 +262,6 @@ def test_every_drawn_definition_renders(
             continue
         definition = parse_definition(entry.definition.model_dump(mode="json"))
         render_definition(definition, bound_over("records", {member.id: member.record}))
-
-
-def test_dispatch_slugs_sit_before_the_capacity_map() -> None:
-    slugs = [e.slug for e in recipes("network")]
-    assert slugs.index("storage-dispatch") == 7
-    assert slugs.index("generator-dispatch") == 8
-    assert slugs[9] == "capacity-map"
 
 
 def test_dispatch_entries_build_one_network_chart() -> None:

@@ -12,7 +12,12 @@ import inspect
 
 import pytest
 
-from pypsa_app.backend.errors import ConflictError, NotFoundError, UnavailableError
+from pypsa_app.backend.errors import (
+    ConflictError,
+    NotFoundError,
+    UnavailableError,
+    UnprocessableError,
+)
 from pypsa_app.backend.models import RunStatus
 from pypsa_app.backend.services.runs.status import (
     REASON_ADOPTION_FAILED,
@@ -550,6 +555,19 @@ EXCEPTION_ROWS = [
         id="domain-L",
     ),
     pytest.param(
+        UnprocessableError("unprocessable detail"),
+        L,
+        _raised(
+            status=FAILED,
+            reason="unprocessable detail",
+            stop_job=True,
+            ending=SETTLE,
+            reraise=True,
+            settle_outputs=True,
+        ),
+        id="domain-unprocessable-L",
+    ),
+    pytest.param(
         ConflictError("conflict detail"),
         M,
         _raised(
@@ -754,6 +772,18 @@ JOB_ROWS = [
             telemetry_missing=False,
         ),
         id="exit-0",
+    ),
+    pytest.param(
+        _result(**NOT_PENDING, exit_code=0, reason="ignored"),
+        _reported(
+            status=COMPLETED,
+            exit_code=0,
+            reason=None,
+            stop_job=False,
+            from_job=True,
+            telemetry_missing=False,
+        ),
+        id="exit-0-backend-reason",
     ),
     pytest.param(
         _result(**PENDING, exit_code=0),

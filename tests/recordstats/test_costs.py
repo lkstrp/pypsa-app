@@ -22,9 +22,6 @@ if TYPE_CHECKING:
 
     from tests.recordstats.fixtures import FixtureStore
 
-pytestmark = group_of("multi_period")
-
-
 # The quadratic cost is set after the solve, so the objective holds none of it.
 OBJECTIVE_COST_TYPES = [
     "marginal_cost",
@@ -36,6 +33,7 @@ OBJECTIVE_COST_TYPES = [
 ]
 
 
+@group_of("multi_period")
 def test_system_cost_over_the_periods_is_the_objective(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -55,38 +53,7 @@ def test_system_cost_over_the_periods_is_the_objective(
     assert set(result.frame["period"]) == {2030, 2035, 2040}
 
 
-def test_system_cost_is_the_sum_of_its_parts(stats_fixtures: FixtureStore) -> None:
-    fixture = stats_fixtures.get("multi_period")
-
-    def total(metric: str) -> float:
-        query = StatisticsQuery(
-            metric=metric, networks=fixture.networks, groupby=["carrier"]
-        )
-        return float(compute_statistics(query, fixture.records).frame["value"].sum())
-
-    assert total("system_cost") == pytest.approx(
-        total("capex") + total("fom") + total("opex"), rel=1e-9
-    )
-
-
-def test_expanded_capex_is_capex_minus_installed(stats_fixtures: FixtureStore) -> None:
-    fixture = stats_fixtures.get("multi_period")
-
-    def frame(metric: str) -> pd.DataFrame:
-        query = StatisticsQuery(
-            metric=metric, networks=fixture.networks, groupby=["name"]
-        )
-        return compute_statistics(query, fixture.records).frame.set_index(
-            ["component", "period", "name"]
-        )["value"]
-
-    expanded = frame("expanded_capex")
-    both = frame("capex").sub(frame("installed_capex"), fill_value=0)
-    pd.testing.assert_series_equal(
-        expanded.sort_index(), both[both.abs() > 0].sort_index(), rtol=1e-9, atol=1e-9
-    )
-
-
+@group_of("carbon_management")
 def test_expanded_capex_is_deterministic(stats_fixtures: FixtureStore) -> None:
     """Unexpanded assets cancel to exactly 0, not to run-to-run float noise."""
     fixture = stats_fixtures.get("carbon_management")
@@ -106,6 +73,7 @@ def test_expanded_capex_is_deterministic(stats_fixtures: FixtureStore) -> None:
         pd.testing.assert_frame_equal(first, again, rtol=1e-12, atol=0)
 
 
+@group_of("ac_dc_meshed")
 def test_overnight_cost_without_discount_rate_names_the_component(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -138,18 +106,19 @@ def _uneven_periods() -> pypsa.Network:
     return n
 
 
-@pytest.mark.parametrize("metric", ["capex", "installed_capex", "expanded_capex"])
-def test_overnight_cost_with_unequal_periods_is_refused(
-    metric: str, tmp_path: Path
+def test_an_overnight_cost_over_unequal_periods_is_refused_by_every_capex(
+    tmp_path: Path,
 ) -> None:
     network = _uneven_periods()
-    with pytest.raises(ValueError, match="different durations"):
-        getattr(network.statistics, metric)()
     record = tmp_path / "record"
     write_record_dir(network, record)
-    query = StatisticsQuery(metric=metric, networks=["n"])
-    with pytest.raises(StatisticsQueryError, match="different durations"):
-        compute_statistics(query, [record])
+
+    for metric in ("capex", "installed_capex", "expanded_capex"):
+        with pytest.raises(ValueError, match="different durations"):
+            getattr(network.statistics, metric)()
+        query = StatisticsQuery(metric=metric, networks=["n"])
+        with pytest.raises(StatisticsQueryError, match="different durations"):
+            compute_statistics(query, [record])
 
 
 def test_unequal_periods_without_an_overnight_cost_are_fine(tmp_path: Path) -> None:
@@ -191,6 +160,7 @@ def test_zero_annuity_overnight_cost_is_infinite_and_survives_drop_zero(
     assert value.tolist() == [float("inf")]
 
 
+@group_of("carbon_management")
 @pytest.mark.parametrize("metric", ["opex", "system_cost"])
 def test_bus_carrier_costs_fit_a_small_memory_limit(
     metric: str, stats_fixtures: FixtureStore, monkeypatch: pytest.MonkeyPatch

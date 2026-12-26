@@ -11,35 +11,16 @@ import { ME, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import { useAuth } from "./auth"
 
 function Probe() {
-  const { mode, setupRequired, registrationEnabled, agent, authEnabled, user } = useAuth()
+  const { mode, setupRequired, registrationEnabled, authEnabled, user } = useAuth()
   return (
     <>
       <span data-testid="mode">
         {mode}:{String(setupRequired)}:{String(registrationEnabled)}
       </span>
-      <span data-testid="agent">{agent}</span>
       <span data-testid="auth-off">
         {String(authEnabled)}:{String(user)}
       </span>
     </>
-  )
-}
-
-function CapabilitiesProbe() {
-  const { passwordLoginEnabled, oidcEnabled, oidcProviderName } = useAuth()
-  return (
-    <span data-testid="capabilities">
-      {String(passwordLoginEnabled)}:{String(oidcEnabled)}:{String(oidcProviderName)}
-    </span>
-  )
-}
-
-function SharingProbe() {
-  const { sharing } = useAuth()
-  return (
-    <span data-testid="sharing">
-      {String(sharing.instanceVisible)}:{String(sharing.memberLookup)}
-    </span>
   )
 }
 
@@ -78,25 +59,7 @@ beforeEach(() => {
 })
 
 describe("AuthProvider mode", () => {
-  it("still reads /auth/me when a stub omits the auth block", async () => {
-    http.route("/api/v1/version/", versionWith(null), 200)
-    http.route("/api/v1/auth/me", { ...ME, username: "ada" })
-    const mode = renderAuth()
-    await waitFor(() => expect(mode()).toBe("authenticated:false:false"))
-  })
-
-  it("treats disabled auth as authenticated with auth off", async () => {
-    http.route(
-      "/api/v1/version/",
-      versionWith({ enabled: false, registration_enabled: false, setup_required: false }),
-      200,
-    )
-    const mode = renderAuth()
-    await waitFor(() => expect(mode()).toBe("authenticated:false:false"))
-    expect(screen.getByTestId("auth-off").textContent).toBe("false:null")
-  })
-
-  it("never reads /auth/me with auth disabled, even when it would 404", async () => {
+  it("treats disabled auth as authenticated with no user and never reads /auth/me", async () => {
     http.route(
       "/api/v1/version/",
       versionWith({ enabled: false, registration_enabled: false, setup_required: false }),
@@ -105,6 +68,7 @@ describe("AuthProvider mode", () => {
     http.route("/api/v1/auth/me", { detail: "Not Found" }, 404)
     const mode = renderAuth()
     await waitFor(() => expect(mode()).toBe("authenticated:false:false"))
+    expect(screen.getByTestId("auth-off").textContent).toBe("false:null")
     expect(http.requests.filter((r) => r.path === "/api/v1/auth/me")).toEqual([])
   })
 
@@ -135,17 +99,6 @@ describe("AuthProvider mode", () => {
     http.route("/api/v1/auth/me", { detail: "unauthorized" }, 401)
     const mode = renderAuth()
     await waitFor(() => expect(mode()).toBe("anonymous:false:true"))
-  })
-
-  it("reads the signed-in user", async () => {
-    http.route(
-      "/api/v1/version/",
-      versionWith({ enabled: true, registration_enabled: false, setup_required: false }),
-      200,
-    )
-    http.route("/api/v1/auth/me", { ...ME, username: "ada" })
-    const mode = renderAuth()
-    await waitFor(() => expect(mode()).toBe("authenticated:false:false"))
   })
 
   it("reports an unreachable server instead of loading forever", async () => {
@@ -207,31 +160,53 @@ describe("AuthProvider mode", () => {
     await new Promise((r) => setTimeout(r, 50))
     expect(meReads()).toBe(before)
   })
-
-  it("exposes the assistant state from the version payload", async () => {
-    http.route("/api/v1/version/", { ...versionWith(null), agent: "unconfigured" }, 200)
-    http.route("/api/v1/auth/me", { ...ME, username: "ada" })
-    renderAuth()
-    await waitFor(() => expect(screen.getByTestId("agent").textContent).toBe("unconfigured"))
-  })
 })
 
-describe("AuthProvider capabilities", () => {
-  const renderCapabilities = () => {
-    renderApp(<CapabilitiesProbe />, { stub: http })
-    return () => screen.getByTestId("capabilities").textContent
+describe("AuthProvider version payload", () => {
+  function Offers() {
+    const {
+      mode,
+      agent,
+      authEnabled,
+      passwordLoginEnabled,
+      oidcEnabled,
+      oidcProviderName,
+      localFiles,
+      feedbackEnabled,
+      modelManagement,
+      canConfigureModels,
+      pixiAvailable,
+      sharing,
+    } = useAuth()
+    const shown = {
+      mode,
+      agent,
+      authEnabled,
+      passwordLoginEnabled,
+      oidcEnabled,
+      oidcProviderName,
+      localFiles,
+      feedbackEnabled,
+      modelManagement,
+      canConfigureModels,
+      pixiAvailable,
+      sharing,
+    }
+    return <pre data-testid="offers">{JSON.stringify(shown)}</pre>
   }
+  const offers = () => JSON.parse(screen.getByTestId("offers").textContent)
 
-  it("derives password login, oidc and the provider name from the version payload", async () => {
+  it("maps every offer of a full payload", async () => {
     http.route(
       "/api/v1/version/",
       {
-        version: "test",
-        pypsa_version: "0",
-        runs_enabled: false,
-        agent_enabled: false,
-        node_models: {},
-        agent_models: [],
+        ...versionWith(null),
+        agent: "ready",
+        local_files: true,
+        feedback_enabled: true,
+        model_management: "settings_page",
+        pixi_available: false,
+        sharing: { instance_visible: true, member_lookup: false },
         auth: {
           enabled: true,
           registration_enabled: false,
@@ -243,90 +218,42 @@ describe("AuthProvider capabilities", () => {
       },
       200,
     )
-    const capabilities = renderCapabilities()
-    await waitFor(() => expect(capabilities()).toBe("false:true:Okta"))
+    renderApp(<Offers />, { stub: http })
+    await waitFor(() => expect(offers().mode).toBe("authenticated"))
+    expect(offers()).toEqual({
+      mode: "authenticated",
+      agent: "ready",
+      authEnabled: true,
+      passwordLoginEnabled: false,
+      oidcEnabled: true,
+      oidcProviderName: "Okta",
+      localFiles: true,
+      feedbackEnabled: true,
+      modelManagement: "settings_page",
+      canConfigureModels: true,
+      pixiAvailable: false,
+      sharing: { instanceVisible: true, memberLookup: false },
+    })
   })
 
-  it("defaults password login on and oidc off when the auth block is absent", async () => {
+  it("still reads /auth/me and offers only the defaults when the payload omits the optional blocks", async () => {
     http.route("/api/v1/version/", versionWith(null), 200)
-    http.route("/api/v1/auth/me", { ...ME, username: "ada" })
-    const capabilities = renderCapabilities()
-    await waitFor(() => expect(capabilities()).toBe("true:false:null"))
-  })
-})
-
-describe("AuthProvider server capabilities", () => {
-  function Flags() {
-    const {
-      authEnabled,
-      localFiles,
-      feedbackEnabled,
-      modelManagement,
-      canConfigureModels,
-      pixiAvailable,
-    } = useAuth()
-    return (
-      <span data-testid="flags">
-        {[
-          authEnabled,
-          localFiles,
-          feedbackEnabled,
-          modelManagement,
-          canConfigureModels,
-          pixiAvailable,
-        ]
-          .map(String)
-          .join(":")}
-      </span>
-    )
-  }
-  const flags = () => screen.getByTestId("flags").textContent
-
-  it("maps the version payload onto the capability fields", async () => {
-    http.route(
-      "/api/v1/version/",
-      {
-        ...versionWith({ enabled: false }),
-        local_files: true,
-        feedback_enabled: false,
-        model_management: "settings_page",
-        pixi_available: false,
-      },
-      200,
-    )
-    renderApp(<Flags />, { stub: http })
-    await waitFor(() => expect(flags()).toBe("false:true:false:settings_page:true:false"))
-  })
-
-  it("carries no capabilities when the payload omits them", async () => {
-    http.route("/api/v1/version/", versionWith({ enabled: true, setup_required: false }), 200)
-    http.route("/api/v1/auth/me", { ...ME, username: "ada" })
-    renderApp(<Flags />, { stub: http })
-    await waitFor(() => expect(flags()).toBe("true:false:false:null:false:true"))
-  })
-})
-
-describe("AuthProvider sharing", () => {
-  const renderSharing = () => {
-    renderApp(<SharingProbe />, { stub: http })
-    return () => screen.getByTestId("sharing").textContent
-  }
-
-  it("reads both flags from version.sharing", async () => {
-    http.route(
-      "/api/v1/version/",
-      { ...versionWith(null), sharing: { instance_visible: true, member_lookup: false } },
-      200,
-    )
-    http.route("/api/v1/auth/me", { ...ME, username: "ada" })
-    const sharing = renderSharing()
-    await waitFor(() => expect(sharing()).toBe("true:false"))
-  })
-
-  it("defaults both flags false when the sharing block is absent", async () => {
-    http.route("/api/v1/version/", versionWith(null), 200)
-    http.route("/api/v1/auth/me", { ...ME, username: "ada" })
-    const sharing = renderSharing()
-    await waitFor(() => expect(sharing()).toBe("false:false"))
+    renderApp(<Offers />, { stub: http })
+    await waitFor(() => expect(offers().mode).toBe("authenticated"))
+    expect(http.requests.some((r) => r.path === "/api/v1/auth/me")).toBe(true)
+    expect(offers()).toEqual({
+      mode: "authenticated",
+      agent: "unconfigured",
+      authEnabled: false,
+      passwordLoginEnabled: true,
+      oidcEnabled: false,
+      oidcProviderName: null,
+      localFiles: false,
+      feedbackEnabled: false,
+      modelManagement: null,
+      canConfigureModels: false,
+      pixiAvailable: true,
+      sharing: { instanceVisible: false, memberLookup: false },
+    })
   })
 })

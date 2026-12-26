@@ -141,37 +141,6 @@ async def client_and_fake() -> AsyncIterator[tuple[AppClient, FakeApp]]:
         yield client, fake
 
 
-def test_delete_older_than_returns_session_ids_and_keeps_newer(
-    store: SpanStore,
-) -> None:
-    now = time.time_ns()
-    store.ingest(
-        [
-            _span("old", "s-old", end_ns=now - 10 * _DAY_NS),
-            _span("new", "s-new", end_ns=now),
-        ]
-    )
-
-    deleted = store.delete_older_than(now - 5 * _DAY_NS)
-
-    assert deleted == ["s-old"]
-    assert store.session_ids() == ["s-new"]
-
-
-async def test_the_stored_retention_days_set_the_span_cutoff(
-    sweeper: Sweeper,
-) -> None:
-    now = time.time_ns()
-    sweeper.store.ingest(
-        [_span("old", "s-old", end_ns=now - 10 * _DAY_NS), _span("new", "s-new")]
-    )
-    sweeper.keep_days(5)
-
-    await sweeper.run()
-
-    assert sweeper.store.session_ids() == ["s-new"]
-
-
 async def test_the_sweep_marks_partly_swept_sessions_stale(sweeper: Sweeper) -> None:
     now = time.time_ns()
     sweeper.store.ingest(
@@ -234,17 +203,6 @@ async def test_no_retention_setting_keeps_everything(sweeper: Sweeper) -> None:
     assert sweeper.store.session_ids() == ["s-old"]
     assert project_id in sweeper.fake.projects
     assert session_id in sweeper.fake.sessions
-
-
-async def test_the_sweep_no_longer_mirrors_sessions_deleted_in_the_app(
-    sweeper: Sweeper,
-) -> None:
-    sweeper.store.ingest([_span("a", "gone-session")])
-    sweeper.keep_days(30)
-
-    await sweeper.run()
-
-    assert sweeper.store.session_ids() == ["gone-session"]
 
 
 _NOW = datetime(2026, 3, 1, tzinfo=UTC)

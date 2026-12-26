@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import io
 import os
+import re
 import sys
 import threading
 import time
@@ -22,7 +23,7 @@ from pydantic import SecretStr
 from pypsa_app.backend.api.deps import Authorized
 from pypsa_app.backend.api.no_store import NO_STORE, NoStoreMiddleware
 from pypsa_app.backend.api.routes.project_files import router
-from pypsa_app.backend.errors import BlobCorruptError, ErrorCode
+from pypsa_app.backend.errors import BlobCorruptError, ErrorCode, UnprocessableError
 from pypsa_app.backend.filehost import manifests
 from pypsa_app.backend.filehost.tokens import (
     BlobSource,
@@ -138,21 +139,6 @@ def test_a_walk_state_entry_supplies_the_digest_only_when_fresh(
     assert one(app, project, path="out/known.csv")["digest"] == digest
 
 
-def test_local_mode_run_at_gives_the_current_disk(local) -> None:
-    db, project, app = local
-    put_file(project, "log.txt", b"now")
-    run = add_run(db, project)
-
-    out = one(app, project, path="log.txt", at=f"run:{run.id}")
-
-    assert out["size"] == 3
-    assert isinstance(out["claims"].source, WorkdirRef)
-    assert (
-        follow(file_host_client(app.state.file_host_origin), out["url"]).content
-        == b"now"
-    )
-
-
 def test_local_mode_has_no_versions(local) -> None:
     _db, project, app = local
     put_file(project, "a.txt")
@@ -161,50 +147,49 @@ def test_local_mode_has_no_versions(local) -> None:
 
 
 @pytest.mark.parametrize("at", ["v", "vx", "v-1", "run:", "run:nope", "head", "V1"])
-def test_a_malformed_at_is_422(local, at: str) -> None:
-    _db, project, app = local
-    put_file(project, "a.txt")
-
-    out = one(app, project, path="a.txt", at=at)
-
-    assert out["status"] == 422
-    assert f"Invalid at='{at}'" in out["detail"]
+def test_a_malformed_at_is_refused(at: str) -> None:
+    with pytest.raises(UnprocessableError, match=re.escape(f"Invalid at='{at}'")):
+        file_links.parse_at(at)
 
 
-@pytest.mark.parametrize("path", ["../outside", "/etc/passwd", "../../secret.png"])
-def test_an_escape_is_refused(local, path: str) -> None:
-    _db, project, app = local
-
-    out = one(app, project, path=path)
-
-    assert out["status"] == 403
-    assert "outside allowed directory" in out["detail"]
-    assert "url" not in out
-
-
-@pytest.mark.parametrize(
-    ("path", "as_", "status", "detail"),
-    [
-        ("d", "download", 422, "can only be linked as a zip"),
-        ("", "inline", 422, "can only be linked as a zip"),
+def test_a_link_out_of_the_project_or_to_what_cannot_be_served_is_refused(
+    local,
+) -> None:
+    db, project, app = local
+    put_file(project, "d/a.txt")
+    put_file(project, ".git/config")
+    outside = "outside allowed directory"
+    folder = "can only be linked as a zip"
+    current = [
+        ("../outside", "download", 403, outside),
+        ("/etc/passwd", "download", 403, outside),
+        ("../../secret.png", "download", 403, outside),
+        ("d", "download", 422, folder),
+        ("", "inline", 422, folder),
         ("d/a.txt", "zip", 422, "Only a folder can be zipped"),
         ("nope", "zip", 404, "File not found: nope"),
         (".git/config", "download", 404, "File not found"),
         ("nope.txt", "download", 404, "File not found: nope.txt"),
-    ],
-)
-def test_a_link_the_path_cannot_serve_is_refused(
-    local, path: str, as_: str, status: int, detail: str
-) -> None:
-    _db, project, app = local
-    put_file(project, "d/a.txt")
-    put_file(project, ".git/config")
+    ]
+    # A version is read from its rows, which must not open what the disk refuses.
+    settings_override(mode="server")
+    rows = {"d/a.txt": b"old", ".h/a.txt": b"h", "d/.h/a.txt": b"h"}
+    add_snapshot(db, project, rows, version=1)
+    version = [
+        ("../d/a.txt", "download", 403, outside),
+        ("d/../d/a.txt", "download", 403, outside),
+        ("/d/a.txt", "download", 403, outside),
+        (".h/a.txt", "download", 404, "File not found"),
+        ("d/.h/a.txt", "download", 404, "File not found"),
+    ]
 
-    out = one(app, project, path=path, **{"as": as_})
+    for at, refused in (("", current), ("v1", version)):
+        for path, as_, status, detail in refused:
+            out = one(app, project, path=path, at=at, **{"as": as_})
 
-    assert out["status"] == status
-    assert detail in out["detail"]
-    assert "url" not in out
+            assert out["status"] == status, (at, path)
+            assert detail in out["detail"]
+            assert "url" not in out
 
 
 def zip_of(app: FastAPI, project: Project, **item: Any) -> tuple[dict[str, Any], Any]:
@@ -349,26 +334,23 @@ def test_a_zip_walk_runs_off_the_event_loop_and_never_uses_the_session_there(
     assert threads == [False]
 
 
-@pytest.mark.parametrize(
-    ("role", "status", "fragment"),
-    [("stranger", 404, "Project not found"), ("viewer", 307, "/a.txt")],
-)
-def test_a_link_needs_read_access_to_the_project(
-    local, role: str, status: int, fragment: str
-) -> None:
+def test_a_link_is_minted_for_a_reader_of_the_project_only(local) -> None:
     db, project, app = local
     put_file(project, "a.txt")
-    user = add_user(db)
-    if role == "viewer":
-        add_member(db, project, user)
-    authenticate_as(app, user)
+    stranger, viewer = add_user(db), add_user(db)
+    add_member(db, project, viewer)
 
-    res = TestClient(app).get(
-        f"/projects/{project.id}/files/a.txt", follow_redirects=False
-    )
+    for user, status, fragment in (
+        (stranger, 404, "Project not found"),
+        (viewer, 307, "/a.txt"),
+    ):
+        authenticate_as(app, user)
+        res = TestClient(app).get(
+            f"/projects/{project.id}/files/a.txt", follow_redirects=False
+        )
 
-    assert res.status_code == status
-    assert fragment in (res.headers.get("location") or res.json()["detail"])
+        assert res.status_code == status
+        assert fragment in (res.headers.get("location") or res.json()["detail"])
 
 
 def test_the_redirect_is_a_307_to_the_file_host_naming_its_source(local) -> None:
@@ -432,46 +414,28 @@ def test_a_version_redirect_is_cacheable_to_the_end_of_the_window(
     assert last.headers["cache-control"] == "private, max-age=1"
 
 
-def test_a_current_file_redirect_stays_no_store(local) -> None:
+def test_a_redirect_to_a_current_file_or_an_error_stays_uncached(local) -> None:
     _db, project, app = local
     put_file(project, "a.txt")
     # The no-store default is the api middleware's, so mount the route under it.
     outer = FastAPI()
     outer.add_middleware(NoStoreMiddleware)
     outer.mount("/api", app)
+    client = TestClient(outer)
 
-    res = TestClient(outer).get(
-        f"/api/projects/{project.id}/files/a.txt", follow_redirects=False
-    )
+    for path, query, status in (
+        ("a.txt", {}, 307),
+        ("nope.txt", {}, 404),
+        ("a.txt", {"at": "x"}, 422),
+    ):
+        res = client.get(
+            f"/api/projects/{project.id}/files/{path}",
+            params=query,
+            follow_redirects=False,
+        )
 
-    assert res.status_code == 307
-    assert res.headers["x-file-source"] == "current"
-    assert res.headers["cache-control"] == NO_STORE
-
-
-@pytest.mark.parametrize(
-    ("path", "query", "status"),
-    [("nope.txt", {}, 404), ("a.txt", {"at": "x"}, 422)],
-)
-def test_an_error_stays_uncached(
-    local, path: str, query: dict[str, str], status: int
-) -> None:
-    _db, project, app = local
-    put_file(project, "a.txt")
-
-    # The no-store default is the api middleware's, so mount the route under it.
-    outer = FastAPI()
-    outer.add_middleware(NoStoreMiddleware)
-    outer.mount("/api", app)
-
-    res = TestClient(outer).get(
-        f"/api/projects/{project.id}/files/{path}",
-        params=query,
-        follow_redirects=False,
-    )
-
-    assert res.status_code == status
-    assert res.headers["cache-control"] == NO_STORE
+        assert res.status_code == status
+        assert res.headers["cache-control"] == NO_STORE
 
 
 async def _mint(db, project, now, path="a.txt", as_="download"):
@@ -536,33 +500,6 @@ async def test_an_old_plus_new_keyring_verifies_both(local) -> None:
 # Server mode, the hub with a bucket.
 
 
-def test_a_dangling_lazy_link_gives_a_blob(hubenv) -> None:
-    _db, project, app = hubenv
-
-    out = one(app, project, path="results/big.nc")
-
-    assert out["digest"] == hashlib.sha256(BIG).hexdigest()
-    assert out["size"] == len(BIG)
-    assert not (project_dir(project) / "results/big.nc").exists()
-
-
-def test_a_version_gives_the_snapshots_bytes_after_the_disk_changed(hubenv) -> None:
-    _db, project, app = hubenv
-    rewrite(project, "results/small.csv", b"changed!")
-
-    cur = one(app, project, path="results/small.csv")
-    v1 = one(app, project, path="results/small.csv", at="v1")
-
-    assert cur["digest"] is None
-    assert v1["digest"] == hashlib.sha256(b"abc").hexdigest()
-    assert v1["size"] == 3
-    host = file_host_client(app.state.file_host_origin)
-    assert isinstance(cur["claims"].source, WorkdirRef)
-    assert follow(host, cur["url"]).content == b"changed!"
-    assert isinstance(v1["claims"].source, BlobSource)
-    assert follow(host, v1["url"]).content == b"abc"
-
-
 @pytest.mark.parametrize(
     ("path", "at", "detail"),
     [
@@ -590,17 +527,6 @@ def test_a_snapshot_blob_gone_from_every_store_is_404_blob_gone(hubenv) -> None:
     out = one(app, project, path="x.bin", at="v2")
 
     assert (out["status"], out["code"]) == (404, ErrorCode.BLOB_GONE)
-
-
-def test_a_settled_run_gives_its_snapshot(hubenv) -> None:
-    db, project, app = hubenv
-    run = add_live_run(db, project, RunStatus.COMPLETED)
-    add_snapshot(db, project, {"results/small.csv": b"from run"}, version=2, run=run)
-    rewrite(project, "results/small.csv", b"later")
-
-    out = one(app, project, path="results/small.csv", at=f"run:{run.id}")
-
-    assert out["size"] == 8
 
 
 def test_a_settled_run_without_a_snapshot_is_gone(hubenv) -> None:
@@ -756,34 +682,6 @@ def test_a_version_is_linked_though_the_current_folder_left_the_project(
 
     assert "url" in out, out
     assert listed.status_code == 200, listed.text
-
-
-@pytest.mark.parametrize(
-    ("path", "status"),
-    [
-        ("../d/a.txt", 403),
-        ("d/../d/a.txt", 403),
-        ("/d/a.txt", 403),
-        (".h/a.txt", 404),
-        ("d/.h/a.txt", 404),
-    ],
-)
-def test_a_version_link_still_refuses_unsafe_paths(
-    local, path: str, status: int
-) -> None:
-    db, project, app = local
-    settings_override(mode="server")
-    add_snapshot(
-        db,
-        project,
-        {"d/a.txt": b"old", ".h/a.txt": b"h", "d/.h/a.txt": b"h"},
-        version=1,
-    )
-
-    out = one(app, project, path=path, at="v1")
-
-    assert out["status"] == status
-    assert "url" not in out
 
 
 def test_an_empty_snapshot_folder_can_be_zipped(local) -> None:

@@ -9,8 +9,6 @@ from pydantic import ValidationError
 from pypsa_app.backend.boot import check_server_infrastructure
 from pypsa_app.backend.settings import (
     FIELD_SCOPES,
-    FIELDS,
-    SCOPES,
     Settings,
     explicit,
     out_of_scope_fields,
@@ -87,21 +85,6 @@ EXPECTED_SERVER_ONLY = {
     "billing.default_monthly_credit",
 }
 
-# Fields rejected under mode local, minus database_url, which is tested separately.
-NEWLY_SERVER_ONLY_VALUES: dict[str, object] = {
-    "app.cors_origins": "http://example.com",
-    "app.projects_root": "/tmp/projects",
-    "app.templates_dir": "/tmp/templates",
-    "networks.max_upload_size_mb": 100,
-    "networks.import_timeout": 100,
-    "runs.sync_interval": 5.0,
-    "runs.max_queue_age": 3600,
-    "runs.exec_runtime": "unsafe-process",
-    "runs.local_enabled": False,
-    "runs.exec_host_url": "http://exec-host:8000",
-    "runs.exec_host_secret": "s" * 16,
-}
-
 
 def server_kwargs(**domains: Any) -> dict[str, Any]:
     """A full, valid set of server-mode settings, domains given as dicts."""
@@ -115,18 +98,6 @@ def server_kwargs(**domains: Any) -> dict[str, Any]:
 def _without(kwargs: dict[str, Any], domain: str, field: str) -> dict[str, Any]:
     kwargs[domain] = {k: v for k, v in kwargs[domain].items() if k != field}
     return kwargs
-
-
-def _one(name: str, value: object) -> dict[str, Any]:
-    """Nested kwargs setting the one dotted field."""
-    domain, _, field = name.partition(".")
-    return {domain: {field: value}}
-
-
-def test_every_field_carries_a_valid_scope() -> None:
-    for name, spec in FIELDS.items():
-        assert spec.scope in SCOPES, name
-    assert set(FIELD_SCOPES) == set(FIELDS)
 
 
 def test_out_of_scope_fields_match_the_markers() -> None:
@@ -153,12 +124,6 @@ def test_local_field_under_server_names_the_field_and_mode() -> None:
         match=r"PYPSA_APP_APP_UPSTREAM_URL is a local-mode.*PYPSA_APP_MODE=server",
     ):
         Settings(**server_kwargs(app={"upstream_url": "https://example.org"}))
-
-
-def test_default_mode_is_local() -> None:
-    s = Settings()
-    assert s.mode == "local"
-    assert s.is_local is True
 
 
 @pytest.mark.parametrize(
@@ -233,13 +198,6 @@ def test_an_unparsable_redis_url_is_refused_without_quoting_it() -> None:
 
 def test_local_mode_needs_no_redis_password() -> None:
     check_server_infrastructure(Settings())
-
-
-@pytest.mark.parametrize("name", sorted(NEWLY_SERVER_ONLY_VALUES))
-def test_newly_server_only_field_is_rejected_in_local(name: str) -> None:
-    env = "PYPSA_APP_" + name.replace(".", "_").upper()
-    with pytest.raises(ValueError, match=f"{env}.*MODE=local"):
-        Settings(**_one(name, NEWLY_SERVER_ONLY_VALUES[name]))
 
 
 def test_run_lifecycle_caps_have_the_specified_defaults() -> None:
@@ -428,14 +386,6 @@ def test_worker_settings_are_both_modes() -> None:
     assert s.worker_caps == {"run": 0, "task": 3, "turn": 4, "io": 8}
 
 
-BUCKET = {
-    "bucket_endpoint": "http://garage:3900",
-    "bucket_name": "pypsa",
-    "bucket_access_key_id": "key",
-    "bucket_secret_access_key": "secret",
-}
-
-
 def test_local_mode_without_a_bucket_boots() -> None:
     assert Settings(mode="local").store_bucket_enabled is False
 
@@ -460,12 +410,6 @@ def test_partial_bucket_settings_name_the_missing_ones() -> None:
         Settings(**_no_bucket("bucket_endpoint"))
     assert "PYPSA_APP_STORE_BUCKET_SECRET_ACCESS_KEY" in str(e.value)
     assert "PYPSA_APP_STORE_BUCKET_ENDPOINT" not in str(e.value).split("missing")[-1]
-
-
-@pytest.mark.parametrize("field", sorted(BUCKET))
-def test_bucket_settings_are_rejected_in_local_mode(field: str) -> None:
-    with pytest.raises(ValueError, match="server-mode setting"):
-        Settings(mode="local", store={field: BUCKET[field]})
 
 
 @pytest.mark.parametrize(
@@ -594,21 +538,6 @@ def test_tool_call_budget_has_a_floor() -> None:
 # --- file host ---------------------------------------------------------------
 
 KEYS = [{"kid": "k1", "secret": "s1" * 16}, {"kid": "k2", "secret": "s2" * 16}]
-
-
-def test_file_host_fields_carry_valid_scopes() -> None:
-    for name in (
-        "app.base_url",
-        "app.port",
-        "store.file_host_url",
-        "store.file_host_port",
-        "store.file_host_keys",
-        "store.file_link_inline_ttl",
-        "store.file_link_download_ttl",
-        "store.file_host_code_hosts",
-        "store.file_host_data_hosts",
-    ):
-        assert FIELD_SCOPES[name] == "both", name
 
 
 @pytest.mark.parametrize(

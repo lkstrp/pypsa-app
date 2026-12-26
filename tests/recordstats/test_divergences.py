@@ -15,6 +15,7 @@ from tests.recordstats.divergences import (
     divergence_params,
     registered,
 )
+from tests.recordstats.fixtures import group_of
 from tests.recordstats.oracle import parity_failure
 
 if TYPE_CHECKING:
@@ -34,23 +35,26 @@ def test_every_entry_names_its_fork_issue() -> None:
     assert {entry.issue for entry in DIVERGENCES} == set(_ISSUES.values())
 
 
-@pytest.mark.parametrize("entry", divergence_params(heavy=False))
-def test_entry_matches_a_parity_case(
-    entry: Divergence, stats_fixtures: FixtureStore
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param(f, marks=group_of(f))
+        for f in sorted({d.fixture for d in DIVERGENCES})
+    ],
+)
+def test_every_entry_of_a_fixture_matches_one_parity_case(
+    name: str, stats_fixtures: FixtureStore
 ) -> None:
     """Parity skips exactly the registered triples, each of which is a real case."""
-    fixture = stats_fixtures.get(entry.fixture)
-    hits = [
-        c
-        for c in CASES
-        if (c.metric, c.fixture) == (entry.metric, entry.fixture)
-        and c.query(fixture) == entry.query
-    ]
-    assert len(hits) == 1
-    assert registered(entry.metric, entry.fixture, entry.query) is entry
+    fixture = stats_fixtures.get(name)
+    cases = [(c.metric, c.query(fixture)) for c in CASES if c.fixture == name]
+    for entry in DIVERGENCES:
+        if entry.fixture == name:
+            assert cases.count((entry.metric, entry.query)) == 1, entry.slug
+            assert registered(entry.metric, name, entry.query) is entry
 
 
-@pytest.mark.parametrize("entry", divergence_params(heavy=True))
+@pytest.mark.parametrize("entry", divergence_params())
 def test_engine_value_is_documented(
     entry: Divergence, stats_fixtures: FixtureStore
 ) -> None:
@@ -61,7 +65,7 @@ def test_engine_value_is_documented(
     entry.documented(stats_fixtures.compute(query, fixture), fixture)
 
 
-@pytest.mark.parametrize("entry", divergence_params(heavy=True))
+@pytest.mark.parametrize("entry", divergence_params())
 def test_pypsa_still_differs(entry: Divergence, stats_fixtures: FixtureStore) -> None:
     """Fails once pypsa answers the query and agrees, so the entry can go."""
     fixture = stats_fixtures.get(entry.fixture)

@@ -47,10 +47,9 @@ def _put(store: DirectoryStore, data: bytes) -> str:
     return digest
 
 
-def _body(files: list[SnapshotFile], bundle_hash: str | None = None) -> SnapshotPublish:
+def _body(files: list[SnapshotFile]) -> SnapshotPublish:
     return SnapshotPublish(
         base_version=0,
-        bundle_hash=bundle_hash,
         refs_digest="a" * 64,
         cause="upload",
         files=files,
@@ -102,12 +101,6 @@ def test_a_commit_writes_the_version_and_index_into_the_disk_tier(
             {"c" * 64: 8},
             r"big\.nc",
             id="a-site-held-blob-of-another-size",
-        ),
-        pytest.param(
-            _body([], bundle_hash="d" * 64),
-            {},
-            "bundle",
-            id="a-missing-bundle-blob",
         ),
     ],
 )

@@ -57,13 +57,6 @@ const setup = async (settings: AuthSettings = {}, route = "/login") => {
 }
 
 describe("LoginPage", () => {
-  it("renders the identifier and password fields", async () => {
-    await setup()
-    expect(screen.getByLabelText("Username or email")).toBeInTheDocument()
-    expect(screen.getByLabelText("Password")).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument()
-  })
-
   it("posts the credentials to /auth/login", async () => {
     http.route("/api/v1/auth/login", ME)
     await setup()
@@ -111,9 +104,7 @@ describe("LoginPage", () => {
     await userEvent.type(screen.getByLabelText("Password"), "hunter2")
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }))
 
-    await waitFor(() =>
-      expect(apiRequests(http).some((r) => r.path === "/api/v1/auth/login")).toBe(true),
-    )
+    expect(await screen.findByText("pending")).toBeInTheDocument()
     expect(screen.queryByText(/awaiting approval/i)).not.toBeInTheDocument()
   })
 
@@ -127,30 +118,20 @@ describe("LoginPage", () => {
     expect(await screen.findByText("Incorrect username or password.")).toBeInTheDocument()
   })
 
-  it("hides the register link when registration is disabled", async () => {
-    await setup({ registration_enabled: false })
-    expect(screen.queryByRole("link", { name: /sign up/i })).not.toBeInTheDocument()
-  })
-
-  it("offers the register link when registration is enabled", async () => {
-    await setup({ registration_enabled: true })
+  it("offers the register link when registration is enabled, and no SSO without oidc", async () => {
+    await setup({ registration_enabled: true, oidc_enabled: false })
     expect(screen.getByRole("link", { name: /sign up/i })).toBeInTheDocument()
-  })
-
-  it("hides the SSO button when oidc is off", async () => {
-    await setup({ oidc_enabled: false })
     expect(screen.queryByRole("button", { name: /sign in with/i })).not.toBeInTheDocument()
   })
 
-  it("shows the SSO button with the provider name when oidc is on", async () => {
-    await setup({ oidc_enabled: true, oidc_provider_name: "Okta" })
-    expect(screen.getByRole("button", { name: "Sign in with Okta" })).toBeInTheDocument()
-  })
-
-  it("hands off to the backend's oidc login route with the encoded next", async () => {
+  it("links no closed registration and hands off to the backend's oidc login route with the encoded next", async () => {
     const assign = vi.fn()
     vi.stubGlobal("location", { ...window.location, assign })
-    await setup({ oidc_enabled: true, oidc_provider_name: "Okta" }, "/login?next=%2Fprojects%2F1")
+    await setup(
+      { registration_enabled: false, oidc_enabled: true, oidc_provider_name: "Okta" },
+      "/login?next=%2Fprojects%2F1",
+    )
+    expect(screen.queryByRole("link", { name: /sign up/i })).not.toBeInTheDocument()
 
     await userEvent.click(screen.getByRole("button", { name: "Sign in with Okta" }))
 
@@ -180,10 +161,5 @@ describe("LoginPage", () => {
   ])("renders the inline error for ?error=%s", async (code, expected) => {
     await setup({}, `/login?error=${code}`)
     expect(await screen.findByText(expected)).toBeInTheDocument()
-  })
-
-  it("falls back to the generic message for an unknown code, including inherited Object.prototype names", async () => {
-    await setup({}, "/login?error=__proto__")
-    expect(await screen.findByText(/sign-in failed/i)).toBeInTheDocument()
   })
 })

@@ -14,6 +14,7 @@ from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field
 
+from pypsa_app.backend.api.error_handlers import install_exception_handlers
 from pypsa_app.backend.auth.federation import (
     EmailConflictError,
     ProvisioningDisabledError,
@@ -101,8 +102,12 @@ def _named(body: _Named) -> None:
 
 
 @pytest.fixture
-def routers() -> tuple[tuple[APIRouter, str], ...]:
-    return ((router, ""),)
+def app() -> FastAPI:
+    """The handlers over the routes above. No route here reads a database."""
+    app = FastAPI()
+    install_exception_handlers(app)
+    app.include_router(router)
+    return app
 
 
 def test_an_unexpected_exception_still_answers_500(app: FastAPI) -> None:

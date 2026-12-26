@@ -70,14 +70,6 @@ def test_alembic_keeps_a_single_baseline_revision() -> None:
     assert script.get_base() == _current_head()
 
 
-def test_verify_schema_passes_on_a_freshly_migrated_database(
-    db_engine: Engine,
-) -> None:
-    run_migrations()
-
-    verify_schema(db_engine)  # no raise
-
-
 def test_a_fresh_upgrade_has_documents_and_no_report_or_map_table(
     db_engine: Engine,
 ) -> None:
@@ -148,12 +140,13 @@ def test_run_migrations_resets_on_unknown_revision_when_enabled(
     run_migrations()
     with db_engine.begin() as conn:
         conn.execute(text("ALTER TABLE users ADD COLUMN stray INTEGER"))
+        conn.execute(text("CREATE TABLE feedback (id INTEGER PRIMARY KEY)"))
         conn.execute(text("UPDATE alembic_version SET version_num = 'deadbeef'"))
     settings_override(mode="server", infra={"db_reset_on_drift": True})
 
     run_migrations()  # no raise: drops and rebuilds from scratch
 
-    verify_schema(db_engine)  # clean schema, stray column gone
+    verify_schema(db_engine)  # clean schema, the stray column and table are gone
 
 
 def test_prepare_database_resets_a_drifted_known_revision_when_enabled(
@@ -483,31 +476,6 @@ def test_local_boot_tightens_an_existing_data_dir(tmp_path: Path) -> None:
     settings_override(mode="local", app={"data_dir": str(data_dir)})
     prepare_database()
     assert (data_dir.stat().st_mode & 0o777) == 0o700
-
-
-def test_a_database_stamped_with_the_retired_chain_is_refused(
-    db_engine: Engine,
-) -> None:
-    run_migrations()
-    with db_engine.begin() as conn:
-        conn.execute(text("UPDATE alembic_version SET version_num = '0092'"))
-
-    with pytest.raises(SchemaDriftError, match="0092"):
-        run_migrations()
-
-
-def test_reset_on_drift_rebuilds_a_database_holding_a_retired_table(
-    db_engine: Engine,
-) -> None:
-    run_migrations()
-    with db_engine.begin() as conn:
-        conn.execute(text("CREATE TABLE feedback (id INTEGER PRIMARY KEY)"))
-        conn.execute(text("UPDATE alembic_version SET version_num = '0086'"))
-    settings_override(mode="server", infra={"db_reset_on_drift": True})
-
-    run_migrations()
-
-    verify_schema(db_engine)  # the reset leaves no retired table behind
 
 
 def test_an_interrupted_reset_keeps_the_stamp(db_engine: Engine) -> None:

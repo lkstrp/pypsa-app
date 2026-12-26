@@ -43,15 +43,11 @@ def test_the_first_run_publishes_version_one_per_project(world) -> None:
     assert f"{first.id}: published version 1" in result.output
     assert f"{second.id}: published version 1" in result.output
 
+    again = _publish_all()
 
-def test_a_second_run_reports_unchanged(world) -> None:
-    _db, project = world
-    _publish_all()
-
-    result = _publish_all()
-
-    assert result.exit_code == 0, result.output
-    assert f"{project.id}: unchanged" in result.output
+    assert again.exit_code == 0, again.output
+    assert f"{first.id}: unchanged" in again.output
+    assert f"{second.id}: unchanged" in again.output
 
 
 def test_a_project_without_a_workdir_is_skipped(world) -> None:

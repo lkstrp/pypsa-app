@@ -40,6 +40,8 @@ _TOTAL = 8 + 6 + 4 + 3 + _GROUPED
 def suite(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("PYTHONPATH", str(REPO_ROOT))
     monkeypatch.delenv("PYPSA_APP_TEST_SHARD", raising=False)
+    # The hook needs none of the installed plugins, which import alembic and more.
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
     pytester.makeconftest(_CONFTEST)
     pytester.makepyfile(**_MODULES)
 

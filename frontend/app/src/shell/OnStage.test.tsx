@@ -38,22 +38,14 @@ describe("OnStage", () => {
   it("lists the surfaces under their group", async () => {
     const popover = await openPopover()
 
+    expect(within(popover).getByText("2 groups · 3 surfaces")).toBeInTheDocument()
     const group1 = within(popover).getByRole("group", { name: "Group 1" })
+    expect(within(group1).getByText(/^Left/)).toBeInTheDocument()
     expect(within(group1).getByRole("button", { name: "Home" })).toBeInTheDocument()
     expect(within(group1).getByRole("button", { name: "Europe" })).toBeInTheDocument()
     const group2 = within(popover).getByRole("group", { name: "Group 2" })
+    expect(within(group2).getByText(/^Right/)).toBeInTheDocument()
     expect(within(group2).getByRole("button", { name: "Grid" })).toBeInTheDocument()
-  })
-
-  it("counts groups and surfaces and names each group by its position", async () => {
-    const popover = await openPopover()
-    expect(within(popover).getByText("2 groups · 3 surfaces")).toBeInTheDocument()
-    expect(
-      within(within(popover).getByRole("group", { name: "Group 1" })).getByText(/^Left/),
-    ).toBeInTheDocument()
-    expect(
-      within(within(popover).getByRole("group", { name: "Group 2" })).getByText(/^Right/),
-    ).toBeInTheDocument()
   })
 
   it("activates a clicked surface and makes its group the target", async () => {

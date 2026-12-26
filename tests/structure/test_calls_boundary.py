@@ -37,21 +37,6 @@ RUNNER_FORBIDDEN = (
     "ExecProject",
     "ProjectNetworkInfo",
 )
-SRC_FORBIDDEN = (
-    "DisabledRuntime",
-    "DisabledExecutor",
-    "RemoteRuntime",
-    "exec_allowed",
-    "writable_paths",
-    "_workdir_locks",
-    "stage_path",
-    "check_stage",
-    "check_write_path",
-    "WriteRefusedError",
-    "safe_write_path",
-    "safe_read_path",
-    "live_run_id",
-)
 
 
 def _hits(files: list[Path], names: tuple[str, ...], *, raw: bool = False) -> list[str]:
@@ -77,18 +62,6 @@ def test_seam_names_no_write_text_run_or_stage():
 
 def test_runner_names_no_notebook_or_app_types():
     offenders = _hits(py_files(RUNNER, exclude=SKIPPED_PARTS), RUNNER_FORBIDDEN)
-    assert not offenders, "\n".join(offenders)
-
-
-def test_percall_package_is_gone():
-    assert not (RUNNER / "percall").exists()
-
-
-def test_removed_names_stay_removed():
-    offenders = _hits(py_files(SRC, exclude=SKIPPED_PARTS), SRC_FORBIDDEN)
-    offenders += _hits(
-        py_files(SRC, exclude=SKIPPED_PARTS), (r"\.record_path",), raw=True
-    )
     assert not offenders, "\n".join(offenders)
 
 

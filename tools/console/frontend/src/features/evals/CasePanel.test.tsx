@@ -71,34 +71,6 @@ function routes(detail: CaseView = CASE) {
 }
 
 describe("CasePanel", () => {
-  it("labels the trial like the grid", async () => {
-    const dup = {
-      ...TRIALS[0],
-      expectations: [
-        {
-          name: "stage",
-          expected: "results",
-          observed: "intake",
-          result: "fail",
-          reason: "expected results, observed intake",
-        },
-      ],
-    };
-    http.route("/api/cases/case-a", CASE);
-    http.route("/api/batches/b1/trials", [dup]);
-    renderPanel();
-    await screen.findByText("Case A");
-    expect(screen.getByText(/^Trial 1/)).toBeInTheDocument();
-    expect(screen.getByText(/expected results, observed intake/)).toBeInTheDocument();
-  });
-
-  it("shows a loading state", async () => {
-    routes();
-    renderPanel();
-    expect(screen.getByRole("status")).toBeInTheDocument();
-    await screen.findByText("Case A");
-  });
-
   it("shows the error state", async () => {
     http.route("/api/cases/case-a", { detail: "boom" }, 500);
     http.route("/api/batches/b1/trials", []);
@@ -128,22 +100,18 @@ describe("CasePanel", () => {
     expect(http.requests.filter((r) => r.path.startsWith("/api/cases"))).toHaveLength(0);
   });
 
-  it("shows the persona, expectations and this batch's trials", async () => {
+  it("shows a loading state, then the persona, expectations and this batch's trials", async () => {
     routes();
     renderPanel();
+    expect(screen.getByRole("status")).toBeInTheDocument();
     await screen.findByText("Case A");
     expect(screen.getByText("Let us study wind.")).toBeInTheDocument();
     expect(screen.getByText("smoke")).toBeInTheDocument();
     expect(screen.getByText(/invent data/)).toBeInTheDocument();
+    // Numbered like the grid, with what each expectation observed.
     expect(screen.getAllByText(/trial 1/i)).toHaveLength(1);
-  });
-
-  it("keeps a history date on one line", async () => {
-    routes();
-    renderPanel();
-    await screen.findByText("Case A");
-    const row = screen.getByRole("link", { name: "b1" }).closest("li")!;
-    expect(row.querySelector(".whitespace-nowrap")).not.toBeNull();
+    expect(screen.getByText(/^Trial 1/)).toBeInTheDocument();
+    expect(screen.getByText(/expected results, observed scoping/)).toBeInTheDocument();
   });
 
   it("lists history newest first with links to the batch and the current one marked", async () => {
@@ -155,6 +123,8 @@ describe("CasePanel", () => {
     expect(links[1]).toHaveAttribute("href", "/evals/batches/b0");
     expect(links[0].closest("li")).toHaveAttribute("aria-current", "true");
     expect(within(links[0].closest("li")!).getByText("2/3")).toBeInTheDocument();
+    // A history date stays on one line.
+    expect(links[0].closest("li")!.querySelector(".whitespace-nowrap")).not.toBeNull();
   });
 
   it("keeps the API's history order when a reuse batch carries an older recorded_at", async () => {

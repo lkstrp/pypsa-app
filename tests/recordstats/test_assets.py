@@ -28,6 +28,9 @@ if TYPE_CHECKING:
 
     from recordstats.reader import RecordReader
 
+# The records are written once, in one worker.
+pytestmark = pytest.mark.xdist_group("recordstats-assets")
+
 COMPONENTS = [
     "Generator",
     "Line",

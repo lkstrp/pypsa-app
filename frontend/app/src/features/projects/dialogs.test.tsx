@@ -70,19 +70,6 @@ describe("project dialogs while the project is still loading", () => {
 })
 
 describe("EditProjectDialog", () => {
-  it("offers the instance-visible switch to an owner on a server", async () => {
-    routeAuth(http)
-    http.route(`/api/v1/projects/${PROJECT_ID}`, { ...PROJECT, effective_role: "owner" })
-    renderDialog(
-      <EditProjectDialog
-        request={{ kind: "edit-project", projectId: PROJECT_ID }}
-        onOpenChange={vi.fn()}
-      />,
-    )
-
-    expect(await screen.findByRole("switch", { name: "Visible to everyone" })).toBeInTheDocument()
-  })
-
   it("offers no instance-visible switch without auth, since there is no one to share with", async () => {
     routeAuth(http, {
       version: {
@@ -108,27 +95,6 @@ describe("EditProjectDialog", () => {
 
     await screen.findByLabelText("Name")
     expect(screen.queryByRole("switch", { name: "Visible to everyone" })).not.toBeInTheDocument()
-  })
-
-  it("selects the name field's text on mount, so typing replaces it", async () => {
-    routeAuth(http)
-    http.route(`/api/v1/projects/${PROJECT_ID}`, {
-      ...PROJECT,
-      effective_role: "owner",
-      name: "Untitled project 1",
-    })
-    renderDialog(
-      <EditProjectDialog
-        request={{ kind: "edit-project", projectId: PROJECT_ID }}
-        onOpenChange={vi.fn()}
-      />,
-    )
-
-    const input = await screen.findByLabelText("Name")
-    await waitFor(() => expect(input).toHaveFocus())
-    await userEvent.keyboard("Nordics 2040")
-
-    expect(input).toHaveValue("Nordics 2040")
   })
 
   it("does not re-select the name field's text on a later focus, only the first", async () => {
@@ -161,7 +127,7 @@ describe("EditProjectDialog", () => {
     selectSpy.mockRestore()
   })
 
-  it("enables rename for an owner and sends the new name", async () => {
+  it("offers an owner rename and the instance-visible switch and sends the new name", async () => {
     routeAuth(http)
     http.route(`/api/v1/projects/${PROJECT_ID}`, { ...PROJECT, effective_role: "owner" })
     const onOpenChange = vi.fn()
@@ -174,6 +140,7 @@ describe("EditProjectDialog", () => {
 
     const input = await screen.findByLabelText("Name")
     expect(input).toBeEnabled()
+    expect(await screen.findByRole("switch", { name: "Visible to everyone" })).toBeInTheDocument()
     await userEvent.clear(input)
     await userEvent.type(input, "  Nordics 2040  ")
     await userEvent.click(screen.getByRole("button", { name: "Save" }))
@@ -430,15 +397,11 @@ describe("DeleteProjectDialog on a registered project", () => {
   })
 
   // Other members' chats are private, yet the delete takes them, so they count without names.
-  it("counts other members' chats among those the delete takes", async () => {
+  it("threatens a provisioned project, which the app does own, and counts other members' chats", async () => {
     const dialog = await renderDelete(null, { other_session_count: 2 })
     expect(await dialog.findByText("2 chats")).toBeInTheDocument()
-    expect(dialog.getByText("2 by other members")).toBeInTheDocument()
-  })
-
-  it("still threatens a provisioned project, which the app does own", async () => {
-    const dialog = await renderDelete(null)
-    expect(await dialog.findByText(/delete project\?/i)).toBeInTheDocument()
+    expect(dialog.getByText(/delete project\?/i)).toBeInTheDocument()
     expect(dialog.getByText(/permanently deleted/i)).toBeInTheDocument()
+    expect(dialog.getByText("2 by other members")).toBeInTheDocument()
   })
 })

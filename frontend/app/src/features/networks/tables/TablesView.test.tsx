@@ -169,6 +169,8 @@ describe("TablesView", () => {
 
     expect(screen.getByPlaceholderText("Search…")).toHaveValue("bus7")
     expect(screen.queryByRole("columnheader", { name: "carrier" })).not.toBeInTheDocument()
+    expect(screen.queryByText("gas")).not.toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "bus" })).toBeInTheDocument()
     await waitFor(() => {
       const queries = http.requests
         .filter((r) => r.path.endsWith("/components/Generator"))
@@ -193,15 +195,6 @@ describe("TablesView", () => {
     expect(entryOf()?.state.scratch).toEqual({})
   })
 
-  it("a hidden column is omitted from header and cells", async () => {
-    setup({}, { tables: { Generator: { hiddenCols: ["carrier"] } } })
-    await screen.findByText("gen1")
-
-    expect(screen.queryByRole("columnheader", { name: "carrier" })).not.toBeInTheDocument()
-    expect(screen.queryByText("gas")).not.toBeInTheDocument()
-    expect(screen.getByRole("columnheader", { name: "bus" })).toBeInTheDocument()
-  })
-
   describe("attribute metadata", () => {
     const withMeta = () =>
       http.route(`/api/v1/projects/p1/networks/components/Generator`, {
@@ -213,16 +206,12 @@ describe("TablesView", () => {
         },
       })
 
-    it("shows a column's unit after its name", async () => {
+    it("captions the component and shows a column's unit, and its details in the header tooltip", async () => {
       withMeta()
       setup()
-      expect(await screen.findByText("MW")).toBeInTheDocument()
-    })
-
-    it("shows description, group and dtype, and default in the header tooltip", async () => {
-      withMeta()
-      setup()
-      await userEvent.hover(await screen.findByRole("button", { name: /p_nom/ }))
+      expect(await screen.findByText("Power generator.")).toBeInTheDocument()
+      expect(screen.getByText("MW")).toBeInTheDocument()
+      await userEvent.hover(screen.getByRole("button", { name: /p_nom/ }))
       expect(await screen.findByText("Nominal power")).toBeInTheDocument()
       expect(screen.getByText(/· float64/)).toBeInTheDocument()
       expect(screen.getByText("Default: 0")).toBeInTheDocument()
@@ -234,12 +223,6 @@ describe("TablesView", () => {
       await userEvent.hover(await screen.findByRole("button", { name: /^bus/ }))
       expect(await screen.findByText(/· object/)).toBeInTheDocument()
       expect(screen.queryByText(/Default:/)).not.toBeInTheDocument()
-    })
-
-    it("captions the component with its description", async () => {
-      withMeta()
-      setup()
-      expect(await screen.findByText("Power generator.")).toBeInTheDocument()
     })
 
     it("shows no caption without a description", async () => {

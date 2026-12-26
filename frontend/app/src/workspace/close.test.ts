@@ -125,15 +125,6 @@ describe("a compare tab", () => {
 })
 
 describe("closeOtherSurfaces", () => {
-  it("closes the others when none of them hold anything", () => {
-    openTab(REPORT_DESC)
-    openTab(KEPT_DESC)
-    closeOtherSurfaces(refOf(KEPT_DESC), [surface(REPORT_DESC)])
-
-    expect(stageKeys()).toEqual([KEPT])
-    expect(useDialogStore.getState().open).toBeNull()
-  })
-
   it("asks when one of the tabs it would close is dirty", () => {
     openTab(REPORT_DESC)
     openTab(KEPT_DESC)

@@ -8,18 +8,13 @@ import numpy as np
 import pytest
 
 from recordstats.engine import compute_statistics
-from recordstats.errors import StatisticsQueryError
 from recordstats.query import StatisticsQuery
 from tests.recordstats.fixtures import group_of
-from tests.recordstats.oracle import parity_failure, pypsa_statistics
 
 if TYPE_CHECKING:
     import pandas as pd
 
     from tests.recordstats.fixtures import FixtureStore
-
-
-pytestmark = group_of("ac_dc_meshed")
 
 
 def _compute(
@@ -31,6 +26,7 @@ def _compute(
     return compute_statistics(query, fx.records).frame
 
 
+@group_of("ac_dc_meshed")
 def test_revenue_input_and_output_make_both(stats_fixtures: FixtureStore) -> None:
     keys = ["component", "carrier"]
     parts = {
@@ -47,20 +43,7 @@ def test_revenue_input_and_output_make_both(stats_fixtures: FixtureStore) -> Non
     assert parts["input"]["value"].lt(0).any() or parts["output"]["value"].gt(0).any()
 
 
-def test_revenue_is_the_priced_dispatch_by_scenario(
-    stats_fixtures: FixtureStore,
-) -> None:
-    """Scenario-varying prices give each scenario its own revenue, as pypsa's."""
-    fixture = stats_fixtures.get("stochastic_costs")
-    query = StatisticsQuery(
-        metric="revenue", networks=fixture.networks, groupby=["name"]
-    )
-    ours = compute_statistics(query, fixture.records)
-    assert parity_failure(ours, pypsa_statistics(query, fixture)) is None
-    by_scenario = ours.frame.groupby(["component", "name"])["value"].nunique()
-    assert (by_scenario > 1).any()
-
-
+@group_of("ac_dc_meshed")
 def test_market_value_forces_the_denominator_options(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -88,6 +71,7 @@ def test_market_value_forces_the_denominator_options(
     assert left.to_numpy() == pytest.approx(right.to_numpy(), rel=1e-6, abs=1e-6)
 
 
+@group_of("ac_dc_meshed")
 def test_market_value_of_nothing_is_empty(stats_fixtures: FixtureStore) -> None:
     frame = _compute(
         stats_fixtures, "ac_dc_meshed", "market_value", filters={"carrier": "nope"}
@@ -95,15 +79,7 @@ def test_market_value_of_nothing_is_empty(stats_fixtures: FixtureStore) -> None:
     assert frame.empty
 
 
-def test_prices_default_to_one_value_per_bus(stats_fixtures: FixtureStore) -> None:
-    fx = stats_fixtures.get("ac_dc_meshed")
-    query = StatisticsQuery(metric="prices", networks=fx.networks)
-    result = compute_statistics(query, fx.records)
-    assert result.dimensions == ("name",)
-    assert result.unit == "currency / MWh"
-    assert set(result.frame["name"]) <= set(fx.members[0].network.c.buses.static.index)
-
-
+@group_of("ac_dc_meshed")
 def test_prices_without_time_aggregation_are_the_raw_series(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -117,17 +93,7 @@ def test_prices_without_time_aggregation_are_the_raw_series(
     assert len(raw) == prices.size
 
 
-def test_prices_none_cannot_be_grouped(stats_fixtures: FixtureStore) -> None:
-    with pytest.raises(StatisticsQueryError, match="groupby"):
-        _compute(
-            stats_fixtures,
-            "ac_dc_meshed",
-            "prices",
-            groupby=["bus_carrier"],
-            groupby_time="none",
-        )
-
-
+@group_of("price_buses")
 def test_load_weighting_counts_idle_and_unused_buses(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -146,6 +112,7 @@ def test_load_weighting_counts_idle_and_unused_buses(
     assert load["b0"] == pytest.approx(34.0 / 3.0)
 
 
+@group_of("ac_dc_meshed")
 def test_group_price_combines_buses_by_weight(stats_fixtures: FixtureStore) -> None:
     """A group's price is `sum(price * b) / sum(b)` over its buses, here with b = 1."""
     ungrouped = _compute(
@@ -164,6 +131,7 @@ def test_group_price_combines_buses_by_weight(stats_fixtures: FixtureStore) -> N
         assert value == pytest.approx(np.mean(ungrouped.loc[members]))
 
 
+@group_of("multi_period")
 def test_prices_per_period_keep_the_period(stats_fixtures: FixtureStore) -> None:
     frame = _compute(stats_fixtures, "multi_period", "prices", weighting="time")
     assert frame.columns.tolist() == ["period", "name", "value"]

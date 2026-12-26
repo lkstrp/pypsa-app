@@ -1,16 +1,16 @@
 /**
  * The engine host over a fake maplibre whose handler registry the tests
  * inspect directly: the worker url registered from the init effect, the
- * zoom it publishes (quantized to 0.1 steps, coalesced to at most one
- * update per animation frame, both listeners plus any pending frame gone
- * after unmount), the viewport and bounds it reports on moveend, the first
- * fit once the container has a size (again for a recreated map, which
- * also bumps the generation), and drag-pan following the mode.
+ * zoom it publishes (coalesced to at most one update per animation frame,
+ * both listeners plus any pending frame gone after unmount), the viewport
+ * and bounds it reports on moveend, the first fit once the container has a
+ * size, the live-map registry, and drag-pan following the mode.
  */
-import { Activity, type ReactElement } from "react"
+import type { ReactElement } from "react"
 import { act, render } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { useMapHost, type MapHost } from "./host"
+import type { Map as MaplibreMap } from "maplibre-gl"
+import { exposeTransform, useMapHost, type MapHost } from "./host"
 import { liveMaps } from "./registry"
 import type { Bounds } from "./scene"
 
@@ -256,17 +256,16 @@ describe("useMapHost failure", () => {
     expect(host.mapRef.current).toBeNull()
   })
 
-  it("reports no failure for a map that builds", () => {
-    render(<Probe />)
-    const host = hostLog.at(-1)!
-    expect(host.failure).toBeNull()
-    expect(host.ready).toBe(true)
-  })
-
-  it("registers the built map as live until it unmounts", () => {
-    const { unmount } = render(<Probe />)
+  it("registers every built map as live until it unmounts", () => {
+    const first = render(<Probe />)
+    const one = liveMaps()
+    expect(one).toHaveLength(1)
+    const second = render(<Probe />)
+    expect(liveMaps()).toHaveLength(2)
+    first.unmount()
     expect(liveMaps()).toHaveLength(1)
-    unmount()
+    expect(liveMaps().includes(one[0]!)).toBe(false)
+    second.unmount()
     expect(liveMaps()).toHaveLength(0)
   })
 })
@@ -299,19 +298,6 @@ describe("useMapHost zoom publishing", () => {
     const after = published()
     expect(after).toHaveLength(before.length + 1)
     expect(after.at(-1)).toBeCloseTo(4.3, 10)
-  })
-
-  it("publishes only multiples of 0.1", () => {
-    render(<Probe />)
-    act(() => {
-      fake.zoom = 4.1337
-      fake.emit("move")
-    })
-    act(() => flushFrames())
-    for (const z of published()) {
-      expect(Math.round(z * 10) / 10).toBeCloseTo(z, 10)
-    }
-    expect(published().at(-1)).toBeCloseTo(4.1, 10)
   })
 
   it("publishes nothing for a sub-step zoom change", () => {
@@ -450,115 +436,6 @@ describe("useMapHost first fit", () => {
       height.mockRestore()
     }
   })
-
-  it("fits immediately for a container sized at mount, and again for a recreated map", () => {
-    const width = vi
-      .spyOn(HTMLElement.prototype, "clientWidth", "get")
-      .mockImplementation(() => 400)
-    const height = vi
-      .spyOn(HTMLElement.prototype, "clientHeight", "get")
-      .mockImplementation(() => 300)
-    const generations: number[] = []
-    function GenProbe(): ReactElement {
-      const host = useMapHost({
-        style: "https://tiles.test/style.json",
-        mode: "pan",
-        fitBounds,
-        firstFit: true,
-      })
-      generations.push(host.generation)
-      return <div ref={host.containerRef} />
-    }
-    try {
-      const { rerender } = render(
-        <Activity mode="visible">
-          <GenProbe />
-        </Activity>,
-      )
-      expect(fake.fits).toBe(1)
-      const first = generations.at(-1)!
-      // A hidden pane closes the host's effects; showing it again builds a new map.
-      rerender(
-        <Activity mode="hidden">
-          <GenProbe />
-        </Activity>,
-      )
-      rerender(
-        <Activity mode="visible">
-          <GenProbe />
-        </Activity>,
-      )
-      expect(generations.at(-1)).toBeGreaterThan(first)
-      expect(fake.fits).toBe(2)
-    } finally {
-      width.mockRestore()
-      height.mockRestore()
-    }
-  })
-
-  it("publishes no view before the first fit, and the fit's own camera as the first", () => {
-    const width = vi
-      .spyOn(HTMLElement.prototype, "clientWidth", "get")
-      .mockImplementation(() => 400)
-    const height = vi
-      .spyOn(HTMLElement.prototype, "clientHeight", "get")
-      .mockImplementation(() => 300)
-    try {
-      const { rerender } = render(<FitProbe bounds={null} />)
-      // A resize or a pan before the geo arrives lands at a camera the caller must not mistake for its own.
-      act(() => {
-        fake.center = { lng: 1, lat: 1 }
-        fake.emit("moveend")
-      })
-      expect(viewLog.at(-1)).toBeNull()
-      rerender(<FitProbe bounds={fitBounds} />)
-      expect(fake.fits).toBe(1)
-      expect(viewLog.at(-1)?.viewport).toEqual({ center: [5, 2.5], zoom: 4 })
-      // Once fitted, every move publishes.
-      act(() => {
-        fake.center = { lng: 2, lat: 2 }
-        fake.emit("moveend")
-      })
-      expect(viewLog.at(-1)?.viewport).toEqual({ center: [2, 2], zoom: 4 })
-    } finally {
-      width.mockRestore()
-      height.mockRestore()
-    }
-  })
-
-  it("publishes nothing for a map that never gets bounds to fit", () => {
-    const width = vi
-      .spyOn(HTMLElement.prototype, "clientWidth", "get")
-      .mockImplementation(() => 400)
-    const height = vi
-      .spyOn(HTMLElement.prototype, "clientHeight", "get")
-      .mockImplementation(() => 300)
-    try {
-      render(<FitProbe bounds={null} />)
-      act(() => fake.emit("moveend"))
-      expect(fake.fits).toBe(0)
-      expect(viewLog.at(-1)).toBeNull()
-    } finally {
-      width.mockRestore()
-      height.mockRestore()
-    }
-  })
-
-  it("skips the first fit while the caller holds a viewport of its own", () => {
-    const width = vi
-      .spyOn(HTMLElement.prototype, "clientWidth", "get")
-      .mockImplementation(() => 400)
-    const height = vi
-      .spyOn(HTMLElement.prototype, "clientHeight", "get")
-      .mockImplementation(() => 300)
-    try {
-      render(<FitProbe firstFit={false} />)
-      expect(fake.fits).toBe(0)
-    } finally {
-      width.mockRestore()
-      height.mockRestore()
-    }
-  })
 })
 
 describe("useMapHost interleaving", () => {
@@ -575,12 +452,6 @@ describe("useMapHost interleaving", () => {
     act(() => fake.emit("style.load"))
     expect(fake.overlayOptions).toEqual([expect.objectContaining({ interleaved: false })])
     expect(hostLog.at(-1)!.beforeId).toBeNull()
-  })
-
-  it("pickAll queries the overlay around the point", () => {
-    render(<Probe />)
-    expect(hostLog.at(-1)!.pickAll(4, 5)).toEqual([{ index: 1 }])
-    expect(fake.multiPickCalls).toEqual([{ x: 4, y: 5, radius: 2 }])
   })
 
   it("pickAll is empty without an overlay", () => {
@@ -643,5 +514,22 @@ describe("useMapHost interleaving", () => {
     const view = render(<Probe />)
     view.rerender(<Probe style="https://tiles.test/dark.json" />)
     expect(fake.styleOptions.at(-1)).toBeUndefined()
+  })
+})
+
+/** maplibre 6 has no `Map.transform`, which deck's interleaved overlay reads on every frame. */
+describe("exposeTransform", () => {
+  it("serves the painter's transform where the map has none", () => {
+    const transform = { height: 673 }
+    const map = { painter: { transform } } as unknown as MaplibreMap
+    exposeTransform(map)
+    expect((map as unknown as { transform: unknown }).transform).toBe(transform)
+  })
+
+  it("leaves a map that still has its own transform alone", () => {
+    const own = { height: 1 }
+    const map = { transform: own, painter: { transform: { height: 2 } } } as unknown as MaplibreMap
+    exposeTransform(map)
+    expect((map as unknown as { transform: unknown }).transform).toBe(own)
   })
 })

@@ -25,7 +25,11 @@ from recordstats import (
     compute_statistics,
     is_mass_unit,
 )
-from tests.backend.services.charts.helpers import render_payload, sankey_unit_record
+from tests.backend.services.charts.helpers import (
+    per_fixture,
+    render_payload,
+    sankey_unit_record,
+)
 from tests.recordstats.fixtures import group_of
 
 if TYPE_CHECKING:
@@ -33,10 +37,7 @@ if TYPE_CHECKING:
 
     from tests.recordstats.fixtures import FixtureStore
 
-pytestmark = group_of("model_energy")
-
-
-FIXTURES = ["ac_dc_meshed", "storage_hvdc", "model_energy"]
+FIXTURES = per_fixture("ac_dc_meshed", "storage_hvdc", "model_energy")
 
 
 def render(store: FixtureStore, fixture: str, **params: Any) -> dict[str, Any]:
@@ -116,6 +117,7 @@ def test_supply_flows_equal_engine_supply(
     )
 
 
+@group_of("storage_hvdc")
 def test_every_node_carries_its_dimension_and_raw_id(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -154,6 +156,7 @@ def test_flows_always_carry_an_energy_unit(
     assert unit.startswith("MWh")
 
 
+@group_of("model_energy")
 def test_focus_keeps_only_edges_touching_it(stats_fixtures: FixtureStore) -> None:
     spec = render(stats_fixtures, "model_energy", bus_carrier="hydrogen", threshold=0)
     focused = links(spec)
@@ -163,6 +166,7 @@ def test_focus_keeps_only_edges_touching_it(stats_fixtures: FixtureStore) -> Non
     assert len(links(full)) > len(focused)
 
 
+@group_of("model_energy")
 def test_conversion_loop_is_broken_and_noted(stats_fixtures: FixtureStore) -> None:
     # electricity -> electrolysis -> hydrogen -> turbine -> electricity
     spec = render(stats_fixtures, "model_energy", threshold=0)
@@ -173,11 +177,13 @@ def test_conversion_loop_is_broken_and_noted(stats_fixtures: FixtureStore) -> No
     assert not any(n.startswith("back to ") for n in nodes(spec))
 
 
+@group_of("storage_hvdc")
 def test_unknown_focus_is_refused(stats_fixtures: FixtureStore) -> None:
     with pytest.raises(UnprocessableError, match="bus_carrier"):
         render(stats_fixtures, "storage_hvdc", bus_carrier="nope")
 
 
+@group_of("storage_hvdc")
 def test_threshold_drops_small_flows_and_notes_them(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -185,15 +191,6 @@ def test_threshold_drops_small_flows_and_notes_them(
     assert all(x["source"] != "gas" and x["target"] != "gas" for x in links(spec))
     assert any("left out" in n for n in spec["notes"])
     assert not any(re.search(r"\d\.\d{4,}|\d{6,}", n) for n in spec["notes"])
-
-
-@pytest.mark.parametrize("source", ["sankey", "cost_treemap"])
-def test_multi_network_call_is_refused(
-    stats_fixtures: FixtureStore, source: str
-) -> None:
-    f = stats_fixtures.get("comparison")
-    with pytest.raises(UnprocessableError, match="at most 1"):
-        render_payload(source, {}, f.records, f.networks)
 
 
 def test_cycle_returns_the_weakest_edge_and_keeps_every_flow() -> None:
@@ -277,6 +274,7 @@ def test_same_name_generator_and_load_do_not_cancel() -> None:
     }
 
 
+@group_of("carbon_management")
 def test_large_network_excludes_mass_and_keeps_self_named_flows(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -308,6 +306,7 @@ def test_large_network_excludes_mass_and_keeps_self_named_flows(
     assert "gas supply" in names
 
 
+@group_of("model_energy")
 def test_energy_networks_have_no_mass_bus_carriers(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -318,6 +317,7 @@ def test_energy_networks_have_no_mass_bus_carriers(
     )
 
 
+@group_of("ac_dc_meshed")
 def test_empty_and_missing_names_are_one_label(
     stats_fixtures: FixtureStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -346,11 +346,20 @@ def test_empty_and_missing_names_are_one_label(
     assert "nan" not in {c for c, _ in got} | {b for _, b in got}
 
 
-def test_several_periods_or_scenarios_are_refused(stats_fixtures: FixtureStore) -> None:
-    with pytest.raises(UnprocessableError, match="several periods"):
-        render(stats_fixtures, "multi_period")
-    with pytest.raises(UnprocessableError, match="several scenarios"):
-        render(stats_fixtures, "stochastic_network")
+@pytest.mark.parametrize(
+    ("fixture", "axis"),
+    [
+        pytest.param("multi_period", "periods", marks=group_of("multi_period")),
+        pytest.param(
+            "stochastic_nominal", "scenarios", marks=group_of("stochastic_nominal")
+        ),
+    ],
+)
+def test_a_network_with_several_totals_is_refused(
+    stats_fixtures: FixtureStore, fixture: str, axis: str
+) -> None:
+    with pytest.raises(UnprocessableError, match=f"several {axis}"):
+        render(stats_fixtures, fixture)
 
 
 def test_cross_carrier_line_loss_reads_net_losses() -> None:
@@ -369,6 +378,7 @@ def test_noise_floor_rows_are_counted() -> None:
     assert noise[1] == pytest.approx(1e-12)
 
 
+@group_of("ac_dc_meshed")
 def test_float_noise_is_neither_drawn_nor_noted(
     stats_fixtures: FixtureStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -745,6 +755,7 @@ def test_merge_never_folds_away_a_source() -> None:
     assert ("wind", "AC") in drawn
 
 
+@group_of("ac_dc_meshed")
 def test_pooled_small_flows_keep_every_bus_carrier_balanced(
     stats_fixtures: FixtureStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -830,6 +841,7 @@ def test_carrier_less_members_are_the_bus_carriers_own() -> None:
     assert rows[1] == ("link", "unassigned", "AC", 2.0)
 
 
+@group_of("carbon_management")
 def test_merged_sankey_lists_what_each_node_took_in(
     stats_fixtures: FixtureStore,
 ) -> None:

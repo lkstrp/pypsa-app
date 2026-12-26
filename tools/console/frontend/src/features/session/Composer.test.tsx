@@ -122,8 +122,7 @@ describe("Composer", () => {
     await waitFor(() => expect(textarea).not.toBeDisabled())
   })
 
-  it("lets the sim answer with the selected persona", async () => {
-    const user = userEvent.setup()
+  it("lets the sim answer with the selected persona, its own button busy", async () => {
     http.route("/api/sessions/s1/conversation", { session_id: "s1", level: "content", turns: [] })
     http.route("/api/personas", [PERSONA])
     http.route(
@@ -137,8 +136,16 @@ describe("Composer", () => {
 
     renderComposer()
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /let the sim answer/i })).not.toBeDisabled())
-    await user.click(screen.getByRole("button", { name: /let the sim answer/i }))
+    const simButton = screen.getByRole("button", { name: /let the sim answer/i })
+    await waitFor(() => expect(simButton).not.toBeDisabled())
+    // A synchronous `fireEvent.click` (unlike `userEvent.click`'s own async
+    // event sequencing) flushes exactly the state the click handler set
+    // before returning, so this reliably lands in the pre-`sim`-frame
+    // window. The mock's first frame only lands after a real timer delay.
+    fireEvent.click(simButton)
+    expect(simButton.querySelector(".animate-spin")).not.toBeNull()
+    const sendButton = screen.getByRole("button", { name: /send as user/i })
+    expect(sendButton.querySelector(".animate-spin")).toBeNull()
 
     await waitFor(() => {
       const simRequest = http.requests.find((r) => r.path === "/api/sessions/s1/sim-reply")
@@ -147,7 +154,7 @@ describe("Composer", () => {
 
     expect(await screen.findByDisplayValue("the sim's reply")).toBeInTheDocument()
 
-    await waitFor(() => expect(screen.getByRole("button", { name: /let the sim answer/i })).not.toBeDisabled())
+    await waitFor(() => expect(simButton).not.toBeDisabled())
   })
 
   it("auto-sends a text opener once on mount and clears the router state", async () => {
@@ -241,33 +248,4 @@ describe("Composer", () => {
     expect(await screen.findByText("turn 1 · 2 model · 0 tool · 1.2s")).toBeInTheDocument()
   })
 
-  it("shows the busy spinner on the sim button, not send, during a sim hand-off", async () => {
-    http.route("/api/sessions/s1/conversation", { session_id: "s1", level: "content", turns: [] })
-    http.route("/api/personas", [PERSONA])
-    http.route(
-      "/api/sessions/s1/sim-reply",
-      sseResponse([
-        { event: "sim", data: { text: "the sim's reply", tokens: {} } },
-        { event: "message", data: { message_id: "m2" } },
-        { event: "end", data: {} },
-      ]),
-    )
-
-    renderComposer()
-
-    await waitFor(() => expect(screen.getByRole("button", { name: /let the sim answer/i })).not.toBeDisabled())
-
-    // A synchronous `fireEvent.click` (unlike `userEvent.click`'s own async
-    // event sequencing) flushes exactly the state the click handler set
-    // before returning, so this reliably lands in the pre-`sim`-frame
-    // window - the mock's first frame only lands after a real timer delay.
-    fireEvent.click(screen.getByRole("button", { name: /let the sim answer/i }))
-
-    const sendButton = screen.getByRole("button", { name: /send as user/i })
-    const simButton = screen.getByRole("button", { name: /let the sim answer/i })
-    expect(sendButton.querySelector(".animate-spin")).toBeNull()
-    expect(simButton.querySelector(".animate-spin")).not.toBeNull()
-
-    await waitFor(() => expect(simButton).not.toBeDisabled())
-  })
 })

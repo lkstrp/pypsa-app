@@ -1,7 +1,8 @@
 /**
  * The "Add to report" menu: its target order, the append it posts, the toasts and the viewer gate.
  */
-import { screen, waitFor, within } from "@testing-library/react"
+import type { QueryClient } from "@tanstack/react-query"
+import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { ProjectContentsResponse, ReportDocument } from "@/lib/api/types"
@@ -14,6 +15,7 @@ import {
   renderApp,
   routeProject,
   stubFetch,
+  testQueryClient,
   toasts,
   type FetchStub,
 } from "@/test/query-harness"
@@ -70,6 +72,7 @@ function mount(
     role?: "editor" | "viewer"
     contents?: ProjectContentsResponse
     addition?: { address: string } | { block: string }
+    client?: QueryClient
   } = {},
 ) {
   const http = stubFetch()
@@ -81,7 +84,10 @@ function mount(
     },
   )
   const addition = opts.addition ?? { block: BLOCK }
-  renderApp(<AddToReportMenu projectId={PROJECT.id} {...addition} />, { stub: http })
+  renderApp(<AddToReportMenu projectId={PROJECT.id} {...addition} />, {
+    stub: http,
+    client: opts.client,
+  })
   return http
 }
 
@@ -208,8 +214,13 @@ describe("AddToReportMenu", () => {
   })
 
   it("renders nothing for a viewer", async () => {
-    mount({ role: "viewer" })
-    await waitFor(() => expect(screen.queryByRole("button")).not.toBeInTheDocument())
-    expect(within(document.body).queryByRole("button", { name: "Add to report" })).toBeNull()
+    const client = testQueryClient()
+    const http = mount({ role: "viewer", client })
+    // The role arrives with the project, so the look has to wait for its answer.
+    await waitFor(() =>
+      expect(http.requests.some((r) => r.path === `/api/v1/projects/${PROJECT.id}`)).toBe(true),
+    )
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+    expect(screen.queryByRole("button")).toBeNull()
   })
 })

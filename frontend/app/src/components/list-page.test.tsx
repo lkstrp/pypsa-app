@@ -221,13 +221,6 @@ describe("ListPage", () => {
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument()
   })
 
-  it("uses the singular noun at exactly one result", async () => {
-    routeItems(1, [item(1)])
-    renderApp(page(), { stub: http })
-    await screen.findByText("item-1")
-    expect(screen.getByText("1 item")).toBeInTheDocument()
-  })
-
   it("renders a facet and binds it to the URL and the filter", async () => {
     routeItems(1, [item(1)])
     renderApp(

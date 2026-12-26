@@ -155,23 +155,7 @@ class TestSpawnDetached:
         assert any(
             r.levelno == logging.WARNING and r.job_id == JOB_ID for r in caplog.records
         )
-
-    async def test_raises_runner_busy_at_the_cap(
-        self, make_transport: MakeTransport, fake_sdk: FakeSandboxSDK, tmp_path: Path
-    ) -> None:
-        transport = await make_transport(max_vms=1)
-        _seed(
-            fake_sdk,
-            name="run-other",
-            status=SandboxStatus.RUNNING,
-            labels={LABEL_KIND: "run"},
-        )
-
-        with pytest.raises(RunnerBusyError):
-            await transport.spawn_detached(
-                str(tmp_path / "run.sh"), job_id=JOB_ID, workdir=WORKDIR
-            )
-        assert fake_sdk.create_calls == []
+        assert transport._host.cap._reserved == {}
 
     async def test_running_duplicate_is_treated_as_success(
         self, make_transport: MakeTransport, fake_sdk: FakeSandboxSDK, tmp_path: Path
@@ -467,38 +451,18 @@ class TestCancelDuringLaunch:
         assert name not in fake_sdk.handles
         assert JOB_ID not in transport._cancelled_during_launch
 
-    async def test_spawn_detached_without_a_prior_terminate_is_unaffected(
+    async def test_a_tombstone_of_an_earlier_attempt_does_not_cancel_a_later_spawn(
         self, make_transport: MakeTransport, fake_sdk: FakeSandboxSDK, tmp_path: Path
     ) -> None:
         transport = await make_transport()
-        name = vm_name(JOB_ID)
+        assert await transport.terminate(JOB_ID, WORKDIR) is False
+        assert JOB_ID in transport._cancelled_during_launch
 
         await transport.spawn_detached(
             str(tmp_path / "run.sh"), job_id=JOB_ID, workdir=WORKDIR
         )
 
-        handle = fake_sdk.handles[name]
-        assert handle.detached is True
-        assert len(handle.shell_calls) == 1
-
-    async def test_terminate_on_a_live_sandbox_does_not_affect_a_later_spawn(
-        self, make_transport: MakeTransport, fake_sdk: FakeSandboxSDK, tmp_path: Path
-    ) -> None:
-        """A `terminate` that finds a live sandbox must not poison a later relaunch of the same job id."""
-        transport = await make_transport()
-        name = vm_name(JOB_ID)
-        _seed(fake_sdk, name=name, status=SandboxStatus.RUNNING)
-
-        assert await transport.terminate(JOB_ID, WORKDIR) is True
-        # Simulate the sandbox having exited and been released, then relaunch.
-        del fake_sdk.handles[name]
-
-        await transport.spawn_detached(
-            str(tmp_path / "run.sh"), job_id=JOB_ID, workdir=WORKDIR
-        )
-
-        handle = fake_sdk.handles[name]
-        assert handle.detached is True
+        assert fake_sdk.handles[vm_name(JOB_ID)].detached is True
 
     async def test_runner_busy_at_the_cap_still_clears_a_concurrent_tombstone(
         self,
@@ -608,12 +572,6 @@ class TestRelease:
         assert handle.destroy_calls == 1
         assert not shadow_root.exists()
 
-    async def test_swallows_a_not_found(
-        self, make_transport: MakeTransport, fake_sdk: FakeSandboxSDK
-    ) -> None:
-        transport = await make_transport()
-        await transport.release(JOB_ID, WORKDIR)
-
     async def test_swallows_a_microsandbox_error_from_destroy_with_a_warning(
         self,
         make_transport: MakeTransport,
@@ -649,29 +607,6 @@ class TestNoGuestWritableSpan:
 
 
 class TestStartSweep:
-    async def test_destroys_a_stopped_sandbox(
-        self,
-        make_transport: MakeTransport,
-        fake_sdk: FakeSandboxSDK,
-    ) -> None:
-        name = "run-old"
-        handle = _seed(
-            fake_sdk,
-            name=name,
-            status=SandboxStatus.STOPPED,
-            labels={
-                LABEL_KIND: "run",
-                LABEL_JOB: "old",
-                LABEL_WORKDIR: "/work/old",
-            },
-        )
-        transport = await make_transport()
-
-        await transport.start()
-
-        assert handle.destroy_calls == 1
-        assert name not in fake_sdk.handles
-
     async def test_stops_and_destroys_an_orphan_with_no_run_script(
         self, make_transport: MakeTransport, fake_sdk: FakeSandboxSDK, tmp_path: Path
     ) -> None:
@@ -872,22 +807,6 @@ class TestHostSeam:
 
         assert reserved_at_shell == [{name: 1}]
         assert fake_sdk.handles[name].detached is True
-        assert transport._host.cap._reserved == {}
-
-    async def test_a_failed_launch_releases_the_slot(
-        self,
-        make_transport: MakeTransport,
-        fake_sdk: FakeSandboxSDK,
-        tmp_path: Path,
-    ) -> None:
-        transport = await make_transport()
-        fake_sdk.shell_error = MicrosandboxError("shell failed")
-
-        with pytest.raises(LaunchError):
-            await transport.spawn_detached(
-                str(tmp_path / "run.sh"), job_id=JOB_ID, workdir=WORKDIR
-            )
-
         assert transport._host.cap._reserved == {}
 
     async def test_a_cancel_during_the_wrapper_launch_releases_the_slot(

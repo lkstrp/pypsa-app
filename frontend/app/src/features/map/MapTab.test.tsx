@@ -127,19 +127,12 @@ beforeEach(() => {
 
 describe("MapTab", () => {
   it("opens the layers drawer from the palette toggle and closes it with Escape", async () => {
-    setup({ layers: [layer("grid.cells", { name: "Wind" })] })
+    setup({ layers: [layer("grid.cells", { name: "Wind" })] }, { real: true })
+    expect(await screen.findByRole("button", { name: "Layers" })).toBeInTheDocument()
     expect(screen.queryByRole("region", { name: "Layers" })).not.toBeInTheDocument()
     await userEvent.click(await screen.findByRole("button", { name: "Layers" }))
     expect(await screen.findByRole("region", { name: "Layers" })).toBeInTheDocument()
     expect(await screen.findByText("Wind")).toBeInTheDocument()
-    await userEvent.keyboard("{Escape}")
-    expect(screen.queryByRole("region", { name: "Layers" })).not.toBeInTheDocument()
-  })
-
-  it("closes the drawer with Escape inside a real stage group card", async () => {
-    setup({ layers: [layer("grid.cells", { name: "Wind" })] }, { real: true })
-    await userEvent.click(await screen.findByRole("button", { name: "Layers" }))
-    await screen.findByRole("region", { name: "Layers" })
     await userEvent.keyboard("{Escape}")
     expect(screen.queryByRole("region", { name: "Layers" })).not.toBeInTheDocument()
   })
@@ -246,40 +239,21 @@ describe("MapTab", () => {
       expect(screen.queryByRole("complementary", { name: "Layer properties" })).toBeNull()
     })
 
-    it("overlays the sheet on a narrow frame instead of squeezing the map", async () => {
-      two()
-      await waitFor(() => expect(canvas.props?.groups).toHaveLength(2))
-      act(() => canvas.props!.onPick(pickOf("e-grid.cells"), { shift: false }))
-      await userEvent.click(await screen.findByRole("button", { name: "Show properties" }))
-      const wrapper = (await screen.findByRole("complementary", { name: "Layer properties" }))
-        .parentElement!
-      expect(wrapper).toHaveClass("absolute", "@3xl:static")
-    })
-
     it("hides the legend card while the sheet is open", async () => {
       two()
       await waitFor(() => expect(canvas.props?.groups).toHaveLength(2))
       act(() => canvas.props!.onPick(pickOf("e-grid.cells"), { shift: false }))
       await screen.findByRole("region", { name: "Legend card" })
       await userEvent.click(screen.getByRole("button", { name: "Show properties" }))
-      expect(
-        await screen.findByRole("complementary", { name: "Layer properties" }),
-      ).toBeInTheDocument()
+      const sheet = await screen.findByRole("complementary", { name: "Layer properties" })
+      // The sheet overlays a narrow map instead of squeezing it.
+      expect(sheet.parentElement).toHaveClass("absolute", "@3xl:static")
       expect(screen.queryByRole("region", { name: "Legend card" })).not.toBeInTheDocument()
       act(() => canvas.props!.onPick(pickOf("e-geometry.points"), { shift: false }))
       expect(useMapUiStore.getState().byMap.m1?.sheet).toBe(true)
       await userEvent.click(screen.getByRole("button", { name: "Close properties" }))
       expect(await screen.findByRole("region", { name: "Legend card" })).toBeInTheDocument()
     })
-  })
-
-  it("mounts no floating layer panel", async () => {
-    setup({ layers: [layer("grid.cells")] })
-    await waitFor(() => expect(canvas.props?.groups).toHaveLength(1))
-    expect(
-      screen.queryByRole("button", { name: /Close layers|Show layers/ }),
-    ).not.toBeInTheDocument()
-    expect(screen.queryByRole("listitem")).not.toBeInTheDocument()
   })
 
   it("starts from the spec's camera and prefers the URL cam", async () => {
@@ -290,14 +264,6 @@ describe("MapTab", () => {
     await waitFor(() => expect(canvas.props?.viewport).toEqual({ center: [5, 6], zoom: 4 }))
   })
 
-  it("prefers the URL cam over the spec's camera", async () => {
-    setup(
-      { layers: [layer("grid.cells")], camera: { center: [5, 6], zoom: 4 } },
-      { fields: { cam: "1.000,2.000,3.0" } },
-    )
-    await waitFor(() => expect(canvas.props?.viewport).toEqual({ center: [1, 2], zoom: 3 }))
-  })
-
   it("fits to bounds on first open when there is no camera", async () => {
     setup({ layers: [layer("grid.cells")] })
     await waitFor(() => expect(canvas.props?.groups).toHaveLength(1))
@@ -305,32 +271,18 @@ describe("MapTab", () => {
     expect(canvas.props!.fitBounds).not.toBeNull()
   })
 
-  it("saves an editor's camera move to the spec and the URL", async () => {
+  it("sends no PUT for the first fit, then saves a later user move to the spec and the URL", async () => {
     const client = setup({ layers: [layer("grid.cells")] })
     await waitFor(() => expect(canvas.props?.groups).toHaveLength(1))
-    // Wait until the project role has arrived, so the move counts as an editor's.
-    await waitFor(() => expect(useMapDocStore.getState().drafts.m1).toBeTruthy())
-    await roleLoaded(client)
-    // The first report is the engine's own fit, not a user move.
-    act(() => canvas.props!.onViewport({ center: [0.5, 0.5], zoom: 2 }, BOUNDS))
-    act(() => canvas.props!.onViewport({ center: [1, 2], zoom: 3 }, BOUNDS))
-    expect(stored().state.fields.cam).toBe("1.000,2.000,3.0")
-    await waitFor(() => expect(puts()).toHaveLength(1), { timeout: 3000 })
-    expect((puts()[0]!.body as { body: MapSpec }).body.camera).toEqual({
-      center: [1, 2],
-      zoom: 3,
-    })
-  })
-
-  it("sends no PUT for the first fit, then saves a later user move", async () => {
-    const client = setup({ layers: [layer("grid.cells")] })
-    await waitFor(() => expect(canvas.props?.groups).toHaveLength(1))
+    // The move counts as an editor's only once the project role has arrived.
     await roleLoaded(client)
     act(() => canvas.props!.onViewport({ center: [0.5, 0.5], zoom: 2 }, BOUNDS))
     await new Promise((r) => setTimeout(r, 900))
     expect(puts()).toHaveLength(0)
     act(() => canvas.props!.onViewport({ center: [1, 2], zoom: 3 }, BOUNDS))
+    expect(stored().state.fields.cam).toBe("1.000,2.000,3.0")
     await waitFor(() => expect(puts()).toHaveLength(1), { timeout: 3000 })
+    expect((puts()[0]!.body as { body: MapSpec }).body.camera).toEqual({ center: [1, 2], zoom: 3 })
   })
 
   it("does not save a URL cam that differs from the saved camera", async () => {
@@ -353,6 +305,8 @@ describe("MapTab", () => {
     const client = setup({ layers: [layer("grid.cells")] }, { role: "viewer" })
     await waitFor(() => expect(canvas.props?.groups).toHaveLength(1))
     await roleLoaded(client)
+    // The first report is never saved, so only the second one is a move.
+    act(() => canvas.props!.onViewport({ center: [0.5, 0.5], zoom: 2 }, BOUNDS))
     act(() => canvas.props!.onViewport({ center: [1, 2], zoom: 3 }, BOUNDS))
     expect(stored().state.fields.cam).toBe("1.000,2.000,3.0")
     await new Promise((r) => setTimeout(r, 900))
@@ -371,11 +325,6 @@ describe("MapTab", () => {
     await screen.findByRole("button", { name: "Basemap" })
     await roleLoaded(client)
     expect(screen.queryByRole("button", { name: "Add a layer" })).not.toBeInTheDocument()
-  })
-
-  it("describes an empty map in one sentence", async () => {
-    setup({ layers: [] })
-    expect(await screen.findByText("This map has nothing to draw yet")).toBeInTheDocument()
   })
 
   it("opens one add-layer picker when the map is in both groups", async () => {

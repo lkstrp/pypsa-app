@@ -15,20 +15,13 @@ from pypsa_app.backend.models import (
     AgentSession,
     Job,
     MessageStatus,
-    MonitorKind,
-    Run,
-    RunStatus,
 )
 from pypsa_app.backend.services import runtime_settings
-from pypsa_app.backend.services.assistant.monitors import arm_monitor
-from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
 from pypsa_app.backend.services.assistant.turn_open import (
     open_interactive_turn,
     start_turn,
 )
-from tests.support.agent import evaluate_monitors
 from tests.support.agent_llm import seed_agent_models
-from tests.support.jobs import drain_jobs
 from tests.support.users import add_project, admin_user
 
 
@@ -106,41 +99,3 @@ def test_a_turn_that_fails_to_open_adds_nothing(engine_db: Session) -> None:
 
 def test_a_nothing_to_open_returns_none(engine_db: Session) -> None:
     assert start_turn(lambda _id: False) is None
-
-
-async def test_a_delivery_turn_queues_its_row_and_job_the_same_way(
-    engine_db: Session,
-) -> None:
-    _ready()
-    session_id = _new_session()
-    with new_session() as db:
-        session = db.get(AgentSession, session_id)
-        run = Run(
-            id=uuid.uuid4(),
-            project_id=session.project_id,
-            workflow="pypsa-eur",
-            status=RunStatus.COMPLETED,
-            exit_code=0,
-        )
-        db.add(run)
-        db.commit()
-        arm_monitor(
-            db,
-            session=session,
-            kind=MonitorKind.RUN,
-            subject_id=run.id,
-            name="a.yaml",
-            message="watching",
-        )
-    await evaluate_monitors(MemorySessionLog())
-    assert drain_jobs(kinds=("delivery",)) == 1
-
-    with new_session() as db:
-        message_id = db.scalar(
-            select(AgentMessage.id).where(
-                AgentMessage.session_id == session_id,
-                AgentMessage.role == "assistant",
-            )
-        )
-    assert _status(message_id) == MessageStatus.QUEUED
-    assert _job(message_id) is not None

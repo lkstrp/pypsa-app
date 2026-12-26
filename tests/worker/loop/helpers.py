@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import itertools
-import time
 import uuid
 import weakref
 from dataclasses import replace
@@ -258,20 +257,13 @@ def _lease_expired(job_id: uuid.UUID) -> bool:
         )
 
 
-def _count_claims(
-    monkeypatch: pytest.MonkeyPatch, delay: float = 0.0
-) -> list[list[JobKind]]:
-    """Record the kinds of every claim query the worker runs from now on.
-
-    A ``delay`` makes each claim query block that many seconds first.
-    """
+def _count_claims(monkeypatch: pytest.MonkeyPatch) -> list[list[JobKind]]:
+    """Record the kinds of every claim query the worker runs from now on."""
     calls: list[list[JobKind]] = []
     claim_one = Worker._claim_one
 
     def counting(kinds: list[JobKind], exclude: list[uuid.UUID]) -> Job | None:
         calls.append(kinds)
-        if delay:
-            time.sleep(delay)
         return claim_one(kinds, exclude)
 
     monkeypatch.setattr(Worker, "_claim_one", staticmethod(counting))

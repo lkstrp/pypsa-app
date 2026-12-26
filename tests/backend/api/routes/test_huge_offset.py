@@ -26,16 +26,9 @@ def client(app: FastAPI, db: Session) -> TestClient:
     return TestClient(app, raise_server_exceptions=False)
 
 
-@pytest.mark.parametrize("path", PATHS)
-def test_offset_past_int64_is_rejected(client: TestClient, path: str) -> None:
-    assert client.get(path, params={"offset": 10**30}).status_code == 422
-
-
-@pytest.mark.parametrize("path", PATHS)
-def test_offset_at_int64_max_returns_an_empty_page(
-    client: TestClient, path: str
-) -> None:
-    response = client.get(path, params={"offset": 2**63 - 1})
-
-    assert response.status_code == 200
-    assert response.json()["data"] == []
+def test_the_offset_ends_at_int64(client: TestClient) -> None:
+    for path in PATHS:
+        assert client.get(path, params={"offset": 10**30}).status_code == 422
+        last = client.get(path, params={"offset": 2**63 - 1})
+        assert last.status_code == 200
+        assert last.json()["data"] == []

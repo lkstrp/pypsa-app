@@ -15,7 +15,6 @@ from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
 from pypsa_app.backend.settings import JOB_KINDS, WORKER_KIND_NAMES, settings
 from pypsa_app.worker import host
 from pypsa_app.worker.jobs import (
-    CARRIER,
     INLOOP_KINDS,
     KINDS,
     Runtime,
@@ -30,23 +29,20 @@ def test_kinds_cover_the_job_kinds_and_leases() -> None:
     assert set(KINDS) == set(JOB_KINDS) == set(queue.LEASE)
 
 
-def test_the_registry_has_no_cell_run_kind() -> None:
-    assert "cell_run" not in KINDS
+def test_each_kind_has_one_runner_and_a_known_capacity() -> None:
+    for kind, entry in KINDS.items():
+        assert (entry.child is None) != (entry.inloop is None), kind
+        assert entry.carrier in WORKER_KIND_NAMES, kind
 
 
-@pytest.mark.parametrize("kind", sorted(KINDS))
-def test_each_kind_has_exactly_one_runner(kind: str) -> None:
-    entry = KINDS[kind]
-    assert (entry.child is None) != (entry.inloop is None)
-
-
-@pytest.mark.parametrize("kind", sorted(KINDS))
-def test_carrier_is_a_capacity(kind: str) -> None:
-    assert KINDS[kind].carrier in WORKER_KIND_NAMES
-
-
-def test_carrier_matches_the_table() -> None:
-    assert CARRIER == {k: v.carrier for k, v in KINDS.items()}
+def test_each_kind_names_its_entry() -> None:
+    for kind, described in KINDS.items():
+        module = importlib.import_module(
+            f"pypsa_app.worker.jobs.{described.child or described.inloop}"
+        )
+        assert callable(module.entry), kind
+        if described.child is not None:
+            assert child_entry(kind) is module.entry
 
 
 def test_runners_are_the_inloop_kinds() -> None:
@@ -88,16 +84,6 @@ def test_build_worker_serves_the_task_and_io_capacity_kinds() -> None:
         "archive_log",
     }
     assert worker.capped == {"task", "io"}
-
-
-@pytest.mark.parametrize("kind", sorted(KINDS))
-def test_each_reference_resolves_to_its_entry(kind: str) -> None:
-    ref = KINDS[kind].child or KINDS[kind].inloop
-    assert ref is not None
-    module = importlib.import_module(f"pypsa_app.worker.jobs.{ref}")
-    assert callable(module.entry)
-    if KINDS[kind].child:
-        assert child_entry(kind) is module.entry
 
 
 def test_importing_the_child_leaves_the_agent_stack_unloaded() -> None:

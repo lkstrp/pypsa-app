@@ -105,24 +105,15 @@ describe("Inbox page", () => {
     expect(within(first).getByText("pypsa-app")).toBeInTheDocument()
     expect(within(first).getByText("trusted")).toBeInTheDocument()
     expect(within(first).getByText("2026-02-01 10:00:00")).toBeInTheDocument()
-  })
-
-  it("shows the reporter, status, issue and note", async () => {
-    renderAt("/inbox")
-    const first = await rowOf("The map does not load after login")
     expect(within(first).getByText("staff@example.org")).toBeInTheDocument()
     expect(within(first).getByText("filed")).toBeInTheDocument()
     expect(within(first).getByText("#42")).toBeInTheDocument()
     expect(within(first).getByText("Tracked upstream")).toHaveAttribute("title", "Tracked upstream")
+    expect(within(first).getByText("new")).toBeInTheDocument()
     const second = await rowOf("Please add dark mode")
     expect(within(second).getByText("untriaged")).toBeInTheDocument()
     expect(within(second).queryByText(/#\d/)).not.toBeInTheDocument()
-  })
-
-  it("marks only unseen reports as new", async () => {
-    renderAt("/inbox")
-    expect(within(await rowOf("The map does not load after login")).getByText("new")).toBeInTheDocument()
-    expect(within(await rowOf("Please add dark mode")).queryByText("new")).not.toBeInTheDocument()
+    expect(within(second).queryByText("new")).not.toBeInTheDocument()
   })
 
   it("marks only assistant-origin reports with an assistant marker under Source", async () => {
@@ -163,32 +154,17 @@ describe("Inbox page", () => {
     await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent(/^\/inbox\/f2$/))
   })
 
-  it("sends the picked kind and writes it to the URL", async () => {
+  it.each([
+    ["Kind", "idea", "kind=idea", "kind=idea"],
+    ["Source", "other-app", "source=other-app", "service_name=other-app"],
+    ["Status", "untriaged", "status=untriaged", "status=untriaged"],
+  ])("sends the picked %s %s, writes %s to the URL and narrows the list", async (label, option, search, sent) => {
     renderAt("/inbox")
     await screen.findByText("Please add dark mode")
-    await userEvent.click(screen.getByRole("combobox", { name: "Kind" }))
-    await userEvent.click(await screen.findByRole("option", { name: "idea" }))
-    await waitFor(() => expect(filteredRequests("kind").at(-1)?.url).toContain("kind=idea"))
-    expect(screen.getByTestId("location")).toHaveTextContent("/inbox?kind=idea")
-    await waitFor(() => expect(screen.queryByText("The map does not load after login")).not.toBeInTheDocument())
-  })
-
-  it("sends the picked source as service_name and writes it to the URL", async () => {
-    renderAt("/inbox")
-    await screen.findByText("Please add dark mode")
-    await userEvent.click(screen.getByRole("combobox", { name: "Source" }))
-    await userEvent.click(await screen.findByRole("option", { name: "other-app" }))
-    await waitFor(() => expect(filteredRequests("service_name").at(-1)?.url).toContain("service_name=other-app"))
-    expect(screen.getByTestId("location")).toHaveTextContent("/inbox?source=other-app")
-  })
-
-  it("sends the picked status and writes it to the URL", async () => {
-    renderAt("/inbox")
-    await screen.findByText("Please add dark mode")
-    await userEvent.click(screen.getByRole("combobox", { name: "Status" }))
-    await userEvent.click(await screen.findByRole("option", { name: "untriaged" }))
-    await waitFor(() => expect(filteredRequests("status").at(-1)?.url).toContain("status=untriaged"))
-    expect(screen.getByTestId("location")).toHaveTextContent("/inbox?status=untriaged")
+    await userEvent.click(screen.getByRole("combobox", { name: label }))
+    await userEvent.click(await screen.findByRole("option", { name: option }))
+    await waitFor(() => expect(filteredRequests(sent.split("=")[0]).at(-1)?.url).toContain(sent))
+    expect(screen.getByTestId("location")).toHaveTextContent(`/inbox?${search}`)
     await waitFor(() => expect(screen.queryByText("The map does not load after login")).not.toBeInTheDocument())
   })
 

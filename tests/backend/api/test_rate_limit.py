@@ -25,8 +25,8 @@ from pypsa_app.backend.api.ratelimit import (
 )
 from pypsa_app.backend.api.routes.charts import router as charts_router
 from pypsa_app.backend.main import create_app
-from pypsa_app.backend.migrations import run_migrations
 from pypsa_app.backend.settings import API_V1_PREFIX, Settings
+from tests.support.schema import install_schema
 from tests.support.settings import (
     BUCKET_ENV,
     BUCKET_SETTINGS,
@@ -107,8 +107,10 @@ _ALICE = SimpleNamespace(id="user-uuid", username="alice")
         (_ALICE, "run-1", None, "10.0.0.1", False, "user:user-uuid"),
         (None, "run-1", None, "10.0.0.9", False, "run:run-1"),
         (None, None, None, "10.0.0.9", False, "ip:10.0.0.9"),
+        (None, None, "1.2.3.4", "10.0.0.9", True, "ip:1.2.3.4"),
+        (None, None, "1.2.3.4", "10.0.0.9", False, "ip:10.0.0.9"),
     ],
-    ids=["user", "user-with-run", "run", "anon"],
+    ids=["user", "user-with-run", "run", "anon", "anon-trusted-cf", "anon-forged-cf"],
 )
 def test_rate_limit_key(
     user: object | None,
@@ -217,42 +219,6 @@ def test_limits_per_user_isolation() -> None:
     assert code_b == 200
 
 
-def test_limits_per_ip_isolation_via_trusted_cf_header() -> None:
-    """Trusted CF-Connecting-IP values are separate buckets."""
-    settings_override(mode="server", infra={"trust_cloudflare_ip": True})
-    app = _limits_app(
-        _limits_settings(infra={"ratelimit_default": "2/minute"}), _Identity()
-    )
-    with TestClient(app) as client:
-        codes_a = [
-            client.post(
-                "/default", headers={"CF-Connecting-IP": "10.0.0.3"}
-            ).status_code
-            for _ in range(3)
-        ]
-        code_b = client.post(
-            "/default", headers={"CF-Connecting-IP": "10.0.0.4"}
-        ).status_code
-    assert codes_a == [200, 200, 429], codes_a
-    assert code_b == 200
-
-
-def test_limits_untrusted_cf_header_shares_the_transport_bucket() -> None:
-    """With trust off, different CF headers still land in one client-IP bucket."""
-    settings_override(mode="server", infra={"trust_cloudflare_ip": False})
-    app = _limits_app(
-        _limits_settings(infra={"ratelimit_default": "2/minute"}), _Identity()
-    )
-    with TestClient(app) as client:
-        codes = [
-            client.post(
-                "/default", headers={"CF-Connecting-IP": f"10.0.0.{i}"}
-            ).status_code
-            for i in range(3)
-        ]
-    assert codes == [200, 200, 429], codes
-
-
 def test_limits_multi_window_string_enforces_the_tighter_window() -> None:
     """With `5/minute;2/hour` the hour window 429s the third request."""
     app = _limits_app(
@@ -300,18 +266,6 @@ def test_limits_storage_error_fails_closed_with_503() -> None:
     )
 
 
-def test_limits_missing_app_state_disables_the_dependency() -> None:
-    """No app.state.rate_limiter: the dependencies no-op and requests pass."""
-    app = _limits_app(
-        _limits_settings(infra={"ratelimit_default": "1/minute"}),
-        _Identity(),
-        limiter=False,
-    )
-    with TestClient(app) as client:
-        codes = [client.post("/default").status_code for _ in range(5)]
-    assert codes == [200] * 5, codes
-
-
 # --- real app assembly (create_app wiring) ------------------------------------
 
 
@@ -335,7 +289,7 @@ def real_app(tmp_path):
                 overrides,
             )
         settings_override(**merged({"app": {"data_dir": str(tmp_path)}}, overrides))
-        run_migrations()
+        install_schema()
         return create_app(worker_factory=IdleWorker)
 
     return _make

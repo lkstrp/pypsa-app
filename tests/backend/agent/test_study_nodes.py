@@ -28,9 +28,16 @@ from pypsa_app.backend.services.assistant.graph import (
     is_study_node,
 )
 from pypsa_app.backend.services.study.lifecycle import open_study_of
-from tests.support.agent import collect_events, make_turn
+from tests.support.agent import (
+    bare_deps,
+    collect_events,
+    local_exec,
+    make_turn,
+    tool_names,
+)
 from tests.support.agent_llm import patch_build_model, seed_agent_models
-from tests.support.networks import add_network
+from tests.support.knowledge import fixture_knowledge, fixture_policy
+from tests.support.networks import stamp_example_record
 from tests.support.study import (
     GOOD_SPECS,
     local_git_repo,
@@ -208,7 +215,8 @@ class World:
         return study
 
     def settled_run(self, study: Study, verdict: str = "pass") -> Run:
-        network = add_network(self.project)
+        network = "networks/solved.record"
+        stamp_example_record(self.project, network, name="solved")
         run = study_run(self.db, study=study, verify=[("solved", network)])
         row = self.db.get(StudyRun, run.id)
         row.verdict = verdict
@@ -427,57 +435,39 @@ async def test_leaving_keeps_the_study_open_and_scope_resumes_its_specs(
 
 
 @pytest.mark.parametrize("node_id", list(TABLE))
-async def test_each_node_offers_only_its_tables_tools_on_every_request(
-    world: World, node_id: str
-) -> None:
-    study = world.specs_ready()
-    run = world.settled_run(study)
-    step = "s1"
-    if node_id != "chat":
-        step = world.move(step, "study_scope")
-        if node_id != "study_scope":
-            step = world.move(step, "study_bundle")
-        if node_id == "study_results":
-            step = world.move(step, "study_results", {"run_id": str(run.id)})
-    PROBE.plan = [("no_such_tool", {})]
+async def test_a_node_offers_only_its_tables_tools(node_id: str) -> None:
+    deps = bare_deps(
+        exec=local_exec(),
+        knowledge=fixture_knowledge(),
+        policy=fixture_policy(),
+        local_mode=True,
+        feedback_enabled=True,
+        view_line="The user's stage is empty.",
+        node_id=node_id,
+    )
 
-    await world.run(step, node_id)
+    offered = await tool_names(deps, node_id)
 
-    assert len(PROBE.tools) == 2
-    assert all(tools == PROBE.tools[0] for tools in PROBE.tools)
     graph = chat_graph()
-    allowed = {
+    held = {
         name
         for family in FAMILIES
         if family.toolset.id in TABLE[node_id]
         for name in family.toolset.tools
     }
-    allowed |= {edge.target for edge in graph.next_edges(node_id)}
-    allowed |= {spawn.target for spawn in graph.node(node_id).spawn}
-    offered = PROBE.tools[0]
-    assert offered <= allowed
+    spawned = {
+        edge.target for edge in graph.spawn_edges(node_id) if edge.target != "watch"
+    }
+    taken = {edge.target for edge in graph.next_edges(node_id)}
+    assert offered == held | spawned | taken | {"ask"}
     study_tools = {
         "settle_spec": {"study_scope", "study_bundle", "study_results"},
         "write_bundle": {"study_bundle", "study_results"},
         "submit_bundle": {"study_bundle", "study_results"},
         "close_study": {"study_results"},
     }
-    for tool, nodes in study_tools.items():
-        assert (tool in offered) == (node_id in nodes), tool
-
-
-async def test_an_empty_start_lands_on_chat_whose_first_request_offers_no_study_tool(
-    world: World,
-) -> None:
-    assert world.node() == "chat"
-
-    await world.run("s1", "chat")
-
-    assert not PROBE.tools[0] & {
-        "settle_spec",
-        "write_bundle",
-        "submit_bundle",
-        "close_study",
+    assert {t: t in offered for t in study_tools} == {
+        t: node_id in nodes for t, nodes in study_tools.items()
     }
 
 

@@ -15,7 +15,7 @@ from pypsa_app.backend.services.map.catalog import BRANCH_COMPONENTS, statistic_
 from pypsa_app.backend.services.map.geo import network_map
 from pypsa_app.backend.workdir.record import write_network_record
 from recordstats import FlatRecordRequired, open_record
-from tests.backend.services.charts.helpers import render_payload
+from tests.backend.services.charts.helpers import per_fixture, render_payload
 from tests.recordstats.fixtures import group_of
 from tests.support.networks import sited_network
 
@@ -23,9 +23,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.recordstats.fixtures import FixtureStore
-
-
-pytestmark = group_of("ac_dc_meshed")
 
 
 def render(store: FixtureStore, fixture: str, **params: Any) -> dict[str, Any]:
@@ -72,7 +69,7 @@ def pie_places(spec: dict[str, Any]) -> dict[str, tuple[float, float]]:
 
 
 @pytest.mark.parametrize("metric", ["optimal_capacity", "installed_capacity"])
-@pytest.mark.parametrize("fixture", ["ac_dc_meshed", "scigrid_de"])
+@pytest.mark.parametrize("fixture", per_fixture("ac_dc_meshed", "scigrid_de"))
 def test_pie_sums_equal_engine_per_bus_capacity(
     stats_fixtures: FixtureStore, fixture: str, metric: str
 ) -> None:
@@ -88,7 +85,9 @@ def test_pie_sums_equal_engine_per_bus_capacity(
     assert spec["unit"]
 
 
-@pytest.mark.parametrize("fixture", ["ac_dc_meshed", "scigrid_de", "storage_hvdc"])
+@pytest.mark.parametrize(
+    "fixture", per_fixture("ac_dc_meshed", "scigrid_de", "storage_hvdc")
+)
 def test_chart_and_map_place_buses_identically(
     stats_fixtures: FixtureStore, fixture: str
 ) -> None:
@@ -101,6 +100,7 @@ def test_chart_and_map_place_buses_identically(
         assert place == places[bus]
 
 
+@group_of("storage_hvdc")
 def test_the_origin_is_a_place_and_is_drawn(stats_fixtures: FixtureStore) -> None:
     spec = render(stats_fixtures, "storage_hvdc", metric="installed_capacity")
     assert pies(spec)
@@ -141,6 +141,7 @@ def test_the_default_bus_carrier_is_ac_and_an_unknown_one_is_refused(
     assert "H2" in str(e.value)
 
 
+@group_of("ac_dc_meshed")
 def test_pies_carry_no_branch_capacity(stats_fixtures: FixtureStore) -> None:
     f = stats_fixtures.get("ac_dc_meshed")
     spec = render(stats_fixtures, "ac_dc_meshed", metric="installed_capacity")
@@ -177,6 +178,7 @@ def test_a_store_counts_as_the_engine_reports_it(tmp_path: Path) -> None:
     assert not any("store" in n for n in spec["notes"])
 
 
+@group_of("ac_dc_meshed")
 def test_the_payload_names_no_basemap_and_embeds_no_geojson(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -196,6 +198,7 @@ def test_the_payload_names_no_basemap_and_embeds_no_geojson(
     assert len(text) < 10_000
 
 
+@group_of("ac_dc_meshed")
 def test_choices_list_every_carrier_whatever_the_selection(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -235,6 +238,7 @@ def test_no_valid_coordinates_at_all_is_refused(tmp_path: Path) -> None:
         )
 
 
+@group_of("ac_dc_meshed")
 def test_unknown_param_is_refused(stats_fixtures: FixtureStore) -> None:
     with pytest.raises(UnprocessableError, match="metric"):
         render(stats_fixtures, "ac_dc_meshed", metric="nope")
@@ -295,8 +299,9 @@ def test_one_carrier_across_components_sums_into_one_slice(tmp_path: Path) -> No
     assert pies(spec)["a0"]["battery"] == pytest.approx(battery["value"].sum())
 
 
-def test_several_periods_or_scenarios_are_refused(stats_fixtures: FixtureStore) -> None:
+@pytest.mark.parametrize("fixture", per_fixture("multi_period", "stochastic_nominal"))
+def test_several_periods_or_scenarios_are_refused(
+    stats_fixtures: FixtureStore, fixture: str
+) -> None:
     with pytest.raises(FlatRecordRequired):
-        render(stats_fixtures, "multi_period")
-    with pytest.raises(FlatRecordRequired):
-        render(stats_fixtures, "stochastic_network")
+        render(stats_fixtures, fixture)

@@ -124,27 +124,6 @@ class _Rows:
         return db.get(AgentMessage, self.message_id).status
 
 
-def test_reaps_a_stale_instances_rows(engine_db: Session, tmp_path: Path) -> None:
-    rows = _Rows(engine_db, tmp_path, _stale(), turn_lease=_LAPSED)
-
-    result = reaper.reap()
-
-    assert result.turns == 1
-    assert rows.state(engine_db) == "interrupted"
-    assert _job_done(engine_db, "turn", rows.message_id)
-    assert engine_db.get(AgentMessage, rows.message_id).completed_at is not None
-
-
-def test_leaves_a_live_instances_rows(engine_db: Session, tmp_path: Path) -> None:
-    owner = _live()
-    rows = _Rows(engine_db, tmp_path, owner)
-
-    result = reaper.reap()
-
-    assert result.turns == 0
-    assert rows.state(engine_db) == "streaming"
-
-
 def _turn(db: Session, tmp_path: Path, *, lease_left: timedelta) -> uuid.UUID:
     user = add_user(db)
     project = add_project(db, user)
@@ -258,9 +237,18 @@ def test_a_queued_turn_inside_the_backstop_is_left_for_its_worker(
     assert not _job_done(engine_db, "turn", message.id)
 
 
-def test_deletes_stale_instances_and_keeps_live_and_self(engine_db: Session) -> None:
+def test_deletes_stale_instances_and_keeps_live_ones_and_its_own(
+    engine_db: Session,
+) -> None:
     stale, live = _stale(), _live()
+    # A tick running past the stale window must not delete its own row.
     me = liveness.register()
+    engine_db.execute(
+        update(Instance)
+        .where(Instance.id == me)
+        .values(heartbeat_at=db_now(-liveness.STALE_AFTER - timedelta(seconds=5)))
+    )
+    engine_db.commit()
 
     result = reaper.reap()
 
@@ -268,23 +256,6 @@ def test_deletes_stale_instances_and_keeps_live_and_self(engine_db: Session) -> 
     engine_db.expire_all()
     assert engine_db.get(Instance, stale) is None
     assert engine_db.get(Instance, live) is not None
-    assert engine_db.get(Instance, me) is not None
-
-
-def test_stale_self_row_is_kept(engine_db: Session) -> None:
-    """A tick running past the stale window must not delete its own row."""
-    me = liveness.register()
-    with new_session() as s:
-        s.execute(
-            update(Instance)
-            .where(Instance.id == me)
-            .values(heartbeat_at=db_now(-liveness.STALE_AFTER - timedelta(seconds=5)))
-        )
-        s.commit()
-
-    reaper.reap()
-
-    engine_db.expire_all()
     assert engine_db.get(Instance, me) is not None
 
 
@@ -379,43 +350,32 @@ def test_concurrent_reap_returns_zeros_while_the_lock_is_held(
     assert reaper.reap().turns == 1
 
 
-def test_the_result_has_no_claims_field() -> None:
-    assert not hasattr(reaper.ReapResult(), "claims")
-    assert reaper.ReapResult(1, 2, 3).total == 6
+def test_the_total_counts_every_kind() -> None:
+    assert reaper.ReapResult(1, 2, 4, 8).total == 15
 
 
-def test_the_pass_prunes_jobs_and_tasks_past_retention(engine_db: Session) -> None:
-    old = db_now(-queue.JOB_RETENTION - timedelta(hours=1))
+def test_the_pass_prunes_done_jobs_and_sent_emails_older_than_a_day(
+    engine_db: Session,
+) -> None:
+    old, young = db_now(-timedelta(hours=25)), db_now(-timedelta(hours=23))
     done_old, done_new, open_job = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    template = EmailTemplate.ACCOUNT_APPROVED
+    fresh = Email(template=template, sent_at=young)
     engine_db.add_all(
         [
             Job(kind="run", ref_id=done_old, done_at=old),
-            Job(kind="run", ref_id=done_new, done_at=db_now()),
+            Job(kind="run", ref_id=done_new, done_at=young),
             Job(kind="run", ref_id=open_job),
+            Email(template=template, sent_at=old),
+            fresh,
         ]
     )
     engine_db.commit()
-
-    assert reaper.reap().pruned == 1
-
-    engine_db.expire_all()
-    left = set(engine_db.scalars(select(Job.ref_id)))
-    assert left == {done_new, open_job}
-    assert reaper.reap().pruned == 0
-
-
-def test_the_pass_prunes_old_sent_emails_and_counts_them(engine_db: Session) -> None:
-    old = Email(
-        template=EmailTemplate.ACCOUNT_APPROVED, sent_at=db_now(-timedelta(days=2))
-    )
-    fresh = Email(template=EmailTemplate.ACCOUNT_APPROVED, sent_at=db_now())
-    engine_db.add_all([old, fresh])
-    engine_db.commit()
     fresh_id = fresh.id
 
-    result = reaper.reap()
+    assert reaper.reap() == reaper.ReapResult(pruned=1, emails=1)
 
-    assert result.emails == 1
-    assert result.total == 1
     engine_db.expire_all()
+    assert set(engine_db.scalars(select(Job.ref_id))) == {done_new, open_job}
     assert set(engine_db.scalars(select(Email.id))) == {fresh_id}
+    assert reaper.reap().total == 0

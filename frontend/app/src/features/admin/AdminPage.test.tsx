@@ -71,13 +71,7 @@ describe("AdminPage", () => {
     expect(screen.queryByText("User store is down")).not.toBeInTheDocument()
   })
 
-  it("renders the Models tab at /admin/models", async () => {
-    renderAt("/admin/models", routeModels)
-    expect(await screen.findByLabelText("Base URL")).toBeInTheDocument()
-    expect(screen.getByRole("tab", { name: "Models" })).toHaveAttribute("aria-selected", "true")
-  })
-
-  it("shows the Settings tab for the admin_page capability", async () => {
+  it("lists and opens the Settings tab for the admin_page capability", async () => {
     renderAt("/admin/settings", routeModels, {
       ...VERSION,
       instance_settings: "admin_page",
@@ -86,6 +80,17 @@ describe("AdminPage", () => {
       "aria-selected",
       "true",
     )
+    const tabs = within(screen.getByRole("tablist", { name: "Resources" })).getAllByRole("tab")
+    expect(tabs.map((t) => t.textContent)).toEqual([
+      "Users",
+      "Projects",
+      "Runs",
+      "Backends",
+      "Sessions",
+      "Models",
+      "Settings",
+      "Usage",
+    ])
   })
 
   it("hides the Settings tab without the capability and falls back to users", async () => {
@@ -95,23 +100,20 @@ describe("AdminPage", () => {
     expect(screen.getByRole("tab", { name: "Users" })).toHaveAttribute("aria-selected", "true")
   })
 
-  it("lists the resource bar from Users through Usage and marks the routed one selected", async () => {
+  it("lists the resources in a vertical nav, renders the routed one and names it in the header", async () => {
     renderAt("/admin/models", routeModels)
     await screen.findByLabelText("Base URL")
-    const tabs = within(screen.getByRole("tablist", { name: "Resources" }))
+    const path = screen.getByRole("navigation", { name: "Breadcrumb" })
+    expect(path).toHaveTextContent("Admin")
+    expect(path).toHaveTextContent("Models")
+    const list = screen.getByRole("tablist", { name: "Resources" })
+    expect(list).toHaveAttribute("aria-orientation", "vertical")
+    expect(list.closest('[data-slot="shell-card-header"]')).toBeNull()
+    const tabs = within(list)
       .getAllByRole("tab")
       .map((tab) => tab.textContent)
     expect(tabs).toEqual(["Users", "Projects", "Runs", "Backends", "Sessions", "Models", "Usage"])
     expect(screen.getByRole("tab", { name: "Models" })).toHaveAttribute("aria-selected", "true")
-  })
-
-  it("falls back to Users on the withdrawn /admin/networks resource", async () => {
-    renderAt("/admin/networks", routeUsers)
-    expect(await screen.findByRole("tab", { name: "Users" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    )
-    expect(screen.queryByRole("tab", { name: "Networks" })).not.toBeInTheDocument()
   })
 
   it("navigates to /admin/runs and renders the Runs tab when Runs is clicked", async () => {
@@ -125,25 +127,6 @@ describe("AdminPage", () => {
       expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute("aria-selected", "true"),
     )
     expect(await screen.findByText("No runs on this server.")).toBeInTheDocument()
-  })
-
-  it("shows all eight tabs to an admin when Settings lives on the admin page", async () => {
-    renderAt("/admin/users", routeUsers, {
-      ...VERSION,
-      instance_settings: "admin_page",
-    })
-    await screen.findByRole("tab", { name: "Settings" })
-    const tabs = within(screen.getByRole("tablist", { name: "Resources" })).getAllByRole("tab")
-    expect(tabs.map((t) => t.textContent)).toEqual([
-      "Users",
-      "Projects",
-      "Runs",
-      "Backends",
-      "Sessions",
-      "Models",
-      "Settings",
-      "Usage",
-    ])
   })
 
   it("sets the document title from the section", async () => {
@@ -163,21 +146,6 @@ describe("AdminPage", () => {
     expect(within(header).getByRole("navigation", { name: "Breadcrumb" })).toBeInTheDocument()
     await userEvent.click(button)
     expect(useDialogStore.getState().open).toEqual({ kind: "create-user" })
-  })
-
-  it("shows the Admin > resource path in the card header", async () => {
-    renderAt("/admin/models", routeModels)
-    await screen.findByLabelText("Base URL")
-    const path = screen.getByRole("navigation", { name: "Breadcrumb" })
-    expect(path).toHaveTextContent("Admin")
-    expect(path).toHaveTextContent("Models")
-  })
-
-  it("renders the resource nav as a vertical list in the card body", async () => {
-    renderAt("/admin/users", routeUsers)
-    const list = await screen.findByRole("tablist", { name: "Resources" })
-    expect(list).toHaveAttribute("aria-orientation", "vertical")
-    expect(list.closest('[data-slot="shell-card-header"]')).toBeNull()
   })
 
   it("shows Access denied to a non-admin", async () => {

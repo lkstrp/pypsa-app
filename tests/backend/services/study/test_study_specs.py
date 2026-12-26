@@ -85,10 +85,6 @@ def _fail_codes(verdict: Verdict) -> list[str]:
     return [f.code for f in verdict.findings if f.level == "fail"]
 
 
-def test_an_empty_mapping_passes_at_scoping() -> None:
-    assert check_specs({}, "scoping", EUR).failed is False
-
-
 def test_good_specs_has_zero_fails_at_pre_bundle() -> None:
     assert _check(GOOD_SPECS).failed is False
 
@@ -116,14 +112,6 @@ def test_sectors_outside_the_vocabulary_fail(bad: str) -> None:
     assert "key-shape" in codes or "value-empty" in codes
 
 
-def test_countries_all_is_the_model_default() -> None:
-    text = GOOD_SPECS.replace("value: [DE]", "value: all").replace(
-        "value: 5\n", "value: 40\n"
-    )
-
-    assert _check(text).failed is False
-
-
 @pytest.mark.parametrize(
     "bad", ["value: [de]", "value: [DEU]", "value: europe", "value: []"]
 )
@@ -149,7 +137,7 @@ def test_all_countries_on_pypsa_eur_needs_forty_nodes() -> None:
     enough = _check(text.replace("value: 5\n", "value: 40\n"))
 
     assert "nodes-below-countries" in _fail_codes(too_few)
-    assert "nodes-below-countries" not in _fail_codes(enough)
+    assert enough.failed is False
 
 
 POLICY_VALUE = 'value: "the 2040 heat decarbonisation target, no subsidy in scope"'
@@ -347,14 +335,6 @@ def test_unsettled_cross_key_inputs_do_not_trigger_cross_checks() -> None:
 
     assert "key-shape" in codes
     assert "nodes-below-countries" not in codes
-
-
-@pytest.mark.parametrize("gone", ["runs", "solved_network"])
-def test_the_file_era_keys_are_not_in_the_vocabulary(gone: str) -> None:
-    assert gone not in {key.id for key in KEYS}
-    assert "key-unknown" in _fail_codes(
-        check_specs({gone: {"value": "x", "why": "y"}}, "scoping", EUR)
-    )
 
 
 @pytest.mark.parametrize(

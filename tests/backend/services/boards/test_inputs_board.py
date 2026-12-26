@@ -17,7 +17,7 @@ from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.services.networks.records import network_detail
 from pypsa_app.backend.services.networks.scan import scan
 from tests.support.knowledge import FIXTURE_TREE
-from tests.support.networks import stamp_record
+from tests.support.networks import stamp_example_record
 from tests.support.settings import settings_override
 from tests.support.users import add_project, admin_user, editor_access
 from tests.support.workdir import put_file
@@ -185,7 +185,7 @@ def test_a_run_with_a_solved_network_and_no_inputs_has_a_board_of_skips(
     db: Session, project: Project, editor: Access
 ) -> None:
     source = f"results/{RUN}/networks/solved_2030.nc"
-    stamp_record(
+    stamp_example_record(
         project,
         f"results/{RUN}/networks/solved_2030.record",
         name="solved_2030",

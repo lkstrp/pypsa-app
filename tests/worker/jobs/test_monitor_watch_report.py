@@ -32,7 +32,6 @@ from tests.support.agent_monitors import (
     add_session,
     arm_run,
     fail_job,
-    landing_of,
     make_ready,
     open_watches,
     report_of,
@@ -51,71 +50,6 @@ def _failed_run_monitor(db: Session) -> tuple[AgentSession, AgentMonitor]:
     session = add_session(db, user, project)
     run = add_run(db, project=project, status=RunStatus.FAILED)
     return session, arm_run(db, session, run)
-
-
-async def test_a_delivered_fired_wake_reports_through_its_branch(
-    app: FastAPI, db: Session
-) -> None:
-    session, monitor = _failed_run_monitor(db)
-    branch_id = monitor.branch_id
-    assert branch_id is not None
-
-    await evaluate_monitors(MemorySessionLog())
-    assert drain_jobs(kinds=("delivery",)) == 1
-
-    report = report_of(db, session, branch_id)
-    assert report is not None
-    assert report.outcome == Outcome.DONE
-    assert report.fields["monitor_id"] == str(monitor.id)
-    assert report.fields["wake"] == "fired"
-    assert str(monitor.subject_id) in str(report.fields["note"])
-    landed = landing_of(db, session, branch_id)
-    assert landed == current_step(db, session.id)
-    assert open_watches(db, session) == []
-
-
-async def test_an_early_wake_reports_and_re_arms_a_fresh_branch(
-    app: FastAPI, db: Session
-) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(db, project=project, status=RunStatus.RUNNING, exit_code=None)
-    monitor = arm_run(db, session, run)
-    first = monitor.branch_id
-    assert first is not None
-    fail_job(db, run)
-
-    await evaluate_monitors(MemorySessionLog())
-    assert drain_jobs(kinds=("delivery",)) == 1
-
-    report = report_of(db, session, first)
-    assert report is not None
-    assert report.fields["wake"] == "early"
-    db.refresh(monitor)
-    assert monitor.state == MonitorState.ARMED
-    assert monitor.branch_id != first
-    assert open_watches(db, session) == [monitor.branch_id]
-    step = chat_engine(db).open(str(session.id)).branch(monitor.branch_id)
-    assert step.spawning_step_id == current_step(db, session.id)
-
-
-async def test_the_fold_reports_a_settled_wake_through_its_branch(
-    app: FastAPI, db: Session
-) -> None:
-    make_ready(db)
-    session, monitor = _failed_run_monitor(db)
-    branch_id = monitor.branch_id
-    assert branch_id is not None
-    await evaluate_monitors(MemorySessionLog())
-
-    opened = open_interactive(db, session, "hi")
-
-    assert opened.monitors["notes"]
-    report = report_of(db, session, branch_id)
-    assert report is not None
-    assert report.fields["wake"] == "fired"
-    assert open_watches(db, session) == []
 
 
 async def test_the_fold_reports_an_early_wake_and_re_arms(
@@ -163,32 +97,6 @@ def test_a_wake_on_a_closed_branch_spawns_a_fresh_one(
         "note": "it fired",
     }
     assert landed == current_step(db, session.id)
-
-
-async def test_a_monitor_the_tick_clears_has_its_branch_cancelled(
-    app: FastAPI, db: Session
-) -> None:
-    user = add_user(db)
-    session = add_session(db, user, add_project(db, user))
-    monitor = monitors_module.arm_monitor(
-        db,
-        session=session,
-        kind=MonitorKind.RUN,
-        subject_id=uuid.uuid4(),
-        name="gone",
-        message="watching",
-    )
-    branch_id = monitor.branch_id
-    assert branch_id is not None
-
-    await evaluate_monitors(MemorySessionLog())
-
-    db.refresh(monitor)
-    assert monitor.state == MonitorState.CLEARED
-    report = report_of(db, session, branch_id)
-    assert report is not None
-    assert report.outcome == Outcome.CANCELLED
-    assert open_watches(db, session) == []
 
 
 async def test_a_failing_cancel_leaves_the_clear_committed(

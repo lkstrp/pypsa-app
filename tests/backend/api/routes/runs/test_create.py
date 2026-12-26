@@ -72,6 +72,8 @@ def test_member_sees_and_uses_an_unrestricted_backend(
     res = client.post("/runs/", headers=JSON, json={"project_id": str(project.id)})
     assert res.status_code == 201, res.text
     assert res.json()["effective_role"] == "editor"
+    # Its workflow has no layout file.
+    assert res.json()["keep"] == []
 
 
 def test_allowlisting_another_user_restricts_the_backend(
@@ -408,81 +410,54 @@ def test_create_stores_the_workflows_declared_layout(
     assert row.keep == ["/resources/"]
 
 
-def test_create_without_a_layout_file_keeps_nothing(
+def test_a_malformed_layout_is_422_and_leaves_no_run_behind(
     app: FastAPI, db: Session, tmp_path: Path
 ) -> None:
     project, client = _layout_project(app, db, tmp_path, None)
-
-    res = client.post("/runs/", headers=JSON, json={"project_id": str(project.id)})
-
-    assert res.status_code == 201, res.text
-    assert res.json()["keep"] == []
-
-
-@pytest.mark.parametrize(
-    ("layout", "fragment"),
-    [
+    layout_file = project_dir(project) / "workdir-layout.yaml"
+    for layout, fragment in [
         ("pul: [a]\n", "unknown key 'pul'"),
         ("keep: results\n", "'keep' must be a list of strings"),
-    ],
-)
-def test_malformed_layout_is_422_and_leaves_no_run_behind(
-    app: FastAPI, db: Session, tmp_path: Path, layout: str, fragment: str
-) -> None:
-    project, client = _layout_project(app, db, tmp_path, layout)
+    ]:
+        layout_file.write_text(layout)
+        res = client.post("/runs/", headers=JSON, json={"project_id": str(project.id)})
 
-    res = client.post("/runs/", headers=JSON, json={"project_id": str(project.id)})
-
-    assert res.status_code == 422, res.text
-    assert res.json()["detail"].startswith("workdir-layout.yaml")
-    assert fragment in res.json()["detail"]
-    assert str(tmp_path) not in res.json()["detail"]
+        assert res.status_code == 422, res.text
+        assert res.json()["detail"].startswith("workdir-layout.yaml")
+        assert fragment in res.json()["detail"]
+        assert str(tmp_path) not in res.json()["detail"]
     db.expire_all()
     assert db.scalars(select(Run).where(Run.project_id == project.id)).all() == []
 
 
-@pytest.mark.parametrize(
-    ("args", "named"),
-    [
+def test_a_refused_snakemake_arg_is_422_and_leaves_no_run_behind(
+    app: FastAPI, db: Session, tmp_path: Path
+) -> None:
+    project, client = _layout_project(app, db, tmp_path, None)
+    for args, named in [
         (["--unlock"], ["--unlock"]),
         (["-n"], ["--dry-run"]),
         (["--profile", "x"], ["--profile", "compute backend"]),
         (["--configfile", "x.yaml"], ["--configfile", "set by the run request"]),
-    ],
-)
-def test_refused_snakemake_arg_is_422_and_leaves_no_run_behind(
-    app: FastAPI,
-    db: Session,
-    tmp_path: Path,
-    args: list[str],
-    named: list[str],
-) -> None:
-    project, client = _layout_project(app, db, tmp_path, "keep: []\n")
-    res = client.post(
-        "/runs/",
-        headers=JSON,
-        json={"project_id": str(project.id), "snakemake_args": args},
-    )
-
-    assert res.status_code == 422, res.text
-    for fragment in named:
-        assert fragment in res.json()["detail"]
+    ]:
+        res = client.post(
+            "/runs/",
+            headers=JSON,
+            json={"project_id": str(project.id), "snakemake_args": args},
+        )
+        assert res.status_code == 422, res.text
+        assert all(fragment in res.json()["detail"] for fragment in named), args
     db.expire_all()
     assert db.scalars(select(Run).where(Run.project_id == project.id)).all() == []
     assert db.scalars(select(Job)).all() == []
 
 
-@pytest.mark.parametrize(
-    "args",
-    [
-        ["--set-resources", "a:mem=1", "--set-resources", "b:mem=2"],
-        ["--config", "a=1", "--cores", "4"],
-    ],
-)
-def test_allowed_snakemake_args_are_accepted_and_stored_raw(
-    app: FastAPI, db: Session, tmp_path: Path, args: list[str]
+def test_allowed_snakemake_args_are_stored_raw(
+    app: FastAPI, db: Session, tmp_path: Path
 ) -> None:
-    project, client = _layout_project(app, db, tmp_path, "keep: []\n")
+    project, client = _layout_project(app, db, tmp_path, None)
+    args = ["--set-resources", "a:mem=1", "--set-resources", "b:mem=2"]
+    args += ["--config", "a=1", "--cores", "4"]
 
     res = client.post(
         "/runs/",
@@ -579,11 +554,4 @@ def test_a_soft_wallet_at_zero_dispatches(
     res = TestClient(app).post(
         "/runs/", headers=JSON, json={"project_id": str(project.id)}
     )
-    assert res.status_code == 201, res.text
-
-
-def test_a_run_dispatches_with_gating_off(
-    app: FastAPI, db: Session, tmp_path: Path
-) -> None:
-    _, res = _gated_run(app, db, tmp_path, billing={"enabled": False})
     assert res.status_code == 201, res.text

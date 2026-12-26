@@ -107,7 +107,7 @@ async def test_the_session_stream_follows_appends_with_ids_in_order(
     assert [_lines(f)[0] for f in frames] == [f"id: {i}" for i in ids]
 
 
-async def test_an_idle_session_stream_yields_keepalives(engine_db: Session) -> None:
+async def test_an_idle_session_stream_yields_keepalives() -> None:
     frames = await _drain(
         session_sse(MemorySessionLog(), uuid.uuid4(), ZERO_ID), limit=2
     )

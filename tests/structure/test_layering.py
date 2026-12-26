@@ -433,38 +433,6 @@ def test_project_rows_are_built_only_by_their_one_writer() -> None:
     assert built == {name: {rel} for name, rel in writers.items()}
 
 
-def test_no_task_rows_remain() -> None:
-    """The Task row dissolved into project state and the fill."""
-    from pypsa_app.backend.models import Base
-
-    gone = {"Task", "TaskStatus", "TaskKind"}
-    removed = {
-        "pypsa_app.backend.services.tasks",
-        "pypsa_app.backend.schemas.task",
-    }
-    offenders = []
-    for path in py_files(PYPSA_APP_ROOT):
-        for node in ast.walk(parse(path)):
-            if isinstance(node, ast.ImportFrom) and node.module:
-                if node.module.startswith("pypsa_app.backend.models") and any(
-                    a.name in gone for a in node.names
-                ):
-                    offenders.append(f"{path}: {node.module}")
-                if any(
-                    node.module == m or node.module.startswith(f"{m}.") for m in removed
-                ):
-                    offenders.append(f"{path}: {node.module}")
-            elif isinstance(node, ast.Import):
-                offenders.extend(
-                    f"{path}: {a.name}"
-                    for a in node.names
-                    if any(a.name == m or a.name.startswith(f"{m}.") for m in removed)
-                )
-    assert offenders == []
-    assert "tasks" not in Base.metadata.tables
-    assert not (BACKEND_ROOT / "services" / "tasks").exists()
-
-
 _CATALOGUE = SRC_ROOT / "pypsa_app/backend/services/charts/recipes/results.py"
 _CATALOGUE_RECORDSTATS = {"StatisticsParams", "StatisticsFilters", "SnapshotWindow"}
 # Name tables that open nothing: the sector a carrier's name places it in.

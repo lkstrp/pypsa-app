@@ -46,6 +46,7 @@ from tests.recordstats.networks import (
     with_weightings,
 )
 from tests.support.jobs import drain_jobs
+from tests.support.shared import built_once
 from tests.support.users import add_project
 from tests.support.waiting import wait_for
 
@@ -264,17 +265,19 @@ def stamp_record(
 def _example_template(*, done: bool) -> tuple[Path, str]:
     """The `ac_dc_meshed` example as an unstamped record, and the network's name.
 
-    Converted once per process, since a conversion takes seconds. Copy it, never
+    Converted once per session, since a conversion takes seconds. Copy it, never
     hand it to a test.
     """
-    n = example_network("ac_dc_meshed")
-    root = Path(tempfile.mkdtemp(prefix="example-record-"))
-    atexit.register(shutil.rmtree, root, ignore_errors=True)
-    record = root / "example.record"
-    write_network_record(solved(n) if done else n, record)
-    manifest = record / "manifest.json"
-    manifest.write_text(json.dumps(json.loads(manifest.read_text()) | {"meta": {}}))
-    return record, n.name
+
+    def build(folder: Path) -> None:
+        n = example_network("ac_dc_meshed")
+        write_network_record(solved(n) if done else n, folder / "example.record")
+        manifest = folder / "example.record" / "manifest.json"
+        manifest.write_text(json.dumps(json.loads(manifest.read_text()) | {"meta": {}}))
+        (folder / "name").write_text(n.name)
+
+    folder = built_once("example-solved" if done else "example", build)
+    return folder / "example.record", (folder / "name").read_text()
 
 
 def _copy_example(dest: Path, *, done: bool, stamp: ConversionStamp | None) -> None:

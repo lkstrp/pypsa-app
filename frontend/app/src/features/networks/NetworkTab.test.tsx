@@ -136,12 +136,6 @@ describe("NetworkTab", () => {
     expect(screen.getByRole("tab", { name: "Tables" })).toHaveAttribute("aria-selected", "true")
   })
 
-  it("selects Tables on mount when the tab arrives with section already set", async () => {
-    setup({ section: "tables" })
-    expect(await screen.findByTestId("tables-view")).toBeInTheDocument()
-    expect(screen.getByRole("tab", { name: "Tables" })).toHaveAttribute("aria-selected", "true")
-  })
-
   it("resolves an unrecognized section value to the results", async () => {
     setup({ section: "bogus" })
     expect(await screen.findByTestId("board-view")).toBeInTheDocument()
@@ -153,20 +147,5 @@ describe("NetworkTab", () => {
     setup()
     expect(await screen.findByText(/store offline/i)).toBeInTheDocument()
     expect(screen.queryByTestId("board-view")).not.toBeInTheDocument()
-  })
-
-  it("does not render a header bar naming the network", async () => {
-    http.route("/api/v1/projects/p1/networks/detail", {
-      ...NETWORK_ENTRY,
-      path: NETWORK_ID,
-      name: "My Network",
-      effective_role: "owner",
-    })
-    http.route("/api/v1/projects/p1/networks", {
-      data: [{ ...NETWORK_ENTRY, path: NETWORK_ID, name: "My Network" }],
-    })
-    setup()
-    await screen.findByTestId("board-view")
-    expect(screen.queryByText("My Network")).not.toBeInTheDocument()
   })
 })

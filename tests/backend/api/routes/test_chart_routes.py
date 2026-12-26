@@ -23,7 +23,8 @@ from pypsa_app.backend.workdir.paths import project_dir
 from tests.backend.services.charts.inputs import write_grid
 from tests.support.door import add_pypsa_eur_run
 from tests.support.linked_files import MARKER, add_reference, write_marker
-from tests.support.networks import add_record_network, dispatch_network, solved
+from tests.support.networks import dispatch_network, solved
+from tests.support.record_copies import add_record_copy
 from tests.support.settings import settings_override
 from tests.support.users import (
     add_member,
@@ -35,6 +36,7 @@ from tests.support.users import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    import pypsa
     from fastapi import APIRouter, FastAPI
     from sqlalchemy.orm import Session
 
@@ -43,20 +45,22 @@ GALLERY_INPUTS = Path(__file__).parents[2] / "services" / "charts" / "gallery_in
 _QUERY = {"metric": "optimal_capacity", "groupby": ["carrier"]}
 
 
+# One worker writes the record.
+pytestmark = pytest.mark.xdist_group("chart_routes")
+
+
 @pytest.fixture
 def routers() -> tuple[tuple[APIRouter, str], ...]:
     return ((charts_router, ""),)
 
 
-@pytest.fixture(scope="module")
-def solved_network() -> object:
+def _solved_network() -> pypsa.Network:
     return solved(dispatch_network())
 
 
-def _row(project, network) -> str:
-    return add_record_network(
-        project, f"networks/{uuid.uuid4().hex[:8]}.record", network
-    )
+def _row(project) -> str:
+    rel = f"networks/{uuid.uuid4().hex[:8]}.record"
+    return add_record_copy(project, rel, _solved_network)
 
 
 def _body(project, networks: list[str], **extra: object) -> dict:
@@ -78,11 +82,9 @@ def test_the_sources_listing_is_gone(app: FastAPI, db: Session) -> None:
     assert TestClient(app).get("/charts/sources").status_code == 404
 
 
-def test_a_viewer_gets_data_lint_directive_and_names(
-    app: FastAPI, db: Session, solved_network
-) -> None:
+def test_a_viewer_gets_data_lint_directive_and_names(app: FastAPI, db: Session) -> None:
     project = add_project(db, add_user(db))
-    path = _row(project, solved_network)
+    path = _row(project)
     viewer = add_user(db)
     add_member(db, project, viewer, ProjectRole.VIEWER)
     authenticate_as(app, viewer)
@@ -111,9 +113,9 @@ def test_a_viewer_gets_data_lint_directive_and_names(
     assert body["networks"][0]["name"]
 
 
-def test_a_non_member_gets_404(app: FastAPI, db: Session, solved_network) -> None:
+def test_a_non_member_gets_404(app: FastAPI, db: Session) -> None:
     project = add_project(db, add_user(db))
-    path = _row(project, solved_network)
+    path = _row(project)
     authenticate_as(app, add_user(db))
 
     res = TestClient(app).post("/charts/render", json=_body(project, [path]))
@@ -203,12 +205,10 @@ def test_a_rate_limited_render_is_429(app: FastAPI, db: Session) -> None:
     assert codes == [404, 404, 429], codes
 
 
-def test_a_facet_returns_two_panels_and_the_lint(
-    app: FastAPI, db: Session, solved_network
-) -> None:
+def test_a_facet_returns_two_panels_and_the_lint(app: FastAPI, db: Session) -> None:
     owner = add_user(db)
     project = add_project(db, owner)
-    first, second = _row(project, solved_network), _row(project, solved_network)
+    first, second = _row(project), _row(project)
     authenticate_as(app, owner)
 
     res = TestClient(app).post(
@@ -223,27 +223,6 @@ def test_a_facet_returns_two_panels_and_the_lint(
     assert body["lint"]["facet"] == "network"
     assert body["lint"]["panels"] == 2
     assert body["title"] == "Optimal capacity by network"
-
-
-def test_a_facet_on_a_special_is_an_unknown_field(
-    app: FastAPI, db: Session, solved_network
-) -> None:
-    owner = add_user(db)
-    project = add_project(db, owner)
-    path = _row(project, solved_network)
-    authenticate_as(app, owner)
-
-    res = TestClient(app).post(
-        "/charts/render",
-        json={
-            "project_id": str(project.id),
-            "definition": {"source": "sankey", "networks": [path], "facet": "network"},
-        },
-    )
-
-    assert res.status_code == 422, res.text
-    assert "facet" in res.text
-    assert "Extra inputs are not permitted" in res.text
 
 
 # --- file-bound charts through the files door ---------------------------------
@@ -352,11 +331,11 @@ def test_a_file_that_points_at_another_is_a_422_with_the_reason(
 
 
 def test_an_oversized_sankey_is_a_422(
-    app: FastAPI, db: Session, solved_network, monkeypatch: pytest.MonkeyPatch
+    app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(sankey_source, "MAX_SANKEY_EDGES", 1)
     project = add_project(db, add_user(db))
-    path = _row(project, solved_network)
+    path = _row(project)
     viewer = add_user(db)
     add_member(db, project, viewer, ProjectRole.VIEWER)
     authenticate_as(app, viewer)

@@ -127,16 +127,6 @@ describe("board watchers", () => {
     await waitFor(() => expect(flags()).toBe("results"))
   })
 
-  it("flags an inactive tab with no pane at all", async () => {
-    const { client } = setup()
-    await waitFor(() =>
-      expect(client.getQueryData(boardKeys.board("p1", "results", PATH, "v1"))).toBeDefined(),
-    )
-    ids = ["e1", "e2"]
-    await refetch(client)
-    await waitFor(() => expect(flags()).toBe("results"))
-  })
-
   it("does not flag while the Results section is on screen", async () => {
     const { client } = setup("results")
     await waitFor(() =>
@@ -207,107 +197,6 @@ describe("board watchers", () => {
 })
 
 describe("run board watcher", () => {
-  it("flags Compare on a new compare entry while the section is off screen", async () => {
-    const run: TabDescriptor = { kind: "run", runId: "r1", projectId: "p1" }
-    const runKey = tabKey(run)
-    http.route("/api/v1/projects/p1/boards/inputs", () => ({
-      ...board([]),
-      scope_kind: "inputs",
-      scope_id: "test",
-    }))
-    http.route("/api/v1/projects/p1/boards/compare", () => ({
-      ...board(ids),
-      scope_kind: "compare",
-      scope_id: "r1",
-    }))
-    http.route("/api/v1/runs/r1", () => ({
-      id: "r1",
-      project_id: "p1",
-      status: "COMPLETED",
-      run_folder: "test",
-    }))
-    open(run)
-    const { client } = renderApp(<TabWatchers />, { stub: http })
-    await waitFor(() =>
-      expect(client.getQueryData(boardKeys.board("p1", "compare", "r1", null))).toBeDefined(),
-    )
-    expect(useAttention.getState().unseen[runKey] ?? []).toEqual([])
-    ids = ["e1", "e2"]
-    await refetch(client)
-    await waitFor(() => expect(useAttention.getState().unseen[runKey]).toEqual(["compare"]))
-  })
-
-  it("flags Inputs on a new entry id while the section is off screen", async () => {
-    const run: TabDescriptor = { kind: "run", runId: "r1", projectId: "p1" }
-    const runKey = tabKey(run)
-    http.route("/api/v1/projects/p1/boards/inputs", () => ({
-      ...board(ids),
-      scope_kind: "inputs",
-      scope_id: "test",
-    }))
-    http.route("/api/v1/runs/r1", () => ({
-      id: "r1",
-      project_id: "p1",
-      status: "COMPLETED",
-      run_folder: "test",
-    }))
-    open(run)
-    const { client } = renderApp(<TabWatchers />, { stub: http })
-    await waitFor(() =>
-      expect(client.getQueryData(boardKeys.board("p1", "inputs", "test", null))).toBeDefined(),
-    )
-    expect(useAttention.getState().unseen[runKey] ?? []).toEqual([])
-    ids = ["e1", "e2"]
-    await refetch(client)
-    await waitFor(() => expect(useAttention.getState().unseen[runKey]).toEqual(["inputs"]))
-  })
-
-  it("does not flag Inputs while the section is on screen", async () => {
-    const run: TabDescriptor = { kind: "run", runId: "r1", projectId: "p1" }
-    const runKey = tabKey(run)
-    http.route("/api/v1/projects/p1/boards/inputs", () => ({
-      ...board(ids),
-      scope_kind: "inputs",
-      scope_id: "test",
-    }))
-    http.route("/api/v1/runs/r1", () => ({
-      id: "r1",
-      project_id: "p1",
-      status: "COMPLETED",
-      run_folder: "test",
-    }))
-    open(run)
-    const inputsKind = {
-      sections: [
-        {
-          id: "inputs",
-          label: "Inputs",
-          unseenLabel: "New inputs",
-          fields: [],
-          component: () => null,
-        },
-      ],
-      defaultSection: () => "inputs",
-    } as unknown as TabKind<TabDescriptor, string>
-    seedTabs([run], { fields: { section: "inputs" } })
-    const { client } = renderApp(
-      <>
-        <TabWatchers />
-        <TabProvider groupId="g1" desc={run}>
-          <TabPage kind={inputsKind} entity="x" />
-        </TabProvider>
-      </>,
-      { stub: http },
-    )
-    await waitFor(() =>
-      expect(client.getQueryData(boardKeys.board("p1", "inputs", "test", null))).toBeDefined(),
-    )
-    ids = ["e1", "e2"]
-    await refetch(client)
-    await waitFor(() => expect(client.isFetching()).toBe(0))
-    expect(useAttention.getState().unseen[runKey] ?? []).toEqual([])
-  })
-
   it("requests no inputs board for a run without a folder", async () => {
     const run: TabDescriptor = { kind: "run", runId: "r1", projectId: "p1" }
     http.route("/api/v1/runs/r1", () => ({

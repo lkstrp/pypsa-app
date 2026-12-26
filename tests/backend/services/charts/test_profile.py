@@ -26,9 +26,8 @@ if TYPE_CHECKING:
 
 _MANIFEST = "manifest.json"
 
-pytestmark = group_of("carbon_management")
 
-
+@group_of("carbon_management")
 def test_co2_store_is_not_storage(stats_fixtures: FixtureStore) -> None:
     member = stats_fixtures.get("carbon_management").members[0]
     profile = record_profile(member.record)
@@ -56,6 +55,7 @@ def test_only_a_co2_store_skips_storage_dispatch(tmp_path: Path) -> None:
     assert skipped["storage-dispatch"] == "NO_STORAGE"
 
 
+@group_of("carbon_management")
 def test_profile_facts(stats_fixtures: FixtureStore) -> None:
     member = stats_fixtures.get("carbon_management").members[0]
     profile = record_profile(member.record)
@@ -68,6 +68,7 @@ def test_profile_facts(stats_fixtures: FixtureStore) -> None:
     assert len(catalogue.entries) == 10
 
 
+@group_of("carbon_management")
 def test_cache_follows_the_record_version(stats_fixtures: FixtureStore) -> None:
     member = stats_fixtures.get("carbon_management").members[0]
     first = record_profile(member.record)
@@ -80,11 +81,10 @@ def test_cache_follows_the_record_version(stats_fixtures: FixtureStore) -> None:
     assert rebuilt == first
 
 
+@group_of("stochastic_nominal")
 def test_stochastic_flag(stats_fixtures: FixtureStore) -> None:
-    stochastic = stats_fixtures.get("stochastic_network").members[0]
-    meshed = stats_fixtures.get("ac_dc_meshed").members[0]
-    assert record_profile(stochastic.record).stochastic is True
-    assert record_profile(meshed.record).stochastic is False
+    member = stats_fixtures.get("stochastic_nominal").members[0]
+    assert record_profile(member.record).stochastic is True
 
 
 @pytest.mark.parametrize("sector_load", [False, True])

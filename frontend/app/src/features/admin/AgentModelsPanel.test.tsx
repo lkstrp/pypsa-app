@@ -125,46 +125,20 @@ describe("AgentModelsPanel connection form", () => {
     expect(apiKey.placeholder).toBe("Saved")
   })
 
-  it("keeps Save disabled until a field changes", async () => {
+  it("enables Save on a change and sends only the changed base URL, never a blank key", async () => {
     setup()
+    http.route(BASE_PATH, BASE_FIELD)
+    http.route(TEST_PATH, TEST_OK)
     await screen.findByDisplayValue("https://api.openai.com/v1")
     const save = screen.getByRole("button", { name: "Save" })
     expect(save).toBeDisabled()
     await userEvent.type(screen.getByLabelText("Base URL"), "x")
     expect(save).toBeEnabled()
-  })
-
-  it("omits a blank key from the PUT and sends only the changed base URL", async () => {
-    setup()
-    http.route(BASE_PATH, BASE_FIELD)
-    http.route(TEST_PATH, TEST_OK)
-    await screen.findByDisplayValue("https://api.openai.com/v1")
-    await userEvent.type(screen.getByLabelText("Base URL"), "x")
-    await userEvent.click(screen.getByRole("button", { name: "Save" }))
+    await userEvent.click(save)
 
     await waitFor(() => expect(puts()).toHaveLength(1))
     expect(puts()[0]?.path).toBe(BASE_PATH)
     expect(puts()[0]?.body).toEqual({ value: "https://api.openai.com/v1x" })
-  })
-
-  it("writes the base URL before the key, then tests the saved values", async () => {
-    setup()
-    http.route(BASE_PATH, { ...BASE_FIELD, value: "https://x.test/v1" })
-    http.route(KEY_PATH, KEY_FIELD)
-    http.route(TEST_PATH, TEST_OK)
-    await screen.findByDisplayValue("https://api.openai.com/v1")
-    const base = screen.getByLabelText("Base URL")
-    await userEvent.clear(base)
-    await userEvent.type(base, "https://x.test/v1")
-    await userEvent.type(screen.getByLabelText("API key"), "sk-new")
-    await userEvent.click(screen.getByRole("button", { name: "Save" }))
-
-    expect(await screen.findByRole("status")).toHaveTextContent("Reachable")
-    expect(puts().map((r) => r.path)).toEqual([BASE_PATH, KEY_PATH])
-    expect(apiRequests(http).find((r) => r.path === TEST_PATH)?.body).toEqual({
-      base_url: "https://x.test/v1",
-      api_key: "sk-new",
-    })
   })
 
   it("shows a refused write under its input and runs no test", async () => {
@@ -240,7 +214,7 @@ describe("AgentModelsPanel catalogue refresh", () => {
     apiRequests(http).filter((r) => r.path === MODELS_PATH && r.url.includes("refresh=true"))
   const lastIndex = (path: string) => apiRequests(http).findLastIndex((r) => r.path === path)
 
-  it("refreshes once after both writes when saving both fields", async () => {
+  it("writes the base URL before the key, tests the saved values and refreshes once after both", async () => {
     setup()
     http.route(BASE_PATH, { ...BASE_FIELD, value: "https://x.test/v1" })
     http.route(KEY_PATH, KEY_FIELD)
@@ -253,8 +227,14 @@ describe("AgentModelsPanel catalogue refresh", () => {
     await userEvent.type(screen.getByLabelText("API key"), "sk-new")
     await userEvent.click(screen.getByRole("button", { name: "Save" }))
     await waitFor(() => expect(refreshes()).toHaveLength(2))
-    await screen.findByRole("status")
+    expect(await screen.findByRole("status")).toHaveTextContent("Reachable")
     expect(refreshes()).toHaveLength(2)
+    expect(puts().map((r) => r.path)).toEqual([BASE_PATH, KEY_PATH])
+    // The test runs with the values just saved.
+    expect(apiRequests(http).find((r) => r.path === TEST_PATH)?.body).toEqual({
+      base_url: "https://x.test/v1",
+      api_key: "sk-new",
+    })
     const firstRefreshAfter = apiRequests(http).findLastIndex(
       (r) => r.path === MODELS_PATH && r.url.includes("refresh=true"),
     )
@@ -467,9 +447,11 @@ describe("AgentModelsPanel model table", () => {
     expect(screen.getByText("mistral-large")).toBeInTheDocument()
   })
 
-  it("badges an unlisted row and formats context length, or a dash when null", async () => {
+  it("badges an unlisted row, no unprobed one, and formats context length, or a dash when null", async () => {
     setup()
     await screen.findByText("openai/gpt-4o")
+    expect(screen.queryByText("Verified")).toBeNull()
+    expect(screen.queryByText("Refused")).toBeNull()
     expect(screen.getByText("Unlisted")).toBeInTheDocument()
     expect(screen.getAllByText("128k").length).toBeGreaterThan(0)
     expect(screen.getByText("–")).toBeInTheDocument()
@@ -494,13 +476,6 @@ describe("AgentModelsPanel model table", () => {
     expect(screen.getByText("Refused")).toBeInTheDocument()
     expect(screen.getByText("model not found")).toBeInTheDocument()
     expect(screen.getByText("checked 2 min ago")).toBeInTheDocument()
-  })
-
-  it("shows no probe badge for a model that was never probed", async () => {
-    setup()
-    await screen.findByText("openai/gpt-4o")
-    expect(screen.queryByText("Verified")).toBeNull()
-    expect(screen.queryByText("Refused")).toBeNull()
   })
 
   it("adds a typed model id the endpoint does not list, then clears the field", async () => {

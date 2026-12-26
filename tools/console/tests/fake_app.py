@@ -231,7 +231,6 @@ class FakeApp:
     def __init__(self) -> None:
         self.setup_done = False
         self.calls: list[tuple[str, str]] = []
-        self.cookie_headers: list[str | None] = []
         self.last_request_body: bytes = b""
         self.last_request_params: dict[str, str] = {}
         self.projects: set[UUID] = set()
@@ -255,9 +254,6 @@ class FakeApp:
         self.session_records: dict[UUID, dict[str, Any]] = {}
         # Whether the account may list every user's sessions (else a 403).
         self.admin = True
-        # Sessions owned by another user: in the admin list only, the
-        # account's own routes answer 404 for them.
-        self.foreign_sessions: dict[UUID, dict[str, Any]] = {}
         self.admin_status_override: int | None = None
         # When set, every delete answers this status and removes nothing.
         self.delete_status: int | None = None
@@ -277,7 +273,6 @@ class FakeApp:
         # A reply held queued: message id to (view polls left, its final row).
         self._held: dict[str, tuple[int, dict[str, Any]]] = {}
         self._hang_next: set[UUID] = set()
-        self.hung_messages: set[UUID] = set()
         # A session's open `StudyView` (stage, specs, bundle, review ...);
         # absent means no study yet.
         self.studies: dict[UUID, dict[str, Any]] = {}
@@ -386,7 +381,6 @@ class FakeApp:
         method = request.method
         path = request.url.path
         self.calls.append((method, path))
-        self.cookie_headers.append(request.headers.get("cookie"))
         self.last_request_body = request.content
         self.last_request_params = dict(request.url.params)
 
@@ -566,20 +560,6 @@ class FakeApp:
         index = next((i for i, r in enumerate(rows) if r["id"] == message_id), None)
         if index is None:
             return httpx.Response(404, json={"detail": "Message not found"})
-        target = rows[index]
-        if target["role"] == "event":
-            return httpx.Response(
-                422,
-                json={
-                    "detail": "A fork needs a user message or a completed "
-                    "assistant message"
-                },
-            )
-        if target["role"] == "assistant" and target["status"] != "complete":
-            return httpx.Response(
-                422,
-                json={"detail": "Only a completed assistant message can be forked at"},
-            )
         if self._live_message_id(session_id) is not None:
             return httpx.Response(409, json={"detail": "A turn is already in progress"})
         project_id = uuid4()
@@ -610,22 +590,6 @@ class FakeApp:
             },
         )
 
-    def add_foreign_session(
-        self, name: str = "someone else's", project_id: UUID | None = None
-    ) -> UUID:
-        """A session another user owns, visible only through the admin list."""
-        session_id = uuid4()
-        self.foreign_sessions[session_id] = {
-            "id": str(session_id),
-            "name": name,
-            "node_models": {"chat": "gpt-test"},
-            "project_id": str(project_id or uuid4()),
-            "updated_at": "2024-02-01T00:00:00.000000",
-            "created_at": "2024-02-01T00:00:00.000000",
-            "user_id": str(uuid4()),
-        }
-        return session_id
-
     def _admin_sessions(self, request: httpx.Request) -> httpx.Response:
         """The real route's `{data, meta}` page over every user's sessions."""
         if self.admin_status_override is not None:
@@ -638,7 +602,7 @@ class FakeApp:
                 "user_id": str(uuid4()),
             }
             for record in self.session_records.values()
-        ] + list(self.foreign_sessions.values())
+        ]
         offset = int(request.url.params.get("offset", 0))
         limit = int(request.url.params.get("limit", 100))
         page = rows[offset : offset + limit]
@@ -691,7 +655,6 @@ class FakeApp:
             self._hang_next.discard(session_id)
             hung = _message_row("assistant", FakeTurn(text="", status="streaming"))
             hung["parts"] = {"version": 1, "parts": []}
-            self.hung_messages.add(UUID(hung["id"]))
             self.messages[session_id].append(hung)
             self._log_turn(session_id, hung, hung)
             return httpx.Response(200, json={"message_id": hung["id"]})
@@ -806,7 +769,6 @@ class FakeApp:
             if row["role"] == "assistant" and row["status"] in _OPEN:
                 row["status"] = turn.status
                 row["parts"] = {"version": 1, "parts": _turn_parts(turn, turn.text)}
-                self.hung_messages.discard(UUID(row["id"]))
                 return
 
     def _view(self, session_id: UUID) -> dict[str, Any]:

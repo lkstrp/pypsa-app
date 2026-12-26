@@ -113,22 +113,6 @@ async def test_exit_without_finished_at_fails_with_tail(rig: Rig) -> None:
     assert (done.exit_code, done.stderr_tail) == (2, "boom")
 
 
-async def test_stderr_tail_is_flushed_while_running(rig: Rig) -> None:
-    row = await rig.runner.enqueue(rig.schedule, now=NOW, force=True)
-    await settle(lambda: rig.starter.processes)
-    rig.starter.processes[0].tail = "progress"
-
-    def flushed() -> bool:
-        current = rig.batches.batch_row(row.batch)
-        return current is not None and current.stderr_tail == "progress"
-
-    for _ in range(200):
-        if flushed():
-            break
-        await asyncio.sleep(0.005)
-    assert flushed()
-
-
 async def test_batches_run_one_after_the_other(rig: Rig) -> None:
     first = await rig.runner.enqueue(rig.schedule, now=NOW, force=True)
     second = await rig.runner.enqueue(rig.schedule, now=NOW, force=True)

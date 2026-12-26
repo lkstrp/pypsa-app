@@ -33,19 +33,11 @@ def add_backend(db: Session, name: str = "local") -> ComputeBackendRow:
 # --- routes ---------------------------------------------------------------
 
 
-def test_admin_lists_backends(app: FastAPI, db: Session) -> None:
-    add_backend(db, "cluster")
-
-    res = TestClient(app).get("/admin/backends")
-
-    assert res.status_code == 200
-    assert [b["name"] for b in res.json()] == ["cluster"]
-    assert res.json()[0]["allowlist_user_ids"] == []
-
-
 def test_admin_lists_backends_with_allowlist_ids(app: FastAPI, db: Session) -> None:
     backend = add_backend(db, "cluster")
     alice = add_user(db)
+    [row] = TestClient(app).get("/admin/backends").json()
+    assert (row["name"], row["allowlist_user_ids"]) == ("cluster", [])
 
     res = TestClient(app).put(
         f"/admin/backends/{backend.id}/allowlist",
@@ -58,16 +50,6 @@ def test_admin_lists_backends_with_allowlist_ids(app: FastAPI, db: Session) -> N
     assert listed.status_code == 200
     [row] = listed.json()
     assert row["allowlist_user_ids"] == [str(alice.id)]
-
-
-def test_admin_reads_backend_detail(app: FastAPI, db: Session) -> None:
-    backend = add_backend(db)
-
-    res = TestClient(app).get(f"/admin/backends/{backend.id}")
-
-    assert res.status_code == 200
-    body = res.json()
-    assert body["name"] == "local"
 
 
 def test_unknown_backend_is_404(app: FastAPI, db: Session) -> None:
@@ -181,4 +163,6 @@ def test_put_allowlist_unknown_user_is_404_and_unchanged(
     assert res.json()["detail"] == "User not found"
 
     unchanged = client.get(f"/admin/backends/{backend.id}")
+    assert unchanged.status_code == 200
+    assert unchanged.json()["name"] == "local"
     assert unchanged.json()["allowlist_user_ids"] == [str(alice.id)]

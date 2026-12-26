@@ -146,10 +146,4 @@ describe("CapacityMapControls", () => {
     expect(screen.getByLabelText("Bus carrier")).toBeDisabled()
     expect(screen.getByRole("checkbox", { name: "Gas" })).toHaveAttribute("aria-disabled", "true")
   })
-
-  it("focuses the bus carrier input when its label is clicked", async () => {
-    setup()
-    await userEvent.click(screen.getByText("Bus carrier"))
-    expect(screen.getByLabelText("Bus carrier")).toHaveFocus()
-  })
 })

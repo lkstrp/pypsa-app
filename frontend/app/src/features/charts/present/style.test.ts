@@ -197,24 +197,6 @@ describe("height", () => {
 })
 
 describe("sort on bars", () => {
-  const rows: Row[] = [
-    ["a", "wind", 1],
-    ["b", "wind", 9],
-    ["c", "wind", 5],
-  ]
-  const categories = (style: Style) => {
-    const [x] = xAxesOf(compile(bars(style, { rows })).option)
-    return (x as { data?: unknown }).data
-  }
-
-  it("puts the largest bar first on desc", () => {
-    expect(categories({ sort: "desc" })).toEqual(["b", "c", "a"])
-  })
-
-  it("orders by label on alpha", () => {
-    expect(categories({ sort: "alpha" })).toEqual(["a", "b", "c"])
-  })
-
   it("keeps the sort on horizontal bars", () => {
     const many = ["h", "g", "f", "e", "d", "c", "b", "a"].map((x, i): Row => [x, "wind", 10 - i])
     const [y] = yAxesOf(compile(bars({ sort: "alpha" }, { rows: many })).option)

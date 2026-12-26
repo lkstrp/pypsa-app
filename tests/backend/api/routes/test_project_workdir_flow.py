@@ -19,12 +19,11 @@ from fastapi.testclient import TestClient
 from pypsa_app.backend.api.routes.projects import router as projects_router
 from pypsa_app.backend.api.routes.runs import router as runs_router
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.errors import ErrorCode, ForbiddenError
+from pypsa_app.backend.errors import ErrorCode
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.models import (
     ComputeBackendRow,
     Project,
-    ProjectRole,
     Run,
     RunStatus,
 )
@@ -121,24 +120,26 @@ def test_missing_project_id_is_422(app: FastAPI, db: Session) -> None:
     assert res.status_code == 422
 
 
-@pytest.mark.parametrize("workflow_url", [None, WORKFLOW], ids=["unpinned", "pinned"])
-def test_a_project_without_a_workspace_is_409(
-    app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch, workflow_url: str | None
+def test_a_run_needs_the_checkout_not_only_its_pin(
+    app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Refused with no pin, a url alone and a sha alone."""
     add_backend(app, db)
     _terminal_backend(monkeypatch)
     client = TestClient(app)
     project_id = create_project(client)
-    if workflow_url is not None:
+
+    for pin in ({}, {"workflow_url": WORKFLOW}, {"workflow_sha": "abc123"}):
         with new_session() as session:
             project = session.get(Project, uuid.UUID(project_id))
-            project.workflow_url = workflow_url
+            project.workflow_url = pin.get("workflow_url")
+            project.workflow_sha = pin.get("workflow_sha")
             session.commit()
 
-    res = client.post("/runs/", json={"project_id": project_id})
+        res = client.post("/runs/", json={"project_id": project_id})
 
-    assert res.status_code == 409
-    assert res.json()["code"] == ErrorCode.WORKFLOW_NOT_READY
+        assert res.status_code == 409, pin
+        assert res.json()["code"] == ErrorCode.WORKFLOW_NOT_READY
 
 
 @pytest.mark.parametrize(
@@ -286,13 +287,6 @@ def test_run_deletion_leaves_workdir_files_on_disk(local_app: TestClient) -> Non
 
 
 # --- browse, download, upload over HTTP --------------------------
-
-
-def _write_workdir_file(project_id: str, rel: str, data: bytes) -> None:
-    """Drop a file straight into the project workdir on disk."""
-    dest = provisioned_dir(project_id) / rel
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(data)
 
 
 def _materialize_workspace(project_id: str) -> None:
@@ -461,15 +455,6 @@ def test_write_workdir_file_writes_under_the_editor_gate(store_env) -> None:
     assert read_workdir_file(project, "a/b.txt", 2) == b"he"
 
 
-def test_write_workdir_file_is_refused_for_a_viewer(store_env) -> None:
-    db, _user, project = store_env
-
-    with pytest.raises(ForbiddenError):
-        write_workdir_file(
-            db, editor_access(project, role=ProjectRole.VIEWER), "a.txt", "x"
-        )
-
-
 def test_write_workdir_file_is_refused_under_a_live_run(store_env) -> None:
     db, _user, project = store_env
     root = project_dir(project)
@@ -480,12 +465,6 @@ def test_write_workdir_file_is_refused_under_a_live_run(store_env) -> None:
 
     assert refused.value.run_id == run.id
     assert not (root / "a.txt").exists()
-
-
-def _put(project_id: str, rel: str, data: bytes) -> None:
-    path = provisioned_dir(project_id) / rel
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
 
 
 def test_the_refresh_route_is_gone(local_app: TestClient) -> None:

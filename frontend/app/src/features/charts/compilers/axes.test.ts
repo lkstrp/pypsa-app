@@ -146,9 +146,10 @@ describe("axis chrome by type", () => {
         show: true,
         lineStyle: { color: theme.ink, width: 1.4 },
       })
-      expect(axis.axisTick).toMatchObject({ length: 3.6 })
+      expect(axis.axisTick).toMatchObject({ length: 3.6, lineStyle: { color: theme.steel } })
       expect(axis.splitLine).toEqual({ show: false })
       expect(axis.axisLabel).toMatchObject({ color: theme.muted, fontSize: 11 })
+      expect(axis.nameTextStyle).toMatchObject({ color: theme.muted, fontSize: 11 })
     }
   })
 
@@ -159,7 +160,7 @@ describe("axis chrome by type", () => {
       expect(axis.axisTick).toEqual({ show: false })
       expect(axis.splitLine).toMatchObject({
         show: true,
-        lineStyle: { color: theme.pale, width: 0.86 },
+        lineStyle: { color: theme.pale, width: 0.86, type: "solid" },
       })
       expect(axis.axisLabel).toMatchObject({ color: theme.muted, fontSize: 11 })
       expect(axis.nameTextStyle).toMatchObject({ color: theme.muted, fontSize: 11 })

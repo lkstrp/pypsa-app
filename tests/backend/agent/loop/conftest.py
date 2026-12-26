@@ -14,8 +14,8 @@ from pypsa_app.backend.models import (
 from tests.backend.agent.loop.helpers import PROJECT_ID, SESSION_ID, USER_ID
 
 
-@pytest.fixture(autouse=True)
-def _rows(engine_db) -> None:
+@pytest.fixture
+def rows(engine_db) -> None:
     """The user, project and session every request in these tests carries, so a tool's
     service call resolves the turn's access on a real row."""
     engine_db.add(

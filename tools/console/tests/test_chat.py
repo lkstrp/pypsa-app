@@ -118,35 +118,6 @@ async def test_concept_interview_runs_until_done_without_a_workflow() -> None:
     assert interview.dialog[-1] == ("user", "DONE")
 
 
-async def test_network_interview_uploads_the_file_before_the_first_turn(
-    tmp_path: Path,
-) -> None:
-    (tmp_path / "nets").mkdir()
-    (tmp_path / "nets" / "mini.nc").write_bytes(b"fake")
-    fake = FakeApp()
-    session_id = uuid4()
-    fake.queue_session_id(session_id)
-    fake.script(session_id, [FakeTurn(text="Your network has 3 buses.")])
-    persona = _persona(kind="network", slug="mini", network="nets/mini.nc")
-    interview = _interview(
-        persona, fake, ["What's in it?", "DONE"], _config(), network_root=tmp_path
-    )
-
-    outcome = await interview.run()
-
-    assert outcome.status == "complete"
-    assert len(fake.uploads) == 1
-    assert fake.uploads[0][1] == "mini.nc"
-    upload_path = next(
-        path
-        for method, path in fake.calls
-        if method == "POST" and path.endswith("/networks/upload")
-    )
-    upload_index = fake.calls.index(("POST", upload_path))
-    session_index = fake.calls.index(("POST", "/api/v1/agent/sessions/"))
-    assert upload_index < session_index
-
-
 async def test_network_interview_waits_for_the_conversion_before_the_first_turn(
     tmp_path: Path,
 ) -> None:
@@ -165,6 +136,7 @@ async def test_network_interview_waits_for_the_conversion_before_the_first_turn(
     outcome = await interview.run()
 
     assert outcome.status == "complete"
+    assert [upload[1] for upload in fake.uploads] == ["mini.nc"]
     listings = [c for c in fake.calls if c[1].endswith("/networks") and c[0] == "GET"]
     assert len(listings) == 3
     assert fake.calls.index(listings[-1]) < fake.calls.index(
@@ -216,38 +188,16 @@ async def test_sim_that_never_says_done_hits_the_kinds_turn_cap() -> None:
     assert outcome.turns_used == 3
 
 
-async def test_a_turn_in_progress_is_waited_out_then_the_send_retried() -> None:
+async def test_a_turn_that_never_settles_ends_the_interview_as_infra() -> None:
     fake = FakeApp()
     session_id = uuid4()
     fake.queue_session_id(session_id)
-    config = _config(turn_timeout=0.2)
-    client = AppClient(config, transport=fake.transport)
-    interview = ChatInterview(
-        _persona(),
-        client,
-        _scripted_sim(config, ["first", "second", "DONE"]),
-        config,
-        batch="b",
-        log=lambda _msg: None,
-    )
-    # The first send hangs (the client times out, the row keeps streaming),
-    # so the second send meets a 409 until the hung row settles.
     fake.hang_next_events(session_id)
-    fake.script(session_id, [FakeTurn(text="answer two")])
-
-    # Settle the hung row as soon as the 409 path starts waiting on it.
-    original_live = client.live_message_id
-
-    async def settle_then_read(sid: UUID) -> UUID | None:
-        live = await original_live(sid)
-        fake.settle_hung(sid, FakeTurn(text="answer one, late"))
-        return live
-
-    client.live_message_id = settle_then_read
+    interview = _interview(_persona(), fake, ["first"], _config(turn_timeout=0.05))
 
     outcome = await interview.run()
 
-    assert outcome.status == "infra"  # the first send's timeout ends the interview
+    assert outcome.status == "infra"
     assert "TurnTimeout" in str(outcome.error)
 
 

@@ -277,13 +277,6 @@ describe("NetworkPreview", () => {
     expect(stored().state.fields).toEqual({ carrier: "gas" })
   })
 
-  it("shows the carrier picker once, with the More popover open", async () => {
-    await setup()
-    await userEvent.click(screen.getByRole("button", { name: /More/ }))
-    await screen.findByText("Encoding")
-    expect(screen.getAllByRole("combobox")).toHaveLength(1)
-  })
-
   it("toggles a branch layer's hidden field from the palette's layers menu", async () => {
     await setup()
     await userEvent.click(screen.getByRole("button", { name: "Layers" }))

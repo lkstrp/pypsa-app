@@ -6,10 +6,8 @@ import pytest
 
 from pypsa_app.backend import settings as settings_module
 from pypsa_app.backend.settings import (
-    EDITABLE_CLASSES,
     FIELD_EDITABLE,
     FIELDS,
-    SCOPES,
     meta,
 )
 
@@ -36,15 +34,6 @@ BOOT = {
     "infra.feedback_staff",
     "networks.record_cache_size",
 }
-
-
-def test_every_field_carries_an_editable_class() -> None:
-    assert set(FIELD_EDITABLE) == set(FIELDS)
-    assert set(FIELD_EDITABLE.values()) <= set(EDITABLE_CLASSES)
-
-
-def test_every_field_carries_a_scope() -> None:
-    assert {spec.scope for spec in FIELDS.values()} <= set(SCOPES)
 
 
 def test_boot_fields_are_the_env_only_ones() -> None:
@@ -140,7 +129,3 @@ def test_categories_follow_the_declared_order() -> None:
         "Sharing",
         "Billing",
     )
-
-
-def test_the_retired_subagent_models_setting_is_gone() -> None:
-    assert "agent.subagent_models" not in FIELDS

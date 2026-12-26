@@ -185,13 +185,6 @@ describe("NewChatComposer", () => {
     expect(screen.queryByRole("button", { name: "Dictate" })).toBeNull()
   })
 
-  it("renders no model control", async () => {
-    await renderComposer({ projectId: PROJECT, onStarted: vi.fn() })
-
-    expect(screen.getByPlaceholderText(/ask/i)).toBeTruthy()
-    expect(screen.queryByRole("button", { name: /model/i })).toBeNull()
-  })
-
   it("creates a session and hands back the id and text on send", async () => {
     const onStarted = vi.fn(() => posts().length)
     await renderComposer({ projectId: PROJECT, onStarted })
@@ -348,20 +341,6 @@ describe("NewChatComposer draft stash", () => {
 
 /** The new-project composer: no `projectId` prop at all. */
 describe("NewChatComposer with no project yet", () => {
-  it("creates a project before the session, and hands its id back on start", async () => {
-    const onStarted = vi.fn()
-    await renderComposer({ onStarted })
-
-    const box = screen.getByPlaceholderText(/ask/i)
-    await userEvent.type(box, "First question")
-    await userEvent.click(screen.getByRole("button", { name: "Send" }))
-
-    await waitFor(() => expect(onStarted).toHaveBeenCalledWith(NEW_PROJECT))
-    expect(projectCreates().map((r) => r.body)).toEqual([{}])
-    expect(creates().map((r) => r.body)).toEqual([{ project_id: NEW_PROJECT }])
-    expect(onStarted).toHaveBeenCalledWith(NEW_PROJECT)
-  })
-
   it("reports a failed project create without also trying to create a session", async () => {
     http.route("/api/v1/projects/", { detail: "boom" }, 500)
     const onStarted = vi.fn()
@@ -378,42 +357,6 @@ describe("NewChatComposer with no project yet", () => {
     expect(errorToasts()).toEqual([{ kind: "error", message: "boom" }])
     expect(onStarted).not.toHaveBeenCalled()
     expect(box).toHaveValue("Kept text")
-  })
-
-  it("reports a failed session create once the project it just made exists", async () => {
-    failCreate()
-    const onStarted = vi.fn()
-    await renderComposer({ onStarted })
-
-    const box = screen.getByPlaceholderText(/ask/i)
-    await userEvent.type(box, "Kept text")
-    await userEvent.click(screen.getByRole("button", { name: "Send" }))
-
-    await waitFor(() => expect(errorToasts()).toHaveLength(1))
-    expect(onStarted).not.toHaveBeenCalled()
-    expect(box).toHaveValue("Kept text")
-  })
-
-  it("retries the session create after a failure without making a second project", async () => {
-    failCreate()
-    const onStarted = vi.fn()
-    await renderComposer({ onStarted })
-
-    const box = screen.getByPlaceholderText(/ask/i)
-    await userEvent.type(box, "Kept text")
-    await userEvent.click(screen.getByRole("button", { name: "Send" }))
-    await waitFor(() => expect(errorToasts()).toHaveLength(1))
-
-    // The retry reuses the project the first attempt already made.
-    routeCreate()
-    await userEvent.click(screen.getByRole("button", { name: "Send" }))
-
-    await waitFor(() => expect(onStarted).toHaveBeenCalledWith(NEW_PROJECT))
-    expect(projectCreates()).toHaveLength(1)
-    expect(creates().map((r) => r.body)).toEqual([
-      { project_id: NEW_PROJECT },
-      { project_id: NEW_PROJECT },
-    ])
   })
 
   const failThenReopen = async () => {

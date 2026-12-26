@@ -194,6 +194,7 @@ async def test_the_list_carries_numbers_and_the_change(console_app: Client) -> N
     assert tier["pass_rate"] == 0.5
     assert tier["interval"] is not None
     assert tier["uncounted"] == {"sim-error": 0, "infra": 0, "budget": 0}
+    assert second["numbers"]["gate"]["inert"] is True
     assert second["numbers"]["spend"]["unpriced"] == ["judge", "sim"]
     assert second["schedule_name"] == "nightly"
     assert second["app_commit"] == "abc123"
@@ -205,15 +206,6 @@ async def test_the_list_carries_numbers_and_the_change(console_app: Client) -> N
     assert second["change"]["tiers"][0]["diff"] == 0
     assert by_batch[scenario.first]["change"] is None
     assert second["progress"] is None
-
-
-async def test_the_gate_is_inert_without_k(console_app: Client) -> None:
-    scenario = await seed_scenario(console_app)
-    _, http, _ = console_app
-
-    detail = (await http.get(f"/api/batches/{scenario.second}")).json()
-
-    assert detail["numbers"]["gate"]["inert"] is True
 
 
 async def test_an_aa_batch_carries_the_split(console_app: Client) -> None:
@@ -244,24 +236,6 @@ async def test_the_trials_carry_the_miss_reason_and_turns(console_app: Client) -
     assert miss["reason"] == "expected results, observed intake"
     assert by_case["B"]["expectations"][0]["reason"] is None
     assert by_case["A"]["turns"] == 3
-
-
-async def test_batches_on_different_chat_models_carry_distinct_labels(
-    console_app: Client,
-) -> None:
-    app, http, _ = console_app
-    store: BatchStore = app.state.batches
-    for batch, model in (("one", "m-a"), ("two", "m-b")):
-        seed_finished(
-            store, batch, _T0, None, {"A": True}, assistant_models={"chat": model}
-        )
-
-    labels = {
-        batch: (await http.get(f"/api/batches/{batch}")).json()["models"]["assistant"]
-        for batch in ("one", "two")
-    }
-
-    assert labels == {"one": "chat=m-a", "two": "chat=m-b"}
 
 
 async def test_compare_with_an_unknown_batch_is_404(console_app: Client) -> None:
