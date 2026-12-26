@@ -4,7 +4,8 @@ import { expect, test } from "@playwright/test"
 
 import { createDocument } from "../helpers/api"
 
-test.use({ viewport: { width: 768, height: 768 } })
+// The smallest phone: from md up the stage keeps every group too wide for the pill to be squeezed.
+test.use({ viewport: { width: 320, height: 768 } })
 
 test("the N more pill opens the hidden tabs in a narrow strip", async ({ page, request }) => {
   const key = randomUUID().slice(0, 8)
