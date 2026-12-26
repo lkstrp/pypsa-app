@@ -709,6 +709,144 @@ describe("footnote references", () => {
   })
 })
 
+describe("a block marker at the start of a paragraph stays text", () => {
+  const reload = (content: string | JSONContent) => {
+    const editor = newReportEditor({ content: "", editable: true })
+    if (typeof content === "string")
+      editor.commands.setContent(content, { contentType: "markdown" })
+    else editor.commands.setContent(content)
+    const out = { json: editor.getJSON(), markdown: editorMarkdown(editor) }
+    editor.destroy()
+    return out
+  }
+  const text = (t: string, mark?: string): JSONContent => ({
+    type: "text",
+    text: t,
+    ...(mark && { marks: [{ type: mark }] }),
+  })
+  const doc = (...content: JSONContent[]): JSONContent => ({
+    type: "doc",
+    content: [{ type: "paragraph", content }],
+  })
+
+  it.each([
+    ["an ordered marker", "2030\\. The year coal ends."],
+    ["an ordered marker with a parenthesis", "1990\\) was the base year"],
+    ["a heading marker", "\\# of buses is 5"],
+    ["a dash", "\\- 5 GW is the change"],
+    ["a plus", "\\+ 5 GW"],
+    ["a rule", "\\---"],
+    ["a lone heading marker", "\\#"],
+    ["a lone dash", "\\-"],
+    ["a lone ordered marker", "1\\."],
+    ["in a list item", "- 2030\\. in a list"],
+    ["two dashes in a bullet", "- \\--"],
+    ["in a quote", "> \\# in a quote"],
+    ["in a callout", "> [!NOTE]\n> \\- in a callout"],
+    ["an abbreviation the editor reads as a list letter", "No\\. 5 is the largest"],
+    ["an abbreviation before a hard break", "No\\.  \nfive"],
+    ["a roman numeral", "iii\\) is the third case"],
+    ["a year on a later line of a list item", "- intro\n2030\\. soft"],
+    ["a dash after a soft break", "intro\n\\- soft line"],
+    ["an ordered marker after a soft break", "intro\n1\\. soft"],
+    ["a heading marker after a hard break", "intro  \n\\# hard line"],
+    ["a dash underline after a hard break", "intro  \n\\--"],
+    ["an equals underline after a hard break", "intro  \n\\="],
+    ["a marker before bold text", "\\- **5 GW** is the change"],
+  ])("%s keeps its backslash", (_name, md) => {
+    const first = reload(md)
+    expect(first.markdown).toBe(md)
+    expect(reload(first.markdown).json).toEqual(first.json)
+  })
+
+  it.each(["2030. x", "# x", "- x", "+ x", "---", "- - -", "-- -", "  - x"])(
+    "typed %j reloads as one paragraph",
+    (typed) => {
+      const { markdown } = reload(doc(text(typed)))
+      expect(reload(markdown).json).toEqual(doc(text(typed.trim())))
+    },
+  )
+
+  it.each(["    - x", "\t# x", "    ---", "\n    - x"])(
+    "typed %j at the document start, where the save trims the indent, stays text",
+    (typed) => {
+      const { markdown } = reload(doc(text(typed)))
+      expect(reload(markdown).json).toEqual(doc(text(typed.trim())))
+    },
+  )
+
+  it.each(["    - x", "\t# x", "    ---", "    ="])(
+    "typed %j below text in a list item stays text",
+    (typed) => {
+      const paragraph = { type: "paragraph", content: [text(`in\n${typed}`)] }
+      const list = { type: "bulletList", content: [{ type: "listItem", content: [paragraph] }] }
+      const { markdown } = reload({ type: "doc", content: [list] })
+      const reloaded: JSONContent = reload(markdown).json
+      const item = reloaded.content?.[0].content?.[0]
+      expect(item?.content?.map((n) => n.type)).toEqual(["paragraph"])
+    },
+  )
+
+  it.each([" - x", "\t- x", " # x", " ---", " 1. x"])(
+    "typed %j below text in a task item stays text",
+    (typed) => {
+      const paragraph = { type: "paragraph", content: [text(`in\n${typed}`)] }
+      const list = { type: "taskList", content: [{ type: "taskItem", content: [paragraph] }] }
+      const { markdown } = reload({ type: "doc", content: [list] })
+      const reloaded: JSONContent = reload(markdown).json
+      const item = reloaded.content?.[0].content?.[0]
+      const lines = ["in", typed.trim()].map((t) => ({ type: "paragraph", content: [text(t)] }))
+      expect(item?.content).toEqual(lines)
+    },
+  )
+
+  it("an indented marker after one empty paragraph stays text", () => {
+    const marker = { type: "paragraph", content: [text("    - x")] }
+    const { markdown } = reload({ type: "doc", content: [{ type: "paragraph" }, marker] })
+    expect(markdown).toBe("\\- x")
+  })
+
+  it("an indented marker in the middle of a document gets no backslash", () => {
+    const paragraph = (t: string) => ({ type: "paragraph", content: [text(t)] })
+    const { markdown } = reload({ type: "doc", content: [paragraph("a"), paragraph("    - x")] })
+    expect(markdown).toBe("a\n\n    - x")
+  })
+
+  it("a dash before a trailing non-breaking space stays text", () => {
+    const { markdown } = reload(doc(text("-\u00a0")))
+    expect(reload(markdown).json).toEqual(doc(text("-")))
+  })
+
+  it("a marker after bold text that ends in a line break stays text", () => {
+    const { markdown } = reload(doc(text("intro\n", "bold"), text("- x")))
+    const { content } = reload(markdown).json
+    expect(content?.map((n) => n.type)).toEqual(["paragraph"])
+  })
+
+  it("an ordered marker on the line after a leading hard break stays text", () => {
+    const { markdown } = reload(doc({ type: "hardBreak" }, text("2030. x")))
+    const { content } = reload(markdown).json
+    expect(content?.map((n) => n.type)).toEqual(["paragraph"])
+  })
+
+  it.each([
+    ["a tag and a negative number", "#tag and -5 GW"],
+    ["a negative number", "-5 GW"],
+    ["a decimal", "3.5 GW"],
+    ["a longer word with a full stop", "Coal. It ends."],
+    ["an abbreviation after a soft break", "intro\nNo. 5"],
+    ["a bold year", "**2030.** bold"],
+    ["dashes before bold text", "---**bold**"],
+    ["a year in a heading", "## 2030. Outlook"],
+    ["a year after a soft break", "intro\n2030. soft"],
+    ["table cells", "| A   | B   |\n| --- | --- |\n| - 5 | # x |"],
+    ["real lists", "- one\n- two\n\ntext\n\n1. one\n2. two"],
+    ["a real rule", "Above.\n\n---\n\nBelow."],
+  ])("%s gets no backslash", (_name, md) => {
+    expect(roundtrip(md)).toBe(md)
+  })
+})
+
 describe("mixed documents", () => {
   it("round trips task lists, footnotes, tables, callouts and charts together byte-identical", () => {
     const md = [

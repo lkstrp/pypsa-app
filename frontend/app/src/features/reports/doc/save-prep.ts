@@ -2,7 +2,9 @@
  * Rewrites the editor JSON before the serializer sees it, for what the serializer gets wrong
  * on its own. Text never escapes `$` or `=`, so a `$` the user typed that would open math on
  * the next load, or an `=` that would open a highlight or a `==` chip, is swapped for a
- * sentinel here and written out as `\$` or `\=`. And the serializer closes every
+ * sentinel here and written out as `\$` or `\=`. Nor does text escape a block marker at the
+ * start of a line, so a paragraph `2030. text` or `# text` would reload as a list or a heading, and
+ * is written out as `2030\. text` or `\# text`. And the serializer closes every
  * mark before an inline atom and reopens it after, so a mark over `a $x$ b` would write
  * `**a **$x$** b**`, where the space inside the delimiters stops it reading back as bold.
  */
@@ -18,6 +20,8 @@ const ESCAPES: Record<
   $: { escaped: "\\$", next: (c) => c !== undefined && !/\s/.test(c), opens: opensMath },
   "=": { escaped: "\\=", next: (c) => c === "=", opens: opensEquals },
 }
+
+const BACKSLASH = "\\"
 
 type Sentinels = Record<string, string>
 
@@ -126,14 +130,118 @@ function loosenMarksAtAtoms(nodes: JSONContent[]): JSONContent[] {
   })
 }
 
-function prepare(node: JSONContent, sentinels: Sentinels): JSONContent {
+const BULLET_OR_HEADING = /^ {0,3}(?:[-+](?=[ \t]|$)|#{1,6}(?=\s|$))/
+const RULE = /^ {0,3}(?:-[ \t]*){3,}$/
+// `- --` is a rule too, the bullet's own dash counted.
+const RULE_AFTER_BULLET = /^ {0,3}(?:-[ \t]*){2,}$/
+// The editor's own list rule also takes roman numerals and one or two letters, as in `No. 5`.
+const ORDERED = /^(\s*(?:\d+(?=[.)](?:\s|$))|(?:[ivxlcdm]+|[a-z]{1,2})(?=[.)]\s)))/i
+// Below a line of text only a list starting at 1 opens, except in a list item, where any does.
+const ORDERED_BELOW_TEXT = /^( {0,3}1)[.)](?=[ \t]|\s*$)/
+// Below a line of text, a run of `-` or `=` makes that text a heading.
+const UNDERLINE = /^ {0,3}(?:-+|=+)$/
+
+/**
+ * Where in `line` the backslash goes that keeps it text, or -1 when it opens no block.
+ * `trimmed` marks the document's first line, which the save writes without its indent.
+ */
+function markerIndex(
+  line: string,
+  belowText: boolean,
+  inListItem: boolean,
+  trimmed: boolean,
+): number {
+  const ordered = (belowText && !inListItem ? ORDERED_BELOW_TEXT : ORDERED).exec(line)
+  if (ordered) return ordered[1].length
+  // The save trims the document end, a non-breaking space included.
+  const end = line.trimEnd()
+  // Four spaces or a tab make a line code, but not here: a list item reads them as nesting.
+  const bare = trimmed || (belowText && inListItem) ? end.trimStart() : end
+  const opens =
+    BULLET_OR_HEADING.test(bare) ||
+    (inListItem ? RULE_AFTER_BULLET : RULE).test(bare) ||
+    (belowText && UNDERLINE.test(bare))
+  return opens ? line.search(/\S/) : -1
+}
+
+/**
+ * Puts a backslash sentinel before each block marker that starts a line of a paragraph.
+ * `opensDoc` says the document's first text is in this paragraph, `opensTask` that it is the
+ * first one of a task item.
+ */
+function escapeBlockMarkers(
+  nodes: JSONContent[],
+  backslash: string,
+  inListItem: boolean,
+  opensDoc: boolean,
+  opensTask: boolean,
+): JSONContent[] {
+  const texts = nodes.map((node) => {
+    if (node.type === "hardBreak") return "  \n"
+    return node.type === "text" ? (node.text ?? "") : "x"
+  })
+  const lines = texts.join("").split("\n")
+  const inserts = new Map<number, string>()
+  const lineStarts = new Set<number>()
+  const firstLine = opensDoc ? lines.findIndex((line) => line.trim() !== "") : -1
+  let pos = 0
+  lines.forEach((line, i) => {
+    const belowText = i > 0 && lines[i - 1].trim() !== ""
+    const at = markerIndex(line, belowText, inListItem, i === firstLine)
+    lineStarts.add(pos)
+    if (at >= 0) inserts.set(pos + at, backslash)
+    // The task item parser cuts two characters off each later line, the backslash included.
+    if (at >= 0 && opensTask && i > 0 && /^\s\S/.test(line)) inserts.set(pos, " ")
+    pos += line.length + 1
+  })
+  if (inserts.size === 0) return nodes
+
+  let start = 0
+  return nodes.map((node, i) => {
+    const from = start
+    start += texts[i].length
+    if (node.type !== "text" || isCode(node)) return node
+    // A mark's delimiter comes first on the line, so what follows it opens no block.
+    let atLineStart = lineStarts.has(from) && !node.marks?.length
+    let text = ""
+    for (let k = 0; k < texts[i].length; k++) {
+      if (atLineStart) text += inserts.get(from + k) ?? ""
+      text += texts[i][k]
+      if (texts[i][k] === "\n") atLineStart = true
+    }
+    return { ...node, text }
+  })
+}
+
+const isBlank = (node: JSONContent) =>
+  node.type === "paragraph" && (node.content ?? []).every((n) => n.text?.trim() === "")
+
+/**
+ * `within` holds the types of the nodes around `node`, `index` is its place in its parent,
+ * `opensDoc` is as in `escapeBlockMarkers`.
+ */
+function prepare(
+  node: JSONContent,
+  sentinels: Sentinels,
+  within: string[] = [],
+  index = 0,
+  opensDoc = false,
+): JSONContent {
   if (!node.content) return node
   if (node.type === "codeBlock") return node
-  const content = node.content.map((child) => prepare(child, sentinels))
-  const inline = content.some((child) => child.type === "text")
+  const inner = [...within, node.type ?? ""]
+  // One blank paragraph at the start is trimmed away too, a second one is written as `&nbsp;`.
+  const first = node.type !== "doc" ? -1 : isBlank(node.content[0]) ? 1 : 0
+  const content = node.content.map((child, i) => prepare(child, sentinels, inner, i, i === first))
+  if (!content.some((child) => child.type === "text")) return { ...node, content }
+  const inline = escapeOpeners(loosenMarksAtAtoms(content), sentinels)
+  const inCell = within.includes("tableCell") || within.includes("tableHeader")
+  if (node.type !== "paragraph" || inCell) return { ...node, content: inline }
+  const inListItem = within.includes("listItem") || within.includes("taskItem")
+  const opensTask = within.at(-1) === "taskItem" && index === 0
   return {
     ...node,
-    content: inline ? escapeOpeners(loosenMarksAtAtoms(content), sentinels) : content,
+    content: escapeBlockMarkers(inline, sentinels[BACKSLASH], inListItem, opensDoc, opensTask),
   }
 }
 
@@ -146,13 +254,13 @@ export function serializeForSave(
   const taken = JSON.stringify(doc)
   const sentinels: Sentinels = {}
   let code = 0xe000
-  for (const c of Object.keys(ESCAPES)) {
+  for (const c of [...Object.keys(ESCAPES), BACKSLASH]) {
     while (taken.includes(String.fromCharCode(code))) code++
     sentinels[c] = String.fromCharCode(code++)
   }
   let markdown = serialize(prepare(doc, sentinels))
   for (const [c, sentinel] of Object.entries(sentinels)) {
-    markdown = markdown.replaceAll(sentinel, ESCAPES[c].escaped)
+    markdown = markdown.replaceAll(sentinel, ESCAPES[c]?.escaped ?? c)
   }
   return markdown
 }

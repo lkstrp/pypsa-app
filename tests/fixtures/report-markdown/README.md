@@ -18,7 +18,7 @@ already standard. `expected.json` lists, per example, the entity refs
 | Syntax | Standard form |
 | --- | --- |
 | Headings | `## Title` |
-| Paragraphs | text separated by a blank line |
+| Paragraphs | text separated by a blank line; a plain-text block marker at a line start is saved with a backslash (`2030\. text`, `\# text`) |
 | Emphasis | `**bold**`, `*italic*`; literal `_` and `*` in text are escaped (`snake\_case`) |
 | Code spans and fences | `` `code` ``, and a fence with an optional language |
 | Lists | `- item`, `1. item` |
