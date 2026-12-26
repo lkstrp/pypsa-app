@@ -24,6 +24,7 @@ __all__ = [
     "parse",
     "parse_client_args",
     "render",
+    "targets",
 ]
 
 # Each of these is argparse nargs="+" parsed into a dict. Snakemake 9.27
@@ -75,6 +76,48 @@ _SPELLINGS = {
 _LONG_SPELLINGS = tuple(s for s in _SPELLINGS if s.startswith("--"))
 # Snakemake's zero-argument short options, which argparse lets a cluster chain.
 _SHORT_SWITCHES = frozenset("hntkfFlSDvpa")
+# The long ones a run that builds targets may carry, in full spelling.
+_LONG_SWITCHES = frozenset(
+    {
+        "--all-temp",
+        "--allow-ambiguity",
+        "--benchmark-extended",
+        "--conda-not-block-search-path-envvars",
+        "--debug",
+        "--debug-dag",
+        "--drop-metadata",
+        "--force",
+        "--force-use-threads",
+        "--forceall",
+        "--ignore-incomplete",
+        "--ii",
+        "--immediate-submit",
+        "--is",
+        "--job-deploy-sources",
+        "--keep-going",
+        "--keep-incomplete",
+        "--keep-storage-local-copies",
+        "--no-hooks",
+        "--no-temp",
+        "--nocolor",
+        "--nolock",
+        "--not-retrieve-storage",
+        "--notemp",
+        "--nt",
+        "--printshellcmds",
+        "--replace-workflow-config",
+        "--rerun-incomplete",
+        "--ri",
+        "--show-failed-logs",
+        "--skip-script-cleanup",
+        "--trust-io-cache",
+        "--use-apptainer",
+        "--use-conda",
+        "--use-envmodules",
+        "--use-singularity",
+        "--verbose",
+    }
+)
 
 
 class SnakemakeArgsError(ValueError):
@@ -242,6 +285,26 @@ def parse_client_args(args: Sequence[str] | None) -> SnakemakeArgs:
         if reserved:
             raise ReservedFlagError(reserved, arg)
     return parsed
+
+
+def targets(args: Sequence[str]) -> list[str]:
+    """Return the targets `args` name for certain.
+
+    Those are the bare words at the start, after a zero-argument switch and after
+    `--`. One after any other flag may be that flag's value, so it is left out.
+    """
+    found: list[str] = []
+    bare = True
+    for i, arg in enumerate(args):
+        if arg == "--":
+            return [*found, *args[i + 1 :]]
+        if arg.startswith("--"):
+            bare = arg in _LONG_SWITCHES
+        elif arg.startswith("-"):
+            bare = not _cluster(arg)[1]
+        elif bare:
+            found.append(arg)
+    return found
 
 
 def merge(*layers: SnakemakeArgs) -> SnakemakeArgs:

@@ -46,7 +46,16 @@ from ._rules import (
     path_problem,
 )
 from ._uses import TOUCH_INTERVAL_S, touch_use, use_record
-from ._walk import Skipped, Walked, WalkResult, hash_file, load_state, tier_object, walk
+from ._walk import (
+    Skipped,
+    Walked,
+    WalkResult,
+    hash_file,
+    load_state,
+    tier_object,
+    walk,
+    walk_live,
+)
 
 __all__ = [
     "EXCLUDED",
@@ -100,4 +109,5 @@ __all__ = [
     "upload_blob",
     "use_record",
     "walk",
+    "walk_live",
 ]

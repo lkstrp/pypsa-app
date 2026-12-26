@@ -459,7 +459,8 @@ layers = ["assistant", "study", "projects", "documents", "charts", "map | networ
 # File-bound charts and the boards showing them read their input files through the
 # files door. Network uploads and deletes ask the project's publish site for a
 # snapshot, and a run create rebuilds a cold workdir from its snapshot, filling an
-# unfilled project first. The console archive uploads a run's log through the hub's
+# unfilled project first. A run's input list reads the retrieved rows of the publish
+# site's snapshot. The console archive uploads a run's log through the hub's
 # in-process store.
 ignore_imports = [
     "pypsa_app.backend.services.boards.kinds -> pypsa_app.backend.services.projects.files",
@@ -468,6 +469,7 @@ ignore_imports = [
     "pypsa_app.backend.services.charts.inputs.describe -> pypsa_app.backend.services.projects.workdir",
     "pypsa_app.backend.services.networks.reconcile -> pypsa_app.backend.services.projects.publish",
     "pypsa_app.backend.services.networks.records -> pypsa_app.backend.services.projects.publish",
+    "pypsa_app.backend.services.runs.inputs -> pypsa_app.backend.services.projects.publish",
     "pypsa_app.backend.services.runs.dispatch -> pypsa_app.backend.services.projects.history",
     "pypsa_app.backend.services.runs.dispatch -> pypsa_app.backend.services.projects.publish",
     "pypsa_app.backend.services.runs.dispatch -> pypsa_app.backend.services.projects.source",

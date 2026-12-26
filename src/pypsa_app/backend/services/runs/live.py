@@ -17,16 +17,21 @@ if TYPE_CHECKING:
 
 
 def run_label(run: Run) -> str:
-    """Return a client-safe name for a run: its configfile, never an absolute path.
+    """Return a client-safe name for a run, as `label_for` derives it."""
+    return label_for(run.configfile, run.workflow)
+
+
+def label_for(configfile: str | None, workflow: str) -> str:
+    """Return a client-safe name: the configfile, never an absolute path.
 
     A registered project stores its directory in ``Run.workflow``, so an
     absolute value falls back to a neutral label.
     """
-    if run.configfile:
-        return run.configfile
-    if run.workflow.startswith("/"):
+    if configfile:
+        return configfile
+    if workflow.startswith("/"):
         return "workflow"
-    return run.workflow
+    return workflow
 
 
 class RunInProgressError(ConflictError):

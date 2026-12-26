@@ -3,3 +3,5 @@
 .pixi/
 .snakemake/
 results/
+# Data files stay out of the history, as in pypsa-eur.
+data/*.csv

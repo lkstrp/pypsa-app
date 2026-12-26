@@ -166,6 +166,8 @@ def test_the_insert_refuses_an_unpublished_run_under_the_project_lock(world) -> 
             project=project,
             backend=backend,
             params=RunCreateParams(workflow="w"),
+            run_id=uuid.uuid4(),
+            inputs=[],
             config_snapshot=None,
             keep=[],
             git_sha=None,

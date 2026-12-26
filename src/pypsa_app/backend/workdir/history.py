@@ -80,6 +80,12 @@ def tip(project: Project) -> str | None:
     return found or git.resolve_ref(project, "HEAD")
 
 
+def tracked_paths(project: Project) -> set[str]:
+    """Return the paths in the tip's tree, empty without a commit."""
+    head = tip(project)
+    return set() if head is None else git.tree_paths(project, head)
+
+
 def pending_paths(project: Project) -> set[str]:
     """Return the paths whose working tree differs from the tip."""
     head = tip(project)

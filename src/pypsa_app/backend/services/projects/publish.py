@@ -11,6 +11,7 @@ import contextlib
 import fcntl
 import json
 import logging
+import os
 import shutil
 import uuid
 from dataclasses import dataclass, replace
@@ -401,6 +402,30 @@ def _publish_and_mark(
     ):
         _write_marker(workdir, result.version, _marker_held(workdir))
     return result
+
+
+def undelivered_rows(project: Project) -> list[FileRow]:
+    """Return the untracked retrieved rows of the workdir's snapshot not delivered.
+
+    In a provisioned project, an absent row whose blob the tier has was deleted.
+    """
+    workdir = project_dir(project)
+    version = _marker_version(workdir)
+    retrieved = retrieved_rows(project)
+    if version is None or not retrieved:
+        return []
+    snapshot = HubStore(new_session, durable_tier(), project.id).snapshot(version)
+    if snapshot is None:
+        return []
+    tier = Path(tier_root(str(store_dir())))
+    return [
+        row
+        for row in snapshot.files
+        if not row.tracked
+        and _under(row.path, retrieved)
+        and not os.path.lexists(workdir / row.path)
+        and (project.path is not None or not tier_object(tier, row.hash).exists())
+    ]
 
 
 def spend_requests(requests: Sequence[StorePublishRequest]) -> None:

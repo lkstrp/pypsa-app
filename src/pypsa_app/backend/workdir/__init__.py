@@ -20,14 +20,13 @@ writers (reports, the study row, study closing) are services the agent calls wit
 the turn's `Access`, and each opens with a role check.
 
 A git-excluded `.pypsa-app/` inside the workdir holds `.pypsa-app/project.json` and
-`sessions/<sid>/runs/<run_id>/config.yaml`, the one session file snakemake reads.
-Only this package names its layout. The database holds every fact the app
-coordinates on, and the workdir holds only what another party reads as a file. For a
-provisioned project the `.pypsa-app/` container is created eagerly at project
-creation, and the session dir at session creation. The workflow checkout is filled
-lazily from the project's template into the pre-existing container, and only
-runs and config writes gate on it via `has_workflow`, never study ops. The study
-lives in rows (`Study`, `StudyRun`), as do reports, so the
-study tools work before the workflow is filled. Listings and file resolution hide every
-dot-prefixed segment.
+`sessions/<sid>/review/config.yaml`, the one session file snakemake reads, in a bundle
+review's dry run. Only this package names its layout. The database holds every fact the
+app coordinates on, and the workdir holds only what another party reads as a file. For a
+provisioned project the `.pypsa-app/` container is created eagerly at project creation,
+and the session dir at session creation. The workflow checkout is filled lazily from the
+project's template into the pre-existing container, and only runs and config writes gate
+on it via `has_workflow`, never study ops. The study lives in rows (`Study`,
+`StudyRun`), as do reports, so the study tools work before the workflow is filled.
+Listings and file resolution hide every dot-prefixed segment.
 """

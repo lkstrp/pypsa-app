@@ -38,6 +38,8 @@ from pypsa_app.backend.utils.uploads import max_upload_bytes
 from pypsa_app.backend.workdir.nofollow import NOT_THERE, open_parent
 from pypsa_app.backend.workdir.paths import (
     EXCLUDE_LINES,
+    RUN_FILES,
+    RUN_FOLDERS_GLOB,
     UPLOADS_DIR,
     has_workflow,
     project_dir,
@@ -210,11 +212,20 @@ def _sparse_paths(project: Project) -> set[str]:
 def _listed_paths(project: Project, env: dict[str, str]) -> list[str]:
     """Return the tracked paths and the untracked ones no rule excludes.
 
-    A nested repository is listed as `path/` and left out.
+    `.git/info/exclude` hides the run folders from the user's git status, so only a
+    .gitignore that ignores the folder itself leaves the app's files in it out. A
+    nested repository is listed as `path/` and left out.
     """
     excludes = [f"--exclude={line}" for line in (*EXCLUDE_LINES, f"/{UPLOADS_DIR}/")]
+    # These outrank a .gitignore, but git never enters a folder one ignores.
+    own = [f"--exclude=!/{RUN_FOLDERS_GLOB}/{name}" for name in RUN_FILES]
+    run_folders = ("--exclude-per-directory=.gitignore", *excludes, *own)
     paths: list[str] = []
-    for args in (("-z",), ("-z", "--others", "--exclude-standard", *excludes)):
+    for args in (
+        ("-z",),
+        ("-z", "--others", "--exclude-standard", *excludes),
+        ("-z", "--others", *run_folders, "--", f":(glob){RUN_FOLDERS_GLOB}/**"),
+    ):
         listed = _git(
             project, "ls-files", *args, env=env, exact=True, isolated=True
         ).stdout
@@ -370,7 +381,7 @@ def _read_entry(
         if exc.errno in {errno.EACCES, errno.EPERM}:
             msg = (
                 f"The app has no permission to read {path!r}. "
-                "Make it readable or add it to .gitignore."
+                "Make it readable or move it out of the project."
             )
             raise ProjectFileError(msg) from exc
         msg = f"{path!r} could not be read"
@@ -684,6 +695,11 @@ def commit_subject(project: Project, commit: str) -> str:
         "--",
         isolated=True,
     ).stdout.strip()
+
+
+def tree_paths(project: Project, tree: str) -> set[str]:
+    """Return the path of every file and link of `tree`."""
+    return set(_tree_entries(project, tree))
 
 
 def _tree_entries(project: Project, tree: str) -> dict[str, _Entry]:

@@ -27,8 +27,14 @@ from pypsa_app.backend.services.runs.tokens import mint_run_token
 from pypsa_app.backend.services.store.snapshots import current_commit
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.git import checkout_commit
-from pypsa_app.backend.workdir.paths import exclude_app_dir, is_checkout
+from pypsa_app.backend.workdir.paths import (
+    exclude_app_dir,
+    has_workflow,
+    is_checkout,
+    run_config_path,
+)
 from pypsa_app.backend.workdir.record import RECORD_SUFFIX
+from pypsa_app.backend.workdir.tree import write_app_text
 from pypsa_app.worker.jobs._runspec import RunNotFoundError, RunSpec, _spec_from
 from pypsa_app.worker.jobs._stopping import _read_stop_request, _StopRequest
 from pypsa_app.worker.jobs.run._outcome import (
@@ -76,17 +82,27 @@ def _checkout_commit(spec: RunSpec) -> str | None:
         raise GitUnreadableError(exc.detail) from exc
 
 
+def _put_config_back(run_id: uuid.UUID) -> None:
+    """Write the run's config as dispatched, as code in the project's VM can edit it."""
+    with new_session() as db:
+        run = db.get(Run, run_id)
+        if run is None or run.config_snapshot is None or not has_workflow(run.project):
+            return
+        write_app_text(run.project, run_config_path(run_id), run.config_snapshot)
+
+
 def _read_commit(spec: RunSpec) -> str | None:
     """Return the commit of the tree the run executes.
 
-    In a shared workdir what changed until now is committed first, so the run is of
-    that commit.
+    In a shared workdir the run's config is put back and what changed until now is
+    committed first, so the run is of that commit.
     """
     if spec.store_mode:
         with new_session() as db:
             return current_commit(db, spec.project_id)
     # Ahead of the commit, so an unreadable `.git` is named as the reason.
     _checkout_commit(spec)
+    _put_config_back(spec.run_id)
     try:
         commit_pending(spec.project_id, user_id=spec.user_id)
     except Exception as exc:

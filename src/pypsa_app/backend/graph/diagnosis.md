@@ -27,13 +27,19 @@ bare `git diff` show none of the run's edits. The run used the commit `git_sha`
 from `get_run_status`: `git log <git_sha>` lists the edits on top of the
 workflow's own commits, and `git show` or `git diff` between two of them shows
 what changed. In a project that is the user's own checkout, the edits are on
-`refs/pypsa-app/history`, not on HEAD. Never touch `.pypsa-app/`.
+`refs/pypsa-app/history`, not on HEAD. Never touch `.pypsa-app/`, and never
+edit anything under `runs/<run id>/`, the record of what a run used.
 
 Propose the smallest config change that removes the cause. Apply it with
 `edit_file`, then validate it with `dry_run`, passing the run's own
 `configfile` from `get_run_status`. Report whether the dry run passed
 (`dry_run_ok`), with its last lines in `dry_run_tail`, and describe the change
 in `fix`.
+
+When `configfile` is the config in the run's own `runs/<run id>/`, it is a
+study run, whose config is folded from the study's bundle at each submit. Edit
+nothing and skip the dry run. Leave `fix` empty, and name in `cause` the config
+key and value to change in the study's bundle before the next submit.
 
 When the cause is not a config matter (a missing dependency, a broken input, a
 solver crash), leave `fix` empty and say so in `cause`.

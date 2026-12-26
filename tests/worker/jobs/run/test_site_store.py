@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from typing import TYPE_CHECKING
 
 import pytest
@@ -11,9 +12,11 @@ import sqlalchemy as sa
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import Outcome
 from pypsa_app.backend.models import Job, Project, Run, RunStatus, StorePublishRequest
+from pypsa_app.backend.schemas.store import SnapshotFile, SnapshotPublish
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.runs.status import REASON_WORKDIR_UNAVAILABLE
-from pypsa_app.backend.services.store.snapshots import current_files
+from pypsa_app.backend.services.store.snapshots import current_files, publish_snapshot
+from pypsa_app.backend.services.store.tier import durable_tier
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs import run as run_job
@@ -55,6 +58,13 @@ def _cluster(db: Session, project: Project, state: object = "none", **run: objec
     fake = install_fake_backend(FakeComputeBackend([EXITED], shares_storage=False))
     fake.proposal_state = state
     return fake, _queued_run(db, project, _backend(db), **run)
+
+
+def _launchable(db: Session, project: Project, *, shares_storage: bool):
+    fake = install_fake_backend(
+        FakeComputeBackend([EXITED], shares_storage=shares_storage)
+    )
+    return fake, _queued_run(db, project, _backend(db))
 
 
 def _proposal_jobs(db: Session, run: Run, kind: str = "proposal") -> list[Job]:
@@ -163,9 +173,15 @@ def test_pending_hub_requests_are_published_before_launch(world) -> None:
     assert db.scalar(sa.select(sa.func.count(StorePublishRequest.id))) == 0
 
 
-async def test_a_failed_pre_launch_publish_fails_the_run(world) -> None:
+@pytest.mark.parametrize("shares_storage", [True, False], ids=["shared", "cluster"])
+def test_a_failed_pre_launch_publish_fails_the_run(
+    world, *, shares_storage: bool
+) -> None:
     db, project, bkt = world
-    fake, run = _cluster(db, project)
+    put_file(project, "uploads/in.csv", b"1\n")
+    hub.request_publish(db, project.id, cause="write")
+    db.commit()
+    fake, run = _launchable(db, project, shares_storage=shares_storage)
     s3.drop_bucket(bkt)
 
     assert run_job.entry(run.id) == 0
@@ -176,6 +192,55 @@ async def test_a_failed_pre_launch_publish_fails_the_run(world) -> None:
     assert row.status_reason == REASON_WORKDIR_UNAVAILABLE
     assert queue.open_job(db, "run", run.id) is None
     assert fake.created == []
+
+
+def test_a_shared_storage_runs_input_reaches_the_bucket_before_launch(world) -> None:
+    db, project, _bkt = world
+    put_file(project, "uploads/in.csv", b"1\n")
+    hub.request_publish(db, project.id, cause="write")
+    db.commit()
+    digest = hashlib.sha256(b"1\n").hexdigest()
+    fake, run = _launchable(db, project, shares_storage=True)
+    stored_at_create: list[bool] = []
+    real_create = fake.create
+
+    async def create(job_id, spec):
+        stored_at_create.append(durable_tier().head_blob(digest) is not None)
+        put_file(project, "uploads/in.csv", b"2\n")
+        return await real_create(job_id, spec)
+
+    fake.create = create
+
+    run_job.entry(run.id)
+
+    assert stored_at_create == [True]
+    assert durable_tier().head_blob(digest) is not None
+
+
+def test_a_shared_storage_run_starts_on_the_current_snapshot(world) -> None:
+    db, project, _bkt = world
+    put_file(project, "uploads/in.csv", b"old\n")
+    hub.publish_project(project.id)
+    digest = hashlib.sha256(b"new\n").hexdigest()
+    durable_tier().put_bytes(f"objects/{digest}", b"new\n")
+    newer = SnapshotFile(path="uploads/in.csv", hash=digest, size=4)
+    body = SnapshotPublish(version=2, cause="write", files=[newer])
+    publish_snapshot(db, durable_tier(), project.id, body)
+    hub.request_publish(db, project.id, cause="write")
+    db.commit()
+    fake, run = _launchable(db, project, shares_storage=True)
+    read_at_create: list[bytes] = []
+    real_create = fake.create
+
+    async def create(job_id, spec):
+        read_at_create.append((project_dir(project) / "uploads/in.csv").read_bytes())
+        return await real_create(job_id, spec)
+
+    fake.create = create
+
+    run_job.entry(run.id)
+
+    assert read_at_create == [b"new\n"]
 
 
 @pytest.fixture
@@ -219,6 +284,28 @@ def test_a_local_run_publishes_before_launch(local_hub) -> None:
     run_job.entry(run.id)
 
     assert published_at_create == [True]
+
+
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
+def test_a_local_shared_storage_run_publishes_nothing(local_hub) -> None:
+    db, project = local_hub
+    put_file(project, "uploads/in.csv", b"1\n")
+    hub.request_publish(db, project.id, cause="write")
+    db.commit()
+    fake, run = _launchable(db, project, shares_storage=True)
+    versions_at_create: list[int | None] = []
+    real_create = fake.create
+
+    async def create(job_id, spec):
+        db.expire_all()
+        versions_at_create.append(db.get(Project, project.id).snapshot_version)
+        return await real_create(job_id, spec)
+
+    fake.create = create
+
+    run_job.entry(run.id)
+
+    assert versions_at_create == [None]
 
 
 async def test_a_refused_pull_leaves_the_run_unpublished_with_a_proposal_job(

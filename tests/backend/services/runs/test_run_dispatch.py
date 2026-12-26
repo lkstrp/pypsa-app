@@ -2,16 +2,25 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
+import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
+import yaml
+from sqlalchemy import select
 
-from pypsa_app.backend.errors import UnavailableError, UnprocessableError
+from pypsa_app.backend.errors import (
+    PublishPendingError,
+    UnavailableError,
+    UnprocessableError,
+)
 from pypsa_app.backend.models import (
     AgentMessage,
     MessageStatus,
     Run,
+    RunInput,
     Study,
 )
 from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
@@ -23,8 +32,11 @@ from pypsa_app.backend.services.runs.dispatch import (
     resolve_run_target,
 )
 from pypsa_app.backend.workdir import history
-from pypsa_app.backend.workdir.paths import project_dir
-from tests.support.agent_monitors import add_session
+from pypsa_app.backend.workdir.git import ProjectFileError
+from pypsa_app.backend.workdir.paths import exclude_app_dir, project_dir
+from runner._models import HealthResponse
+from tests.support.agent_monitors import add_run, add_session
+from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.git import block_app_ref, checkout_state, git
 from tests.support.settings import EXEC_HOST_SETTINGS, settings_override
 from tests.support.study import add_backend, local_git_repo, registered_project
@@ -133,12 +145,260 @@ async def test_a_dispatch_commits_pending_changes_and_runs_that_commit(
     assert checkout_state(repo) == before
 
 
-async def test_a_clean_projects_run_holds_the_pin(db: Session, tmp_path: Path) -> None:
-    user, project, _repo = _registered(db, tmp_path)
+def _show(repo: Path, spec: str) -> bytes:
+    return subprocess.run(
+        ["git", "show", spec], cwd=repo, check=True, capture_output=True
+    ).stdout
+
+
+def _record(repo: Path, run: Run) -> dict:
+    return yaml.safe_load(_show(repo, f"{run.git_sha}:runs/{run.id}/record.yaml"))
+
+
+def _committed(repo: Path, sha: str) -> list[str]:
+    return git(
+        "diff-tree", "-r", "--name-only", "--no-commit-id", sha, cwd=repo
+    ).split()
+
+
+async def test_a_run_commits_its_config_and_record(db: Session, tmp_path: Path) -> None:
+    user, project, repo = _registered(db, tmp_path)
+    (repo / "Snakefile").write_text("rule changed:\n")
+    (repo / ".gitignore").write_text("data/\n")
+    (repo / "data").mkdir()
+    (repo / "data" / "extra.csv").write_bytes(b"a,b\n")
+    config = b"run:\r\n  name: \xc3\xa9t\xc3\xa9\r\n"
+    (repo / "config" / "mine.yaml").write_bytes(config)
+    before = checkout_state(repo)
+
+    run = await _dispatch(
+        db,
+        user,
+        project,
+        configfile="config/mine.yaml",
+        snakemake_args=["all", "--forceall", "--", "plot it"],
+    )
+
+    folder = f"runs/{run.id}"
+    log = git("log", "-1", "--format=%an|%s|%b", run.git_sha, cwd=repo)
+    assert log.split("|") == [
+        user.username,
+        "Run config/mine.yaml",
+        f"Run: {run.id}",
+    ]
+    assert _committed(repo, run.git_sha) == [
+        f"{folder}/config.yaml",
+        f"{folder}/record.yaml",
+    ]
+    assert "Snakefile" in _committed(repo, f"{run.git_sha}^")
+    assert _show(repo, f"{run.git_sha}:{folder}/config.yaml") == config
+    assert run.config_snapshot == config.decode()
+    assert run.configfile == "config/mine.yaml"
+
+    digest = hashlib.sha256(b"a,b\n").hexdigest()
+    record = _record(repo, run)
+    assert record == {
+        "id": str(run.id),
+        "name": "config/mine.yaml",
+        "command": (
+            f"snakemake all --configfile {folder}/config.yaml --forceall -- 'plot it'"
+        ),
+        "targets": ["all", "plot it"],
+        "snakemake_args": ["all", "--forceall", "--", "plot it"],
+        "config_source": "config/mine.yaml",
+        "image": None,
+        "inputs": [{"path": "data/extra.csv", "size": 4, "sha256": digest}],
+    }
+    rows = db.scalars(select(RunInput).where(RunInput.run_id == run.id)).all()
+    assert [(r.path, r.size, r.hash, r.reason) for r in rows] == [
+        ("data/extra.csv", 4, digest, None)
+    ]
+    assert checkout_state(repo) == before
+
+
+async def test_a_clean_projects_run_is_one_commit_on_the_pin(
+    db: Session, tmp_path: Path
+) -> None:
+    user, project, repo = _registered(db, tmp_path)
 
     run = await _dispatch(db, user, project)
 
-    assert run.git_sha == project.workflow_sha
+    assert git("rev-parse", f"{run.git_sha}^", cwd=repo) == project.workflow_sha
+    assert _committed(repo, run.git_sha) == [f"runs/{run.id}/record.yaml"]
+    record = _record(repo, run)
+    assert record["command"] == "snakemake"
+    assert record["config_source"] is None
+    assert record["inputs"] == []
+    assert run.config_snapshot is None
+
+
+async def test_a_run_leaves_git_status_as_it_was(db: Session, tmp_path: Path) -> None:
+    user, project, repo = _registered(db, tmp_path)
+    exclude_app_dir(repo)
+    (repo / "runs").mkdir()
+    (repo / "runs" / "own.txt").write_text("the user's\n")
+    before = git("status", "--porcelain", "-uall", cwd=repo)
+
+    run = await _dispatch(db, user, project)
+
+    assert git("status", "--porcelain", "-uall", cwd=repo) == before
+    assert _committed(repo, run.git_sha) == [f"runs/{run.id}/record.yaml"]
+
+
+async def test_a_missing_config_file_refuses_and_leaves_nothing(
+    db: Session, tmp_path: Path
+) -> None:
+    user, project, repo = _registered(db, tmp_path)
+
+    with pytest.raises(UnprocessableError, match=r"config/gone\.yaml"):
+        await _dispatch(db, user, project, configfile="config/gone.yaml")
+
+    assert db.query(Run).count() == 0
+    assert not (repo / "runs").exists()
+    assert history.tip(project) == project.workflow_sha
+
+
+async def test_a_linked_runs_folder_is_refused_and_nothing_is_written_through_it(
+    db: Session, tmp_path: Path
+) -> None:
+    user, project, repo = _registered(db, tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (repo / "runs").symlink_to(outside)
+
+    with pytest.raises(ProjectFileError, match="runs"):
+        await _dispatch(db, user, project)
+
+    assert list(outside.iterdir()) == []
+    assert db.query(Run).count() == 0
+
+
+async def test_an_ignored_runs_folder_still_dispatches(
+    db: Session, tmp_path: Path
+) -> None:
+    user, project, repo = _registered(db, tmp_path)
+    (repo / ".gitignore").write_text("runs/\n")
+
+    run = await _dispatch(db, user, project)
+
+    assert run.git_sha == history.tip(project)
+    assert git("ls-tree", "-r", "--name-only", run.git_sha, "runs", cwd=repo) == ""
+    assert (repo / "runs" / str(run.id) / "record.yaml").is_file()
+
+
+async def test_a_rule_naming_the_config_leaves_the_run_folder_whole(
+    db: Session, tmp_path: Path
+) -> None:
+    user, project, repo = _registered(db, tmp_path)
+    (repo / ".gitignore").write_text("config.yaml\nrecord.yaml\n")
+    (repo / "config" / "mine.yaml").write_text("a: 1\n")
+
+    run = await _dispatch(db, user, project, configfile="config/mine.yaml")
+
+    assert _committed(repo, run.git_sha) == [
+        f"runs/{run.id}/config.yaml",
+        f"runs/{run.id}/record.yaml",
+    ]
+
+
+async def test_a_failing_run_commit_removes_the_run_folder(
+    db: Session, tmp_path: Path
+) -> None:
+    user, project, repo = _registered(db, tmp_path)
+    block_app_ref(repo)
+
+    with pytest.raises(UnavailableError, match="could not be committed"):
+        await _dispatch(db, user, project)
+
+    assert db.query(Run).count() == 0
+    assert list((repo / "runs").iterdir()) == []
+
+
+async def test_a_run_left_unpublished_meanwhile_refuses_before_the_run_commit(
+    db: Session, tmp_path: Path
+) -> None:
+    user, project, repo = _registered(db, tmp_path)
+
+    class _EndsARunUnpublished(FakeComputeBackend):
+        async def health(self) -> HealthResponse:
+            add_run(db, project=project).published = False
+            db.commit()
+            return await super().health()
+
+    settings_override(mode="server", runs={"exec_runtime": "microvm"})
+    install_fake_backend(_EndsARunUnpublished([]))
+
+    with pytest.raises(PublishPendingError):
+        await _dispatch(db, user, project)
+
+    assert not (repo / "runs").exists()
+    assert history.tip(project) == project.workflow_sha
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+async def test_unreadable_data_refuses_the_dispatch_by_name(
+    db: Session, tmp_path: Path
+) -> None:
+    user, project, repo = _registered(db, tmp_path)
+    (repo / ".gitignore").write_text("data/\n")
+    (repo / "data").mkdir()
+    (repo / "data" / "locked.csv").write_text("a\n")
+    (repo / "data" / "locked.csv").chmod(0)
+
+    with pytest.raises(ProjectFileError, match=r"'data/locked\.csv'"):
+        await _dispatch(db, user, project)
+
+    assert db.query(Run).count() == 0
+
+
+class _FailingHost(FakeComputeBackend):
+    async def health(self) -> HealthResponse:
+        msg = "exec host gone"
+        raise ConnectionError(msg)
+
+
+@pytest.mark.parametrize(
+    ("backend", "expected"),
+    [
+        (
+            FakeComputeBackend(
+                [],
+                health_response=HealthResponse(
+                    status="ok",
+                    transport=True,
+                    runtime="microvm",
+                    image_digest="sha256:abc",
+                ),
+            ),
+            "sha256:abc",
+        ),
+        (
+            FakeComputeBackend(
+                [],
+                health_response=HealthResponse(
+                    status="degraded", transport=False, runtime="microvm"
+                ),
+            ),
+            None,
+        ),
+        (_FailingHost([]), None),
+    ],
+    ids=["reachable", "unreachable", "failing"],
+)
+async def test_the_record_names_the_guest_image_the_exec_host_reports(
+    db: Session,
+    tmp_path: Path,
+    backend: FakeComputeBackend,
+    expected: str | None,
+) -> None:
+    user, project, repo = _registered(db, tmp_path)
+    settings_override(mode="server", runs={"exec_runtime": "microvm"})
+    install_fake_backend(backend)
+
+    run = await _dispatch(db, user, project)
+
+    assert _record(repo, run)["image"] == expected
+    assert backend.stop_calls == 1
 
 
 async def test_config_deviations_still_compare_against_the_pin(
@@ -179,7 +439,7 @@ async def test_a_turns_dispatch_and_its_end_each_commit_as_the_turn(
 
     db.refresh(project)
     first, second = history.turn_commits(project, [reply.id])
-    assert run.git_sha == first
+    assert git("rev-parse", f"{run.git_sha}^", cwd=repo) == first
     diff = history.turn_diff(project, [reply.id])
     assert (diff.parent, diff.commit) == (project.workflow_sha, second)
 
@@ -193,12 +453,12 @@ async def test_a_users_own_edit_is_not_the_dispatching_turns(
     # The user saves a file while the agent is thinking.
     (repo / "notes.md").write_text("user edit\n")
 
-    await _dispatch(db, user, project, agent_session_id=reply.session_id)
+    run = await _dispatch(db, user, project, agent_session_id=reply.session_id)
 
     db.refresh(project)
     diff = history.turn_diff(project, [reply.id])
     assert [f.path for f in diff.files] == ["Snakefile"]
-    log = git("log", "-1", "--format=%an|%s", "refs/pypsa-app/history", cwd=repo)
+    log = git("log", "-1", "--format=%an|%s", f"{run.git_sha}^", cwd=repo)
     assert log == f"{user.username}|Changes made outside the app"
 
 

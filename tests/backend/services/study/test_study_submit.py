@@ -38,6 +38,7 @@ from pypsa_app.backend.schemas.study import BundleReview, ReviewFinding
 from pypsa_app.backend.services.assistant.turn_actions import submit_session_bundle
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.runs.dispatch import RunCreateParams, dispatch_run
+from pypsa_app.backend.services.runs.folder import run_folder_for
 from pypsa_app.backend.services.study.gate import gate
 from pypsa_app.backend.services.study.lifecycle import open_study_of
 from pypsa_app.backend.services.study.review import (
@@ -50,11 +51,12 @@ from pypsa_app.backend.workdir.paths import (
     WorkflowNotReadyError,
     has_workflow,
     project_dir,
-    study_run_config_file,
-    study_run_configfile,
+    run_config_path,
+    session_dir,
 )
 from tests.support.agent_monitors import add_run
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
+from tests.support.git import git
 from tests.support.hubstore import hub_bucket
 from tests.support.knowledge import FIXTURE_TREE
 from tests.support.settings import EXEC_HOST_SETTINGS, settings_override
@@ -204,10 +206,8 @@ async def test_submit_dispatches_a_run_with_the_folded_config(
     assert submitted.ordinal == 1
     assert run.study_id == study.id
     assert run.agent_session_id == session.id
-    assert run.configfile == study_run_configfile(session.id, run.id)
-    assert run.configfile == (
-        f".pypsa-app/sessions/{session.id}/runs/{run.id}/config.yaml"
-    )
+    assert run.configfile == run_config_path(run.id)
+    assert run.configfile == f"runs/{run.id}/config.yaml"
     assert run.snakemake_args == [
         COMPOSED_TARGET,
         RENDERED_TARGET,
@@ -221,12 +221,17 @@ async def test_submit_dispatches_a_run_with_the_folded_config(
         "availability_rasters",
     ]
 
-    on_disk = study_run_config_file(project, session.id, run.id)
-    assert on_disk == project_dir(project) / run.configfile
-    cfg = yaml.safe_load(on_disk.read_text())
+    repo = Path(project.path)
+    committed = git("show", f"{run.git_sha}:{run.configfile}", cwd=repo)
+    cfg = yaml.safe_load(committed)
     assert cfg["renewable"]["onwind"]["capacity_per_sqkm"] == 4.0
     assert cfg["solving"]["solver"]["name"] == "highs"
     assert run.config_snapshot == submitted.spec.config_text
+    assert committed == run.config_snapshot.strip()
+    folder = run_folder_for(project, run.config_snapshot)
+    assert folder
+    assert git("log", "-1", "--format=%s", run.git_sha, cwd=repo) == f"Run {folder}"
+    assert not (session_dir(project, session.id) / "runs").exists()
 
 
 async def test_the_study_run_row_carries_the_snapshot_verify_and_trigger(
@@ -291,6 +296,8 @@ async def test_a_failing_gate_or_no_draft_dispatches_nothing(
 
     assert db.scalars(select(Run)).all() == []
     _assert_nothing_submitted(db, project, session)
+    repo = Path(project.path)
+    assert git("for-each-ref", "refs/pypsa-app/history", cwd=repo) == ""
 
 
 async def test_an_inactive_named_backend_leaves_nothing_behind(
@@ -332,9 +339,7 @@ def _assert_nothing_submitted(
     db: Session, project: Project, session: AgentSession
 ) -> None:
     assert db.scalars(select(StudyRun)).all() == []
-    assert not (
-        project_dir(project) / ".pypsa-app" / "sessions" / str(session.id) / "runs"
-    ).exists()
+    assert not (project_dir(project) / "runs").exists()
 
 
 async def test_a_cold_provisioned_workdir_is_restored_before_it_submits(
@@ -476,8 +481,13 @@ async def test_a_failed_dispatch_leaves_neither_the_run_nor_its_row(
     user, project, _, study = _study(db, tmp_path)
     run_id, params = _dispatch_params(project, study)
 
-    def boom(*_args: object, **_kwargs: object) -> None:
-        raise RuntimeError("enqueue failed")
+    enqueue = queue.enqueue
+
+    def boom(db_: Session, kind: str, *args: object, **kwargs: object) -> object:
+        # The run commit enqueues a publish before the run's own transaction.
+        if kind == "run":
+            raise RuntimeError("enqueue failed")
+        return enqueue(db_, kind, *args, **kwargs)
 
     monkeypatch.setattr(queue, "enqueue", boom)
 
@@ -513,9 +523,7 @@ async def test_session_submit_returns_the_run_and_arms_a_monitor(
     )
 
     assert body.name == "bundle-o1"
-    assert body.configfile == (
-        f".pypsa-app/sessions/{session.id}/runs/{body.run_id}/config.yaml"
-    )
+    assert body.configfile == run_config_path(body.run_id)
     assert RENDERED_TARGET in body.targets
     assert body.ref == f':run{{id="{body.run_id}"}}'
     with new_session() as fresh:

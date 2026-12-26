@@ -44,6 +44,7 @@ from pypsa_app.worker.jobs.run._finalize import _epilogue
 from pypsa_app.worker.jobs.run._launch import (
     _load_spec,
     _mint_store_token,
+    _put_config_back,
     _stop_requested,
     launch,
     prepare,
@@ -233,15 +234,19 @@ def _restore_workdir(run_id: uuid.UUID, *, eager: bool, store_mode: bool) -> boo
         if unfinished:
             # Else the commit takes the files not placed yet as deleted.
             ensure_current(project_id, progress=progress, own_run=run_id, eager=eager)
+        _put_config_back(run_id)
         # Ahead of the publish, so the run is of a commit and its snapshot holds it.
         try:
             commit_pending(project_id, user_id=user_id)
         except Exception as exc:
             raise CommitFailedError(exc) from exc
-        if store_mode and (
-            not settings.store_bucket_enabled or _unpublished(project_id)
-        ):
-            # So agent edits and uploads reach the version the cluster materialises.
+        # The bucket must hold an input before the run overwrites it, and a cluster
+        # materialises what this publishes.
+        if settings.store_bucket_enabled:
+            publish = _unpublished(project_id)
+        else:
+            publish = store_mode
+        if publish:
             publish_project(project_id)
         ensure_current(project_id, progress=progress, own_run=run_id, eager=eager)
     except Exception as exc:

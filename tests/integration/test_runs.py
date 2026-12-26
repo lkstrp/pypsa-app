@@ -5,11 +5,13 @@ test overlay serves, so a green run means the API, worker, backend registry, run
 pixi, snakemake and shared project tree work together.
 """
 
+import hashlib
 import time
 from typing import Any
 from uuid import uuid4
 
 import httpx
+import yaml
 
 from tests.integration.helpers import (
     FIXTURE_WORKFLOW_URL,
@@ -24,6 +26,7 @@ from tests.integration.helpers import (
     read_project_file,
     rule_cached_count,
     run_jobs,
+    service_shell,
     submit_run,
 )
 from tests.support.waiting import wait_for
@@ -161,6 +164,65 @@ def test_run_output_network_is_converted_and_stamped_with_the_run(
     assert entry["state"] == "ready", entry.get("error") or entry
     assert entry["run_id"] == run["id"], entry
     assert entry["source_path"] == "results/network.nc", entry
+
+
+def test_run_keeps_its_input_list_and_commits_its_config(
+    api: httpx.Client, project: dict[str, Any], local_backend_id: str
+) -> None:
+    """The run's commit holds its folder, and the API lists the data it started on."""
+    ensure_workflow(api, project)
+    path = f"data/it-{uuid4().hex[:8]}.csv"
+    content = f"sample,value\n{uuid4().hex},1\n".encode()
+    uploaded = api.post(
+        f"/api/v1/projects/{project['id']}/workdir/files",
+        data={"path": path},
+        files={"file": ("input.csv", content, "text/csv")},
+    )
+    assert uploaded.status_code == 201, uploaded.text
+
+    run = submit_run(api, project, local_backend_id, "config/config.yaml")
+    status = poll_run(api, run["id"], until=TERMINAL, timeout=RUN_TIMEOUT)
+    assert status == "COMPLETED"
+
+    response = api.get(f"/api/v1/runs/{run['id']}/inputs", params={"limit": 10_000})
+    assert response.status_code == 200, response.text
+    listed = {item["path"]: item for item in response.json()["items"]}
+    assert listed[path] == {
+        "path": path,
+        "size": len(content),
+        "hash": hashlib.sha256(content).hexdigest(),
+        "reason": None,
+    }
+
+    config = api.get(f"/api/v1/runs/{run['id']}/config")
+    assert config.status_code == 200, config.text
+    folder = f"runs/{run['id']}"
+    record_file = read_project_file(api, project, f"{folder}/record.yaml")
+    assert record_file.status_code == 200, record_file.text
+    record = yaml.safe_load(record_file.text)
+    assert record["id"] == run["id"]
+    assert {
+        item["path"]: (item.get("size"), item.get("sha256"), item.get("reason"))
+        for item in record["inputs"]
+    } == {
+        item["path"]: (item["size"], item["hash"], item["reason"])
+        for item in listed.values()
+    }
+
+    finished = api.get(f"/api/v1/runs/{run['id']}")
+    assert finished.status_code == 200, finished.text
+    pinned = api.get(f"/api/v1/projects/{project['id']}")
+    assert pinned.status_code == 200, pinned.text
+    git_sha = finished.json()["git_sha"]
+    assert git_sha
+    assert git_sha != pinned.json()["workflow_sha"]
+    committed = service_shell(
+        "worker",
+        'git -C "$1" show "$2"',
+        f"{_PROJECTS_ROOT}/{project['id']}",
+        f"{git_sha}:{folder}/config.yaml",
+    )
+    assert committed == config.text
 
 
 def test_failing_run_reaches_a_failed_status(

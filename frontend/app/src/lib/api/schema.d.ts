@@ -1991,6 +1991,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/runs/{run_id}/inputs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Run Inputs
+         * @description List the data files the workdir held at dispatch, by path.
+         */
+        get: operations["get_run_inputs_api_v1_runs__run_id__inputs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/runs/{run_id}/jobs": {
         parameters: {
             query?: never;
@@ -6626,6 +6646,32 @@ export interface components {
              * @description The run's version of the file is still stored
              */
             kept: boolean;
+        };
+        /**
+         * RunInputFile
+         * @description A data file the run found in the workdir, outside git.
+         */
+        RunInputFile: {
+            /** Hash */
+            hash: string | null;
+            /** Path */
+            path: string;
+            /** Reason */
+            reason: string | null;
+            /** Size */
+            size: number | null;
+        };
+        /**
+         * RunInputsResponse
+         * @description One page of a run's inputs, ``total`` and ``total_size`` cover all of them.
+         */
+        RunInputsResponse: {
+            /** Items */
+            items: components["schemas"]["RunInputFile"][];
+            /** Total */
+            total: number;
+            /** Total Size */
+            total_size: number;
         };
         /**
          * RunJobCache
@@ -11864,6 +11910,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConfigDeviationsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_inputs_api_v1_runs__run_id__inputs_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Run UUID */
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunInputsResponse"];
                 };
             };
             /** @description Validation Error */

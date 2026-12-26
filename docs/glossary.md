@@ -53,6 +53,13 @@ that changed none has no commit.
 The commit of changed and new files, except ignored ones, that came from outside a turn, such as
 an upload or a run writing into the project, authored by the user it is credited to.
 
+## Run folder
+
+`runs/<run id>/` in a project's tree: the config a run reads and the record of its command, image
+and data inputs. The app writes and commits it at dispatch, unless the workflow ignores `runs/`.
+It is not the `run_folder` of a run or network, which names the folder under `results/` a run writes to.
+See [workdirs](workdirs.md#run-folder).
+
 ## Snapshot
 
 One version of a project's tree: every file by path, content hash, size, mtime and mode, plus the

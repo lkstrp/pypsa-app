@@ -624,7 +624,8 @@ async def test_an_upload_a_turn_with_a_run_and_its_undo_make_one_history(
     db.expire_all()
     assert db.get(Run, run_id).status is RunStatus.COMPLETED
     first_turn_commit = history.turn_commits(project, [reply_id])[0]
-    assert db.get(Run, run_id).git_sha == first_turn_commit
+    run_commit = db.get(Run, run_id).git_sha
+    assert git("rev-parse", f"{run_commit}^", cwd=wd) == first_turn_commit
 
     undo_turn(db, access, session.id, reply_id)
 
@@ -632,8 +633,14 @@ async def test_an_upload_a_turn_with_a_run_and_its_undo_make_one_history(
     tip = history.tip(project)
     authors = git("log", "--reverse", "--format=%an", f"{pin}..{tip}", cwd=wd)
     assistant = history.ASSISTANT.name
-    assert authors.splitlines() == [user.username, assistant, assistant, user.username]
-    assert db.get(Run, run_id).git_sha == first_turn_commit
+    assert authors.splitlines() == [
+        user.username,
+        assistant,
+        user.username,
+        assistant,
+        user.username,
+    ]
+    assert db.get(Run, run_id).git_sha == run_commit
     assert (wd / "notes.md").read_text() == "uploaded\n"
     assert (wd / "config.yaml").read_text() == "clusters: 5\n"
     if registered:

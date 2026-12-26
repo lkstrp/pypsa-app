@@ -6,6 +6,7 @@ import hashlib
 import importlib
 import json
 import os
+import shutil
 import stat
 import time
 from pathlib import Path
@@ -18,6 +19,7 @@ from runner.plugin.pypsa_app_snapshot._walk import (
     load_other,
     load_state,
     walk,
+    walk_live,
 )
 from tests.support.xattr import plant_guest_stat
 
@@ -525,3 +527,129 @@ def test_walk_excludes_in_any_case_and_keeps_git_like_names(tmp_path: Path) -> N
     assert [(s.path, s.reason) for s in result.skipped] == [
         (".Snakemake", "outside_root")
     ]
+
+
+def no_skip(_path: str) -> bool:
+    return False
+
+
+def test_walk_live_rehashes_nothing_and_leaves_the_walk_state_alone(
+    tmp_path: Path,
+) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    walked = put(work, "walked.txt", b"aaaa")
+    walk(work, tier)
+    later = put(work, "later.txt", b"cccc")
+    state = (work / ".pypsa-app/state/walk.json").read_bytes()
+    first = walk_live(work, tier, skip=no_skip)
+
+    # With size, mtime and inode unchanged, a cached hash beats the new bytes.
+    for path in (walked, later):
+        path.write_bytes(b"bbbb")
+        os.utime(path, ns=(1_600_000_000 * 10**9,) * 2)
+    second = walk_live(work, tier, skip=no_skip)
+
+    expected = {"walked.txt": sha(b"aaaa"), "later.txt": sha(b"cccc")}
+    assert by_path(first.files) == expected
+    assert by_path(second.files) == expected
+    assert (work / ".pypsa-app/state/walk.json").read_bytes() == state
+
+
+def test_walk_live_goes_on_from_the_hashes_of_a_stopped_walk(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    for name in ("a.txt", "b.txt", "c.txt"):
+        put(work, name, name.encode())
+    hashed: list[str] = []
+
+    def one_per_walk(path: Path) -> str:
+        if hashed:
+            raise RuntimeError
+        hashed.append(path.name)
+        return hash_file(path)
+
+    for name in ("a.txt", "b.txt"):
+        with pytest.raises(RuntimeError):
+            walk_live(work, tier, skip=no_skip, hasher=one_per_walk)
+        assert hashed == [name]
+        hashed.clear()
+
+    result = walk_live(work, tier, skip=no_skip, hasher=one_per_walk)
+
+    assert hashed == ["c.txt"]
+    assert len(result.files) == 3
+
+
+def test_walk_live_leaves_out_what_vanishes_during_the_scan(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    put(work, "a.txt", b"a")
+    put(work, "gone.txt", b"g")
+    put(work, "gone_dir/x.txt", b"x")
+
+    def vanish(path: str) -> bool:
+        if path == "gone.txt":
+            (work / "gone.txt").unlink()
+        if path == "gone_dir/":
+            shutil.rmtree(work / "gone_dir")
+        return False
+
+    result = walk_live(work, tier, skip=vanish)
+
+    assert by_path(result.files) == {"a.txt": sha(b"a")}
+    assert result.skipped == []
+
+
+def test_walk_live_never_enters_a_skipped_folder(tmp_path: Path) -> None:
+    work, tier, outside = tmp_path / "work", tmp_path / "tier", tmp_path / "outside"
+    outside.mkdir()
+    put(work, "logs/run.log", b"log")
+    put(work, "data/logs", b"a file")
+    (work / "results").symlink_to(outside)
+    asked: list[str] = []
+
+    def skip(path: str) -> bool:
+        asked.append(path)
+        return path in ("logs/", "results/")
+
+    result = walk_live(work, tier, skip=skip)
+
+    assert [r.path for r in result.files] == ["data/logs"]
+    assert result.skipped == []
+    assert "logs/run.log" not in asked
+
+
+def test_walk_live_writes_no_cache_through_a_linked_state_folder(
+    tmp_path: Path,
+) -> None:
+    work, tier, outside = tmp_path / "work", tmp_path / "tier", tmp_path / "outside"
+    outside.mkdir()
+    put(work, "a.txt", b"a")
+    (work / ".pypsa-app").mkdir()
+    (work / ".pypsa-app/state").symlink_to(outside)
+
+    result = walk_live(work, tier, skip=no_skip)
+
+    assert by_path(result.files) == {"a.txt": sha(b"a")}
+    assert list(outside.iterdir()) == []
+
+
+def test_walk_live_keeps_a_repointed_link_whose_blob_left_the_tier(
+    tmp_path: Path,
+) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    old = put(tier, f"objects/{sha(b'old')[:2]}/{sha(b'old')}", b"old")
+    new = put(tier, f"objects/{sha(b'newer')[:2]}/{sha(b'newer')}", b"newer")
+    work.mkdir()
+    link = work / "x.nc"
+    link.symlink_to(old)
+    walk(work, tier)
+    link.unlink()
+    link.symlink_to(new)
+    walk_live(work, tier, skip=no_skip)
+    new.unlink()
+
+    result = walk_live(work, tier, skip=no_skip)
+
+    assert [(r.path, r.hash, r.size) for r in result.files] == [
+        ("x.nc", sha(b"newer"), len(b"newer"))
+    ]
+    assert result.skipped == []

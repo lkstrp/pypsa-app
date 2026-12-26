@@ -6,12 +6,12 @@ import json
 import logging
 import shutil
 import uuid
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.bucket import bucket
 from pypsa_app.backend.bucket.tiered import TieredStore
-from pypsa_app.backend.errors import ConflictError, ErrorCode, NotFoundError
+from pypsa_app.backend.errors import ConflictError, ErrorCode
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.record import (
     RECORD_SUFFIX,
@@ -156,9 +156,19 @@ UPLOADS_DIR = "networks"
 # runner's temp files.
 EXCLUDE_LINES = (f"{APP_DIR}/", f"*{RECORD_SUFFIX}/", ".script-*")
 
+# One folder per run, committed with the config it reads and its record.
+RUNS_DIR = "runs"
+# The run folders alone, as a workflow may keep files of its own in `runs/`.
+RUN_FOLDERS_GLOB = f"{RUNS_DIR}/{'-'.join('?' * n for n in (8, 4, 4, 4, 12))}"
+
+_RUN_CONFIG = "config.yaml"
+_RUN_RECORD = "record.yaml"
+# What the app writes into a run folder.
+RUN_FILES = (_RUN_CONFIG, _RUN_RECORD)
+
 
 def exclude_app_dir(path: Path, *, best_effort: bool = False) -> None:
-    """Keep `.pypsa-app/` and the script runner's temp files out of git status.
+    """Keep the app's own files and the run folders out of git status.
 
     Idempotent.
 
@@ -170,7 +180,8 @@ def exclude_app_dir(path: Path, *, best_effort: bool = False) -> None:
     try:
         current = exclude.read_text() if exclude.exists() else ""
         existing = {line.strip() for line in current.splitlines()}
-        missing = [line for line in EXCLUDE_LINES if line not in existing]
+        wanted = (*EXCLUDE_LINES, f"/{RUN_FOLDERS_GLOB}/")
+        missing = [line for line in wanted if line not in existing]
         if not missing:
             return
         info.mkdir(parents=True, exist_ok=True)
@@ -185,6 +196,36 @@ def exclude_app_dir(path: Path, *, best_effort: bool = False) -> None:
 
 # Machine-local snapshot bookkeeping inside the app dir, never published.
 SNAPSHOT_STATE_DIR = f"{APP_DIR}/state"
+
+
+def run_folder(run_id: uuid.UUID) -> str:
+    """Return the project-relative folder of one run."""
+    return f"{RUNS_DIR}/{run_id}"
+
+
+def run_config_path(run_id: uuid.UUID) -> str:
+    """Return the project-relative config a run reads."""
+    return f"{run_folder(run_id)}/{_RUN_CONFIG}"
+
+
+def run_record_path(run_id: uuid.UUID) -> str:
+    """Return the project-relative record of a run."""
+    return f"{run_folder(run_id)}/{_RUN_RECORD}"
+
+
+_NO_INPUTS_ANYWHERE = (APP_DIR, ".snakemake")
+_NO_INPUTS_AT_TOP = ("logs", "benchmarks")
+
+
+def holds_no_inputs(folder: str) -> bool:
+    """Whether a run reads no data from the folder at project-relative `folder`."""
+    name = folder.rsplit("/", 1)[-1]
+    return (
+        name in _NO_INPUTS_ANYWHERE
+        or name.endswith(RECORD_SUFFIX)
+        or folder in _NO_INPUTS_AT_TOP
+        or (folder.count("/") == 1 and Path(folder).match(RUN_FOLDERS_GLOB))
+    )
 
 
 def snapshot_marker(workdir: Path) -> Path:
@@ -215,24 +256,6 @@ def is_half_rebuilt(project: Project) -> bool:
 def app_dir(project: Project) -> Path:
     """Return the app-owned dir inside the checkout. Pure path math, no I/O."""
     return project_dir(project) / APP_DIR
-
-
-def app_dir_file(project: Project, rel_path: str) -> Path | None:
-    """Return the file a workdir-relative key under the app dir names.
-
-    The result is None when the key is not under it.
-
-    Raises NotFoundError when the key is missing or resolves outside the app dir.
-    """
-    parts = PurePosixPath(rel_path).parts
-    if parts[:1] != (APP_DIR,) or len(parts) == 1:
-        return None
-    root = app_dir(project).resolve()
-    path = (project_dir(project) / rel_path).resolve()
-    if ".." in parts or not path.is_relative_to(root) or not path.is_file():
-        msg = f"No app file at {rel_path}"
-        raise NotFoundError(msg)
-    return path
 
 
 _IDENTITY_NAME = "project.json"
@@ -286,42 +309,6 @@ def create_session_dir(project: Project, session_id: uuid.UUID) -> Path:
     path = session_dir(project, session_id)
     path.mkdir(parents=True, exist_ok=True)
     return path
-
-
-SESSION_RUNS_DIR = "runs"
-
-
-def study_run_configfile(session_id: uuid.UUID, run_id: uuid.UUID) -> str:
-    """Return the workdir-relative path of a study run's folded config."""
-    return f"{APP_DIR}/sessions/{session_id}/{SESSION_RUNS_DIR}/{run_id}/config.yaml"
-
-
-def is_study_run_configfile(rel_path: str) -> bool:
-    """Whether a workdir-relative key has the shape `study_run_configfile` builds."""
-    match PurePosixPath(rel_path).parts:
-        case (app, "sessions", session, runs, run, "config.yaml"):
-            return (
-                app == APP_DIR
-                and runs == SESSION_RUNS_DIR
-                and ".." not in (session, run)
-            )
-        case _:
-            return False
-
-
-def study_run_config_file(
-    project: Project, session_id: uuid.UUID, run_id: uuid.UUID
-) -> Path:
-    """Return the path a study run's folded config writes to.
-
-    Its dir is created, gated on the checkout.
-    """
-    if not has_workflow(project):
-        raise not_ready_error(project)
-    sdir = create_session_dir(project, session_id)
-    path = sdir / SESSION_RUNS_DIR / str(run_id)
-    path.mkdir(parents=True, exist_ok=True)
-    return path / "config.yaml"
 
 
 SESSION_REVIEW_DIR = "review"

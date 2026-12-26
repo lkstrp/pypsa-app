@@ -17,6 +17,7 @@ from runner.snakemake_args import (
     parse,
     parse_client_args,
     render,
+    targets,
 )
 
 
@@ -237,6 +238,23 @@ def test_client_boundary_refuses_denied_flags() -> None:
 def test_listed_flags_after_double_dash_are_positionals() -> None:
     argv = ["--", "--profile", "-n", "--touch", "--configfile"]
     assert parse_client_args(argv).positionals == tuple(argv[1:])
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["a", "b", "--cores", "4"], ["a", "b"]),
+        (["--forceall", "a"], ["a"]),
+        (["-pF", "a", "b"], ["a", "b"]),
+        (["-j", "4"], []),
+        (["-pj", "4", "--", "a", "-b"], ["a", "-b"]),
+    ],
+    ids=["leading", "switch", "cluster", "value", "double-dash"],
+)
+def test_targets_are_the_bare_words_no_flag_can_take(
+    argv: list[str], expected: list[str]
+) -> None:
+    assert targets(argv) == expected
 
 
 def test_empty_name_with_value_is_opaque_not_denied() -> None:

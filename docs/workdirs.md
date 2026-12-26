@@ -19,7 +19,9 @@ writes are:
   `networks/<stem><suffix>`: a hardlink of the app's staged file or a copy of a user's, deliberately
   not git-excluded since it is the project's input and its per-upload name would only accumulate
   exclude lines);
-- the idempotent `.pypsa-app/`, `*.record/` and `.script-*` lines in `.git/info/exclude`;
+- the [run folder](#run-folder) `runs/<run id>/` of each run, which stays when the project is
+  deleted;
+- the idempotent `.pypsa-app/`, `*.record/`, `.script-*` and run folder lines in `.git/info/exclude`;
 - the [history](#history) on `refs/pypsa-app/history`, with the git objects it needs;
 - after a run on a remote backend, the files that run produced, pulled newer-local-wins and never
   deleting anything local. This is the local-mode path: with a bucket configured, a cluster run
@@ -74,8 +76,10 @@ user makes there are not part of the app's history beyond being its starting poi
   committed them, else the app. The subject names the upload, edit or run where known, and a run
   that is still going counts for what changed since it started. A file written through the app after
   a running turn last changed it belongs here, not to the turn, also while a tool call runs.
-- **Runs.** A dispatch commits pending changes first, and so does each attempt to launch the run,
-  which may have waited for a free slot. The run records the commit it ran.
+- **Runs.** A dispatch commits pending changes first, then the [run folder](#run-folder) alone,
+  authored by the dispatching user with the subject `Run <name>` and a `Run` trailer. Each attempt
+  to launch the run, which may have waited for a free slot, commits pending changes again. The run
+  records the commit it ran, which is the run folder's commit or a later one that contains it.
 - **Undo.** Undo of the last turn adds a commit that reverts the turn's and restores its files. A
   file changed since is kept, and so is a link that leads out of the project or could together with
   another link. History is never rewritten.
@@ -90,6 +94,41 @@ restores one the turn's commit deleted. Files are stored as they are on disk: no
 global git setting applies. A file that is over the upload limit or that the app may not read
 refuses the commit, and a run dispatch with it, by name. A turn that edited files names it on its
 card.
+
+### Run folder
+
+Every run gets `runs/<run id>/`, written by the app at dispatch:
+
+- `config.yaml` is the config the run reads, byte for byte as it was at dispatch, or the folded
+  config of a study run. A change to it while the run is queued is undone at launch. A run without a
+  config file has none. A missing or unreadable config file
+  refuses the dispatch with 422.
+- `record.yaml` holds `id`, `name`, `command` (`snakemake` with the run folder's config and the
+  run's arguments, without the other flags the app adds), `targets`, `snakemake_args`,
+  `config_source` (the config file the user picked, null for a study run), `image` (the guest image
+  digest, null where none is used or it is unknown) and `inputs`, one line per file as `{"path",
+  "size", "sha256"}`, or `{"path", "reason"}` for a file that cannot be hashed: `outside_root` (a
+  link leading outside the project), `dangling`, `special` or `invalid` (the name).
+
+The inputs are the files the commit does not hold, hashed from the workdir at dispatch: untracked
+files and retrieved files of the snapshot that are not on disk. Left out are
+`store.exclude_patterns`, `.pypsa-app/`, `.snakemake/`, `*.record/`, the run folders in `runs/`, the
+top-level `logs/` and `benchmarks/`, and the results folder apart from the run's own. Result hashes
+are not recorded. The app keeps the same list with the run (`GET /api/v1/runs/{id}/inputs`), and it
+outlives [retention](#eviction-and-retention) until the run is deleted. The file contents are kept
+only for runs a study cites, and only with a bucket.
+
+A file over 100 GB that has no cached hash refuses the dispatch with 422. Hashing that takes over
+two minutes refuses it with 503 and keeps the hashes it has, so another try goes on from there.
+
+`targets` lists the arguments that are targets for certain: those at the start, after a flag known
+to take no value and after `--`. A word after any other flag may be its value, so it is only in
+`snakemake_args`.
+
+A workflow whose `.gitignore` ignores `runs/` gets no folder in its commits: the app writes it to
+disk, adds nothing by force, and the run records the current commit. A rule that only matches a file
+name, such as `config.yaml`, does not keep the app's two files out. The app's own line in
+`.git/info/exclude` only keeps the folders out of `git status`, they are committed all the same.
 
 ## Snapshots
 
@@ -121,7 +160,9 @@ assistant turn ended), `upload` (a file or network upload), `write` (a file writ
 record, a study review or a fill) and `backfill` (`publish-all`). One worker `publish` job per
 project consumes the requests under the project row lock, so a change between a walk and the job
 marking done is never lost. When the store answers a retried run publish from its earlier result and
-later requests are pending, a second publish without the run id follows. The hub drives the snapshot
+later requests are pending, a second publish without the run id follows. With a bucket, a worker
+also publishes a project's pending changes before it launches a run, so a run that overwrites an
+input leaves the old content in the bucket. A failed publish fails the run. The hub drives the snapshot
 library in-process; the HTTP routes under `/api/v1/store/projects/<id>/snapshots`
 exist for phase 2 and #790.
 
@@ -137,8 +178,9 @@ local mode, so edits between cluster runs stay unversioned.
 publish is pending, `true` once it is in the snapshot, and null for a run that never touched the
 workdir, which never blocks. While a project's latest run is unpublished, creating a new run
 answers 409 `publish_pending`, and the response carries that run's id. Publish never gives up:
-it backs off from 30 s doubling to 10 min with no attempts cap, because a bucket outage must cost
-delay, never compute. It snoozes instead while a run is live on the project, and a new request
+it backs off from 30 s doubling to 10 min with no attempts cap, because a bucket outage must never
+cost the results of a run that has launched. Only the publish ahead of a launch fails its run, which
+has computed nothing yet. It snoozes instead while a run is live on the project, and a new request
 wakes a waiting job at once.
 
 **Cluster runs.** A `slurm-ssh` run proposes its own tree. The hub merges the proposal by path
@@ -198,7 +240,8 @@ every turn, upload, write or backfill version for N days, the current version al
 pinned version forever. A dropped version loses its row and its bucket index object.
 
 **Collector** (`PYPSA_APP_STORE_GC_INTERVAL_SECONDS`, `PYPSA_APP_STORE_GC_GRACE_SECONDS`). Marks every hash named by
-a retained snapshot, a cache pointer, a run's console-log blob and a pending upload, and deletes
+a retained snapshot, a cache pointer, a run's console-log blob, a pending upload and the hashed
+inputs of runs a study cites (held until the study or the run is deleted), and deletes
 the rest from the bucket once a blob has been unreachable for the grace and its object is older
 than the grace. A pending upload row (digest and run) protects its blob while the run is
 unpublished or its token is valid, and goes when a commit names the blob. The cache cap
@@ -252,7 +295,7 @@ A run's console log (`GET /runs/{id}/logs`) and `networks/export` stay on the ap
 ## App-owned state
 
 App-owned state lives in a git-excluded `.pypsa-app/` inside the workdir, holding `project.json`,
-per-run config files and the runner's per-run control files. Dot-prefixed paths never surface through the API. The database holds
+the config of a study review session and the runner's per-run control files. Dot-prefixed paths never surface through the API. The database holds
 every other fact the app coordinates on.
 
 ## Charts

@@ -70,6 +70,9 @@ uploads. With neither, the cache is local only.
 
 ## Execution
 
+A run reads its config from its [run folder](workdirs.md#run-folder), `runs/<run id>/`, so editing
+the picked config file after dispatch changes nothing.
+
 A run's page has an Execution tab and an Outputs tab. Execution is a depth chart of the run's jobs
 with three tiers of detail, plus a console.
 
@@ -152,10 +155,16 @@ Runs are created via `POST /api/v1/runs/` with a JSON body. The `Accept: applica
 is required, otherwise the SPA catch-all serves HTML. Every run belongs to a project and executes in
 that project's workdir. In server mode dispatch fills an unfilled project from its template, so a new
 project of a registered model needs no setup call. In local mode the project must be a registered
-checkout. `GET /api/v1/projects/{id}/workflow` reports its status. Key fields:
+checkout. `GET /api/v1/projects/{id}/workflow` reports its status.
+
+Dispatch commits pending changes, writes the [run folder](workdirs.md#run-folder) with the config
+and a record of the command, image and data inputs, and commits it, unless the workflow ignores
+`runs/`. `GET /api/v1/runs/{id}/inputs?limit=&offset=` returns the input list
+(`items`, `total`, `total_size`). The list outlives snapshot retention, while the input files are
+kept only for runs a study cites. Key fields:
 
 - `project_id` (required): UUID of the project the run belongs to
-- `configfile`: path to a config file in the workflow repo
+- `configfile`: path to a config file in the workflow repo. A missing or unreadable one is a 422
 - `backend_id`: UUID of the compute backend (`GET /api/v1/runs/backends` lists them)
 
 A **validation run** is a normal run using `config/test/config.validator.yaml` as the configfile,

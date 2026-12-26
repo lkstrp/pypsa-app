@@ -10887,6 +10887,83 @@
     "title": "RunFileComparison",
     "type": "object"
    },
+   "RunInputFile": {
+    "description": "A data file the run found in the workdir, outside git.",
+    "properties": {
+     "hash": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Hash"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reason"
+     },
+     "size": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Size"
+     }
+    },
+    "required": [
+     "path",
+     "size",
+     "hash",
+     "reason"
+    ],
+    "title": "RunInputFile",
+    "type": "object"
+   },
+   "RunInputsResponse": {
+    "description": "One page of a run's inputs, ``total`` and ``total_size`` cover all of them.",
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/RunInputFile"
+      },
+      "title": "Items",
+      "type": "array"
+     },
+     "total": {
+      "title": "Total",
+      "type": "integer"
+     },
+     "total_size": {
+      "title": "Total Size",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "items",
+     "total",
+     "total_size"
+    ],
+    "title": "RunInputsResponse",
+    "type": "object"
+   },
    "RunJobCache": {
     "description": "Whether a completed job reused or populated Snakemake's job cache.",
     "enum": [
@@ -21536,6 +21613,76 @@
      }
     },
     "summary": "Get Run Config Deviations",
+    "tags": [
+     "runs"
+    ]
+   }
+  },
+  "/api/v1/runs/{run_id}/inputs": {
+   "get": {
+    "description": "List the data files the workdir held at dispatch, by path.",
+    "operationId": "get_run_inputs_api_v1_runs__run_id__inputs_get",
+    "parameters": [
+     {
+      "description": "Run UUID",
+      "in": "path",
+      "name": "run_id",
+      "required": true,
+      "schema": {
+       "description": "Run UUID",
+       "format": "uuid",
+       "title": "Run Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 1000,
+       "maximum": 10000,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "offset",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 9223372036854775807,
+       "minimum": 0,
+       "title": "Offset",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RunInputsResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Run Inputs",
     "tags": [
      "runs"
     ]

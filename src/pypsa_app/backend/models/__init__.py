@@ -49,6 +49,7 @@ from pypsa_app.backend.models.projects import (
 from pypsa_app.backend.models.runs import (
     ComputeBackendRow,
     Run,
+    RunInput,
     RunJob,
     RunJobCache,
     RunJobCauseClass,
@@ -110,6 +111,7 @@ __all__ = [
     "ProjectMember",
     "ProjectRole",
     "Run",
+    "RunInput",
     "RunJob",
     "RunJobCache",
     "RunJobCauseClass",

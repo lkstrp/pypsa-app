@@ -19,6 +19,7 @@ from pypsa_app.backend.models import (
     Project,
     ProjectRole,
     Run,
+    RunInput,
     RunJob,
     RunJobCache,
     RunJobCauseClass,
@@ -84,6 +85,60 @@ def test_get_own_run(app: FastAPI, db: Session) -> None:
     assert body["failed_job"] is None
     assert body["backend"]["name"] == "local"
     assert "networks" not in body
+
+
+def test_run_inputs_are_paged_by_path_with_totals(app: FastAPI, db: Session) -> None:
+    project = add_project(db, admin_user(db))
+    run, other = add_run(db, project), add_run(db, project)
+    db.add_all(
+        [
+            RunInput(run_id=run.id, path="data/c", reason="dangling"),
+            RunInput(run_id=run.id, path="data/a", size=5, hash="a" * 64),
+            RunInput(run_id=run.id, path="data/b", size=7, hash="b" * 64),
+            RunInput(run_id=other.id, path="data/z", size=100, hash="c" * 64),
+        ]
+    )
+    db.commit()
+    client = TestClient(app)
+
+    first = client.get(f"/runs/{run.id}/inputs", params={"limit": 2}).json()
+    rest = client.get(f"/runs/{run.id}/inputs", params={"offset": 2}).json()
+
+    assert first == {
+        "items": [
+            {"path": "data/a", "size": 5, "hash": "a" * 64, "reason": None},
+            {"path": "data/b", "size": 7, "hash": "b" * 64, "reason": None},
+        ],
+        "total": 3,
+        "total_size": 12,
+    }
+    assert rest == {
+        "items": [{"path": "data/c", "size": None, "hash": None, "reason": "dangling"}],
+        "total": 3,
+        "total_size": 12,
+    }
+
+
+def test_a_run_without_inputs_lists_none(app: FastAPI, db: Session) -> None:
+    run = add_run(db, add_project(db, admin_user(db)))
+
+    res = TestClient(app).get(f"/runs/{run.id}/inputs")
+
+    assert res.json() == {"items": [], "total": 0, "total_size": 0}
+
+
+@pytest.mark.parametrize(
+    "params",
+    [{"limit": 0}, {"limit": 10001}, {"offset": -1}, {"offset": 2**63}],
+)
+def test_run_inputs_refuse_a_page_out_of_bounds(
+    app: FastAPI, db: Session, params: dict[str, int]
+) -> None:
+    run = add_run(db, add_project(db, admin_user(db)))
+
+    res = TestClient(app).get(f"/runs/{run.id}/inputs", params=params)
+
+    assert res.status_code == 422
 
 
 def _spend(db: Session, run: Run, amount: int) -> None:

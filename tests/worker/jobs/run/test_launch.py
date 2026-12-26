@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
 import uuid
@@ -28,6 +29,10 @@ from pypsa_app.backend.services.projects.publish import publish_project
 from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.compute import BackendBusyError
 from pypsa_app.backend.services.runs.console import _files
+from pypsa_app.backend.services.runs.dispatch import (
+    RunCreateParams,
+    dispatch_run,
+)
 from pypsa_app.backend.services.runs.record import job_rows
 from pypsa_app.backend.services.runs.status import (
     REASON_COMMIT_FAILED,
@@ -69,6 +74,7 @@ from tests.support.git import block_app_ref, git
 from tests.support.jobs import assert_one_archive_log
 from tests.support.settings import settings_override
 from tests.support.timing import FakeClock, fast_timing
+from tests.support.users import add_user, editor_access
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -614,6 +620,57 @@ async def test_a_registered_folder_hands_over_the_app_refs_commit(
     assert commit != head
 
 
+async def test_a_run_launches_the_config_of_its_folder_not_the_edited_pick(
+    db: Session,
+) -> None:
+    project = _project(db)
+    _filled_checkout(db, project)
+    wd = project_dir(project)
+    (wd / "mine.yaml").write_text("a: 1\n")
+    user = add_user(db)
+    run = await dispatch_run(
+        db,
+        access=editor_access(project, user),
+        backend=_backend(db),
+        params=RunCreateParams(workflow="w", configfile="mine.yaml"),
+    )
+    (wd / "mine.yaml").write_text("a: 2\n")
+    fake = _one_shot_fake()
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    configfile = f"runs/{run.id}/config.yaml"
+    assert [spec.configfile for _, spec in fake.created] == [configfile]
+    assert (wd / configfile).read_text() == "a: 1\n"
+
+
+def test_a_run_config_changed_while_queued_is_put_back_before_launch(
+    db: Session,
+) -> None:
+    project = _project(db)
+    _filled_checkout(db, project)
+    wd = project_dir(project)
+    (wd / "mine.yaml").write_text("a: 1\n")
+    run = asyncio.run(
+        dispatch_run(
+            db,
+            access=editor_access(project, add_user(db)),
+            backend=_backend(db),
+            params=RunCreateParams(workflow="w", configfile="mine.yaml"),
+        )
+    )
+    config = wd / f"runs/{run.id}/config.yaml"
+    config.write_text("a: 2\n")
+    fake = _one_shot_fake()
+    install_fake_backend(fake)
+
+    run_job.entry(run.id)
+
+    assert config.read_text() == "a: 1\n"
+    assert _handed(fake) == [run.git_sha]
+
+
 @pytest.mark.parametrize("shares_storage", [True, False], ids=["local", "remote"])
 def test_a_change_made_while_queued_is_committed_and_launched(
     db: Session, *, shares_storage: bool
@@ -768,6 +825,33 @@ async def test_a_change_made_while_launching_is_committed_and_launched(
 
     launched = _handed(fake)[-1]
     assert git("show", f"{launched}:Snakefile", cwd=wd) == "rule changed:"
+
+
+async def test_a_run_config_changed_while_launching_is_put_back(db: Session) -> None:
+    project = _project(db)
+    pin = _filled_checkout(db, project)
+    wd = project_dir(project)
+    run = _queued_run(db, project, _backend(db), git_sha=pin, config_snapshot="a: 1\n")
+    path = f"runs/{run.id}/config.yaml"
+
+    class _EditedMeanwhile(FakeComputeBackend):
+        async def ensure_env(self, workdir: str) -> None:
+            (wd / path).parent.mkdir(parents=True, exist_ok=True)
+            (wd / path).write_text("a: 2\n")
+
+    fake = _EditedMeanwhile(
+        [
+            BackendBusyError("no free slot"),
+            JobStatusResponse(job_id="x", state="exited", exit_code=0),
+        ]
+    )
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    launched = _handed(fake)
+    assert [git("show", f"{sha}:{path}", cwd=wd) for sha in launched] == ["a: 1"] * 2
+    assert (wd / path).read_text() == "a: 1\n"
 
 
 async def test_a_failing_commit_while_launching_fails_the_run(

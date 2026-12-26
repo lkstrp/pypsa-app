@@ -23,6 +23,7 @@ from pypsa_app.backend.schemas.common import FilteredListParams, MessageResponse
 from pypsa_app.backend.schemas.run import (
     ConfigDeviationsResponse,
     RunCreate,
+    RunInputsResponse,
     RunJobsResponse,
     RunListResponse,
     RunResponse,
@@ -42,7 +43,11 @@ from pypsa_app.backend.services.runs.dispatch import (
     dispatch_run,
     resolve_run_target,
 )
-from pypsa_app.backend.services.runs.queries import list_runs_page, run_response
+from pypsa_app.backend.services.runs.queries import (
+    list_runs_page,
+    run_inputs_page,
+    run_response,
+)
 from pypsa_app.backend.services.runs.record import jobs_response
 
 router = APIRouter()
@@ -129,6 +134,17 @@ def get_run_jobs(
     for a live and a finished run.
     """
     return jobs_response(db, auth.model)
+
+
+@router.get("/{run_id}/inputs")
+def get_run_inputs(
+    auth: Annotated[Authorized[Run], Depends(require_run)],
+    db: Annotated[Session, Depends(get_db)],
+    limit: Annotated[int, Query(ge=1, le=10_000)] = 1000,
+    offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
+) -> RunInputsResponse:
+    """List the data files the workdir held at dispatch, by path."""
+    return run_inputs_page(db, auth.model, limit=limit, offset=offset)
 
 
 @router.get("/{run_id}/config", response_class=PlainTextResponse)

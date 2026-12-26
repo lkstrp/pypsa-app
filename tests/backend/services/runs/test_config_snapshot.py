@@ -1,7 +1,6 @@
-"""Run config snapshot tests, covering the capture service and the route that serves it.
+"""Run config snapshot tests, covering the read service and the route that serves it.
 
-The snapshot is captured once at creation. The service never raises into the
-creation path, and the content itself stays out of list payloads.
+The snapshot is read once at creation, and the content stays out of list payloads.
 """
 
 import uuid
@@ -14,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.api.routes.runs import router as runs_router
+from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import (
     ComputeBackendRow,
     Project,
@@ -21,9 +21,7 @@ from pypsa_app.backend.models import (
     RunStatus,
     User,
 )
-from pypsa_app.backend.services.runs.config_snapshot import (
-    capture_config_snapshot,
-)
+from pypsa_app.backend.services.runs.config_snapshot import read_run_config
 from tests.support.users import add_project
 
 CONFIGFILE = "config/test/config.validator.yaml"
@@ -33,55 +31,67 @@ CONFIG_BODY = "run:\n  name: test\n"
 # --- service seam ---------------------------------------------------------
 
 
-def test_capture_reads_a_config_in_the_tree(tmp_path: Path) -> None:
-    project = Project(name="p", path=str(tmp_path))
-    (tmp_path / CONFIGFILE).parent.mkdir(parents=True)
-    (tmp_path / CONFIGFILE).write_text(CONFIG_BODY)
-
-    assert capture_config_snapshot(project, CONFIGFILE) == CONFIG_BODY
+def _project(tmp_path: Path, path: str, data: bytes) -> Project:
+    (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / path).write_bytes(data)
+    return Project(name="p", path=str(tmp_path))
 
 
-def test_capture_of_a_missing_config_gives_none(tmp_path: Path) -> None:
-    project = Project(name="p", path=str(tmp_path))
+def test_the_config_is_read_as_its_exact_text(tmp_path: Path) -> None:
+    project = _project(tmp_path, CONFIGFILE, b"a: 1\r\n")
 
-    assert capture_config_snapshot(project, CONFIGFILE) is None
+    assert read_run_config(project, CONFIGFILE) == "a: 1\r\n"
 
 
-def test_capture_without_a_configfile_gives_none(tmp_path: Path) -> None:
+def test_without_a_configfile_there_is_no_text(tmp_path: Path) -> None:
     project = Project(name="p", path=str(tmp_path))
 
-    assert capture_config_snapshot(project, None) is None
+    assert read_run_config(project, None) is None
 
 
-APP_CONFIGFILE = ".pypsa-app/sessions/s1/runs/r1/config.yaml"
-
-
-def test_capture_reads_an_app_dir_configfile_from_the_workdir(tmp_path: Path) -> None:
-    project = Project(name="p", path=str(tmp_path))
-    (tmp_path / APP_CONFIGFILE).parent.mkdir(parents=True)
-    (tmp_path / APP_CONFIGFILE).write_text(CONFIG_BODY)
-
-    assert capture_config_snapshot(project, APP_CONFIGFILE) == CONFIG_BODY
-
-
-def test_capture_of_a_missing_app_dir_configfile_gives_none(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("path", "data"),
+    [
+        (".pypsa-app/sessions/s1/runs/r1/config.yaml", b"a: 1\n"),
+        (".pypsa-app/runs/job-1/store-token", b"secret-bearer"),
+        ("config/latin.yaml", b"a: 1  # \xe9\n"),
+    ],
+    ids=["app-config", "run-token", "non-utf8"],
+)
+def test_a_file_a_run_may_not_read_is_refused(
+    tmp_path: Path, path: str, data: bytes
 ) -> None:
-    project = Project(name="p", path=str(tmp_path))
+    project = _project(tmp_path, path, data)
 
-    assert capture_config_snapshot(project, APP_CONFIGFILE) is None
+    with pytest.raises(UnprocessableError, match=path):
+        read_run_config(project, path)
 
 
-def test_capture_refuses_an_app_dir_path_that_escapes_the_workdir(
-    tmp_path: Path,
-) -> None:
+@pytest.mark.parametrize(
+    "path",
+    [CONFIGFILE, "../secret.yaml", ".pypsa-app/../../secret.yaml"],
+    ids=["missing", "escaping", "escaping-app-dir"],
+)
+def test_a_path_without_a_project_file_is_refused(tmp_path: Path, path: str) -> None:
     workdir = tmp_path / "wd"
     workdir.mkdir()
     (tmp_path / "secret.yaml").write_text("x: 1\n")
     project = Project(name="p", path=str(workdir))
 
-    escaping = ".pypsa-app/../../secret.yaml"
-    assert capture_config_snapshot(project, escaping) is None
+    with pytest.raises(UnprocessableError, match="config file"):
+        read_run_config(project, path)
+
+
+def test_a_refusal_names_no_path_outside_the_project(tmp_path: Path) -> None:
+    workdir = tmp_path / "wd"
+    workdir.mkdir()
+    project = Project(name="p", path=str(workdir))
+
+    with pytest.raises(UnprocessableError) as refused:
+        read_run_config(project, str(tmp_path / "secret.yaml"))
+
+    assert "secret.yaml" in refused.value.detail
+    assert str(tmp_path) not in refused.value.detail
 
 
 # --- route seam -----------------------------------------------------------
@@ -167,49 +177,3 @@ def test_read_config_snapshot_404_without_a_snapshot() -> None:
     with pytest.raises(NotFoundError, match="No config snapshot"):
         read_config_snapshot(Run(config_snapshot=None))
     assert read_config_snapshot(Run(config_snapshot="a: 1\n")) == "a: 1\n"
-
-
-def test_triage_capture_refuses_a_run_store_token(tmp_path: Path) -> None:
-    project = Project(name="p", path=str(tmp_path))
-    token = ".pypsa-app/runs/job-1/store-token"
-    (tmp_path / token).parent.mkdir(parents=True)
-    (tmp_path / token).write_text("secret-bearer")
-
-    assert capture_config_snapshot(project, token) is None
-
-
-def test_a_non_utf8_study_config_snapshots_to_none(tmp_path: Path) -> None:
-    project = Project(name="p", path=str(tmp_path))
-    (tmp_path / APP_CONFIGFILE).parent.mkdir(parents=True)
-    (tmp_path / APP_CONFIGFILE).write_bytes(b"a: 1  # \xe9\n")
-
-    assert capture_config_snapshot(project, APP_CONFIGFILE) is None
-
-
-def test_a_non_utf8_workdir_config_snapshots_to_none(tmp_path: Path) -> None:
-    project = Project(name="p", path=str(tmp_path))
-    (tmp_path / CONFIGFILE).parent.mkdir(parents=True)
-    (tmp_path / CONFIGFILE).write_bytes(b"a: 1  # \xe9\n")
-
-    assert capture_config_snapshot(project, CONFIGFILE) is None
-
-
-def test_an_unreadable_workdir_config_snapshots_to_none(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    project = Project(name="p", path=str(tmp_path))
-    unreadable = tmp_path / CONFIGFILE
-    unreadable.parent.mkdir(parents=True)
-    unreadable.write_text("a: 1\n")
-
-    # chmod(0) does not stop root, so the denied read is raised directly.
-    read_text = Path.read_text
-
-    def denied(self: Path, *args: object, **kwargs: object) -> str:
-        if self.resolve() == unreadable.resolve():
-            raise PermissionError(13, "Permission denied", str(self))
-        return read_text(self, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "read_text", denied)
-
-    assert capture_config_snapshot(project, CONFIGFILE) is None

@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: 0125
+Revision ID: 0126
 Revises:
-Create Date: 2026-12-26 12:33:33.303245
+Create Date: 2026-12-26 16:57:39.546733
 
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "0125"
+revision: str = "0126"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -1025,6 +1025,21 @@ def upgrade() -> None:
         batch_op.create_index(
             batch_op.f("ix_document_versions_message_id"), ["message_id"], unique=False
         )
+
+    op.create_table(
+        "run_inputs",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("run_id", sa.Uuid(), nullable=False),
+        sa.Column("path", sa.Text(), nullable=False),
+        sa.Column("size", sa.BigInteger(), nullable=True),
+        sa.Column("hash", sa.String(length=64), nullable=True),
+        sa.Column("reason", sa.String(length=16), nullable=True),
+        sa.ForeignKeyConstraint(["run_id"], ["runs.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("run_id", "path", name="uq_run_inputs_run_path"),
+    )
+    with op.batch_alter_table("run_inputs", schema=None) as batch_op:
+        batch_op.create_index(batch_op.f("ix_run_inputs_hash"), ["hash"], unique=False)
 
     op.create_table(
         "run_jobs",

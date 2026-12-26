@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -31,13 +32,26 @@ from pypsa_app.backend.services.projects.template import is_unfilled
 from pypsa_app.backend.services.runs.live import run_label
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir import git, history
-from pypsa_app.backend.workdir.paths import has_workflow, is_half_rebuilt
-from pypsa_app.backend.workdir.tree import changed_after
+from pypsa_app.backend.workdir.git import ProjectFileError
+from pypsa_app.backend.workdir.nofollow import NOT_THERE
+from pypsa_app.backend.workdir.paths import (
+    RUNS_DIR,
+    has_workflow,
+    is_half_rebuilt,
+    run_folder,
+)
+from pypsa_app.backend.workdir.tree import (
+    changed_after,
+    remove_app_folder,
+    write_app_text,
+)
 
 if TYPE_CHECKING:
     import uuid
 
     from sqlalchemy.orm import Session
+
+logger = logging.getLogger(__name__)
 
 _APP = history.Identity(GIT_APP_NAME, GIT_APP_EMAIL)
 
@@ -167,6 +181,61 @@ def commit_pending_locked(
         )
         db.commit()
     return history.tip(project)
+
+
+def commit_run(
+    project_id: uuid.UUID,
+    *,
+    user_id: uuid.UUID,
+    run_id: uuid.UUID,
+    name: str,
+    files: dict[str, str],
+) -> str | None:
+    """Write a run folder's `files`, commit them alone and return the run's commit.
+
+    That is the tip when the workflow ignores the folder, and None without any
+    commit in the repository. Takes the history lock, so no transaction may be
+    open around the call.
+    """
+    with history_lock(project_id):
+        with new_session() as db:
+            project = db.get(Project, project_id)
+            user = db.get(User, user_id)
+        if project is None or user is None or not has_workflow(project):
+            return None
+        refuse_half_rebuilt(project)
+        try:
+            for path, text in files.items():
+                write_app_text(project, path, text)
+        except OSError as exc:
+            if exc.errno not in NOT_THERE:
+                remove_app_folder(project, run_folder(run_id))
+                raise
+            msg = f"{RUNS_DIR} must be a folder of the project, not a file or a link"
+            raise ProjectFileError(msg) from exc
+        try:
+            with new_session() as db:
+                request_publish(db, project_id, cause="write")
+                db.commit()
+            sha = history.commit_paths(
+                project,
+                set(files),
+                author=user_identity(user),
+                subject=f"Run {name}",
+                trailers=[("Run", str(run_id))],
+            )
+        except Exception:
+            remove_app_folder(project, run_folder(run_id))
+            raise
+        if sha is not None:
+            return sha
+        head = history.tip(project)
+        if head is not None:
+            logger.warning(
+                "The workflow ignores the run folder, no commit holds it",
+                extra={"project_id": str(project_id), "run_id": str(run_id)},
+            )
+        return head
 
 
 def refuse_half_rebuilt(project: Project) -> None:

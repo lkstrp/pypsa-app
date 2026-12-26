@@ -124,8 +124,13 @@ def test_round_trip_and_rerun_are_both_clean(
     body = finished.json()
 
     assert body["published"] is True, body
-    # The cluster has no checkout, so this is the hub's commit.
-    assert body["git_sha"] == fixture_workflow_sha(), body
+    # The cluster has no checkout, so this is the hub's commit: the run folder's,
+    # on top of the template's.
+    assert body["git_sha"], body
+    assert body["git_sha"] != fixture_workflow_sha(), body
+    pinned = api.get(f"/api/v1/projects/{project['id']}")
+    assert pinned.status_code == 200, pinned.text
+    assert pinned.json()["workflow_sha"] == fixture_workflow_sha(), pinned.text
     assert ".git" not in service_shell("slurm", 'ls -A "$1"', _mirror(project)).split()
 
     # The cluster proposed the run's tree itself, so the hub's current version

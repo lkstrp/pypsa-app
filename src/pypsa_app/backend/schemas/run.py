@@ -227,6 +227,26 @@ class RunResponse(RunSummary):
     work: RunWork
 
 
+class RunInputFile(BaseModel):
+    """A data file the run found in the workdir, outside git."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    path: str
+    size: int | None
+    hash: str | None
+    # Why the file could not be hashed, then size and hash are null.
+    reason: str | None
+
+
+class RunInputsResponse(BaseModel):
+    """One page of a run's inputs, ``total`` and ``total_size`` cover all of them."""
+
+    items: list[RunInputFile]
+    total: int
+    total_size: int
+
+
 class ConfigDeviation(BaseModel):
     """One config leaf whose effective value differs from the workflow default."""
 

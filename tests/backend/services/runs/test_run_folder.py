@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from pypsa_app.backend.models import Project, Run
-from pypsa_app.backend.services.runs.folder import run_folder_of
+from pypsa_app.backend.services.runs.folder import run_folder_for, run_folder_of
 
 
 def _run(
@@ -39,6 +39,13 @@ def test_run_folder_of_a_pypsa_eur_run(
     tmp_path: Path, snapshot: str | None, expected: str | None
 ) -> None:
     assert run_folder_of(_run(tmp_path, snapshot)) == expected
+
+
+def test_a_run_folder_is_derived_before_there_is_a_run(tmp_path: Path) -> None:
+    project = Project(name="p", path=str(tmp_path), model_id="pypsa-eur")
+
+    assert run_folder_for(project, "run:\n  name: test\n") == "test"
+    assert run_folder_for(project, None) is None
 
 
 def test_a_generic_project_has_no_run_folder(tmp_path: Path) -> None:

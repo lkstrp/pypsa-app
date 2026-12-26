@@ -761,3 +761,10 @@ def test_scan_networks_keeps_a_source_whose_link_is_ahead_of_its_walk_row(
     found = scan_networks(project)
 
     assert "results/net.nc" in {s.path for s in found.sources}
+
+
+def test_a_file_the_app_writes_is_not_executable(project) -> None:
+    tree.write_app_text(project, "runs/x/config.yaml", "a: 1\n")
+
+    path = project_dir(project) / "runs/x/config.yaml"
+    assert not path.stat().st_mode & 0o111

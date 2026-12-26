@@ -6,6 +6,7 @@ import os
 import shutil
 import sys
 import time
+import uuid
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from datetime import timedelta
 from typing import TYPE_CHECKING
@@ -27,6 +28,7 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
 from pypsa_app.backend.services.projects.history import (
     commit_pending,
+    commit_run,
     user_identity,
 )
 from pypsa_app.backend.services.projects.publish import (
@@ -615,3 +617,25 @@ def _requests() -> int:
 def _written() -> list[str]:
     with new_session() as other:
         return list(other.scalars(sa.select(WorkdirWrite.path)))
+
+
+def test_a_run_commit_holds_its_files_alone_and_asks_for_a_publish(world) -> None:
+    db, user, project, wd = world
+    (wd / "notes.md").write_text("two\n")
+    run_id = uuid.uuid4()
+
+    sha = commit_run(
+        project.id,
+        user_id=user.id,
+        run_id=run_id,
+        name="base",
+        files={f"runs/{run_id}/record.yaml": "id: x\n"},
+    )
+
+    assert sha == git("rev-parse", "HEAD", cwd=wd)
+    assert commits_on_top(wd, "%an <%ae>|%s") == [
+        f"{user.username} <ada@example.org>|Run base"
+    ]
+    assert git("status", "--porcelain", cwd=wd) == "M notes.md"
+    request = db.scalars(sa.select(StorePublishRequest)).one()
+    assert (request.cause, request.run_id) == ("write", None)
