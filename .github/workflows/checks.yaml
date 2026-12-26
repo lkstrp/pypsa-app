@@ -375,6 +375,8 @@ jobs:
         if [ "$STACK" = slurm ] || [ "$STACK" = slurm-local ]; then
           make slurm-fixture
           sudo chown 1000:1000 data/slurm-fixture/id_ed25519
+          # The runner owns restored cache files, and pixi needs to lock them.
+          sudo chown -R 1000:1000 data/slurm-fixture/pixi-cache
         fi
 
     - name: Start the test stack
@@ -391,6 +393,16 @@ jobs:
     - name: Run browser journeys
       if: ${{ !cancelled() && steps.stack.outcome == 'success' && matrix.stack == 'fakellm' }}
       run: make test-e2e
+
+    # The map scenes write to the same directories and would overwrite the journeys' output.
+    - name: Set the browser journeys output aside
+      if: failure() && matrix.stack == 'fakellm'
+      working-directory: e2e
+      run: |
+        mkdir -p journeys-output
+        for dir in playwright-report test-results; do
+          if [ -d "$dir" ]; then mv "$dir" journeys-output/; fi
+        done
 
     - name: Run map scenes
       if: ${{ !cancelled() && steps.stack.outcome == 'success' && matrix.stack == 'fakellm' }}
@@ -421,7 +433,67 @@ jobs:
         name: stack-logs-${{ matrix.stack }}
         path: stack-logs.txt
 
-  # The merge queue ran the other jobs on this SHA, so a push to main only publishes.
+    - name: Upload the Playwright output
+      if: failure()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+      with:
+        name: playwright-${{ matrix.stack }}
+        path: |
+          e2e/journeys-output
+          e2e/playwright-report
+          e2e/test-results
+        if-no-files-found: ignore
+
+  # Merge queue runs read only the caches saved on main, so main saves the pixi ones for them.
+  seed-pixi-cache:
+    name: Seed pixi cache (${{ matrix.prefix }})
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # GitHub makes the path string part of a cache's identity, so both match `integration`.
+        include:
+        - prefix: pixi-cache
+          path: data-exec/runner/pixi/cache
+        - prefix: slurm-pixi-cache
+          path: data/slurm-fixture/pixi-cache
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+    - name: Look up the cache for this lockfile
+      id: lookup
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      with:
+        path: ${{ matrix.path }}
+        key: ${{ matrix.prefix }}-${{ hashFiles('tests/integration/fixtures/workflow/pixi.lock') }}
+        lookup-only: true
+
+    - name: Install pixi
+      if: steps.lookup.outputs.cache-hit != 'true'
+      run: |
+        version=$(sed -n 's/^ARG PIXI_VERSION=//p' Dockerfile)
+        curl -fsSL "https://github.com/prefix-dev/pixi/releases/download/v${version}/pixi-x86_64-unknown-linux-musl.tar.gz" \
+          | sudo tar -xz -C /usr/local/bin pixi
+
+    - name: Install the fixture environment
+      if: steps.lookup.outputs.cache-hit != 'true'
+      env:
+        PIXI_CACHE_DIR: ${{ github.workspace }}/${{ matrix.path }}
+      run: pixi install --locked --manifest-path tests/integration/fixtures/workflow/pixi.toml
+
+    - name: Save the cache
+      if: steps.lookup.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      with:
+        path: ${{ matrix.path }}
+        key: ${{ matrix.prefix }}-${{ hashFiles('tests/integration/fixtures/workflow/pixi.lock') }}
+
+  # The merge queue ran the PR jobs on this SHA, so a push to main skips them.
   push-images:
     name: Push images
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

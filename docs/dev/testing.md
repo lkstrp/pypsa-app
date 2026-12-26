@@ -71,6 +71,11 @@ The black-box integration suite (`tests/integration/`, HTTP only) and the Playwr
 (`e2e/`) run against the compose stack from `make test-stack-up`. In CI they share one stack
 boot: e2e runs first, then integration.
 
+**Pixi caches in CI.** Pushes to main seed the pixi package caches of the microvm and slurm
+stacks, keyed on the fixture's lockfile (`tests/integration/fixtures/workflow/pixi.lock`), and
+merge-queue runs restore them. A warm cache installs the fixture environment without building its
+snakemake fork from source. A PR that changes the lockfile installs cold in its own queue run.
+
 **Map scenes.** The `maps` Playwright project (`e2e/maps/`) screenshots the deck.gl and maplibre
 map against committed baselines (`*-maps-linux.png` beside each spec). It runs only through
 `make test-e2e-maps`, in the official Playwright image forced to `linux/amd64` (swiftshader

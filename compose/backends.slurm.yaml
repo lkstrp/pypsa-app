@@ -10,6 +10,8 @@ backends:
   key_path: /data/slurm-fixture/id_ed25519
   known_hosts: /data/slurm-fixture/known_hosts
   remote_root: /scratch/pypsa-app
+  # The bind compose.slurm.yaml mounts, which CI caches between runs.
+  pixi_cache_dir: /var/cache/pixi
   # Executor, jobs and the init-seconds flag live in the fixture's `slurm`
   # Snakemake profile (tests/integration/fixtures/slurm/snakemake-profile.yaml).
 - name: slurm-noprofile
@@ -19,5 +21,6 @@ backends:
   key_path: /data/slurm-fixture/id_ed25519
   known_hosts: /data/slurm-fixture/known_hosts
   remote_root: /scratch/pypsa-app
+  pixi_cache_dir: /var/cache/pixi
   # No such profile on the cluster: runs fail naming the path.
   profile: missing
