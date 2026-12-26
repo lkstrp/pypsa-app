@@ -57,6 +57,7 @@ function sankeyDepths(links: Link[]): Map<string, number> | null {
   const order = [...pending].filter(([, waiting]) => waiting === 0).map(([name]) => name)
   for (let i = 0; i < order.length; i++) {
     const here = depth.get(order[i]) ?? 0
+    depth.set(order[i], here)
     for (const target of next.get(order[i]) ?? []) {
       depth.set(target, Math.max(depth.get(target) ?? 0, here + 1))
       const waiting = (pending.get(target) ?? 0) - 1

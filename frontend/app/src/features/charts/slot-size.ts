@@ -6,7 +6,8 @@ import { useLayoutEffect, useRef, useState } from "react"
 const WIDTH_BUCKET = 32
 const DEFAULT_WIDTH = 720
 
-const bucket = (px: number) => Math.round(px / WIDTH_BUCKET) * WIDTH_BUCKET
+/** Rounds down: a chart compiled wider than its slot sizes its labels past the room they have. */
+const bucket = (px: number) => Math.floor(px / WIDTH_BUCKET) * WIDTH_BUCKET
 
 export function useSlotWidth() {
   const ref = useRef<HTMLDivElement>(null)

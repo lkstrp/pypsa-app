@@ -189,6 +189,33 @@ describe("the overlay fixtures", () => {
     for (const link of returns) expect(svg).toContain(formatQuantity(link.value, payload.unit))
   })
 
+  it.each([300, 500, 821, 1461])(
+    "letters every node of a two-column sankey at %i px",
+    async (width) => {
+      const payload: ChartRenderResponse = {
+        ...find("sankey.sankey"),
+        carriers: {},
+        data: {
+          kind: "sankey",
+          nodes: [
+            { name: "wind", id: "wind", dimension: "carrier", members: [] },
+            { name: "gas", id: "gas", dimension: "carrier", members: [] },
+            { name: "electricity", id: "electricity", dimension: "bus_carrier", members: [] },
+          ],
+          links: [
+            { source: "wind", target: "electricity", carrier: "wind", value: 660 },
+            { source: "gas", target: "electricity", carrier: "gas", value: 165 },
+          ],
+          returns: [],
+        },
+      }
+      const svg = await renderFixtureSvg(payload, "light", width)
+      for (const name of ["Wind", "Gas", "Electricity"]) expect(svg).toContain(name)
+      for (const value of [660, 165, 825])
+        expect(svg).toContain(formatQuantity(value, payload.unit))
+    },
+  )
+
   it.each(["light", "dark"] as const)("draws the sector ellipses in %s", async (mode) => {
     const payload = find("conversion_graph.conversion_graph.sectors")
     if (payload.data.kind !== "graph") throw new Error("not a graph")
