@@ -97,6 +97,7 @@ def build_run_view(
         status=run.status,
         cancelling=run.cancelling,
         configfile=run.configfile,
+        git_sha=run.git_sha,
         exit_code=run.exit_code,
         jobs_finished=run.jobs_finished,
         total_job_count=run.total_job_count,

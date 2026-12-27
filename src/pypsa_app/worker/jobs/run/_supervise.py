@@ -16,7 +16,8 @@ from sqlalchemy import select
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import RUN_ATTEMPTS_CAP
-from pypsa_app.backend.models import Run, RunStatus, StorePublishRequest
+from pypsa_app.backend.models import Project, Run, RunStatus, StorePublishRequest
+from pypsa_app.backend.services.projects.history import commit_pending
 from pypsa_app.backend.services.projects.publish import ensure_current, publish_project
 from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.compute import ExecHostMissingError
@@ -29,6 +30,7 @@ from pypsa_app.backend.services.runs.status import (
     transition,
 )
 from pypsa_app.backend.settings import settings
+from pypsa_app.backend.workdir.paths import is_half_rebuilt
 from pypsa_app.worker.jobs._metering import _MeterState
 from pypsa_app.worker.jobs._runspec import RunNotFoundError, RunSpec, _resolve_backend
 from pypsa_app.worker.jobs._stopping import (
@@ -48,6 +50,7 @@ from pypsa_app.worker.jobs.run._launch import (
 )
 from pypsa_app.worker.jobs.run._monitor import monitor
 from pypsa_app.worker.jobs.run._outcome import (
+    CommitFailedError,
     WorkflowFailedError,
     _Outcome,
     _outcome_for,
@@ -182,18 +185,12 @@ async def _execute(run_id: uuid.UUID, *, adoption: bool) -> None:
 _PROGRESS_INTERVAL = 1.0
 
 
-def _restore_workdir(run_id: uuid.UUID, *, eager: bool, store_mode: bool) -> bool:
-    """Rebuild a cold or stale workdir, reporting progress as run events.
-
-    False when the store could not be read.
-    """
+def _unpublished(project_id: uuid.UUID) -> bool:
+    """Whether the project's workdir holds something no snapshot does."""
     with new_session() as db:
-        run = db.get(Run, run_id)
-        if run is None:
-            return True
-        project_id = run.project_id
-        unpublished = run.project is not None and (
-            run.project.snapshot_version is None
+        project = db.get(Project, project_id)
+        return project is not None and (
+            project.snapshot_version is None
             or db.scalar(
                 select(StorePublishRequest.id)
                 .where(StorePublishRequest.project_id == project_id)
@@ -201,6 +198,20 @@ def _restore_workdir(run_id: uuid.UUID, *, eager: bool, store_mode: bool) -> boo
             )
             is not None
         )
+
+
+def _restore_workdir(run_id: uuid.UUID, *, eager: bool, store_mode: bool) -> bool:
+    """Commit what changed while queued, then rebuild a cold or stale workdir.
+
+    The rebuild reports its progress as run events. False when the commit failed or
+    the store could not be read.
+    """
+    with new_session() as db:
+        run = db.get(Run, run_id)
+        if run is None:
+            return True
+        project_id, user_id = run.project_id, run.user_id
+        unfinished = is_half_rebuilt(run.project)
     last = 0.0
     reported = False
 
@@ -219,14 +230,26 @@ def _restore_workdir(run_id: uuid.UUID, *, eager: bool, store_mode: bool) -> boo
                 db.commit()
 
     try:
-        if store_mode and (unpublished or not settings.store_bucket_enabled):
+        if unfinished:
+            # Else the commit takes the files not placed yet as deleted.
+            ensure_current(project_id, progress=progress, own_run=run_id, eager=eager)
+        # Ahead of the publish, so the run is of a commit and its snapshot holds it.
+        try:
+            commit_pending(project_id, user_id=user_id)
+        except Exception as exc:
+            raise CommitFailedError(exc) from exc
+        if store_mode and (
+            not settings.store_bucket_enabled or _unpublished(project_id)
+        ):
             # So agent edits and uploads reach the version the cluster materialises.
             publish_project(project_id)
         ensure_current(project_id, progress=progress, own_run=run_id, eager=eager)
-    except Exception:
+    except Exception as exc:
         logger.exception("Restoring the workdir failed", extra={"run_id": str(run_id)})
+        committing = isinstance(exc, CommitFailedError)
+        reason = exc.reason if committing else REASON_WORKDIR_UNAVAILABLE
         with stop_deferred(), new_session() as db:
-            transition(db, run_id, RunStatus.FAILED, reason=REASON_WORKDIR_UNAVAILABLE)
+            transition(db, run_id, RunStatus.FAILED, reason=reason)
             queue.mark_done(db, "run", run_id)
             db.commit()
         return False

@@ -10,6 +10,8 @@ from pypsa_app.backend.schemas.boards import RowChange
 from pypsa_app.backend.schemas.documents import ChartBody
 from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
 from pypsa_app.backend.services.documents import service as documents
+from pypsa_app.backend.workdir.git import ChangedFile
+from pypsa_app.backend.workdir.history import TurnDiff
 from tests.support.users import add_project, admin_user, editor_access
 
 if TYPE_CHECKING:
@@ -42,8 +44,10 @@ def test_each_note_lands_in_the_record() -> None:
         "documents": {str(RID): "created"},
         "rows": [],
         "study_steps": ["study_specs"],
-        "paths": [],
+        "paths": {},
         "untracked": False,
+        "writing": False,
+        "committed": False,
     }
     assert not changes.is_empty()
 
@@ -66,6 +70,15 @@ def test_a_document_edited_twice_is_noted_once() -> None:
 
     assert changes.documents == {RID: "edited"}
     assert not changes.take_dirty()
+
+
+def test_a_card_shows_a_file_name_that_is_not_utf8(db: Session) -> None:
+    file = ChangedFile("K\udcf6ln.csv", "added", 1, 0, None)
+    diff = TurnDiff("p", "c", "from", "to", [file])
+
+    card = TurnChanges().card(db, diff, live=False)
+
+    assert [f.path for f in card.files] == ["K\ufffdln.csv"]
 
 
 def test_take_dirty_reports_a_change_once() -> None:
@@ -136,24 +149,26 @@ def test_the_card_names_a_chart_the_turn_only_placed(db: Session) -> None:
     changes = TurnChanges()
     changes.note_row(RowChange(entry_id=RUN, before=None, after=chart.id, made=True))
 
-    card = changes.card(db, [], None, None, live=False)
+    card = changes.card(db, live=False)
 
     assert card is not None
     assert [(d.title, d.action) for d in card.documents] == [("Capacity", "placed")]
 
 
-def test_paths_and_an_untracked_window_land_in_the_record_once() -> None:
+def test_paths_and_an_untracked_window_land_in_the_record() -> None:
     changes = TurnChanges()
 
     changes.note_paths(["b.yaml", "a.yaml"])
     changes.note_untracked()
     assert changes.take_dirty()
-    changes.note_paths(["a.yaml"])
     changes.note_untracked()
-
     assert not changes.take_dirty()
+    # A later change counts from then on.
+    changes.note_paths(["a.yaml"])
+
+    assert changes.take_dirty()
     assert TurnChanges.from_record(changes.to_record()) == changes
-    assert changes.to_record()["paths"] == ["a.yaml", "b.yaml"]
+    assert list(changes.to_record()["paths"]) == ["a.yaml", "b.yaml"]
     # The card lists files from the diff, not from the paths.
     assert changes.is_empty()
 
@@ -167,7 +182,7 @@ def test_a_section_only_turn_is_a_recorded_change_with_a_card() -> None:
     assert not changes.is_empty()
     again = TurnChanges.from_record(changes.to_record())
     assert again.switched == ["run:abc"]
-    card = again.card(None, [], None, None, live=False)  # type: ignore[arg-type]
+    card = again.card(None, live=False)  # type: ignore[arg-type]
     assert card is not None
     assert [(t.kind, t.id, t.action) for t in card.tabs] == [("run", "abc", "switched")]
     changes.note_switched(["run:abc"])
@@ -181,7 +196,7 @@ def test_the_card_names_each_tab_once_opened_before_switched() -> None:
     changes.note_switched(["run:abc", f"report:{RID}", "file:dir/a:b.yaml"])
     changes.note_opened([LayoutAdd(surface=report, slot="side", anchor=None)])
     changes.note_opened([LayoutAdd(surface=report, slot="main", anchor=None)])
-    card = changes.card(None, [], None, None, live=True)  # type: ignore[arg-type]
+    card = changes.card(None, live=True)  # type: ignore[arg-type]
 
     assert card is not None
     assert card.tabs == [

@@ -6,13 +6,21 @@ from typing import TYPE_CHECKING
 
 from pypsa_app.backend.models import AgentMessage, MessageStatus
 from pypsa_app.backend.schemas.agent import AgentMessageParts, MessagePart, TextPart
+from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import AgentSession
-    from pypsa_app.backend.schemas.agent import ChangedFileEntry
-    from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
+
+
+def own_paths(*paths: str) -> TurnChanges:
+    """A record whose tool calls changed ``paths`` just now."""
+    changes = TurnChanges()
+    changes.note_paths(paths)
+    return changes
 
 
 def add_prompt(db: Session, session: AgentSession) -> AgentMessage:
@@ -34,22 +42,14 @@ def add_reply(
     prompt: AgentMessage,
     changes: TurnChanges | None,
     *,
-    trees: tuple[str, str] | None = None,
-    files: list[ChangedFileEntry] | None = None,
     status: MessageStatus = MessageStatus.COMPLETE,
-    restorable: bool = True,
+    text: str = "done",
+    completed_at: datetime | None = None,
 ) -> AgentMessage:
     """A reply to ``prompt`` carrying ``changes`` as its record and final card."""
-    parts: list[MessagePart] = [TextPart(type="text", text="done")]
+    parts: list[MessagePart] = [TextPart(type="text", text=text)]
     if changes is not None:
-        card = changes.card(
-            db,
-            files or [],
-            trees[0] if trees else None,
-            trees[1] if trees else None,
-            restorable=restorable and trees is not None,
-            live=False,
-        )
+        card = changes.card(db, live=False)
         if card is not None:
             parts.append(card)
     row = AgentMessage(
@@ -59,6 +59,7 @@ def add_reply(
         status=status,
         prompt_id=prompt.id,
         turn_changes=changes.to_record() if changes is not None else None,
+        completed_at=completed_at,
     )
     db.add(row)
     db.commit()

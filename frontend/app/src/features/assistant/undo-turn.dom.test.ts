@@ -247,6 +247,17 @@ describe("undoTurn", () => {
     expect(toasts()).toMatchObject([{ kind: "error", message: expect.stringMatching(message) }])
   })
 
+  it("keeps the turn's mark and names the file the history refuses", async () => {
+    const detail = "'big.nc' is larger than the 100 MB the project's history takes."
+    http.route(UNDO, { detail, code: "project_file_refused" }, 422)
+    useLayoutStore.getState().markTurn("p1", TURN)
+
+    await undoTurn(new QueryClient(), TURN)
+
+    expect(hasMark()).toBe(true)
+    expect(toasts()).toMatchObject([{ kind: "error", message: detail }])
+  })
+
   it("keeps the turn's mark while the turn is still running", async () => {
     http.route(UNDO, { detail: "The turn is still running", code: "turn_running" }, 409)
     useLayoutStore.getState().markTurn("p1", TURN)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import subprocess
@@ -10,14 +11,14 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from runner.plugin.pypsa_app_snapshot import GitBase, materialise
+from runner.plugin.pypsa_app_snapshot import GitBase, materialise, tier_object
 from runner.plugin.pypsa_app_snapshot import _gitbundle as gitbundle
 from runner.plugin.pypsa_app_snapshot._publish import Producer, publish
 from tests.support.git import git
 from tests.support.gitstate import (
     PIN_BYTES,
-    anchor_tree,
     commit_file,
+    commit_on_app_ref,
     git_state,
     pinned_clone,
 )
@@ -25,6 +26,7 @@ from tests.support.nested_repo import plant_filter
 from tests.support.snapshot_tree import link_tree
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from pathlib import Path
 
     from runner.plugin.pypsa_app_snapshot._client import HttpStore, Snapshot
@@ -509,7 +511,7 @@ def test_added_history_uploads_a_small_bundle_that_restores_on_the_base(
     repo, base = templated
     git("switch", "-q", "-c", "work", cwd=repo)
     commit_file(repo, "a.txt", "a\n")
-    anchor_tree(repo, "turn-1", "edited\n")
+    commit_on_app_ref(repo, "history", "edited\n")
 
     publish(repo, tier, store, base=None, producer=PRODUCER, git_base=base)
 
@@ -518,6 +520,31 @@ def test_added_history_uploads_a_small_bundle_that_restores_on_the_base(
     assert api.blob_size(snap.header.bundle_hash) < PIN_BYTES / 10
     dest = _restored(snap, base.bundle_hash, tmp_path, store)
     assert git_state(dest) == git_state(repo)
+
+
+def test_the_base_bundle_is_downloaded_before_the_files_are_read(
+    templated: tuple[Path, GitBase], tier: Path, store: HttpStore
+) -> None:
+    repo, base = templated
+    commit_file(repo, "a.txt", "a\n")
+    held = []
+
+    @contextlib.contextmanager
+    def reading() -> Generator[None]:
+        held.append(tier_object(tier, base.bundle_hash).exists())
+        yield
+
+    publish(
+        repo,
+        tier,
+        store,
+        base=None,
+        producer=PRODUCER,
+        git_base=base,
+        reading=reading(),
+    )
+
+    assert held == [True]
 
 
 def test_a_project_without_a_base_restores_from_its_own_bundle(

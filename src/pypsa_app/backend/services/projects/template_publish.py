@@ -116,7 +116,7 @@ def publish_template(model_id: str) -> WorkflowTemplate | None:
                 workdir,
                 Producer(cause="template", pinned_ref=pinned_ref),
                 (),
-                registered=False,
+                history_ref=None,
             )
         finally:
             shutil.rmtree(workdir, ignore_errors=True)

@@ -174,8 +174,18 @@ describe("Report page", () => {
     expect(screen.queryByRole("link", { name: /open session/i })).not.toBeInTheDocument()
   })
 
-  it("renders a change card that changed no files, with no trees", async () => {
-    const card = { type: "change-card", files: [], from_tree: null, to_tree: null }
+  it("names the commits of a change card", async () => {
+    const card = { type: "change-card", files: [], parent: "a".repeat(40), commit: "b".repeat(40) }
+    http.route("/api/inbox/f1", {
+      ...DETAIL,
+      diagnostics: { snapshot: { messages: [{ ...SNAPSHOT_MESSAGE, parts: [card] }] } },
+    })
+    renderAt("/inbox/f1")
+    expect(await screen.findByText(/^0 files, a+ → b+$/)).toBeInTheDocument()
+  })
+
+  it("renders a change card that changed no files, with no commits", async () => {
+    const card = { type: "change-card", files: [], parent: null, commit: null }
     http.route("/api/inbox/f1", {
       ...DETAIL,
       diagnostics: { snapshot: { messages: [{ ...SNAPSHOT_MESSAGE, parts: [card] }] } },

@@ -26,7 +26,6 @@ from pypsa_app.backend.workdir.tree import (
     list_workdir,
     resolve_visible,
     resolve_workdir_file,
-    top_level_symlinks,
     visible_stat,
     write_workdir_file,
 )
@@ -509,21 +508,7 @@ def test_write_over_the_limit_raises_and_leaves_no_file(project) -> None:
     assert not (project_dir(project) / "data" / "big.bin").exists()
 
 
-# --- top-level symlinks and the bare guard ----------------------------------
-
-
-def test_top_level_symlinks_lists_a_root_link_and_not_a_nested_one(
-    project, tmp_path: Path
-) -> None:
-    root = project_dir(project)
-    target = tmp_path / "shared"
-    target.mkdir()
-    (root / "results").symlink_to(target)
-    put_file(project, "Snakefile")
-    (root / "sub").mkdir()
-    (root / "sub" / "inner").symlink_to(target)
-
-    assert top_level_symlinks(project) == ["results"]
+# --- the bare guard ----------------------------------
 
 
 def test_visible_key_resolution_allows_a_missing_key_only_when_not_required(
