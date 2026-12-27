@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from pypsa_app.backend.schemas.charts import (
     ChartNetwork,
+    ChartPayload,
     ChartRenderResponse,
     ReferenceLine,
 )
@@ -38,7 +39,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import Project
-    from pypsa_app.backend.schemas.charts import ChartDefinition, ChartPayload
+    from pypsa_app.backend.schemas.charts import ChartDefinition
 
 __all__ = [
     "cache_dump",
@@ -95,6 +96,8 @@ def render_cached(definition: ChartDefinition, bound: Bound) -> ChartPayload:
         bound.version,
         lambda: render_definition(definition, bound),
         keep=lambda payload: OFFLINE_NOTE not in payload.notes,
+        model=ChartPayload,
+        prefix="chart",
     )
     return with_style_lines(payload, definition)
 

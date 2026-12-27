@@ -277,7 +277,7 @@ export function apply(current: Layout, next: Layout, max: number): Layout {
   }
 }
 
-const isPinned = (g: Group) => g.tabs.length > 0 && g.tabs.every((t) => t.pinned)
+export const isPinned = (g: Group) => g.tabs.length > 0 && g.tabs.every((t) => t.pinned)
 
 /** The widest group, the leftmost on a tie. */
 function widest(groups: Group[]): Group | undefined {

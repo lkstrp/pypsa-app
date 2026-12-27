@@ -10,9 +10,10 @@ import {
   refOf,
   useLayoutStore,
 } from "./layout/store"
-import { refKey } from "./layout/model"
+import { openBeside } from "./layout/assistant"
+import { findTabGroup, refKey } from "./layout/model"
 import { closeSurface } from "./stage/close"
-import { windowFit } from "./window-fit"
+import { hasRoomBeside, windowFit } from "./window-fit"
 
 /**
  * Open (or activate) a surface on the stage, in the group last interacted with
@@ -23,6 +24,25 @@ export function openTab(
   opts?: { groupId?: string; background?: boolean; fields?: FieldPatch },
 ): void {
   useLayoutStore.getState().open(desc, opts)
+}
+
+/** Open (or activate) an item next to what the user is reading and focus it, see `openBeside`. */
+export function openItemTab(desc: TabDescriptor): void {
+  const s = useLayoutStore.getState()
+  const present = activeSlice(s)?.history.present
+  if (!present) return
+  const ref = refOf(desc)
+  const focused = focusedGroup(s)?.id ?? null
+  const next = openBeside(present, ref, {
+    focused,
+    room: hasRoomBeside(),
+    max: s.frame.maxGroups,
+    byAssistant: false,
+  })
+  // Written through the store's own actions, which focus the tab and record it as recent.
+  if (present.groups.length && next.groups.length > present.groups.length)
+    s.newGroup(ref, "right", focused, desc)
+  else openTab(desc, { groupId: findTabGroup(next, ref)!.id })
 }
 
 /** Open the Explorer view of a project, beside the rail or in the sheet below `md`. */

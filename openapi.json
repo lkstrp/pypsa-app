@@ -574,6 +574,7 @@
          "feedback-draft": "#/components/schemas/FeedbackDraftPart",
          "layout": "#/components/schemas/LayoutPart",
          "run-ref": "#/components/schemas/RunRefPart",
+         "table": "#/components/schemas/TablePart",
          "text": "#/components/schemas/TextPart",
          "tool-call": "#/components/schemas/ToolCallPart"
         },
@@ -594,6 +595,9 @@
         },
         {
          "$ref": "#/components/schemas/ChartPart"
+        },
+        {
+         "$ref": "#/components/schemas/TablePart"
         },
         {
          "$ref": "#/components/schemas/DocumentRefPart"
@@ -4489,7 +4493,8 @@
     "enum": [
      "report",
      "map",
-     "chart"
+     "chart",
+     "table"
     ],
     "type": "string"
    },
@@ -4604,7 +4609,8 @@
      "mapping": {
       "chart": "#/components/schemas/ChartDocumentResponse",
       "map": "#/components/schemas/MapDocumentResponse",
-      "report": "#/components/schemas/ReportDocumentResponse"
+      "report": "#/components/schemas/ReportDocumentResponse",
+      "table": "#/components/schemas/TableDocumentResponse"
      },
      "propertyName": "kind"
     },
@@ -4617,6 +4623,9 @@
      },
      {
       "$ref": "#/components/schemas/ChartDocumentResponse"
+     },
+     {
+      "$ref": "#/components/schemas/TableDocumentResponse"
      }
     ]
    },
@@ -5309,6 +5318,125 @@
      "added"
     ],
     "type": "string"
+   },
+   "FileRowsQuery": {
+    "additionalProperties": false,
+    "description": "The rows of a CSV or NetCDF file.",
+    "properties": {
+     "columns": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "minItems": 1,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The columns to show, in this order; all of them if unset.",
+      "title": "Columns"
+     },
+     "filters": {
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "number"
+        },
+        {
+         "items": {
+          "anyOf": [
+           {
+            "type": "string"
+           },
+           {
+            "type": "number"
+           }
+          ]
+         },
+         "type": "array"
+        }
+       ]
+      },
+      "description": "Keep the rows whose column equals a value.",
+      "title": "Filters",
+      "type": "object"
+     },
+     "reduce": {
+      "additionalProperties": {
+       "anyOf": [
+        {
+         "enum": [
+          "mean",
+          "sum",
+          "first"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "integer"
+        },
+        {
+         "type": "string"
+        }
+       ]
+      },
+      "description": "Per NetCDF dimension to drop: mean, sum, first, a position or a label. The other dimensions are columns.",
+      "title": "Reduce",
+      "type": "object"
+     },
+     "variable": {
+      "anyOf": [
+       {
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The NetCDF variable; optional when the file has only one.",
+      "title": "Variable"
+     }
+    },
+    "title": "FileRowsQuery",
+    "type": "object"
+   },
+   "FileTable": {
+    "additionalProperties": false,
+    "description": "The rows of one input file.",
+    "properties": {
+     "files": {
+      "items": {
+       "minLength": 1,
+       "type": "string"
+      },
+      "maxItems": 1,
+      "minItems": 1,
+      "title": "Files",
+      "type": "array"
+     },
+     "query": {
+      "$ref": "#/components/schemas/FileRowsQuery"
+     },
+     "source": {
+      "const": "table",
+      "title": "Source",
+      "type": "string"
+     }
+    },
+    "required": [
+     "source",
+     "query",
+     "files"
+    ],
+    "title": "FileTable",
+    "type": "object"
    },
    "FileWindow": {
     "additionalProperties": false,
@@ -9091,6 +9219,7 @@
         "feedback-draft": "#/components/schemas/FeedbackDraftPart",
         "layout": "#/components/schemas/LayoutPart",
         "run-ref": "#/components/schemas/RunRefPart",
+        "table": "#/components/schemas/TablePart",
         "text": "#/components/schemas/TextPart",
         "tool-call": "#/components/schemas/ToolCallPart"
        },
@@ -9111,6 +9240,9 @@
        },
        {
         "$ref": "#/components/schemas/ChartPart"
+       },
+       {
+        "$ref": "#/components/schemas/TablePart"
        },
        {
         "$ref": "#/components/schemas/DocumentRefPart"
@@ -13738,6 +13870,36 @@
     "title": "StatisticsParams",
     "type": "object"
    },
+   "StatisticsTable": {
+    "additionalProperties": false,
+    "description": "Any statistic over up to eight networks, in long form.",
+    "properties": {
+     "networks": {
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 8,
+      "minItems": 1,
+      "title": "Networks",
+      "type": "array"
+     },
+     "query": {
+      "$ref": "#/components/schemas/StatisticsParams"
+     },
+     "source": {
+      "const": "statistics",
+      "title": "Source",
+      "type": "string"
+     }
+    },
+    "required": [
+     "source",
+     "query",
+     "networks"
+    ],
+    "title": "StatisticsTable",
+    "type": "object"
+   },
    "Step": {
     "enum": [
      "all",
@@ -13881,6 +14043,45 @@
     "title": "StyleLine",
     "type": "object"
    },
+   "TableBody": {
+    "additionalProperties": false,
+    "properties": {
+     "caption": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Caption"
+     },
+     "definition": {
+      "discriminator": {
+       "mapping": {
+        "statistics": "#/components/schemas/StatisticsTable",
+        "table": "#/components/schemas/FileTable"
+       },
+       "propertyName": "source"
+      },
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/StatisticsTable"
+       },
+       {
+        "$ref": "#/components/schemas/FileTable"
+       }
+      ],
+      "title": "Definition"
+     }
+    },
+    "required": [
+     "definition"
+    ],
+    "title": "TableBody",
+    "type": "object"
+   },
    "TableChart": {
     "additionalProperties": false,
     "description": "A table of one input file, drawn as a cartesian form.",
@@ -13978,6 +14179,25 @@
     "title": "TableChart",
     "type": "object"
    },
+   "TableColumn": {
+    "description": "One column of a table.",
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "numeric": {
+      "title": "Numeric",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "name",
+     "numeric"
+    ],
+    "title": "TableColumn",
+    "type": "object"
+   },
    "TableData": {
     "description": "A tidy table in frame order: columns, row-major cells and the encoding.\n\nTimestamps are ISO strings, missing and non-finite numbers `null`. Nothing\nis sorted or pivoted: the duration curve sorts and the heatmap pivots on\nthe client.",
     "properties": {
@@ -14024,6 +14244,196 @@
      "encoding"
     ],
     "title": "TableData",
+    "type": "object"
+   },
+   "TableDocumentCreate": {
+    "additionalProperties": false,
+    "description": "A table without a name takes the one its definition implies.",
+    "properties": {
+     "body": {
+      "$ref": "#/components/schemas/TableBody"
+     },
+     "kind": {
+      "const": "table",
+      "title": "Kind",
+      "type": "string"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "maxLength": 255,
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     }
+    },
+    "required": [
+     "kind",
+     "body"
+    ],
+    "title": "TableDocumentCreate",
+    "type": "object"
+   },
+   "TableDocumentResponse": {
+    "properties": {
+     "address": {
+      "title": "Address",
+      "type": "string"
+     },
+     "body": {
+      "$ref": "#/components/schemas/TableBody"
+     },
+     "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+     },
+     "effective_role": {
+      "$ref": "#/components/schemas/ProjectRole"
+     },
+     "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "const": "table",
+      "title": "Kind",
+      "type": "string"
+     },
+     "listed": {
+      "title": "Listed",
+      "type": "boolean"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "project_id": {
+      "format": "uuid",
+      "title": "Project Id",
+      "type": "string"
+     },
+     "slug": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Slug"
+     },
+     "updated_at": {
+      "format": "date-time",
+      "title": "Updated At",
+      "type": "string"
+     },
+     "version": {
+      "$ref": "#/components/schemas/VersionInfo"
+     }
+    },
+    "required": [
+     "id",
+     "project_id",
+     "name",
+     "slug",
+     "address",
+     "listed",
+     "version",
+     "effective_role",
+     "created_at",
+     "updated_at",
+     "kind",
+     "body"
+    ],
+    "title": "TableDocumentResponse",
+    "type": "object"
+   },
+   "TableDocumentSave": {
+    "additionalProperties": false,
+    "properties": {
+     "autosave": {
+      "default": false,
+      "title": "Autosave",
+      "type": "boolean"
+     },
+     "body": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/TableBody"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "kind": {
+      "const": "table",
+      "title": "Kind",
+      "type": "string"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "maxLength": 255,
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "version": {
+      "minimum": 1.0,
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "version",
+     "kind"
+    ],
+    "title": "TableDocumentSave",
+    "type": "object"
+   },
+   "TablePart": {
+    "description": "A table a turn made, shown in chat at the version its address pins.",
+    "properties": {
+     "address": {
+      "title": "Address",
+      "type": "string"
+     },
+     "project_id": {
+      "format": "uuid",
+      "title": "Project Id",
+      "type": "string"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     },
+     "type": {
+      "const": "table",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "project_id",
+     "address",
+     "title"
+    ],
+    "title": "TablePart",
     "type": "object"
    },
    "TableQuery": {
@@ -14201,6 +14611,119 @@
      "x"
     ],
     "title": "TableQuery",
+    "type": "object"
+   },
+   "TableRenderBody": {
+    "additionalProperties": false,
+    "description": "A table to draw, the definition plus the project whose paths it names.",
+    "properties": {
+     "definition": {
+      "discriminator": {
+       "mapping": {
+        "statistics": "#/components/schemas/StatisticsTable",
+        "table": "#/components/schemas/FileTable"
+       },
+       "propertyName": "source"
+      },
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/StatisticsTable"
+       },
+       {
+        "$ref": "#/components/schemas/FileTable"
+       }
+      ],
+      "title": "Definition"
+     },
+     "project_id": {
+      "format": "uuid",
+      "title": "Project Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "project_id",
+     "definition"
+    ],
+    "title": "TableRenderBody",
+    "type": "object"
+   },
+   "TableRenderResponse": {
+    "description": "A rendered table, cut at `MAX_TABLE_ROWS` rows.",
+    "properties": {
+     "columns": {
+      "items": {
+       "$ref": "#/components/schemas/TableColumn"
+      },
+      "title": "Columns",
+      "type": "array"
+     },
+     "networks": {
+      "items": {
+       "$ref": "#/components/schemas/ChartNetwork"
+      },
+      "title": "Networks",
+      "type": "array"
+     },
+     "notes": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Notes",
+      "type": "array"
+     },
+     "rows": {
+      "items": {
+       "items": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "number"
+         },
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "type": "array"
+      },
+      "title": "Rows",
+      "type": "array"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     },
+     "total_rows": {
+      "description": "The row count before the cut.",
+      "title": "Total Rows",
+      "type": "integer"
+     },
+     "unit": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Unit"
+     }
+    },
+    "required": [
+     "title",
+     "columns",
+     "rows",
+     "total_rows",
+     "networks"
+    ],
+    "title": "TableRenderResponse",
     "type": "object"
    },
    "TextDeltaFrame": {
@@ -18983,7 +19506,8 @@
          "mapping": {
           "chart": "#/components/schemas/ChartDocumentCreate",
           "map": "#/components/schemas/MapDocumentCreate",
-          "report": "#/components/schemas/ReportDocumentCreate"
+          "report": "#/components/schemas/ReportDocumentCreate",
+          "table": "#/components/schemas/TableDocumentCreate"
          },
          "propertyName": "kind"
         },
@@ -18996,6 +19520,9 @@
          },
          {
           "$ref": "#/components/schemas/ChartDocumentCreate"
+         },
+         {
+          "$ref": "#/components/schemas/TableDocumentCreate"
          }
         ],
         "title": "Body"
@@ -19185,7 +19712,8 @@
          "mapping": {
           "chart": "#/components/schemas/ChartDocumentSave",
           "map": "#/components/schemas/MapDocumentSave",
-          "report": "#/components/schemas/ReportDocumentSave"
+          "report": "#/components/schemas/ReportDocumentSave",
+          "table": "#/components/schemas/TableDocumentSave"
          },
          "propertyName": "kind"
         },
@@ -19198,6 +19726,9 @@
          },
          {
           "$ref": "#/components/schemas/ChartDocumentSave"
+         },
+         {
+          "$ref": "#/components/schemas/TableDocumentSave"
          }
         ],
         "title": "Body"
@@ -22394,6 +22925,48 @@
     "summary": "Post Upload Parts",
     "tags": [
      "store"
+    ]
+   }
+  },
+  "/api/v1/tables/render": {
+   "post": {
+    "description": "Draw a table definition fresh from the networks' records or an input file.\n\n404 for an unknown project, one the caller may not view, or a network path\nthat is no record in it. 422 for a query the data cannot answer. A file the\nhub cannot serve is answered with the files door's status and body.",
+    "operationId": "render_table_route_api_v1_tables_render_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TableRenderBody"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TableRenderResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Render Table Route",
+    "tags": [
+     "tables"
     ]
    }
   },

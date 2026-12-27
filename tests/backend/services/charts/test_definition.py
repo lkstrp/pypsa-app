@@ -237,7 +237,9 @@ def test_the_cache_key_ignores_spelled_out_defaults(tmp_path: Path) -> None:
     explicit = _parse("sankey", None, {"threshold": 0.02}, ["a"])
     assert bare.query.model_fields_set != explicit.query.model_fields_set
     assert cache_dump(bare) == cache_dump(explicit)
-    assert cache_key(cache_dump(bare), "1") == cache_key(cache_dump(explicit), "1")
+    assert cache_key(cache_dump(bare), "1", "chart") == cache_key(
+        cache_dump(explicit), "1", "chart"
+    )
 
 
 def test_the_cache_dump_is_the_json_dump(tmp_path: Path) -> None:
@@ -253,22 +255,24 @@ def test_the_cache_dump_is_the_json_dump(tmp_path: Path) -> None:
 def test_the_cache_key_follows_the_network_order(tmp_path: Path) -> None:
     ab = _parse("statistics", "bar", CAPACITY, ["a", "b"])
     ba = _parse("statistics", "bar", CAPACITY, ["b", "a"])
-    assert cache_key(cache_dump(ab), "1") != cache_key(cache_dump(ba), "1")
+    assert cache_key(cache_dump(ab), "1", "chart") != cache_key(
+        cache_dump(ba), "1", "chart"
+    )
 
 
 def test_the_cache_key_changes_with_the_engine_salt(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     definition = _parse("statistics", "bar", CAPACITY, ["a"])
-    before = cache_key(cache_dump(definition), "1")
+    before = cache_key(cache_dump(definition), "1", "chart")
     monkeypatch.setattr(cache, "ENGINE_SALT", cache.ENGINE_SALT + "x")
-    assert cache_key(cache_dump(definition), "1") != before
+    assert cache_key(cache_dump(definition), "1", "chart") != before
 
 
 def test_the_cache_key_follows_source_form_and_query(tmp_path: Path) -> None:
     def key(form: str, **extra: object) -> str:
         definition = _parse("statistics", form, {**CAPACITY, **extra}, ["a"])
-        return cache_key(cache_dump(definition), "1")
+        return cache_key(cache_dump(definition), "1", "chart")
 
     assert key("bar") != key("stacked_bar")
     assert key("bar") != key("bar", drop_zero=False)
@@ -334,7 +338,9 @@ def test_the_cache_key_differs_with_a_facet(tmp_path: Path) -> None:
     plain = _parse("statistics", "bar", CAPACITY, ["a"])
     faceted = _parse("statistics", "bar", CAPACITY, ["a"], "network")
     assert cache_dump(faceted)["facet"] == "network"
-    assert cache_key(cache_dump(plain), "1") != cache_key(cache_dump(faceted), "1")
+    assert cache_key(cache_dump(plain), "1", "chart") != cache_key(
+        cache_dump(faceted), "1", "chart"
+    )
 
 
 def test_the_title_names_the_facet() -> None:

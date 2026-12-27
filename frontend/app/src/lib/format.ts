@@ -16,6 +16,17 @@ export function formatNumber(value: unknown, digits = 4): string {
   return n.toLocaleString("en-US", { maximumSignificantDigits: digits })
 }
 
+/** Every integer digit and at least ten significant ones, which leaves out float noise. */
+export function formatExact(n: number): string {
+  if (n === 0) return "0"
+  if (Math.abs(n) < 1e-6) return String(Number(n.toPrecision(10)))
+  return n.toLocaleString("en-US", {
+    maximumSignificantDigits: 10,
+    maximumFractionDigits: 2,
+    roundingPriority: "morePrecision",
+  })
+}
+
 /** Compact token count, e.g. 175,983 -> 175k, 5,100,000 -> 5.1M. Under 1000 stays exact. */
 export function compactTokens(n: number): string {
   if (n < 1000) return String(n)

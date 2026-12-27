@@ -26,6 +26,7 @@ __all__ = [
     "TIME_COLUMNS",
     "VALUE",
     "assign_encoding",
+    "cell",
     "check_facet_column",
     "fold_series",
     "table_data",
@@ -39,6 +40,9 @@ TIME_COLUMNS = ("snapshot", "step")
 _STRUCTURAL = ("network", "period", "scenario")
 VALUE = "value"
 _NOISE_RELATIVE = 1e-9
+EMPTY_STATISTIC = (
+    "the statistic is empty for this query; widen filters or set drop_zero=false"
+)
 
 
 def check_facet_column(facet: str | None) -> None:
@@ -69,12 +73,8 @@ def assign_encoding(
     """
     data = frame.frame
     if data.empty:
-        msg = (
-            "the statistic is empty for this query; "
-            "widen filters or set drop_zero=false"
-        )
-        raise UnprocessableError(msg)
-    data = _collapse_component(data, query)
+        raise UnprocessableError(EMPTY_STATISTIC)
+    data = collapse_component(data, query)
 
     columns = [c for c in data.columns if c != VALUE]
     if facet is not None and facet not in columns:
@@ -218,7 +218,17 @@ def _fold_chosen(
     return data
 
 
-def _collapse_component(data: pd.DataFrame, query: StatisticsQuery) -> pd.DataFrame:
+def collapse_component(
+    data: pd.DataFrame,
+    query: StatisticsQuery,
+    *,
+    strict: bool = True,
+) -> pd.DataFrame:
+    """Return `data` summed over its `component` column.
+
+    A metric that cannot be summed across components is refused, or left as it
+    is when not `strict`. `groupby=False` keeps the column.
+    """
     if "component" not in data.columns:
         return data
     stated = query.groupby
@@ -234,6 +244,8 @@ def _collapse_component(data: pd.DataFrame, query: StatisticsQuery) -> pd.DataFr
             if per_key is not None
             else len(data["component"].unique()) > 1
         )
+        if many and not strict:
+            return data
         if many:
             msg = (
                 f"{query.metric} cannot be summed across components; "
@@ -290,11 +302,11 @@ def table_data(frame: pd.DataFrame, enc: Encoding) -> TableData:
     Timestamps become ISO strings, missing and non-finite numbers `None`,
     anything else its string.
     """
-    rows = [[_cell(v) for v in raw] for raw in frame.itertuples(index=False, name=None)]
+    rows = [[cell(v) for v in raw] for raw in frame.itertuples(index=False, name=None)]
     return TableData(columns=[str(c) for c in frame.columns], rows=rows, encoding=enc)
 
 
-def _cell(value: object) -> str | float | None:
+def cell(value: object) -> str | float | None:
     if value is None or (isinstance(value, float) and math.isnan(value)):
         return None
     if isinstance(value, pd.Timestamp):

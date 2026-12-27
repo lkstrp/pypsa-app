@@ -179,11 +179,15 @@ export interface TabKind<
   /** Undefined only when the default depends on an entity the caller does not have. */
   defaultSection(entity: E | undefined): string | undefined
   content: ComponentType
+  /** A tab of this kind opens next to what the user is reading, see `openBeside`. */
+  opensBeside?: true
   /** Sections of the inspector column. Empty means the kind has no inspector and no button. */
   inspector: readonly InspectorSectionDef<D>[]
   /** The tab's palette actions. */
   actions?(desc: D, ctx: TabActionCtx<T>): readonly TabAction[]
   Icon: ComponentType<{ className?: string }>
+  /** The singular noun of a kind without an explorer list. */
+  noun?: string
   useName(desc: D): string | undefined
   /** The artifact's owning project. Unknown while loading. */
   useOwner(desc: D): Owner

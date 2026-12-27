@@ -17,6 +17,7 @@ from pypsa_app.backend.schemas.agent import (
     DocumentRefPart,
     LayoutPane,
     LayoutPart,
+    TablePart,
     TextPart,
 )
 from pypsa_app.backend.schemas.directive import parse_chart_directives
@@ -62,7 +63,7 @@ def _addresses(part: MessagePart) -> Iterator[tuple[_Holder, str]]:
             yield "layout", f"{tab.kind}:{tab.id}"
     elif isinstance(part, DocumentRefPart):
         yield "chat", f"{part.kind}:{part.document_id}"
-    elif isinstance(part, ChartPart | ChartRefPart):
+    elif isinstance(part, ChartPart | ChartRefPart | TablePart):
         yield "chat", str(part.address)
 
 
@@ -116,6 +117,9 @@ def chat_uses(
         owned = owner_id == access.user.id
         for part in AgentMessageParts.model_validate(stored or {}).parts:
             for holder, address in _addresses(part):
+                # A chart or table tab mirrors the document, so it is no use of its own.
+                if holder == "layout" and address.startswith(("chart:", "table:")):
+                    continue
                 shown = _document(address)
                 if shown is None or shown[0] != document_id:
                     continue

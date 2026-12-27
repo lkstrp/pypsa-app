@@ -2,15 +2,16 @@
 
 from typing import Any
 
+from pydantic import ValidationError
 from pydantic_ai import RunContext
 from pydantic_ai.toolsets import FunctionToolset
 
-from pypsa_app.backend.agent import calls, effects, family
+from pypsa_app.backend.agent import calls, charts_tools, effects, family
 from pypsa_app.backend.agent.calls import CallError, CallRefusal
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.errors import ErrorCode
 from pypsa_app.backend.schemas.agent import DocumentRefPart
-from pypsa_app.backend.schemas.documents import DocumentKind
+from pypsa_app.backend.schemas.documents import DocumentKind, TableBody
 from pypsa_app.backend.services.assistant import document_actions
 
 toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="documents")
@@ -103,6 +104,19 @@ async def read_document(
     return _dump(read)
 
 
+async def _drawn(
+    deps: TurnDeps, document: str | None, body: dict[str, Any]
+) -> dict[str, Any]:
+    """Return a table body's rows or refusal; nothing for another kind."""
+    if document is None or not document.startswith("table:"):
+        return {}
+    try:
+        table = TableBody.model_validate(body)
+    except ValidationError:
+        return {}  # The save refuses it, naming the field.
+    return await charts_tools.draw_table(deps, table.definition, action="save_document")
+
+
 @effects.tool(
     toolset,
     touches=frozenset({"boards", "documents", "project-contents"}),
@@ -122,14 +136,18 @@ async def save_document(
     `current["body"]` and save again with `current["version"]`.
 
     `body` is the kind's body: `{"markdown": ...}` for a report, a map's spec for
-    a map, `{"definition": ..., "caption": ...}` for a chart. A body the kind
-    refuses returns {"error": ...}. The result holds the address and the new
-    version, not the body.
+    a map, `{"definition": ..., "caption": ...}` for a chart or a table. A body
+    the kind refuses returns {"error": ...}. The result holds the address and the new
+    version, not the body. A table's query runs first: a refusal saves nothing, and
+    the result also has `columns`, `total_rows`, `unit`, `notes` and `sample`.
 
     `document` is an address without a version. Leave it out only for the focused
     report. With none focused and none named, ask the user.
     """
     deps = ctx.deps
+    drawn = await _drawn(deps, document, body)
+    if "error" in drawn:
+        return drawn
     try:
         saved = await calls.call(
             deps,
@@ -148,7 +166,7 @@ async def save_document(
         return await _refusal_result(deps, e)
     except CallError as e:
         return await calls.error_result(deps, e)
-    result = {k: v for k, v in _dump(saved).items() if k != "body"}
+    result = {k: v for k, v in _dump(saved).items() if k != "body"} | drawn
     if saved.version == version:
         return {**result, "unchanged": True}
     deps.turn_changes.note_document(saved.document_id, "edited")

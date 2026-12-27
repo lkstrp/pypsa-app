@@ -15,11 +15,16 @@ from pypsa_app.backend.schemas.directive import (
     directive_networks,
     parse_chart_directives,
     parse_entity_ref_offsets,
+    parse_leaf_lines,
 )
 from pypsa_app.backend.schemas.documents import REPORT_TEXT_MAX, ReportBody
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.documents import responses, store
-from pypsa_app.backend.services.documents.citations import cited_charts, settle
+from pypsa_app.backend.services.documents.citations import (
+    cited_charts,
+    cited_tables,
+    settle,
+)
 from pypsa_app.backend.utils.text_edit import Ambiguous, NotFound, replace_once
 
 if TYPE_CHECKING:
@@ -112,8 +117,8 @@ def network_paths(
 ) -> dict[uuid.UUID, list[str]]:
     """Per report id, the network paths its markdown draws on, in order of appearance.
 
-    A cited chart names the networks of its document at the cited version, a
-    `network:` board item its own path, an `inputs:` or `run:` item none. An inline
+    A cited chart or table names the networks of its document at the cited version,
+    a `network:` board item its own path, an `inputs:` or `run:` item none. An inline
     `::chart` carries its networks, a malformed one names none. A path whose record
     is gone stays listed, as the reference is the report's own.
     """
@@ -128,6 +133,18 @@ def network_paths(
         project_id,
         (address for found in leaves.values() for _, address in found if address),
     )
+    table_leaves = {
+        report_id: [
+            (leaf.offset, cited_address(leaf.attrs))
+            for leaf in parse_leaf_lines(body, "table")
+        ]
+        for report_id, body in markdowns.items()
+    }
+    tables = cited_tables(
+        db,
+        project_id,
+        (address for found in table_leaves.values() for _, address in found if address),
+    )
     result: dict[uuid.UUID, list[str]] = {}
     for report_id, body in markdowns.items():
         found: list[tuple[int, str]] = [
@@ -135,6 +152,13 @@ def network_paths(
             for leaf, address in leaves[report_id]
             for path in _chart_paths(leaf.attrs, address, charts)
         ]
+        found.extend(
+            (offset, path)
+            for offset, address in table_leaves[report_id]
+            if address in tables
+            # A file table reads an input file, not a network.
+            for path in getattr(tables[address].body.definition, "networks", [])
+        )
         found.extend(
             (offset, ref)
             for offset, (kind, ref) in parse_entity_ref_offsets(body)

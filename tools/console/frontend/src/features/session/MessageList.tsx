@@ -29,6 +29,7 @@ function PartView({ part }: { part: MessagePart }) {
       )
     case "chart":
     case "chart-ref":
+    case "table":
       return (
         <Badge variant="outline" className="w-fit">
           {part.type}: {part.title}

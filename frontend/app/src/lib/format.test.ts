@@ -5,6 +5,7 @@ import {
   compactTokens,
   formatClock,
   formatDuration,
+  formatExact,
   formatMb,
   formatMoney,
   formatNumber,
@@ -44,6 +45,20 @@ describe("formatNumber", () => {
   it("limits significant digits", () => {
     expect(formatNumber(3.14159265)).toBe("3.142")
     expect(formatNumber(3.14159265, 2)).toBe("3.1")
+  })
+})
+
+describe("formatExact", () => {
+  it.each([
+    [0, "0"],
+    [-0, "0"],
+    [-1234567.8, "-1,234,567.8"],
+    [2e9, "2,000,000,000"],
+    [0.1 + 0.2, "0.3"],
+    [0.00012345, "0.00012345"],
+    [1.5e-9, "1.5e-9"],
+  ])("shows %d as %s", (value, text) => {
+    expect(formatExact(value)).toBe(text)
   })
 })
 

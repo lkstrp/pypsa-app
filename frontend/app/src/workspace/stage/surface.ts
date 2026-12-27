@@ -20,7 +20,7 @@ export function resolveSurface(ref: SurfaceRef, projectId: string): ResolvedSurf
 /** The kind's label as a lower-case singular noun. */
 export function nounOf(renderer: Renderer | undefined): string {
   const label = renderer?.explorer?.label
-  return label ? label.replace(/s$/, "").toLowerCase() : "item"
+  return renderer?.noun ?? (label ? label.replace(/s$/, "").toLowerCase() : "item")
 }
 
 /** What a tab shows while its name is unknown (the item is loading, gone or failed): the kind's noun. */

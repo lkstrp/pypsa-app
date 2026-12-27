@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
+from pypsa_app.backend.agent import charts_tools
 from pypsa_app.backend.agent.documents_tools import (
     create_report,
     edit_report,
@@ -13,16 +14,20 @@ from pypsa_app.backend.agent.documents_tools import (
     save_document,
     toolset,
 )
+from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import AgentMessage, Document, ProjectMember, ProjectRole
+from pypsa_app.backend.schemas.tables import TableRenderResponse
 from pypsa_app.backend.services.assistant.turn_undo import undo_turn
 from pypsa_app.backend.services.documents import service, store
 from tests.support.agent import deps_for, run_context
 from tests.support.agent_monitors import add_session
-from tests.support.documents import add_report, compare_body
+from tests.support.agent_services import stub_service
+from tests.support.documents import add_report, compare_body, table_body
 from tests.support.turns import add_prompt, add_reply
 from tests.support.users import add_project, add_user, editor_access
 
 if TYPE_CHECKING:
+    import pytest
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import Project, User
@@ -418,6 +423,68 @@ async def test_a_chart_is_read_and_saved(
     stored = service.read(engine_db, editor_access(proj, user), made.id)
     assert stored.body.caption == "Costs by carrier"
     assert saved["version"] == 2
+
+
+async def test_save_document_changes_a_tables_query_as_a_new_version(
+    engine_db: Session,
+    owned_project: tuple[User, Project],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rendered = TableRenderResponse(
+        title="Opex",
+        columns=[{"name": "opex", "numeric": True}],
+        rows=[[1.5]],
+        total_rows=1,
+        unit="EUR",
+        networks=[],
+    )
+    stub_service(monkeypatch, charts_tools, "render_table_request", returns=rendered)
+    user, proj = owned_project
+    access = editor_access(proj, user)
+    made = service.create(engine_db, access, "table", None, table_body())
+    ctx = _ctx(engine_db, user, proj)
+
+    read = await read_document(ctx, document=made.address)
+    body = read["body"]
+    body["definition"]["query"]["metric"] = "opex"
+    saved = await save_document(ctx, version=1, body=body, document=made.address)
+    refused = await save_document(
+        ctx,
+        version=2,
+        body={"definition": {**body["definition"], "networks": []}},
+        document=made.address,
+    )
+
+    assert (read["kind"], saved["version"], saved["name"]) == ("table", 2, "Opex")
+    assert (saved["sample"], saved["total_rows"], saved["unit"]) == ([[1.5]], 1, "EUR")
+    stored = service.read(engine_db, access, made.id)
+    assert stored.body.definition.query.metric == "opex"
+    assert "Invalid table body" in refused["error"]
+    assert stored.version.number == 2
+
+
+async def test_save_document_saves_no_table_whose_query_is_refused(
+    engine_db: Session,
+    owned_project: tuple[User, Project],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user, proj = owned_project
+    access = editor_access(proj, user)
+    made = service.create(engine_db, access, "table", None, table_body())
+    refusal = UnprocessableError("no column 'p_max'")
+    stub_service(monkeypatch, charts_tools, "render_table_request", raises=refusal)
+    ctx = _ctx(engine_db, user, proj)
+
+    result = await save_document(
+        ctx,
+        version=1,
+        body=table_body("opex").model_dump(mode="json"),
+        document=made.address,
+    )
+
+    assert "p_max" in result["error"]
+    assert store.current(engine_db, [made.id])[made.id].number == 1
+    assert ctx.deps.turn_changes.documents == {}
 
 
 # A saving tool notes the document on the turn record.

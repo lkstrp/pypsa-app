@@ -2320,6 +2320,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tables/render": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Render Table Route
+         * @description Draw a table definition fresh from the networks' records or an input file.
+         *
+         *     404 for an unknown project, one the caller may not view, or a network path
+         *     that is no record in it. 422 for a query the data cannot answer. A file the
+         *     hub cannot serve is answered with the files door's status and body.
+         */
+        post: operations["render_table_route_api_v1_tables_render_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/version/": {
         parameters: {
             query?: never;
@@ -2565,7 +2589,7 @@ export interface components {
          */
         AgentMessageParts: {
             /** Parts */
-            parts?: (components["schemas"]["TextPart"] | components["schemas"]["ToolCallPart"] | components["schemas"]["RunRefPart"] | components["schemas"]["ChangeCardPart"] | components["schemas"]["ChartPart"] | components["schemas"]["DocumentRefPart"] | components["schemas"]["ChartRefPart"] | components["schemas"]["CompactionPart"] | components["schemas"]["LayoutPart"] | components["schemas"]["AskPart"] | components["schemas"]["AnswerPart"] | components["schemas"]["FeedbackDraftPart"] | components["schemas"]["BranchReportPart"])[];
+            parts?: (components["schemas"]["TextPart"] | components["schemas"]["ToolCallPart"] | components["schemas"]["RunRefPart"] | components["schemas"]["ChangeCardPart"] | components["schemas"]["ChartPart"] | components["schemas"]["TablePart"] | components["schemas"]["DocumentRefPart"] | components["schemas"]["ChartRefPart"] | components["schemas"]["CompactionPart"] | components["schemas"]["LayoutPart"] | components["schemas"]["AskPart"] | components["schemas"]["AnswerPart"] | components["schemas"]["FeedbackDraftPart"] | components["schemas"]["BranchReportPart"])[];
             /**
              * Version
              * @default 1
@@ -4132,7 +4156,7 @@ export interface components {
             window?: components["schemas"]["SnapshotWindow"] | null;
         };
         /** @enum {string} */
-        DocumentKind: "report" | "map" | "chart";
+        DocumentKind: "report" | "map" | "chart" | "table";
         /** DocumentListItem */
         DocumentListItem: {
             /** Address */
@@ -4188,7 +4212,7 @@ export interface components {
             /** Version */
             version: number;
         };
-        DocumentResponse: components["schemas"]["ReportDocumentResponse"] | components["schemas"]["MapDocumentResponse"] | components["schemas"]["ChartDocumentResponse"];
+        DocumentResponse: components["schemas"]["ReportDocumentResponse"] | components["schemas"]["MapDocumentResponse"] | components["schemas"]["ChartDocumentResponse"] | components["schemas"]["TableDocumentResponse"];
         /**
          * DocumentUse
          * @description One place that shows a chart or a document.
@@ -4452,6 +4476,50 @@ export interface components {
         };
         /** @enum {string} */
         FigureOrigin: "catalogue" | "asked" | "adjusted" | "added";
+        /**
+         * FileRowsQuery
+         * @description The rows of a CSV or NetCDF file.
+         */
+        FileRowsQuery: {
+            /**
+             * Columns
+             * @description The columns to show, in this order; all of them if unset.
+             */
+            columns?: string[] | null;
+            /**
+             * Filters
+             * @description Keep the rows whose column equals a value.
+             */
+            filters?: {
+                [key: string]: string | number | (string | number)[];
+            };
+            /**
+             * Reduce
+             * @description Per NetCDF dimension to drop: mean, sum, first, a position or a label. The other dimensions are columns.
+             */
+            reduce?: {
+                [key: string]: ("mean" | "sum" | "first") | number | string;
+            };
+            /**
+             * Variable
+             * @description The NetCDF variable; optional when the file has only one.
+             */
+            variable?: string | null;
+        };
+        /**
+         * FileTable
+         * @description The rows of one input file.
+         */
+        FileTable: {
+            /** Files */
+            files: string[];
+            query: components["schemas"]["FileRowsQuery"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            source: "table";
+        };
         /**
          * FileWindow
          * @description A project-relative geometry file framing the figure.
@@ -5896,7 +5964,7 @@ export interface components {
              */
             message_id: string;
             /** Part */
-            part: components["schemas"]["TextPart"] | components["schemas"]["ToolCallPart"] | components["schemas"]["RunRefPart"] | components["schemas"]["ChangeCardPart"] | components["schemas"]["ChartPart"] | components["schemas"]["DocumentRefPart"] | components["schemas"]["ChartRefPart"] | components["schemas"]["CompactionPart"] | components["schemas"]["LayoutPart"] | components["schemas"]["AskPart"] | components["schemas"]["AnswerPart"] | components["schemas"]["FeedbackDraftPart"] | components["schemas"]["BranchReportPart"];
+            part: components["schemas"]["TextPart"] | components["schemas"]["ToolCallPart"] | components["schemas"]["RunRefPart"] | components["schemas"]["ChangeCardPart"] | components["schemas"]["ChartPart"] | components["schemas"]["TablePart"] | components["schemas"]["DocumentRefPart"] | components["schemas"]["ChartRefPart"] | components["schemas"]["CompactionPart"] | components["schemas"]["LayoutPart"] | components["schemas"]["AskPart"] | components["schemas"]["AnswerPart"] | components["schemas"]["FeedbackDraftPart"] | components["schemas"]["BranchReportPart"];
         };
         /**
          * PasswordChangeRequest
@@ -7613,6 +7681,20 @@ export interface components {
             /** @description Restrict a time metric to a snapshot range. */
             window?: components["schemas"]["SnapshotWindow"] | null;
         };
+        /**
+         * StatisticsTable
+         * @description Any statistic over up to eight networks, in long form.
+         */
+        StatisticsTable: {
+            /** Networks */
+            networks: string[];
+            query: components["schemas"]["StatisticsParams"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            source: "statistics";
+        };
         /** @enum {string} */
         Step: "all" | "M" | "W" | "D" | "snapshot";
         /**
@@ -7677,6 +7759,13 @@ export interface components {
              */
             value: number | string;
         };
+        /** TableBody */
+        TableBody: {
+            /** Caption */
+            caption?: string | null;
+            /** Definition */
+            definition: components["schemas"]["StatisticsTable"] | components["schemas"]["FileTable"];
+        };
         /**
          * TableChart
          * @description A table of one input file, drawn as a cartesian form.
@@ -7717,6 +7806,16 @@ export interface components {
             style?: components["schemas"]["ChartStyle"] | null;
         };
         /**
+         * TableColumn
+         * @description One column of a table.
+         */
+        TableColumn: {
+            /** Name */
+            name: string;
+            /** Numeric */
+            numeric: boolean;
+        };
+        /**
          * TableData
          * @description A tidy table in frame order: columns, row-major cells and the encoding.
          *
@@ -7735,6 +7834,97 @@ export interface components {
             kind: "table";
             /** Rows */
             rows: (string | number | null)[][];
+        };
+        /**
+         * TableDocumentCreate
+         * @description A table without a name takes the one its definition implies.
+         */
+        TableDocumentCreate: {
+            body: components["schemas"]["TableBody"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "table";
+            /** Name */
+            name?: string | null;
+        };
+        /** TableDocumentResponse */
+        TableDocumentResponse: {
+            /** Address */
+            address: string;
+            body: components["schemas"]["TableBody"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            effective_role: components["schemas"]["ProjectRole"];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "table";
+            /** Listed */
+            listed: boolean;
+            /** Name */
+            name: string;
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            /** Slug */
+            slug: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            version: components["schemas"]["VersionInfo"];
+        };
+        /** TableDocumentSave */
+        TableDocumentSave: {
+            /**
+             * Autosave
+             * @default false
+             */
+            autosave: boolean;
+            body?: components["schemas"]["TableBody"] | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "table";
+            /** Name */
+            name?: string | null;
+            /** Version */
+            version: number;
+        };
+        /**
+         * TablePart
+         * @description A table a turn made, shown in chat at the version its address pins.
+         */
+        TablePart: {
+            /** Address */
+            address: string;
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+            /** Title */
+            title: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "table";
         };
         /**
          * TableQuery
@@ -7807,6 +7997,42 @@ export interface components {
              * @description The column on x.
              */
             x: string;
+        };
+        /**
+         * TableRenderBody
+         * @description A table to draw, the definition plus the project whose paths it names.
+         */
+        TableRenderBody: {
+            /** Definition */
+            definition: components["schemas"]["StatisticsTable"] | components["schemas"]["FileTable"];
+            /**
+             * Project Id
+             * Format: uuid
+             */
+            project_id: string;
+        };
+        /**
+         * TableRenderResponse
+         * @description A rendered table, cut at `MAX_TABLE_ROWS` rows.
+         */
+        TableRenderResponse: {
+            /** Columns */
+            columns: components["schemas"]["TableColumn"][];
+            /** Networks */
+            networks: components["schemas"]["ChartNetwork"][];
+            /** Notes */
+            notes?: string[];
+            /** Rows */
+            rows: (string | number | boolean | null)[][];
+            /** Title */
+            title: string;
+            /**
+             * Total Rows
+             * @description The row count before the cut.
+             */
+            total_rows: number;
+            /** Unit */
+            unit?: string | null;
         };
         /** TextDeltaFrame */
         TextDeltaFrame: {
@@ -10479,7 +10705,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ReportDocumentCreate"] | components["schemas"]["MapDocumentCreate"] | components["schemas"]["ChartDocumentCreate"];
+                "application/json": components["schemas"]["ReportDocumentCreate"] | components["schemas"]["MapDocumentCreate"] | components["schemas"]["ChartDocumentCreate"] | components["schemas"]["TableDocumentCreate"];
             };
         };
         responses: {
@@ -10551,7 +10777,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ReportDocumentSave"] | components["schemas"]["MapDocumentSave"] | components["schemas"]["ChartDocumentSave"];
+                "application/json": components["schemas"]["ReportDocumentSave"] | components["schemas"]["MapDocumentSave"] | components["schemas"]["ChartDocumentSave"] | components["schemas"]["TableDocumentSave"];
             };
         };
         responses: {
@@ -12461,6 +12687,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UploadPartUrls"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    render_table_route_api_v1_tables_render_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TableRenderBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TableRenderResponse"];
                 };
             };
             /** @description Validation Error */

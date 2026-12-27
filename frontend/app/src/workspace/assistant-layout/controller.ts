@@ -19,8 +19,9 @@ import {
 } from "../layout/assistant"
 import type { TurnRef } from "../layout/history"
 import { listTabs, refKey, type Layout, type SurfaceRef } from "../layout/model"
-import { refOf, shownRefs, useLayoutStore } from "../layout/store"
+import { focusedGroup, refOf, shownRefs, useLayoutStore } from "../layout/store"
 import { addressTab, reveal } from "../reveal"
+import { hasRoomBeside } from "../window-fit"
 import { fromWireSurface } from "./wire"
 
 /** Session id to message id to the turn's ledger, and a session missing here was never watched. */
@@ -252,6 +253,11 @@ function commit(projectId: string) {
       present,
       addsOf(delta.adds, projectId, (k) => unmappable.add(k)),
       guard,
+      {
+        focused: focusedGroup(useLayoutStore.getState())?.id ?? null,
+        room: hasRoomBeside(),
+        max: useLayoutStore.getState().frame.maxGroups,
+      },
     )
     // A step that changes no tab or group leaves no undo mark.
     if (JSON.stringify(layout) !== JSON.stringify(present))

@@ -179,6 +179,7 @@
   }
   .report-doc [data-type="rowContainer"],
   .report-doc [data-type="chartDirective"],
+  .report-doc [data-type="tableDirective"],
   .report-doc [data-type="calloutNode"],
   .report-doc [data-type="opaqueBlock"] {
     break-inside: avoid;
@@ -716,23 +717,24 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
 .dark .report-doc .ProseMirror pre span[style*="--shiki-light"] {
   color: var(--shiki-dark);
 }
-.report-doc .ProseMirror table {
+/* The prose tables. A `::table` block draws its own. */
+.report-doc .ProseMirror table:where(:not([data-type="tableDirective"] *)) {
   width: 100%;
   margin: 0.75em 0;
   border-collapse: collapse;
   font-variant-numeric: tabular-nums;
 }
-.report-doc .ProseMirror th,
-.report-doc .ProseMirror td {
+.report-doc .ProseMirror th:where(:not([data-type="tableDirective"] *)),
+.report-doc .ProseMirror td:where(:not([data-type="tableDirective"] *)) {
   border: 0;
   border-bottom: 1px solid var(--border);
   padding: 0.375em 0.625em;
   text-align: left;
 }
-.report-doc .ProseMirror tr:last-child > td {
+.report-doc .ProseMirror tr:last-child > td:where(:not([data-type="tableDirective"] *)) {
   border-bottom: 0;
 }
-.report-doc .ProseMirror th {
+.report-doc .ProseMirror th:where(:not([data-type="tableDirective"] *)) {
   font-weight: 400;
   color: var(--muted-foreground);
   font-size: --theme(--text-report-caption);

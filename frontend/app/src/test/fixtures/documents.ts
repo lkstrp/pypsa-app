@@ -1,6 +1,12 @@
 /** Complete document responses for tests, overriding only what a case exercises. */
 import { networkDefinition } from "./charts/test-fixtures"
-import type { DocumentVersion, MapDocument, ReportDocument, ResolvedChart } from "@/lib/api/types"
+import type {
+  DocumentResponse,
+  DocumentVersion,
+  MapDocument,
+  ReportDocument,
+  ResolvedChart,
+} from "@/lib/api/types"
 
 const T0 = "2026-08-04T10:00:00Z"
 
@@ -62,6 +68,58 @@ export function mapDoc(
     ...rest,
   }
 }
+
+type ItemDocument<K> = Extract<DocumentResponse, { kind: K }>
+
+function itemDoc<K extends "chart" | "table">(
+  kind: K,
+  id: string,
+  version: number,
+  body: ItemDocument<K>["body"],
+) {
+  return {
+    id,
+    kind,
+    address: `${kind}:${id}`,
+    name: kind === "chart" ? "Capacity" : "Indicators",
+    slug: null,
+    listed: true,
+    project_id: "p1",
+    effective_role: "owner" as const,
+    created_at: T0,
+    updated_at: T0,
+    body,
+    version: versionInfo(version),
+  }
+}
+
+export const chartDoc = ({
+  version = 1,
+  caption = null,
+  definition = networkDefinition("statistics.bar", ["a.nc"]),
+}: {
+  version?: number
+  caption?: string | null
+  definition?: ItemDocument<"chart">["body"]["definition"]
+} = {}): ItemDocument<"chart"> => itemDoc("chart", "c1", version, { definition, caption })
+
+export const tableDoc = ({
+  version = 1,
+  caption = null,
+  file = "data/costs.csv",
+}: {
+  version?: number
+  caption?: string | null
+  file?: string
+} = {}): ItemDocument<"table"> =>
+  itemDoc("table", "t1", version, {
+    definition: {
+      source: "table",
+      files: [file],
+      query: { reduce: {}, filters: {} },
+    },
+    caption,
+  })
 
 export function resolvedChart(over: Partial<ResolvedChart> = {}): ResolvedChart {
   const version = over.version === undefined ? 1 : over.version

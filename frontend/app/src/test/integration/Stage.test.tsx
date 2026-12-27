@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, within } from "@testing-library/react"
-import { mapDoc, reportDoc } from "@/test/fixtures/documents"
+import { chartDoc, mapDoc, reportDoc } from "@/test/fixtures/documents"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { queryClient } from "@/lib/api/query-client"
@@ -10,7 +10,8 @@ import { activeSlice, useLayoutStore } from "@/workspace/layout/store"
 import { beginPicking } from "@/workspace/stage/picking"
 import { highlightTab } from "@/workspace/highlight"
 import { useRenameStore } from "@/workspace/rename"
-import { resetLayoutStore } from "@/workspace/layout/test-support"
+import { itemDesc, resetLayoutStore } from "@/workspace/layout/test-support"
+import { openItemTab } from "@/workspace/actions"
 import type { Group, SurfaceRef, Tab } from "@/workspace/layout/model"
 import type { StripMetrics } from "@/workspace/stage/use-strip-metrics"
 import { Stage } from "@/workspace/stage/Stage"
@@ -18,6 +19,7 @@ import { Stage } from "@/workspace/stage/Stage"
 vi.mock("@/features/reports/ReportTab", () => ({
   default: () => <p>report pane</p>,
 }))
+vi.mock("@/features/items/ItemTab", () => ({ default: () => <p>item pane</p> }))
 vi.mock("@/features/map/MapTab", () => ({ default: () => <p>map pane</p> }))
 
 const metrics = vi.hoisted(() => ({ value: null as StripMetrics | null }))
@@ -797,5 +799,24 @@ describe("picking light", () => {
     expect(lit()).toEqual(["g2"])
     act(() => releaseSecond())
     expect(lit()).toEqual([])
+  })
+})
+
+describe("an item tab", () => {
+  const width = window.innerWidth
+  beforeEach(() => Object.assign(window, { innerWidth: 1440 }))
+  afterEach(() => Object.assign(window, { innerWidth: width }))
+
+  it("opens in a new card beside the focused one, and undo restores the single card", async () => {
+    http.route("/api/v1/projects/A/documents/c1", { ...chartDoc(), project_id: "A" })
+    stage([group("g1", [tab(report("r1"))])])
+    renderStage()
+    act(() => openItemTab(itemDesc("c1", "A")))
+    expect(cards()).toHaveLength(2)
+    expect(
+      await within(cards()[1] as HTMLElement).findByRole("tab", { name: /Capacity/ }),
+    ).toBeVisible()
+    act(() => useLayoutStore.getState().undo())
+    expect(cards()).toHaveLength(1)
   })
 })

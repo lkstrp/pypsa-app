@@ -30,6 +30,7 @@ from pypsa_app.backend.schemas.agent import (
     LayoutPart,
     MessageFailure,
     MessagePart,
+    TablePart,
     TextPart,
     ToolCallPart,
 )
@@ -166,14 +167,14 @@ def place(parts: Sequence[MessagePart], part: MessagePart) -> int:
     """Return the index ``part`` takes, its identity twin's or else the end.
 
     A turn's layout part carries the whole plan so far, so a message keeps one. It
-    keeps one chart part per document too, at its latest version.
+    keeps one chart or table part per document too, at its latest version.
     """
     for i, existing in enumerate(parts):
         if (
             (isinstance(part, LayoutPart) and isinstance(existing, LayoutPart))
             or (
-                isinstance(part, ChartPart)
-                and isinstance(existing, ChartPart)
+                isinstance(part, ChartPart | TablePart)
+                and isinstance(existing, ChartPart | TablePart)
                 and Address.parse(existing.address).surface
                 == Address.parse(part.address).surface
             )

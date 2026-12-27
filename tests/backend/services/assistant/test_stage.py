@@ -24,9 +24,10 @@ from pypsa_app.backend.services.assistant.stage import (
     resolve_surface,
     roles,
 )
+from pypsa_app.backend.services.documents import service
 from tests.support.agent_monitors import add_run
 from tests.support.compare_runs import run_with_members
-from tests.support.documents import add_report
+from tests.support.documents import add_item, add_report
 from tests.support.users import add_project, add_user, editor_access
 from tests.support.workdir import add_live_run, put_file
 
@@ -222,8 +223,8 @@ def test_the_client_fixture_covers_exactly_the_server_surface_kinds() -> None:
 def test_an_unknown_surface_kind_is_refused_with_the_valid_kinds(db: Session) -> None:
     access = editor_access(add_project(db, add_user(db)))
 
-    with pytest.raises(UnprocessableError, match="chart") as e:
-        resolve_surface(db, access, "chart:x")
+    with pytest.raises(UnprocessableError, match="surface kind") as e:
+        resolve_surface(db, access, "chartx:x")
 
     assert all(kind in str(e.value) for kind in STAGE_SURFACE_KINDS)
 
@@ -508,6 +509,19 @@ def test_two_shows_of_one_tab_append_two_adds() -> None:
     assert " at #results/x " in plan.lines[1]
 
 
+def test_an_item_shown_twice_does_not_anchor_later_tabs() -> None:
+    chart = StageSurface(kind="chart", id="c1")
+    plan = _plan(_tab("network", "a.nc"))
+
+    plan.place(chart)
+    plan.place(chart)
+    plan.place(StageSurface(kind="network", id="b.nc"))
+
+    assert plan.adds[-1].anchor == StageSurface(kind="network", id="a.nc")
+    assert plan.lines[1].startswith("Requested ")
+    assert "again" in plan.lines[1]
+
+
 @pytest.fixture
 def filed(store_env):
     db, _user, project = store_env
@@ -587,3 +601,69 @@ def test_the_block_names_an_open_file_tab_by_its_path(db: Session) -> None:
         '- file "costs.csv", address file:data/costs.csv '
         "(shown, open at #figure/file-bars)" in view.line
     )
+
+
+@pytest.mark.parametrize("kind", ["chart", "table"])
+def test_an_item_resolves_to_its_document(db: Session, kind: str) -> None:
+    project = add_project(db, add_user(db))
+    item = add_item(db, project, kind, "Capex")
+
+    surface, name = resolve_surface(db, editor_access(project), f"{kind}:{item.id}")
+
+    assert surface == StageSurface(kind=kind, id=str(item.id))
+    assert name == f"{kind} Capex"
+
+
+@pytest.mark.parametrize("kind", ["chart", "table"])
+def test_a_deleted_foreign_or_malformed_item_is_refused(db: Session, kind: str) -> None:
+    project = add_project(db, add_user(db))
+    access = editor_access(project)
+    other = add_project(db, add_user(db, username="other"), name="other")
+    foreign = add_item(db, other, kind)
+    deleted = add_item(db, project, kind)
+    service.delete(db, access, deleted.id)
+
+    for ident in (foreign.id, deleted.id):
+        with pytest.raises(NotFoundError):
+            resolve_surface(db, access, f"{kind}:{ident}")
+    for text in (f"{kind}:x", f"{kind}:", f"{kind}:{foreign.id}@1"):
+        with pytest.raises(UnprocessableError):
+            resolve_surface(db, access, text)
+
+
+def test_an_item_of_the_wrong_kind_is_refused(db: Session) -> None:
+    project = add_project(db, add_user(db))
+    chart = add_item(db, project, "chart")
+
+    with pytest.raises(NotFoundError):
+        resolve_surface(db, editor_access(project), f"table:{chart.id}")
+
+
+def test_a_compare_refuses_an_item_half(db: Session) -> None:
+    project = add_project(db, add_user(db))
+    chart = add_item(db, project, "chart")
+    access = editor_access(project)
+
+    with pytest.raises(UnprocessableError, match="one figure"):
+        resolve_surface(db, access, f"compare:map:a|chart:{chart.id}")
+
+
+def test_an_open_item_is_named_after_its_document(db: Session) -> None:
+    project = add_project(db, add_user(db))
+    chart = add_item(db, project, "chart", "Capex")
+    table = add_item(db, project, "table", "Costs")
+    foreign = add_item(
+        db, add_project(db, add_user(db, username="o"), name="o"), "chart", "No"
+    )
+    tabs = [
+        _tab("chart", str(chart.id)),
+        _tab("table", str(table.id)),
+        _tab("chart", str(foreign.id)),
+        _tab("table", str(chart.id)),
+    ]
+
+    line = describe_stage(db, project.id, _context(_pane(*tabs))).line
+
+    assert f'- chart "Capex", address chart:{chart.id} (shown)' in line
+    assert f'- table "Costs", address table:{table.id}' in line
+    assert len(line.splitlines()) == 4

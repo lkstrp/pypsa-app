@@ -28,7 +28,9 @@ import { useCopied } from "@/lib/use-copied"
 import { cn } from "@/lib/utils"
 import { AddToReportMenu } from "./AddToReportMenu"
 import { AdjustInChat } from "./AdjustInChat"
+import { CARD_ACTIONS_CLASSES, CardTitle } from "./CardTitle"
 import { ChatProjectContext } from "./chat-project"
+import { OpenAsTab } from "./OpenAsTab"
 
 export function ChatChart({ part }: { part: ChartPart }) {
   const [chart, setChart] = useState<ECharts | null>(null)
@@ -54,12 +56,7 @@ export function ChatChart({ part }: { part: ChartPart }) {
 
   return (
     <div className="group/chart relative w-full">
-      {/* The pill takes its own room in the title row, so it never covers the title. */}
-      <div className="mb-1 flex items-center gap-2 text-sm">
-        <span className="min-w-0 flex-1 truncate font-medium text-foreground" title={part.title}>
-          {part.title}
-        </span>
-        {resolved.data?.listed && <span className="text-xs text-muted-foreground">Kept</span>}
+      <CardTitle title={part.title} kept={resolved.data?.listed}>
         <ChartPill
           inRow={false}
           widthValue="full"
@@ -68,17 +65,9 @@ export function ChatChart({ part }: { part: ChartPart }) {
             chart,
             payload,
             title,
-            extra: (
+            lead: (
               <>
-                {cited && (
-                  <IconButton
-                    label={copied ? "Copied" : "Copy directive"}
-                    type="button"
-                    onClick={() => void copy(citeDirective(cited), null)}
-                  >
-                    {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-                  </IconButton>
-                )}
+                <OpenAsTab projectId={part.project_id} address={part.address} />
                 {projectId && (
                   <AdjustInChat
                     variant="icon"
@@ -91,12 +80,18 @@ export function ChatChart({ part }: { part: ChartPart }) {
                     }}
                   />
                 )}
-                {projectId && cited && (
-                  <AddToReportMenu
-                    projectId={projectId}
-                    address={cited}
-                    onAdded={() => documentId && markListed(qc, documentId)}
-                  />
+              </>
+            ),
+            extra: (
+              <>
+                {cited && (
+                  <IconButton
+                    label={copied ? "Copied" : "Copy directive"}
+                    type="button"
+                    onClick={() => void copy(citeDirective(cited), null)}
+                  >
+                    {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                  </IconButton>
                 )}
                 {unlisted && documentId && project && canEdit(project.effective_role) && (
                   <IconButton
@@ -108,12 +103,19 @@ export function ChatChart({ part }: { part: ChartPart }) {
                     <Bookmark className="size-3.5" />
                   </IconButton>
                 )}
+                {projectId && cited && (
+                  <AddToReportMenu
+                    projectId={projectId}
+                    address={cited}
+                    onAdded={() => documentId && markListed(qc, documentId)}
+                  />
+                )}
               </>
             ),
           }}
-          className={cn(CHART_PILL_HOVER_REVEAL_CLASSES, "static shrink-0")}
+          className={cn(CHART_PILL_HOVER_REVEAL_CLASSES, CARD_ACTIONS_CLASSES)}
         />
-      </div>
+      </CardTitle>
       {resolved.error && !resolved.data ? (
         <div role="alert" className="text-sm text-destructive">
           {resolved.error.message}
