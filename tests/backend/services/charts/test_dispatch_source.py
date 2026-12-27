@@ -7,6 +7,7 @@ import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import pandas as pd
 import pypsa
 import pytest
 
@@ -344,6 +345,38 @@ def test_generator_readout_note(stats_fixtures: FixtureStore) -> None:
     share = mean / capacity_value * 100
     note = next(n for n in notes if n.startswith("wind ran at"))
     assert note == f"wind ran at {share:.3g}% of its 32.5 GW over 365 days"
+
+
+@pytest.mark.parametrize(
+    ("window", "note"),
+    [
+        pytest.param(None, "gas ran at 10% of its 100 MW over 0.833 days", id="all"),
+        pytest.param(
+            {"start": "2030-01-01T00:00:00", "end": "2030-01-01T03:00:00"},
+            "gas ran at 18.2% of its 100 MW over 0.458 days",
+            id="window",
+        ),
+    ],
+)
+def test_generator_readout_weights_snapshots_by_their_hours(
+    tmp_path: Path, window: dict[str, str] | None, note: str
+) -> None:
+    n = pypsa.Network()
+    n.set_snapshots(pd.date_range("2030-01-01", periods=4, freq="h"))
+    n.snapshot_weightings["generators"] = [1.0, 9.0, 1.0, 9.0]
+    n.snapshot_weightings["stores"] = [1.0, 9.0, 1.0, 9.0]
+    # off the other two, so a read of the wrong weighting shows
+    n.snapshot_weightings["objective"] = 5.0
+    n.add("Carrier", ["gas", "AC"])
+    n.add("Bus", "b", carrier="AC")
+    n.add("Generator", "g", bus="b", carrier="gas", p_nom=100, marginal_cost=10)
+    n.add("Load", "l", bus="b", p_set=[100, 0, 100, 0])
+    n.optimize(solver_name="highs", log_to_console=False)
+    record = tmp_path / "n.record"
+    write_network_record(n, record)
+    query = {"carrier": "gas", "window": window}
+    payload = render_payload("dispatch", query, [record], ["n"], "generator")
+    assert payload.notes == [note]
 
 
 def test_unsolved_record_is_refused(tmp_path: Path) -> None:

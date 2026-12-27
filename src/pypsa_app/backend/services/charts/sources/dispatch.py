@@ -279,10 +279,21 @@ def _span_note(snapshots: list[pd.Timestamp]) -> tuple[str, str] | None:
     return format_number(days), f"{format_number(hours)}-hourly"
 
 
+def _hours(reader: RecordReader, snapshots: list[pd.Timestamp]) -> pd.Series:
+    """Return the hours each of `snapshots` stands for in the generator statistics."""
+    weights = reader.weightings()
+    hours = pd.Series(
+        weights["generators"].to_numpy(dtype="float64"),
+        index=pd.to_datetime(weights["snapshot"]),
+    )
+    return hours.reindex(pd.Index(snapshots))
+
+
 def _readout(
     form: Form,
     carrier: str,
     snapshots: list[pd.Timestamp],
+    hours: pd.Series,
     output: list[float | None],
     power: tuple[float | None, str],
     energy: tuple[float | None, str],
@@ -290,12 +301,15 @@ def _readout(
     span = _span_note(snapshots)
     power_capacity, power_unit = power
     if form == "generator":
-        values = [v for v in output if v is not None]
-        if power_capacity is None or not values or span is None:
+        values = pd.Series(output, index=hours.index, dtype="float64")
+        weight = float(hours[values.notna()].sum())
+        if power_capacity is None or span is None or weight <= 0:
             return None
-        share = format_number(sum(values) / len(values) / power_capacity * 100)
+        mean = float((values * hours).sum()) / weight
+        share = format_number(mean / power_capacity * 100)
         capacity = format_quantity(power_capacity, power_unit)
-        return f"{carrier} ran at {share}% of its {capacity} over {span[0]} days"
+        days = format_number(float(hours.sum()) / HOURS_PER_DAY)
+        return f"{carrier} ran at {share}% of its {capacity} over {days} days"
     parts: list[str] = []
     if power_capacity is not None:
         parts.append(f"{format_quantity(power_capacity, power_unit)} power")
@@ -585,6 +599,7 @@ def _chart_payload(
         form,
         carrier,
         snapshots,
+        _hours(reader, snapshots),
         output,
         (power_capacity, power_unit),
         (energy_capacity, energy_unit or DEFAULT_ENERGY_UNIT),
