@@ -30,7 +30,6 @@ import { PluginKey } from "@tiptap/pm/state"
 import type { Transaction } from "@tiptap/pm/state"
 import { Markdown } from "@tiptap/markdown"
 import { Placeholder } from "@tiptap/extensions"
-import { TaskItem, TaskList } from "@tiptap/extension-list"
 import { TableKit } from "@tiptap/extension-table"
 import { StarterKit } from "@tiptap/starter-kit"
 import { ReactRenderer } from "@tiptap/react"
@@ -51,6 +50,7 @@ import { ReportImage } from "./image-node"
 import { ChartDirective } from "./chart-node"
 import { CodeHighlight } from "./highlight"
 import { ReportHighlight } from "./highlight-mark"
+import { ReportListItem, ReportOrderedList, ReportTaskItem, ReportTaskList } from "./list-item"
 import { reportMathExtensions } from "./math-node"
 import { numericColumns } from "./numeric-columns"
 import { OpaqueBlock } from "./opaque-block"
@@ -90,16 +90,20 @@ export function reportExtensions(
   return [
     ReportStarterKit.configure({
       codeBlock: false,
+      listItem: false,
+      orderedList: false,
       heading: { levels: [1, 2, 3, 4, 5, 6] },
     }),
     ReportCodeBlock,
+    ReportListItem,
+    ReportOrderedList,
     CodeHighlight,
     ReportHighlight,
     TableKit,
     numericColumns(),
-    TaskList,
+    ReportTaskList,
     // The library's node view never sets `data-type` on the `li`, which the CSS and e2e selectors need.
-    TaskItem.configure({ nested: true, HTMLAttributes: { "data-type": "taskItem" } }),
+    ReportTaskItem.configure({ nested: true, HTMLAttributes: { "data-type": "taskItem" } }),
     ReportImage.configure({ projectId: opts.projectId }),
     CalloutNode,
     ChartDirective.configure({
