@@ -11,19 +11,18 @@ interface MessageProps {
   from: MessageRole
   /** The message's id, for scrolling to it. */
   id?: string
-  className?: string
   children?: ReactNode
 }
 
 /** One turn. User turns sit at the right edge in a bubble, assistant turns run the full width. */
-function Message({ from, id, className, children }: MessageProps) {
+function Message({ from, id, children }: MessageProps) {
   return (
     <RoleContext.Provider value={from}>
       <div
         data-slot="ai-message"
         data-from={from}
         data-message-id={id}
-        className={cn("flex w-full justify-start", className)}
+        className="flex w-full justify-start"
       >
         {children}
       </div>

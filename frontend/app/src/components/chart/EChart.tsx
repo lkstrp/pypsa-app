@@ -75,14 +75,12 @@ function fitContainer(chart: ECharts, container: HTMLElement): boolean {
 export function EChart({
   option,
   dataKey,
-  className,
   onInit,
   afterRender,
 }: {
   option: EChartsOption
   /** Identity of what the chart draws, the option tweens only when it changes after first paint. */
   dataKey: unknown
-  className?: string
   /** The live instance, for callers that need to reach past the option (PNG export). */
   onInit?: (chart: ECharts | null) => void
   /**
@@ -183,5 +181,5 @@ export function EChart({
   // Nothing to draw into until the module has loaded and the init effect above has run.
   if (!echarts) return null
 
-  return <div ref={ref} className={className ?? "h-full w-full"} />
+  return <div ref={ref} className="h-full w-full" />
 }

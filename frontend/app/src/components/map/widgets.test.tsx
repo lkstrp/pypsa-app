@@ -152,12 +152,12 @@ describe("BasemapItems", () => {
 describe("PaletteShell and BasemapMenu", () => {
   it("renders its children in the pill", () => {
     render(
-      <PaletteShell className="z-raised">
+      <PaletteShell>
         <button type="button">Fit</button>
       </PaletteShell>,
     )
     const pill = screen.getByRole("button", { name: "Fit" }).parentElement
-    expect(pill).toHaveClass("rounded-full", "bottom-4", "z-raised")
+    expect(pill).toHaveClass("rounded-full", "bottom-4")
   })
 
   it("opens the light, dark and none items", async () => {

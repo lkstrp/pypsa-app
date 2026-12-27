@@ -82,13 +82,12 @@ const lastQuery = () => {
 }
 
 describe("ListShell", () => {
-  it("renders the title, description and actions", () => {
+  it("renders the description and actions", () => {
     renderApp(
-      <ListShell title="Things" description="All of them" actions={<button>New</button>}>
+      <ListShell description="All of them" actions={<button>New</button>}>
         <div>body</div>
       </ListShell>,
     )
-    expect(screen.getByRole("heading", { name: "Things" })).toBeInTheDocument()
     expect(screen.getByText("All of them")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "New" })).toBeInTheDocument()
   })
@@ -253,11 +252,5 @@ describe("ListPage", () => {
 
     await waitFor(() => expect(screen.getByTestId("search")).toHaveTextContent(/^$/))
     expect(screen.queryByRole("button", { name: "Reset" })).not.toBeInTheDocument()
-  })
-
-  it("renders the toolbar slot", async () => {
-    routeItems(1, [item(1)])
-    renderApp(page({ toolbar: <button>Export</button> }), { stub: http })
-    expect(await screen.findByRole("button", { name: "Export" })).toBeInTheDocument()
   })
 })

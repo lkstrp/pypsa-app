@@ -90,13 +90,11 @@ function FileState({ state, height }: { state: DoorErrorBody; height: number }) 
 export function ChartView({
   projectId,
   definition,
-  className,
   onChart,
   version,
 }: {
   projectId: string | undefined
   definition: ChartDefinition | null
-  className?: string
   /**
    * The live instance and this definition's payload, as they change, both null while the previous definition's chart
    * is held, a payload that fails to draw without an instance.
@@ -176,7 +174,7 @@ export function ChartView({
   const loading = !failure && !state && !shown && (isPending || isPlaceholderData || !ready)
 
   return (
-    <div ref={ref} className={cn("w-full", className)}>
+    <div ref={ref} className="w-full">
       {loading && <div className="animate-pulse rounded-md bg-muted" style={{ height }} />}
       {state && <FileState state={state} height={height} />}
       {failure && (

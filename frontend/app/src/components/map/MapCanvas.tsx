@@ -12,7 +12,6 @@ import {
 import type { PickingInfo } from "@deck.gl/core"
 import type { MapboxOverlayProps } from "@deck.gl/mapbox"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
-import { cn } from "@/lib/utils"
 import { useIsDark } from "@/lib/theme"
 import { useReducedMotion } from "@/lib/hooks/use-reduced-motion"
 import { useBasemapStyle, type StyleUrls } from "./basemap"
@@ -54,7 +53,9 @@ export interface MapCanvasHandle {
   flyTo(center: LngLat, zoom?: number): void
 }
 
-interface SharedProps {
+export interface MapCanvasProps {
+  /** The bottom-to-top layer list. */
+  groups: SceneGroup[]
   /** The caller's camera; null means none yet, so the first fit frames `fitBounds`. */
   viewport: Viewport | null
   fitBounds: Bounds | null
@@ -69,22 +70,15 @@ interface SharedProps {
   /** Draw the layers inside the basemap, under its labels. Read once when the map is created. */
   interleaved?: boolean
   handleRef?: Ref<MapCanvasHandle>
-  className?: string
   children?: ReactNode
 }
-
-/**
- * `groups` is the bottom-to-top layer list, `scene` the single-group form with id `""` and bare deck ids.
- */
-export type MapCanvasProps = SharedProps &
-  ({ groups: SceneGroup[]; scene?: never } | { scene: Scene; groups?: never })
 
 /** The scene id a deck pick carries, typed by the layer it came from. */
 function pickOf(info: PickingInfo, index: ReadonlyMap<string, LayerTarget>): ScenePick | null {
   // deck already reports the outermost layer here.
   const target = info.layer ? index.get(info.layer.id) : undefined
   if (!target) return null
-  const layer = target.group === "" ? {} : { layer: target.group }
+  const layer = target.group
   switch (target.kind) {
     case "raster": {
       const pixel = (info as { bitmap?: { pixel?: number[] } | null }).bitmap?.pixel
@@ -94,13 +88,13 @@ function pickOf(info: PickingInfo, index: ReadonlyMap<string, LayerTarget>): Sce
         id: target.rasterId,
         column: pixel[0],
         row: pixel[1],
-        ...layer,
+        layer,
       }
     }
     case "shapes": {
       const shapeId = (info.object as { properties?: { id?: unknown } } | null | undefined)
         ?.properties?.id
-      return typeof shapeId === "string" ? { kind: "shape", id: shapeId, ...layer } : null
+      return typeof shapeId === "string" ? { kind: "shape", id: shapeId, layer } : null
     }
     case "edges":
     case "flows":
@@ -111,7 +105,7 @@ function pickOf(info: PickingInfo, index: ReadonlyMap<string, LayerTarget>): Sce
       return {
         kind: target.kind === "edges" || target.kind === "flows" ? "line" : "point",
         id,
-        ...layer,
+        layer,
       }
     }
     default:
@@ -126,10 +120,10 @@ function stackPicks(picks: ScenePick[], modes: ReadonlyMap<string, PickMode>): S
   return [top, ...rest.filter((p) => modes.get(p.layer ?? "") === "stack")]
 }
 
-function checkGroups(groups: readonly SceneGroup[], allowEmpty: boolean): void {
+function checkGroups(groups: readonly SceneGroup[]): void {
   const seen = new Set<string>()
   for (const g of groups) {
-    if (g.id === "" && !allowEmpty) throw new Error("Map group id must not be empty")
+    if (g.id === "") throw new Error("Map group id must not be empty")
     if (g.id.includes("/")) throw new Error(`Map group id "${g.id}" must not contain "/"`)
     if (seen.has(g.id)) throw new Error(`Duplicate map group id "${g.id}"`)
     seen.add(g.id)
@@ -145,7 +139,6 @@ function useLatest<T>(value: T): { readonly current: T } {
 
 export function MapCanvas(props: MapCanvasProps) {
   const {
-    scene,
     groups: groupsProp,
     viewport,
     fitBounds,
@@ -157,7 +150,6 @@ export function MapCanvas(props: MapCanvasProps) {
     onViewport,
     interleaved,
     handleRef,
-    className,
     children,
   } = props
   const style = useBasemapStyle(styleUrls)
@@ -177,11 +169,10 @@ export function MapCanvas(props: MapCanvasProps) {
     host.flyTo,
   ])
 
-  const groups = useMemo<SceneGroup[]>(() => {
-    const list = groupsProp ?? [{ id: "", scene: scene!, pick: "top" as const }]
-    checkGroups(list, groupsProp === undefined)
-    return list
-  }, [groupsProp, scene])
+  const groups = useMemo(() => {
+    checkGroups(groupsProp)
+    return groupsProp
+  }, [groupsProp])
   const modes = useMemo(() => new Map(groups.map((g) => [g.id, g.pick])), [groups])
   const stacking = groups.some((g) => g.pick === "stack")
 
@@ -372,7 +363,7 @@ export function MapCanvas(props: MapCanvasProps) {
 
   return (
     <div
-      className={cn("relative h-full w-full overflow-hidden", className)}
+      className="relative h-full w-full overflow-hidden"
       data-map-idle={host.idle && !host.failure ? "true" : "false"}
     >
       <div className="absolute inset-0">

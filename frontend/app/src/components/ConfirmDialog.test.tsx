@@ -52,12 +52,9 @@ describe("ConfirmDialog", () => {
     expect(onOpenChange.mock.calls[0]?.[0]).toBe(false)
   })
 
-  it.each([
-    [undefined, "danger"],
-    [false, "default"],
-  ])("paints the confirm for destructive=%s in the %s variant", (destructive, variant) => {
-    setup({ destructive })
-    expect(confirmButton()).toHaveAttribute("data-variant", variant)
+  it("paints the confirm in the danger variant", () => {
+    setup()
+    expect(confirmButton()).toHaveAttribute("data-variant", "danger")
   })
 
   it("puts both buttons out of reach and spins while the action is in flight", async () => {

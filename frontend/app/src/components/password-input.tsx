@@ -78,7 +78,6 @@ interface PasswordFieldProps {
   onChange: (value: string) => void
   autoComplete?: string
   autoFocus?: boolean
-  error?: string | null
   size?: PasswordInputProps["size"]
 }
 
@@ -90,7 +89,6 @@ export function PasswordField({
   onChange,
   autoComplete,
   autoFocus,
-  error,
   size,
 }: PasswordFieldProps) {
   const tooShort = value.length > 0 && !isValidPassword(value)
@@ -104,16 +102,10 @@ export function PasswordField({
         onChange={onChange}
         autoComplete={autoComplete}
         autoFocus={autoFocus}
-        aria-invalid={tooShort || !!error}
+        aria-invalid={tooShort}
         size={size}
       />
-      {tooShort ? (
-        <FieldError>{hint}</FieldError>
-      ) : error ? (
-        <FieldError>{error}</FieldError>
-      ) : (
-        <FieldDescription>{hint}</FieldDescription>
-      )}
+      {tooShort ? <FieldError>{hint}</FieldError> : <FieldDescription>{hint}</FieldDescription>}
     </Field>
   )
 }
