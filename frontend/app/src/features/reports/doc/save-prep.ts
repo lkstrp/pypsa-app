@@ -136,6 +136,7 @@ const RULE = /^ {0,3}(?:-[ \t]*){3,}$/
 const RULE_AFTER_BULLET = /^ {0,3}(?:-[ \t]*){2,}$/
 // The editor's own list rule also takes roman numerals and one or two letters, as in `No. 5`.
 const ORDERED = /^(\s*(?:\d+(?=[.)](?:\s|$))|(?:[ivxlcdm]+|[a-z]{1,2})(?=[.)]\s)))/i
+const LETTER = /^\s*[a-z]+[.)]\s/i
 // Below a line of text only a list starting at 1 opens, except in a list item, where any does.
 const ORDERED_BELOW_TEXT = /^( {0,3}1)[.)](?=[ \t]|\s*$)/
 // Below a line of text, a run of `-` or `=` makes that text a heading.
@@ -166,13 +167,15 @@ function markerIndex(
 
 /**
  * Puts a backslash sentinel before each block marker that starts a line of a paragraph.
- * `opensDoc` says the document's first text is in this paragraph.
+ * `opensDoc` says the document's first text is in this paragraph, `keepLetter` that a letter
+ * marker on its first line loads as text.
  */
 function escapeBlockMarkers(
   nodes: JSONContent[],
   backslash: string,
   inListItem: boolean,
   opensDoc: boolean,
+  keepLetter: boolean,
 ): JSONContent[] {
   const texts = nodes.map((node) => {
     if (node.type === "hardBreak") return "  \n"
@@ -187,7 +190,8 @@ function escapeBlockMarkers(
     const belowText = i > 0 && lines[i - 1].trim() !== ""
     const at = markerIndex(line, belowText, inListItem, i === firstLine)
     lineStarts.add(pos)
-    if (at >= 0) inserts.add(pos + at)
+    const kept = keepLetter && i === 0 && LETTER.test(line)
+    if (at >= 0 && !kept) inserts.add(pos + at)
     pos += line.length + 1
   })
   if (inserts.size === 0) return nodes
@@ -212,19 +216,31 @@ function escapeBlockMarkers(
 const isBlank = (node: JSONContent) =>
   node.type === "paragraph" && (node.content ?? []).every((n) => n.text?.trim() === "")
 
-/** `within` holds the types of the nodes around `node`, `opensDoc` is as in `escapeBlockMarkers`. */
+/** `- A. Smith` loads as text, unless a numbered list follows it in the item. */
+const startsItemAsText = (item: JSONContent, index: number) =>
+  (item.type === "listItem" || item.type === "taskItem") &&
+  index === 0 &&
+  item.content?.[1]?.type !== "orderedList"
+
+/**
+ * `within` holds the types of the nodes around `node`, `opensDoc` and `keepLetter` are as in
+ * `escapeBlockMarkers`.
+ */
 function prepare(
   node: JSONContent,
   sentinels: Sentinels,
   within: string[] = [],
   opensDoc = false,
+  keepLetter = false,
 ): JSONContent {
   if (!node.content) return node
   if (node.type === "codeBlock") return node
   const inner = [...within, node.type ?? ""]
   // One blank paragraph at the start is trimmed away too, a second one is written as `&nbsp;`.
   const first = node.type !== "doc" ? -1 : isBlank(node.content[0]) ? 1 : 0
-  const content = node.content.map((child, i) => prepare(child, sentinels, inner, i === first))
+  const content = node.content.map((child, i) =>
+    prepare(child, sentinels, inner, i === first, startsItemAsText(node, i)),
+  )
   if (!content.some((child) => child.type === "text")) return { ...node, content }
   const inline = escapeOpeners(loosenMarksAtAtoms(content), sentinels)
   const inCell = within.includes("tableCell") || within.includes("tableHeader")
@@ -232,7 +248,7 @@ function prepare(
   const inListItem = within.includes("listItem") || within.includes("taskItem")
   return {
     ...node,
-    content: escapeBlockMarkers(inline, sentinels[BACKSLASH], inListItem, opensDoc),
+    content: escapeBlockMarkers(inline, sentinels[BACKSLASH], inListItem, opensDoc, keepLetter),
   }
 }
 

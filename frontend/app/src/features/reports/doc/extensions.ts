@@ -57,7 +57,6 @@ import { OpaqueBlock } from "./opaque-block"
 import { keepMarkedOpaqueWhole, OpaqueInline } from "./opaque-inline"
 import { RowContainer } from "./row-node"
 import { TableDirective } from "./table-directive-node"
-import { ReportTaskItem, ReportTaskList } from "./task-list"
 
 function writeLinkDestination(link: Mark): Mark {
   return link.extend({

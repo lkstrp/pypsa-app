@@ -1085,7 +1085,7 @@ describe("a block marker at the start of a paragraph stays text", () => {
     ["an abbreviation the editor reads as a list letter", "No\\. 5 is the largest"],
     ["an abbreviation before a hard break", "No\\.  \nfive"],
     ["a roman numeral", "iii\\) is the third case"],
-    ["a year on a later line of a list item", "- intro\n2030\\. soft"],
+    ["a year on a later line of a list item", "- intro\n  2030\\. soft"],
     ["a dash after a soft break", "intro\n\\- soft line"],
     ["an ordered marker after a soft break", "intro\n1\\. soft"],
     ["a heading marker after a hard break", "intro  \n\\# hard line"],
