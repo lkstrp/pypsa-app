@@ -38,13 +38,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonRows } from "@/components/skeletons"
 import { cn } from "@/lib/utils"
 
-/**
- * The pieces every list surface needs: search, facet filters, column visibility,
- * sortable headers, paging. Callers own debounce, sort-cycle semantics and
- * density (via className) — these only own the markup.
- */
-
-type Density = "xs" | "sm"
+/** Markup for the list controls, callers own debounce and sort-cycle semantics. */
 
 export interface FacetOption {
   value: string
@@ -125,13 +119,11 @@ export function FacetFilter({
   options,
   selected,
   onChange,
-  className,
 }: {
   title: string
   options: FacetOption[]
   selected: string[]
   onChange: (values: string[]) => void
-  className?: string
 }) {
   if (!options.length) return null
 
@@ -140,9 +132,7 @@ export function FacetFilter({
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger
-        render={<Button variant="chip" size="xs" shape="pill" className={className} />}
-      >
+      <DropdownMenuTrigger render={<Button variant="chip" size="xs" shape="pill" />}>
         <Plus />
         <span>{title}</span>
         {selected.length > 0 && (
@@ -178,27 +168,21 @@ export function ColumnsMenu({
   columns,
   hidden,
   onChange,
-  size = "sm",
-  className,
   label = "Columns",
-  labelClassName,
 }: {
   columns: ColumnOption[]
   hidden: string[]
   onChange: (hidden: string[]) => void
-  size?: Density
-  className?: string
   /** The trigger text, Attributes where the columns are PyPSA attributes. */
   label?: string
-  labelClassName?: string
 }) {
   if (!columns.length) return null
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="outline" size={size} className={className} />}>
+      <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
         <Columns3 />
-        <span className={labelClassName}>{label}</span>
+        <span>{label}</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         {columns.map((c, i) => (

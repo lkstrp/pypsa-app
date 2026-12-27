@@ -12,14 +12,11 @@ import { cn } from "@/lib/utils"
 import { useBasemap } from "./basemap"
 import { BasemapItems } from "./BasemapItems"
 
-export function PaletteShell({ children, className }: { children: ReactNode; className?: string }) {
+export function PaletteShell({ children }: { children: ReactNode }) {
   return (
     <Surface
       variant="float-pill"
-      className={cn(
-        "absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-0.5 @max-3xl:bottom-9",
-        className,
-      )}
+      className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-0.5 @max-3xl:bottom-9"
     >
       {children}
     </Surface>

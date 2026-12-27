@@ -43,21 +43,17 @@ export function GlobalPage({
   )
 }
 
-/** Title, description and actions of a global page. */
+/** Description and actions of a global page. */
 export function GlobalPageHeader({
-  title,
   description,
   actions,
 }: {
-  /** Omitted where the card header already carries the page title. */
-  title?: ReactNode
   description?: ReactNode
   actions?: ReactNode
 }) {
   return (
     <div className="mb-4 flex flex-wrap items-end gap-4">
       <div className="min-w-48 flex-1">
-        {title && <h2 className="text-title">{title}</h2>}
         {description && <p className="mt-0.75 text-sm text-muted-foreground">{description}</p>}
       </div>
       {actions && (

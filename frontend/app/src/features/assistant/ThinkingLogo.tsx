@@ -3,14 +3,9 @@ import { Logo, StillLogo } from "./Logo"
 import { DOTS, DOT_R } from "./logo-shapes"
 
 /** The reply logo while thinking, its dots pulsing in turn clockwise like a typing indicator. */
-function ThinkingLogo({
-  captioned = true,
-}: {
-  /** Whether the reduced-motion fallback names the state in words. */
-  captioned?: boolean
-}) {
+function ThinkingLogo() {
   const reducedMotion = useReducedMotion()
-  if (reducedMotion) return <StillLogo thinking captioned={captioned} />
+  if (reducedMotion) return <StillLogo />
 
   return (
     <span

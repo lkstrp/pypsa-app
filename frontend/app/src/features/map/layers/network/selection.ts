@@ -1,11 +1,9 @@
-/** The selection stage's pure half: set arithmetic for click and lasso, the branch key, and pick and search lookups. */
+/** The selection stage's pure half, covering set arithmetic for click, the branch key, and pick and search lookups. */
 import type { ScenePick } from "@/components/map"
 import type { MapGeoResponse } from "@/lib/api/types"
 import type { BusGlyph, MapGlyphs } from "./glyphs"
 
 export type Selection = ReadonlySet<string>
-
-const EMPTY: Selection = new Set()
 
 /** `key`'s membership in `set` flipped. */
 export function toggle(set: ReadonlySet<string>, key: string): Set<string> {
@@ -18,20 +16,6 @@ export function toggle(set: ReadonlySet<string>, key: string): Set<string> {
 /** A plain click replaces the selection, a shift-click toggles one location. */
 export function click(sel: Selection, loc: string, shift: boolean): Selection {
   return shift ? toggle(sel, loc) : new Set([loc])
-}
-
-/** A lasso adds its catch to the selection, a shift-lasso removes it instead. */
-export function lasso(sel: Selection, locs: Iterable<string>, shift: boolean): Selection {
-  const next = new Set(sel)
-  for (const loc of locs) {
-    if (shift) next.delete(loc)
-    else next.add(loc)
-  }
-  return next
-}
-
-export function clear(): Selection {
-  return EMPTY
 }
 
 /** One selected branch, identified by its component and payload name. */

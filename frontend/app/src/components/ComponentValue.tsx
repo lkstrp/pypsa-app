@@ -4,8 +4,8 @@ import { formatNumber } from "@/lib/format"
 import { Swatch } from "@/components/ui/swatch"
 
 /** Carrier identity swatch, shared by table, inspector and map legend. */
-export function CarrierSwatch({ color, className }: { color: string; className?: string }) {
-  return <Swatch variant="carrier" color={color} className={className} />
+export function CarrierSwatch({ color }: { color: string }) {
+  return <Swatch variant="carrier" color={color} />
 }
 
 /** One component field rendered by dtype: dash, check, carrier swatch or number. */

@@ -30,7 +30,6 @@ export function ConfirmDialog({
   description,
   confirmLabel,
   cancelLabel,
-  destructive = true,
   confirmPhrase,
   disabled = false,
   size = "sm",
@@ -44,7 +43,6 @@ export function ConfirmDialog({
   confirmLabel: string
   /** The safe path, e.g. "Keep network". */
   cancelLabel: string
-  destructive?: boolean
   confirmPhrase?: string
   /** Holds the confirm shut while the caller is still fetching its subject. */
   disabled?: boolean
@@ -118,7 +116,7 @@ export function ConfirmDialog({
           </AlertDialogCancel>
           <AlertDialogAction
             className="min-w-24"
-            variant={destructive ? "danger" : "default"}
+            variant="danger"
             disabled={gated || disabled || pending}
             onClick={confirm}
           >

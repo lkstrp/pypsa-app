@@ -104,14 +104,12 @@ export function RenderError({ message, height }: { message: string; height: numb
 export function ChartView({
   projectId,
   definition,
-  className,
   onChart,
   version,
   fill,
 }: {
   projectId: string | undefined
   definition: ChartDefinition | null
-  className?: string
   /**
    * Both null while the previous definition's chart is held, the instance alone for a payload that fails to draw.
    */
@@ -201,7 +199,7 @@ export function ChartView({
   const loading = !failure && !state && !shown && (isPending || isPlaceholderData || !ready)
 
   return (
-    <div ref={ref} className={cn("w-full", fill && "flex h-full min-h-0 flex-col", className)}>
+    <div ref={ref} className={cn("w-full", fill && "flex h-full min-h-0 flex-col")}>
       <div ref={boxRef} className={fill ? "min-h-0 flex-1 overflow-y-auto" : "contents"}>
         {loading && <div className="animate-pulse rounded-md bg-muted" style={{ height }} />}
         {state && <FileState state={state} height={height} />}

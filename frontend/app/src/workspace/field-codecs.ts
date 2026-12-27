@@ -66,28 +66,3 @@ export const camera: FieldCodec<Viewport | null> = {
       ? `${value.center[0].toFixed(3)},${value.center[1].toFixed(3)},${value.zoom.toFixed(1)}`
       : "",
 }
-
-/** Weights in 0..1 as `id:0.50,id:0.25`, each id percent-encoded; a value outside the range refuses the whole string. */
-export const weights: FieldCodec<Record<string, number>> = {
-  parse: (raw) => {
-    const out: Record<string, number> = {}
-    if (raw === "") return out
-    for (const pair of raw.split(",")) {
-      const at = pair.lastIndexOf(":")
-      if (at < 0) return null
-      const num = pair.slice(at + 1)
-      const value = num.trim() === "" ? NaN : Number(num)
-      if (!inRange(value, 0, 1)) return null
-      try {
-        out[decodeURIComponent(pair.slice(0, at))] = value
-      } catch {
-        return null
-      }
-    }
-    return out
-  },
-  format: (value) =>
-    Object.entries(value)
-      .map(([id, v]) => `${encodeURIComponent(id)}:${v.toFixed(2)}`)
-      .join(","),
-}
