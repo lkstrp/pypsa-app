@@ -5,22 +5,14 @@ import {
   type MarkdownRendererHelpers,
   type MarkdownToken,
 } from "@tiptap/core"
-import {
-  getListMarker,
-  ListItem,
-  ORDERED_LIST_MARKER_PATTERN,
-  OrderedList,
-  TaskItem,
-  TaskList,
-} from "@tiptap/extension-list"
+import { getListMarker, ListItem, OrderedList, TaskItem, TaskList } from "@tiptap/extension-list"
 import type { ResolvedPos } from "@tiptap/pm/model"
 import { orderedListTokenizer } from "./ordered-list-tokenizer"
+import { taskListTokenizer } from "./task-list-tokenizer"
 
 /** Blocks that need no blank line between them, or below a paragraph. */
 const TIGHT = new Set(["codeBlock", "heading", "bulletList", "orderedList", "taskList"])
 const DIVIDER_LINE = /^(?:-[ \t]*){3,}$/
-
-const LETTER_MARKER = new RegExp(`^(?!\\d)(${ORDERED_LIST_MARKER_PATTERN})([.)])(?=\\s)`, "gm")
 
 const firstLine = (text: string) => text.split("\n", 1)[0]
 const isEmptyParagraph = (node: JSONContent) => node.type === "paragraph" && !node.content?.length
@@ -34,15 +26,8 @@ function fitsBelow(previous: JSONContent, next: JSONContent): boolean {
   return TIGHT.has(previous.type!) && (TIGHT.has(next.type!) || next.type === "blockquote")
 }
 
-/** Escapes lines of `text` that would load as a block, except a first letter marker with `keepLetter`. */
-function escapeBlockOpeners(text: string, keepLetter: boolean): string {
-  return text
-    .replace(/^(\d+)([.)])(?=\s|$)/gm, "$1\\$2")
-    .replace(/^(?=(?:#{1,6}|[-+])(?:\s|$)|(?:-{2,}|=+)[ \t]*$)/gm, "\\")
-    .replace(LETTER_MARKER, (match, marker: string, end: string, offset: number) =>
-      keepLetter && offset === 0 ? match : `${marker}\\${end}`,
-    )
-}
+/** Four or more spaces, or a tab, would load as a code block below the text of a task. */
+const limitIndents = (text: string) => text.replace(/\n(?: {4}| {0,3}\t)[ \t]*/g, "\n   ")
 
 /** The blocks of `node` below each other, every line after the first indented by `indent` columns. */
 function renderBlocks(node: JSONContent, h: MarkdownRendererHelpers, indent: number): string {
@@ -55,10 +40,7 @@ function renderBlocks(node: JSONContent, h: MarkdownRendererHelpers, indent: num
       /^\n+|\n+$/g,
       "",
     )
-    if (block.type === "paragraph") {
-      const keepLetter = index === 0 && node.content?.[1]?.type !== "orderedList"
-      rendered = escapeBlockOpeners(rendered, keepLetter)
-    }
+    if (node.type === "taskItem" && index === 0) rendered = limitIndents(rendered)
     // A bare `-` right below text turns the text into a heading.
     const tight = previous && fitsBelow(previous, block) && !/^-[ \t]*$/.test(firstLine(rendered))
     if (previous) out += tight ? newline : `\n${newline}`
@@ -166,6 +148,8 @@ export const ReportTaskItem = TaskItem.extend({
 })
 
 export const ReportTaskList = TaskList.extend({
+  markdownTokenizer: taskListTokenizer,
+
   addCommands() {
     return {
       toggleTaskList:
