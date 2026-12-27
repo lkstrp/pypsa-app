@@ -822,6 +822,7 @@ _DRIVERS: dict[str, _Driver] = {
     "run_status": _on_run(lambda c, r: c.run_status(r)),
     "run_config": _on_run(lambda c, r: c.run_config(r)),
     "list_projects": _on_nothing(lambda c, _: c.list_projects()),
+    "graph_definition": _on_nothing(lambda c, _: c.graph_definition()),
     "version": _on_nothing(lambda c, _: c.version()),
 }
 

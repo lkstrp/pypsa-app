@@ -1,4 +1,4 @@
-/** Live span updates for one session over `GET /api/sessions/{id}/live`, invalidating the cache when a turn finishes tracing. */
+/** Live span updates for one session over `GET /api/sessions/{id}/live`, invalidating its cache. */
 import { useEffect, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { keys } from "@/lib/api/queries/keys"
@@ -8,6 +8,9 @@ export type LiveStatus = "connecting" | "live" | "closed"
 /** The store's `TURN_SPAN_NAME`, a turn's outermost span, which ends (and so
  * is attributed and published) only once the whole turn has finished. */
 const TURN_SPAN_NAME = "turn"
+
+/** The app's `node:<id>` span, which belongs to no turn when it has no parent. */
+const NODE_SPAN_PREFIX = "node:"
 
 export function useLiveSpans(sessionId: string): LiveStatus {
   const queryClient = useQueryClient()
@@ -28,8 +31,9 @@ export function useLiveSpans(sessionId: string): LiveStatus {
     const handleOpen = () => setStatus("live")
     const handleError = () => setStatus("closed")
     const handleSpan = (event: MessageEvent<string>) => {
-      const span = JSON.parse(event.data) as { name: string }
-      if (span.name !== TURN_SPAN_NAME) return
+      const span = JSON.parse(event.data) as { name: string; parent_span_id: string | null }
+      const loneNode = span.name.startsWith(NODE_SPAN_PREFIX) && span.parent_span_id === null
+      if (span.name !== TURN_SPAN_NAME && !loneNode) return
       // Every per-session query nests under `keys.session(id)`.
       queryClient.invalidateQueries({ queryKey: keys.session(sessionId) })
     }

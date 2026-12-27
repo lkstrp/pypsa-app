@@ -49,6 +49,7 @@ const NAV = [
   { to: "/", label: "Overview", end: true },
   { to: "/evals/batches", label: "Evals", end: false, match: "/evals" },
   { to: "/sessions", label: "Sessions", end: false },
+  { to: "/graph", label: "Graph", end: false },
   { to: "/inbox", label: "Inbox", end: false },
   { to: "/settings", label: "Settings", end: false },
 ]

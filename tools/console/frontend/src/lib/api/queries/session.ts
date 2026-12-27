@@ -5,6 +5,9 @@ import { keys } from "./keys"
 
 export type SessionDetail = Schemas["SessionDetail"]
 export type Conversation = Schemas["Conversation"]
+export type SessionWalk = Schemas["SessionWalk"]
+export type WalkBranch = Schemas["WalkBranch"]
+export type WalkStep = Schemas["WalkStep"]
 export type ConversationTurn = Schemas["ConversationTurn"]
 export type ConversationItem = ConversationTurn["items"][number]
 export type ToolCallItem = Schemas["ToolCall"]
@@ -143,6 +146,16 @@ export function useConversation(sessionId: string) {
           params: { path: { session_id: sessionId } },
         }),
       ),
+  })
+}
+
+/** The session's walk, polled while its definition is not held, as that fetch finishes later. */
+export function useWalk(sessionId: string) {
+  return useQuery({
+    queryKey: keys.walk(sessionId),
+    queryFn: async () =>
+      unwrap(await api.GET("/api/sessions/{session_id}/walk", { params: { path: { session_id: sessionId } } })),
+    refetchInterval: ({ state: { data } }) => (data?.definition_hash && !data.definition_held ? 5000 : false),
   })
 }
 

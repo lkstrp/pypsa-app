@@ -289,6 +289,38 @@ def test_migration_9_drops_seeded_and_keeps_the_rows_other_values(
         )
 
 
+def test_migration_10_attributes_stored_node_spans_that_have_no_turn(
+    conn: sqlite3.Connection,
+) -> None:
+    _migrate_to(conn, 9)
+    named = json.dumps({"pypsa_app.session_id": "s1"})
+    rows = [
+        ("lone", None, "node:watch", named, None),
+        ("nested", "p1", "node:watch", named, None),
+        ("other-name", None, "role:planner", named, None),
+        ("unnamed", None, "node:watch", "{}", None),
+        ("attributed", None, "node:watch", named, "s0"),
+    ]
+    conn.executemany(
+        "INSERT INTO spans (span_id, trace_id, parent_span_id, name, kind, "
+        "status_code, start_ns, end_ns, attributes, resource, session_id, "
+        "received_ns) VALUES (?, 't1', ?, ?, 1, 0, 1, 2, ?, '{}', ?, 3)",
+        rows,
+    )
+    conn.commit()
+
+    migrate(conn)
+
+    stored = conn.execute("SELECT span_id, session_id, message_id FROM spans")
+    assert {span_id: ids for span_id, *ids in stored} == {
+        "lone": ["s1", None],
+        "nested": [None, None],
+        "other-name": [None, None],
+        "unnamed": [None, None],
+        "attributed": ["s0", None],
+    }
+
+
 def _outcome_row(conn: sqlite3.Connection) -> dict[str, object]:
     cursor = conn.execute("SELECT * FROM outcomes")
     [row] = cursor.fetchall()

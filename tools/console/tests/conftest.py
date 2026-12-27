@@ -19,6 +19,7 @@ from console.evals.fidelity import MODES
 from console.store.batches import BatchStore
 from console.store.db import open_db
 from console.store.feedback import FeedbackStore
+from console.store.graphs import GraphStore
 from console.store.schedules import ScheduleStore
 from console.store.sessions import SessionStore
 from console.store.spans import SpanStore
@@ -98,6 +99,7 @@ async def console_app(
             batches=batches,
             feedback=feedback,
             sessions=sessions,
+            graphs=GraphStore(db),
         )
         app.state.db = db
         app.state.schedules = ScheduleStore(db)

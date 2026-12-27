@@ -726,6 +726,22 @@ describe("SessionPage", () => {
     expect(await screen.findByText("+new line")).toBeInTheDocument()
   })
 
+  it("re-fetches on a node span outside any turn and not on a nested one", async () => {
+    routeSession()
+    renderPage()
+    await loaded()
+    sse.last()?.emit("open")
+    const count = () => http.requests.filter((r) => r.path === "/api/sessions/s1/conversation").length
+    const before = count()
+
+    sse.last()?.emit("span", { name: "node:watch", parent_span_id: "sp-turn" })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(count()).toBe(before)
+
+    sse.last()?.emit("span", { name: "node:watch", parent_span_id: null })
+    await waitFor(() => expect(count()).toBeGreaterThan(before))
+  })
+
   it("refreshes the bundle on a live turn span", async () => {
     const user = userEvent.setup()
     routeSession()

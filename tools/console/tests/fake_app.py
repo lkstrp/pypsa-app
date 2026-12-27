@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 _SETUP = re.compile(r"^/api/v1/auth/setup$")
 _LOGIN = re.compile(r"^/api/v1/auth/login$")
 _VERSION = re.compile(r"^/api/v1/version/$")
+_GRAPH = re.compile(r"^/api/v1/agent/graph$")
 _PROJECTS = re.compile(r"^/api/v1/projects/$")
 _WORKFLOW = re.compile(r"^/api/v1/projects/(?P<pid>[0-9a-fA-F-]{36})/workflow$")
 _SESSIONS = re.compile(r"^/api/v1/agent/sessions/$")
@@ -225,6 +226,40 @@ class _FrameStream(httpx.AsyncByteStream):
             yield f"event: {frame['event']}\ndata: {json.dumps(frame)}\n\n".encode()
 
 
+def graph_body(digest: str) -> dict[str, Any]:
+    """The app's `GET /api/v1/agent/graph` body, two nodes and one edge."""
+    node = {
+        "kind": "interactive",
+        "entry": True,
+        "title": "Chat",
+        "description": "Talks with the user.",
+        "tier": "large",
+        "model": "gpt-test",
+        "accepts": None,
+        "report": {"name": "Report", "fields": ["summary"]},
+        "facts": ["project"],
+        "writes": [],
+        "tools": ["read_file"],
+        "prose": "Help the user.",
+    }
+    return {
+        "hash": digest,
+        "nodes": [
+            {**node, "id": "chat"},
+            {**node, "id": "build", "kind": "job", "entry": False},
+        ],
+        "edges": [
+            {
+                "source": "chat",
+                "target": "build",
+                "type": "spawn",
+                "condition": "a model is asked for",
+                "blocking": False,
+            }
+        ],
+    }
+
+
 class FakeApp:
     """In-memory app double. One instance per test, feeds httpx.MockTransport."""
 
@@ -241,6 +276,10 @@ class FakeApp:
         self.node_models: dict[str, str] = {"chat": "gpt-test"}
         self.agent_models: list[str] = ["gpt-test"]
         self.app_version: str | None = None
+        # The served graph definition, or the failure status of the graph read.
+        self.graph: dict[str, Any] | int = graph_body("h1")
+        # When set, the graph read answers only once the event is set.
+        self.graph_gate: asyncio.Event | None = None
         self.currency = "EUR"
         # Per session or run: the `cost` block its body carries.
         self.session_costs: dict[UUID, dict[str, Any]] = {}
@@ -397,6 +436,8 @@ class FakeApp:
             return self._login()
         if method == "GET" and _VERSION.match(path):
             return self._version()
+        if method == "GET" and _GRAPH.match(path):
+            return await self._graph()
         if _PROJECTS.match(path):
             if method == "POST":
                 return self._create_project(request)
@@ -508,6 +549,13 @@ class FakeApp:
     def _list_projects(self) -> httpx.Response:
         rows = list(self.project_records.values())
         return httpx.Response(200, json={"data": rows, "meta": {"total": len(rows)}})
+
+    async def _graph(self) -> httpx.Response:
+        if self.graph_gate is not None:
+            await self.graph_gate.wait()
+        if isinstance(self.graph, int):
+            return httpx.Response(self.graph, json={"detail": "graph failed"})
+        return httpx.Response(200, json=self.graph)
 
     def _version(self) -> httpx.Response:
         version = self.app_version

@@ -17,7 +17,9 @@ CONTENT_ID = "5e5510a0-0000-4000-8000-000000000001"
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
 
-def load_fixture(name: Literal["content", "metadata", "report"]) -> list[SpanRecord]:
+def load_fixture(
+    name: Literal["content", "metadata", "report", "walk_content", "walk_metadata"],
+) -> list[SpanRecord]:
     """The session's spans as ingested rows, ordered by `start_ns`."""
     rows = json.loads((_FIXTURES / f"session_{name}.json").read_text())
     return sorted((SpanRecord(**row) for row in rows), key=lambda r: r.start_ns)

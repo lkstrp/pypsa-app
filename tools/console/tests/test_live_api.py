@@ -21,7 +21,12 @@ from console.api.live import SpanBroker, live_stream_response
 from console.client import iter_sse
 from console.ingest.otlp import decode_traces
 from console.store.spans import SpanRecord
-from tests.helpers.otlp import turn_payload, turn_payload_split
+from tests.helpers.otlp import (
+    node_span,
+    post_spans,
+    turn_payload,
+    turn_payload_split,
+)
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -114,6 +119,20 @@ async def test_turn_arrives_as_span_frames_last_one_turn(
         "chat function:fn:",
         "execute_tool add",
     }
+
+
+async def test_a_lone_node_span_arrives_on_its_sessions_stream(
+    console_app: tuple[FastAPI, httpx.AsyncClient, FakeApp],
+) -> None:
+    _app, http_client, _fake = console_app
+    task, frames = await _open_live(http_client, "s1")
+
+    await post_spans(http_client, [node_span("s1")])
+    await asyncio.sleep(_SETTLE)
+    await _close_live(task)
+
+    [(event, data)] = frames
+    assert (event, data["name"], data["parent_span_id"]) == ("span", "node:watch", None)
 
 
 async def test_publish_for_other_session_does_not_leak_in(

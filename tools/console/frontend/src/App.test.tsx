@@ -31,6 +31,7 @@ describe("AppRoutes", () => {
     expect(nav.getByRole("link", { name: "Overview" })).toHaveAttribute("href", "/")
     expect(nav.getByRole("link", { name: "Evals" })).toHaveAttribute("href", "/evals/batches")
     expect(nav.getByRole("link", { name: "Sessions" })).toHaveAttribute("href", "/sessions")
+    expect(nav.getByRole("link", { name: "Graph" })).toHaveAttribute("href", "/graph")
     expect(nav.getByRole("link", { name: "Inbox" })).toHaveAttribute("href", "/inbox")
     expect(nav.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/settings")
     expect(nav.getByRole("link", { name: "Evals" })).toHaveAttribute("aria-current", "page")
@@ -71,6 +72,7 @@ describe("AppRoutes", () => {
 
   it.each([
     ["/sessions", "/api/sessions"],
+    ["/graph", "/api/graph/definitions"],
     ["/inbox", "/api/inbox"],
     ["/inbox/f1", "/api/inbox/f1"],
     ["/settings", "/api/settings"],

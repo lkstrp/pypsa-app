@@ -146,6 +146,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/graph/definitions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Graph Definitions */
+        get: operations["list_graph_definitions_api_graph_definitions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/graph/definitions/{hash}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Graph Definition */
+        get: operations["get_graph_definition_api_graph_definitions__hash__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/walk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Session Walk */
+        get: operations["get_session_walk_api_sessions__session_id__walk_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/batches": {
         parameters: {
             query?: never;
@@ -1617,11 +1668,108 @@ export interface components {
              */
             failed: boolean;
         };
+        /**
+         * GraphDefinition
+         * @description The graph an app build loaded, its `hash` leaving out each node's `model`.
+         */
+        GraphDefinition: {
+            /** Hash */
+            hash: string;
+            /** Nodes */
+            nodes: components["schemas"]["GraphNode"][];
+            /** Edges */
+            edges: components["schemas"]["GraphEdge"][];
+        };
+        /**
+         * GraphEdge
+         * @description One edge, `blocking` being None on a `next` edge.
+         */
+        GraphEdge: {
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "next" | "spawn";
+            /** Condition */
+            condition: string | null;
+            /** Blocking */
+            blocking: boolean | null;
+        };
+        /**
+         * GraphFieldModel
+         * @description A fields model a node accepts or reports, by name.
+         */
+        GraphFieldModel: {
+            /** Name */
+            name: string;
+            /** Fields */
+            fields: string[];
+        };
+        /**
+         * GraphNode
+         * @description One node as declared, `model` being what it resolved to at the fetch.
+         */
+        GraphNode: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "interactive" | "autonomous" | "job";
+            /** Entry */
+            entry: boolean;
+            /** Title */
+            title: string | null;
+            /** Description */
+            description: string;
+            /** Tier */
+            tier: string | null;
+            /** Model */
+            model: string | null;
+            accepts: components["schemas"]["GraphFieldModel"] | null;
+            report: components["schemas"]["GraphFieldModel"] | null;
+            /** Facts */
+            facts: string[];
+            /** Writes */
+            writes: string[];
+            /** Tools */
+            tools: string[];
+            /** Prose */
+            prose: string | null;
+        };
+        /**
+         * GraphVersion
+         * @description A stored definition: when spans showed it and how large it is.
+         */
+        GraphVersion: {
+            /** Hash */
+            hash: string;
+            /**
+             * First Seen
+             * Format: date-time
+             */
+            first_seen: string;
+            /**
+             * Last Seen
+             * Format: date-time
+             */
+            last_seen: string;
+            /** Nodes */
+            nodes: number;
+            /** Edges */
+            edges: number;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        JsonValue: unknown;
         /**
          * Label
          * @description A reviewer's verdict on one session.
@@ -2093,6 +2241,26 @@ export interface components {
             /** Eval */
             eval: boolean;
         };
+        /**
+         * SessionWalk
+         * @description The branches and steps a session walked.
+         */
+        SessionWalk: {
+            /** Session Id */
+            session_id: string;
+            /** Missing */
+            missing: ("no_spans" | "no_graph_attributes") | null;
+            /** Definition Hash */
+            definition_hash: string | null;
+            /** Definition Held */
+            definition_held: boolean;
+            /** Current Step Id */
+            current_step_id: string | null;
+            /** Branches */
+            branches: components["schemas"]["WalkBranch"][];
+            /** Steps */
+            steps: components["schemas"]["WalkStep"][];
+        };
         /** Settings */
         Settings: {
             /** K */
@@ -2283,6 +2451,55 @@ export interface components {
             turns: number;
             cache: components["schemas"]["CacheStats"];
         };
+        /**
+         * StepEdge
+         * @description One of the node's edges as this step found it, `steps` having taken it.
+         */
+        StepEdge: {
+            /** Target */
+            target: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "next" | "spawn";
+            /** Condition */
+            condition: string | null;
+            /** Blocking */
+            blocking: boolean | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "taken" | "open" | "closed" | "unknown";
+            /** Steps */
+            steps: string[];
+            /** Fact */
+            fact: string | null;
+            value: components["schemas"]["JsonValue"];
+        };
+        /**
+         * StepPayload
+         * @description What a step was handed and gave back, sent at level `content` only.
+         */
+        StepPayload: {
+            /** Received */
+            received: {
+                [key: string]: components["schemas"]["JsonValue"];
+            };
+            /** Received Note */
+            received_note: string | null;
+            /** Report */
+            report: {
+                [key: string]: components["schemas"]["JsonValue"];
+            } | null;
+            /** Report Note */
+            report_note: string | null;
+            /** Values */
+            values: {
+                [key: string]: components["schemas"]["JsonValue"];
+            };
+        };
         /** TierDelta */
         TierDelta: {
             /** Tier */
@@ -2426,6 +2643,16 @@ export interface components {
             previous_hash: string | null;
             /** Changed */
             changed: boolean;
+        };
+        /**
+         * TraceRef
+         * @description The span a step's trace starts at.
+         */
+        TraceRef: {
+            /** Message Id */
+            message_id: string;
+            /** Span Id */
+            span_id: string;
         };
         /** TriageIn */
         TriageIn: {
@@ -2579,6 +2806,73 @@ export interface components {
             height: number;
             /** Device Pixel Ratio */
             device_pixel_ratio: number;
+        };
+        /**
+         * WalkBranch
+         * @description Main or one side branch, `blocking` being None on main.
+         */
+        WalkBranch: {
+            /** Id */
+            id: string;
+            /** Node Id */
+            node_id: string;
+            /** Blocking */
+            blocking: boolean | null;
+            /** Spawned From */
+            spawned_from: string | null;
+            /** Open */
+            open: boolean;
+            /** Outcome */
+            outcome: ("done" | "failed" | "cancelled") | null;
+            /** Report To */
+            report_to: string | null;
+        };
+        /**
+         * WalkStep
+         * @description One entry of a node, with what the spans said about it last.
+         */
+        WalkStep: {
+            /** Id */
+            id: string;
+            /** Seq */
+            seq: number;
+            /** Node Id */
+            node_id: string;
+            /** Branch Id */
+            branch_id: string;
+            /**
+             * Via
+             * @enum {string}
+             */
+            via: "start" | "next" | "spawn";
+            /** Entered From */
+            entered_from: string | null;
+            /** Entered From Node */
+            entered_from_node: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "waiting" | "closed";
+            /**
+             * Opened At
+             * Format: date-time
+             */
+            opened_at: string;
+            /** Closed At */
+            closed_at: string | null;
+            /** Turns */
+            turns: string[];
+            trace: components["schemas"]["TraceRef"] | null;
+            /** Facts */
+            facts: {
+                [key: string]: components["schemas"]["JsonValue"];
+            };
+            /** Outcome */
+            outcome: ("done" | "failed" | "cancelled") | null;
+            payload: components["schemas"]["StepPayload"] | null;
+            /** Edges */
+            edges: components["schemas"]["StepEdge"][] | null;
         };
         /** WebGL */
         WebGL: {
@@ -2948,6 +3242,88 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Connections"];
+                };
+            };
+        };
+    };
+    list_graph_definitions_api_graph_definitions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphVersion"][];
+                };
+            };
+        };
+    };
+    get_graph_definition_api_graph_definitions__hash__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                hash: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphDefinition"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_session_walk_api_sessions__session_id__walk_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionWalk"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

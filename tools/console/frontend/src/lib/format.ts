@@ -53,10 +53,17 @@ export function isOlderThan(value: string, ms: number, now: number = Date.now())
   return now - new Date(value).getTime() > ms
 }
 
-/** "480 ms" below a second, else "1.2 s", "–" when absent. */
+/** A duration in ms, seconds or its two largest units, a dash when absent. */
 export function formatDuration(ms: number | null | undefined): string {
   if (ms === null || ms === undefined) return "–"
-  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`
+  if (ms < 1000) return `${Math.round(ms)} ms`
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`
+  const seconds = Math.round(ms / 1000)
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes} min ${seconds % 60} s`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours} h ${minutes % 60} min`
+  return `${Math.floor(hours / 24)} d ${hours % 24} h`
 }
 
 const WEEK_PATTERN = /^(\d{4})-W(\d{2})$/

@@ -5,6 +5,9 @@ same thing: a trace's other spans carry no session/message id of their own
 and get them copied from that trace's `turn` row, either immediately (the
 `turn` row already exists) or once it arrives (a later `ingest` backfills
 every row still unattributed for that trace).
+
+A root span other than `turn` that names its session takes that id and no
+message id.
 """
 
 from __future__ import annotations
@@ -26,7 +29,8 @@ class SpanRecord:
     """One flattened OTLP span, as it moves through `SpanStore`.
 
     `session_id`/`message_id` are `None` fresh off the wire; the store fills
-    them in at ingest (or read-back) time.
+    them in at ingest (or read-back) time. `message_id` stays `None` on a span
+    outside any turn.
     """
 
     span_id: str
@@ -46,6 +50,7 @@ class SpanRecord:
 
 
 TURN_SPAN_NAME = "turn"
+ATTR_GRAPH_HASH = "pypsa_app.graph_hash"
 ATTR_SESSION_ID = "pypsa_app.session_id"
 ATTR_MESSAGE_ID = "pypsa_app.message_id"
 TOOL_DEFINITIONS_ATTR = "gen_ai.tool.definitions"
@@ -266,22 +271,26 @@ class SpanStore:
     def _attribute_children(
         conn: sqlite3.Connection, spans: list[SpanRecord], new_span_ids: set[str]
     ) -> set[str]:
-        """For each other newly inserted row, copy ids from its trace's `turn` row."""
+        """For each other newly inserted row, set its ids."""
         attributed: set[str] = set()
         for span in spans:
             if span.span_id not in new_span_ids or span.name == TURN_SPAN_NAME:
                 continue
-            turn_row = conn.execute(
-                "SELECT session_id, message_id FROM spans "
-                "WHERE trace_id = ? AND name = ? AND session_id IS NOT NULL",
-                (span.trace_id, TURN_SPAN_NAME),
-            ).fetchone()
-            if turn_row is None:
-                continue
+            session_id = span.attributes.get(ATTR_SESSION_ID)
+            message_id = None
+            if span.parent_span_id is not None or session_id is None:
+                turn_row = conn.execute(
+                    "SELECT session_id, message_id FROM spans "
+                    "WHERE trace_id = ? AND name = ? AND session_id IS NOT NULL",
+                    (span.trace_id, TURN_SPAN_NAME),
+                ).fetchone()
+                if turn_row is None:
+                    continue
+                session_id, message_id = turn_row
             rows = conn.execute(
                 "UPDATE spans SET session_id = ?, message_id = ? "
                 "WHERE span_id = ? AND session_id IS NULL RETURNING span_id",
-                (turn_row["session_id"], turn_row["message_id"], span.span_id),
+                (session_id, message_id, span.span_id),
             ).fetchall()
             attributed.update(row["span_id"] for row in rows)
         return attributed

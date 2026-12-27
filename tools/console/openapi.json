@@ -375,6 +375,106 @@
         }
       }
     },
+    "/api/graph/definitions": {
+      "get": {
+        "summary": "List Graph Definitions",
+        "operationId": "list_graph_definitions_api_graph_definitions_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/GraphVersion"
+                  },
+                  "type": "array",
+                  "title": "Response List Graph Definitions Api Graph Definitions Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/graph/definitions/{hash}": {
+      "get": {
+        "summary": "Get Graph Definition",
+        "operationId": "get_graph_definition_api_graph_definitions__hash__get",
+        "parameters": [
+          {
+            "name": "hash",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Hash"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphDefinition"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sessions/{session_id}/walk": {
+      "get": {
+        "summary": "Get Session Walk",
+        "operationId": "get_session_walk_api_sessions__session_id__walk_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionWalk"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/batches": {
       "get": {
         "summary": "List Batches",
@@ -4768,6 +4868,274 @@
         ],
         "title": "GateResult"
       },
+      "GraphDefinition": {
+        "properties": {
+          "hash": {
+            "type": "string",
+            "title": "Hash"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/GraphNode"
+            },
+            "type": "array",
+            "title": "Nodes"
+          },
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/GraphEdge"
+            },
+            "type": "array",
+            "title": "Edges"
+          }
+        },
+        "type": "object",
+        "required": [
+          "hash",
+          "nodes",
+          "edges"
+        ],
+        "title": "GraphDefinition",
+        "description": "The graph an app build loaded, its `hash` leaving out each node's `model`."
+      },
+      "GraphEdge": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "target": {
+            "type": "string",
+            "title": "Target"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "next",
+              "spawn"
+            ],
+            "title": "Type"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "blocking": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocking"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "target",
+          "type",
+          "condition",
+          "blocking"
+        ],
+        "title": "GraphEdge",
+        "description": "One edge, `blocking` being None on a `next` edge."
+      },
+      "GraphFieldModel": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Fields"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "fields"
+        ],
+        "title": "GraphFieldModel",
+        "description": "A fields model a node accepts or reports, by name."
+      },
+      "GraphNode": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "interactive",
+              "autonomous",
+              "job"
+            ],
+            "title": "Kind"
+          },
+          "entry": {
+            "type": "boolean",
+            "title": "Entry"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tier"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "accepts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GraphFieldModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GraphFieldModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "facts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Facts"
+          },
+          "writes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Writes"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tools"
+          },
+          "prose": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prose"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "entry",
+          "title",
+          "description",
+          "tier",
+          "model",
+          "accepts",
+          "report",
+          "facts",
+          "writes",
+          "tools",
+          "prose"
+        ],
+        "title": "GraphNode",
+        "description": "One node as declared, `model` being what it resolved to at the fetch."
+      },
+      "GraphVersion": {
+        "properties": {
+          "hash": {
+            "type": "string",
+            "title": "Hash"
+          },
+          "first_seen": {
+            "type": "string",
+            "format": "date-time",
+            "title": "First Seen"
+          },
+          "last_seen": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Seen"
+          },
+          "nodes": {
+            "type": "integer",
+            "title": "Nodes"
+          },
+          "edges": {
+            "type": "integer",
+            "title": "Edges"
+          }
+        },
+        "type": "object",
+        "required": [
+          "hash",
+          "first_seen",
+          "last_seen",
+          "nodes",
+          "edges"
+        ],
+        "title": "GraphVersion",
+        "description": "A stored definition: when spans showed it and how large it is."
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -4781,6 +5149,7 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "JsonValue": {},
       "Label": {
         "properties": {
           "outcome": {
@@ -6149,6 +6518,81 @@
         "title": "SessionRow",
         "description": "One row of the session list, from the session's stored record."
       },
+      "SessionWalk": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "missing": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "no_spans",
+                  "no_graph_attributes"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing"
+          },
+          "definition_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition Hash"
+          },
+          "definition_held": {
+            "type": "boolean",
+            "title": "Definition Held"
+          },
+          "current_step_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Step Id"
+          },
+          "branches": {
+            "items": {
+              "$ref": "#/components/schemas/WalkBranch"
+            },
+            "type": "array",
+            "title": "Branches"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/WalkStep"
+            },
+            "type": "array",
+            "title": "Steps"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "missing",
+          "definition_hash",
+          "definition_held",
+          "current_step_id",
+          "branches",
+          "steps"
+        ],
+        "title": "SessionWalk",
+        "description": "The branches and steps a session walked."
+      },
       "Settings": {
         "properties": {
           "k": {
@@ -6760,6 +7204,152 @@
         ],
         "title": "Spend"
       },
+      "StepEdge": {
+        "properties": {
+          "target": {
+            "type": "string",
+            "title": "Target"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "next",
+              "spawn"
+            ],
+            "title": "Type"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "blocking": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocking"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "taken",
+              "open",
+              "closed",
+              "unknown"
+            ],
+            "title": "State"
+          },
+          "steps": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Steps"
+          },
+          "fact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fact"
+          },
+          "value": {
+            "$ref": "#/components/schemas/JsonValue"
+          }
+        },
+        "type": "object",
+        "required": [
+          "target",
+          "type",
+          "condition",
+          "blocking",
+          "state",
+          "steps",
+          "fact",
+          "value"
+        ],
+        "title": "StepEdge",
+        "description": "One of the node's edges as this step found it, `steps` having taken it."
+      },
+      "StepPayload": {
+        "properties": {
+          "received": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "type": "object",
+            "title": "Received"
+          },
+          "received_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received Note"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report"
+          },
+          "report_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Note"
+          },
+          "values": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "type": "object",
+            "title": "Values"
+          }
+        },
+        "type": "object",
+        "required": [
+          "received",
+          "received_note",
+          "report",
+          "report_note",
+          "values"
+        ],
+        "title": "StepPayload",
+        "description": "What a step was handed and gave back, sent at level `content` only."
+      },
       "TierDelta": {
         "properties": {
           "tier": {
@@ -7168,6 +7758,25 @@
         ],
         "title": "ToolsetUse",
         "description": "The tool-definitions set one model call carried, and whether it changed.\n\n`previous_hash` is the set of the same agent's call before, None on its first."
+      },
+      "TraceRef": {
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "title": "Message Id"
+          },
+          "span_id": {
+            "type": "string",
+            "title": "Span Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message_id",
+          "span_id"
+        ],
+        "title": "TraceRef",
+        "description": "The span a step's trace starts at."
       },
       "TriageIn": {
         "properties": {
@@ -7602,6 +8211,245 @@
           "device_pixel_ratio"
         ],
         "title": "Viewport"
+      },
+      "WalkBranch": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "node_id": {
+            "type": "string",
+            "title": "Node Id"
+          },
+          "blocking": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocking"
+          },
+          "spawned_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spawned From"
+          },
+          "open": {
+            "type": "boolean",
+            "title": "Open"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "done",
+                  "failed",
+                  "cancelled"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "report_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report To"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "node_id",
+          "blocking",
+          "spawned_from",
+          "open",
+          "outcome",
+          "report_to"
+        ],
+        "title": "WalkBranch",
+        "description": "Main or one side branch, `blocking` being None on main."
+      },
+      "WalkStep": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "seq": {
+            "type": "integer",
+            "title": "Seq"
+          },
+          "node_id": {
+            "type": "string",
+            "title": "Node Id"
+          },
+          "branch_id": {
+            "type": "string",
+            "title": "Branch Id"
+          },
+          "via": {
+            "type": "string",
+            "enum": [
+              "start",
+              "next",
+              "spawn"
+            ],
+            "title": "Via"
+          },
+          "entered_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entered From"
+          },
+          "entered_from_node": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entered From Node"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "waiting",
+              "closed"
+            ],
+            "title": "Status"
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Opened At"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "turns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Turns"
+          },
+          "trace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TraceRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "facts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "type": "object",
+            "title": "Facts"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "done",
+                  "failed",
+                  "cancelled"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "payload": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StepPayload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "edges": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/StepEdge"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edges"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "seq",
+          "node_id",
+          "branch_id",
+          "via",
+          "entered_from",
+          "entered_from_node",
+          "status",
+          "opened_at",
+          "closed_at",
+          "turns",
+          "trace",
+          "facts",
+          "outcome",
+          "payload",
+          "edges"
+        ],
+        "title": "WalkStep",
+        "description": "One entry of a node, with what the spans said about it last."
       },
       "WebGL": {
         "properties": {

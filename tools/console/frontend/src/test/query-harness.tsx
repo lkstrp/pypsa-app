@@ -157,6 +157,226 @@ export const PERSONA: components["schemas"]["Persona"] = {
   has_followup: false,
 }
 
+/** The deployed graph of `tests/fixtures/graph_definition.json`, its long texts cut down. */
+export const GRAPH_DEFINITION: components["schemas"]["GraphDefinition"] = {
+  hash: "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+  nodes: [
+    {
+      id: "bundle_review",
+      kind: "autonomous",
+      entry: false,
+      title: "Bundle review",
+      description: "Reviews the study's bundle in a fresh context before submit and reports typed findings.",
+      tier: "standard",
+      model: "gpt-test",
+      accepts: null,
+      report: { fields: ["outcome", "findings", "dry_run_ok", "dry_run_tail", "plain_summary", "reason"], name: "BundleReviewReport" },
+      facts: [],
+      writes: ["bundle_hash", "study_id"],
+      tools: ["bundle_review", "review_knowledge"],
+      prose: "# Bundle review\n\nThe **bundle_review** prose.",
+    },
+    {
+      id: "chat",
+      kind: "interactive",
+      entry: true,
+      title: null,
+      description: "Plain conversation with the assistant, also where a user lands on leaving a study.",
+      tier: "standard",
+      model: "gpt-test",
+      accepts: { fields: ["watches", "study_id", "result_run_id", "verdict", "summary"], name: "StudyOutcome" },
+      report: null,
+      facts: [],
+      writes: [],
+      tools: ["exec", "runs", "documents", "charts", "networks", "stage", "knowledge", "policy", "backends", "feedback"],
+      prose: "# About chat\n\nThe **chat** prose.",
+    },
+    {
+      id: "diagnosis",
+      kind: "autonomous",
+      entry: false,
+      title: "Diagnosis",
+      description: "Works out why a failed run failed and prepares a dry-run-validated config fix.",
+      tier: "standard",
+      model: "gpt-test",
+      accepts: { fields: ["run_id"], name: "Accepts" },
+      report: { fields: ["outcome", "run_id", "cause", "cause_class", "evidence", "fix", "dry_run_ok", "dry_run_tail", "plain_summary", "status", "reason"], name: "DiagnosisReport" },
+      facts: [],
+      writes: [],
+      tools: ["diagnosis"],
+      prose: "# Diagnosis\n\nThe **diagnosis** prose.",
+    },
+    {
+      id: "study_bundle",
+      kind: "interactive",
+      entry: false,
+      title: "Bundle",
+      description: "Writes, checks, reviews and submits the study's bundle once its specs pass.",
+      tier: "standard",
+      model: "gpt-test",
+      accepts: { fields: ["watches"], name: "Watching" },
+      report: null,
+      facts: ["run_settled"],
+      writes: [],
+      tools: ["study_specs", "study_bundle", "knowledge", "policy", "documents", "charts", "networks", "exec", "backends", "stage", "feedback"],
+      prose: "# Bundle\n\nThe **study_bundle** prose.",
+    },
+    {
+      id: "study_results",
+      kind: "interactive",
+      entry: false,
+      title: "Results",
+      description: "Reads the settled run of the study, writes its findings and closes the study.",
+      tier: "standard",
+      model: "gpt-test",
+      accepts: { fields: ["watches", "run_id"], name: "SettledRun" },
+      report: null,
+      facts: [],
+      writes: [],
+      tools: ["study_specs", "study_bundle", "study_close", "knowledge", "policy", "documents", "charts", "networks", "exec", "runs", "backends", "stage", "feedback"],
+      prose: "# Results\n\nThe **study_results** prose.",
+    },
+    {
+      id: "study_scope",
+      kind: "interactive",
+      entry: false,
+      title: "Scope",
+      description: "Scopes the user's own case into settled specs, the first stage of a study.",
+      tier: "standard",
+      model: "gpt-test",
+      accepts: { fields: ["watches", "topic", "settled"], name: "StudyStart" },
+      report: null,
+      facts: ["specs_ready"],
+      writes: [],
+      tools: ["study_specs", "knowledge", "policy", "documents", "networks", "stage", "feedback"],
+      prose: "# Scope\n\nThe **study_scope** prose.",
+    },
+    {
+      id: "watch",
+      kind: "job",
+      entry: false,
+      title: null,
+      description: "",
+      tier: null,
+      model: null,
+      accepts: { fields: ["monitor_id"], name: "WatchBrief" },
+      report: { fields: ["monitor_id", "wake", "note"], name: "WatchReport" },
+      facts: [],
+      writes: [],
+      tools: [],
+      prose: null,
+    },
+  ],
+  edges: [
+    { source: "chat", target: "study_scope", type: "next", condition: null, blocking: null },
+    { source: "chat", target: "diagnosis", type: "spawn", condition: null, blocking: true },
+    { source: "chat", target: "bundle_review", type: "spawn", condition: null, blocking: true },
+    { source: "chat", target: "watch", type: "spawn", condition: null, blocking: false },
+    { source: "study_bundle", target: "study_results", type: "next", condition: "run_settled", blocking: null },
+    { source: "study_bundle", target: "chat", type: "next", condition: null, blocking: null },
+    { source: "study_bundle", target: "bundle_review", type: "spawn", condition: null, blocking: true },
+    { source: "study_bundle", target: "watch", type: "spawn", condition: null, blocking: false },
+    { source: "study_results", target: "chat", type: "next", condition: null, blocking: null },
+    { source: "study_results", target: "bundle_review", type: "spawn", condition: null, blocking: true },
+    { source: "study_results", target: "diagnosis", type: "spawn", condition: null, blocking: true },
+    { source: "study_results", target: "watch", type: "spawn", condition: null, blocking: false },
+    { source: "study_scope", target: "study_bundle", type: "next", condition: "specs_ready", blocking: null },
+    { source: "study_scope", target: "chat", type: "next", condition: null, blocking: null },
+    { source: "study_scope", target: "watch", type: "spawn", condition: null, blocking: false },
+  ],
+}
+
+type Walk = components["schemas"]["SessionWalk"]
+type Step = components["schemas"]["WalkStep"]
+type Edge = components["schemas"]["StepEdge"]
+
+/** A time of the walk, `second` seconds after it started. */
+const walkTime = (second: number) => `2026-01-01T08:00:${String(second).padStart(2, "0")}Z`
+
+function walkStep(
+  seq: number,
+  node_id: string,
+  branch_id: string,
+  via: Step["via"],
+  from: [string, string] | null,
+  [opened, closed]: [number, number | null],
+  rest: Partial<Step> = {},
+): Step {
+  return {
+    id: `s${seq}`,
+    seq,
+    node_id,
+    branch_id,
+    via,
+    entered_from: from?.[0] ?? null,
+    entered_from_node: from?.[1] ?? null,
+    status: closed === null ? "active" : "closed",
+    opened_at: walkTime(opened),
+    closed_at: closed === null ? null : walkTime(closed),
+    turns: [],
+    trace: null,
+    facts: {},
+    outcome: null,
+    payload: null,
+    edges: [],
+    ...rest,
+  }
+}
+
+function walkEdge(target: string, type: Edge["type"], state: Edge["state"], rest: Partial<Edge> = {}): Edge {
+  const blocking = type === "spawn" ? target !== "watch" : null
+  return { target, type, state, blocking, condition: null, steps: [], fact: null, value: null, ...rest }
+}
+
+/** The scripted session of `tests/fixtures/session_walk_content.json`, without payloads. */
+export const SESSION_WALK: Walk = {
+  session_id: "s1",
+  missing: null,
+  definition_hash: GRAPH_DEFINITION.hash,
+  definition_held: true,
+  current_step_id: "s9",
+  branches: [
+    { id: "main", node_id: "chat", blocking: null, spawned_from: null, open: true, outcome: null, report_to: null },
+    { id: "b1", node_id: "diagnosis", blocking: true, spawned_from: "s1", open: false, outcome: "done", report_to: "s1" },
+    { id: "b2", node_id: "watch", blocking: false, spawned_from: "s1", open: false, outcome: "done", report_to: "s4" },
+    { id: "b3", node_id: "bundle_review", blocking: true, spawned_from: "s5", open: false, outcome: "done", report_to: "s5" },
+    { id: "b4", node_id: "watch", blocking: false, spawned_from: "s5", open: true, outcome: null, report_to: null },
+  ],
+  steps: [
+    walkStep(1, "chat", "main", "start", null, [0, 7], {
+      edges: [
+        walkEdge("study_scope", "next", "taken", { steps: ["s4"] }),
+        walkEdge("diagnosis", "spawn", "taken", { steps: ["s2"] }),
+        walkEdge("bundle_review", "spawn", "open"),
+        walkEdge("watch", "spawn", "taken", { steps: ["s3"] }),
+      ],
+    }),
+    walkStep(2, "diagnosis", "b1", "spawn", ["s1", "chat"], [1, 2], { outcome: "done" }),
+    walkStep(3, "watch", "b2", "spawn", ["s1", "chat"], [3, 11], { outcome: "done" }),
+    walkStep(4, "study_scope", "main", "next", ["s1", "chat"], [7, 13], { facts: { specs_ready: true } }),
+    walkStep(5, "study_bundle", "main", "next", ["s4", "study_scope"], [13, 19], {
+      facts: { run_settled: false },
+      edges: [
+        walkEdge("study_results", "next", "closed", { condition: "run_settled", fact: "run_settled", value: false }),
+        walkEdge("chat", "next", "taken", { steps: ["s8"] }),
+        walkEdge("bundle_review", "spawn", "taken", { steps: ["s6"] }),
+        walkEdge("watch", "spawn", "taken", { steps: ["s7"] }),
+      ],
+    }),
+    walkStep(6, "bundle_review", "b3", "spawn", ["s5", "study_bundle"], [15, 16], { outcome: "done" }),
+    walkStep(7, "watch", "b4", "spawn", ["s5", "study_bundle"], [17, null], { status: "waiting" }),
+    walkStep(8, "chat", "main", "next", ["s5", "study_bundle"], [19, 21]),
+    walkStep(9, "study_scope", "main", "next", ["s8", "chat"], [21, null], {
+      facts: { specs_ready: false },
+      edges: [
+        walkEdge("study_bundle", "next", "closed", { condition: "specs_ready", fact: "specs_ready", value: false }),
+        walkEdge("chat", "next", "open"),
+        walkEdge("watch", "spawn", "open"),
+      ],
+    }),
+  ],
+}
+
 export interface RecordedRequest {
   method: string
   path: string

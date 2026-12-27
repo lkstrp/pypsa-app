@@ -18,6 +18,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from console.api.app import build_router
 from console.api.case_routes import router as case_router
 from console.api.connections import router as connections_router
+from console.api.graph_routes import router as graph_router
 from console.api.inbox_routes import router as inbox_router
 from console.api.live import SpanBroker
 from console.api.overview_routes import router as overview_router
@@ -28,12 +29,14 @@ from console.api.runner import BatchRunner, Starter, SubprocessStarter
 from console.api.schedule_routes import router as schedule_router
 from console.api.sweep import sweep_forever
 from console.client import AppClient
+from console.ingest.definitions import DefinitionFetcher
 from console.ingest.feedback_routes import RateLimiter, with_feedback_schemas
 from console.ingest.feedback_routes import router as feedback_router
 from console.ingest.receiver import router as receiver_router
 from console.store.batches import BatchStore
 from console.store.db import open_db
 from console.store.feedback import FeedbackStore
+from console.store.graphs import GraphStore
 from console.store.schedules import ScheduleStore
 from console.store.sessions import SessionStore
 from console.store.spans import SpanStore
@@ -94,6 +97,11 @@ def _make_runner(
     )
 
 
+def _make_fetcher(app: FastAPI) -> DefinitionFetcher:
+    # Read the client per fetch, since it lands on `app.state` in the lifespan.
+    return DefinitionFetcher(app.state.graphs, lambda: app.state.client)
+
+
 def create_app(  # noqa: PLR0913, PLR0915 - one route per resource
     config: ConsoleConfig,
     *,
@@ -105,6 +113,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one route per resource
     feedback: FeedbackStore | None = None,
     sessions: SessionStore | None = None,
     starter: Starter | None = None,
+    graphs: GraphStore | None = None,
     db: Database | None = None,
 ) -> FastAPI:
     """Build the console app.
@@ -122,8 +131,14 @@ def create_app(  # noqa: PLR0913, PLR0915 - one route per resource
     owns_schedules = schedules is None
     owns_feedback = feedback is None
     owns_sessions = sessions is None
+    owns_graphs = graphs is None
     needs_db = (
-        owns_store or owns_batches or owns_schedules or owns_feedback or owns_sessions
+        owns_store
+        or owns_batches
+        or owns_schedules
+        or owns_feedback
+        or owns_sessions
+        or owns_graphs
     )
 
     @asynccontextmanager
@@ -143,6 +158,9 @@ def create_app(  # noqa: PLR0913, PLR0915 - one route per resource
                 app.state.feedback = FeedbackStore(shared, config.data_dir / "feedback")
             if owns_sessions:
                 app.state.sessions = SessionStore(shared)
+            if owns_graphs:
+                app.state.graphs = GraphStore(shared)
+                app.state.fetcher = _make_fetcher(app)
         # A deploy may change how records derive, so each start recomputes them.
         app.state.sessions.mark_all_stale()
         if owns_client:
@@ -167,6 +185,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one route per resource
             yield
         finally:
             runner.shutdown()
+            await app.state.fetcher.aclose()
             for task in (sweep, worker, ticker):
                 task.cancel()
             for task in (sweep, worker, ticker):
@@ -184,11 +203,15 @@ def create_app(  # noqa: PLR0913, PLR0915 - one route per resource
     _seed_owned_state(app, store, client, sim, batches, schedules, feedback)
     if sessions is not None:
         app.state.sessions = sessions
+    if graphs is not None:
+        app.state.graphs = graphs
+        app.state.fetcher = _make_fetcher(app)
     if batches is not None and schedules is not None and client is not None:
         app.state.runner = _make_runner(app, config, starter)
     app.state.results = ResultsCache()
     app.include_router(schedule_router)
     app.include_router(connections_router)
+    app.include_router(graph_router)
     app.include_router(results_router)
     app.include_router(case_router)
     app.include_router(overview_router)

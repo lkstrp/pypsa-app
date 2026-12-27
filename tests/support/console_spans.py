@@ -1,11 +1,13 @@
 """Generate the console's span fixtures from the app's own telemetry.
 
-Run as ``uv run python -m tests.support.console_spans``.
+Run as ``uv run python -m tests.support.console_spans [fixture ...]``, every
+fixture when none is named.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import itertools
 import json
@@ -34,6 +36,7 @@ from pydantic_ai.messages import (
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import UsageLimits
 
+from contextgraph import Engine, InMemoryStore, WaitFor
 from pypsa_app.backend.agent import ask_tools, calls
 from pypsa_app.backend.observability import telemetry
 from pypsa_app.backend.schemas.charts import (
@@ -48,13 +51,18 @@ from pypsa_app.backend.schemas.directive import (
     definition_payload,
 )
 from pypsa_app.backend.services.assistant import graph
+from pypsa_app.backend.services.assistant.graph_definition import describe_graph
+from pypsa_app.backend.services.assistant.job_runner import JobRunner
 from pypsa_app.backend.services.assistant.results import AgentDocument
 from pypsa_app.backend.services.assistant.versions import render_answers
+from pypsa_app.backend.services.assistant.walk import step_walk
 from pypsa_app.backend.services.charts.sample import row_sample
 from pypsa_app.backend.services.study import asks
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Iterator
+
+    from contextgraph import Session as GraphSession
 
 ROOT = Path(__file__).resolve().parents[2]
 CONSOLE = ROOT / "tools" / "console"
@@ -63,6 +71,10 @@ FIXTURES = CONSOLE / "tests" / "fixtures"
 SESSION_ID = "5e5510a0-0000-4000-8000-000000000001"
 REPORT_SESSION_ID = "5e5510a0-0000-4000-8000-000000000002"
 METADATA_SESSION_ID = "5e5510a0-0000-4000-8000-000000000003"
+WALK_SESSION_ID = "5e5510a0-0000-4000-8000-000000000004"
+WALK_METADATA_SESSION_ID = "5e5510a0-0000-4000-8000-000000000005"
+_WALK_EPOCH_NS = 1_800_000_000_000_000_000
+_WALK_TICK_NS = 1_000_000_000
 USER_ID = uuid.UUID("00000000-0000-4000-8000-0000000000a1")
 PROJECT_ID = uuid.UUID("00000000-0000-4000-8000-0000000000b1")
 SERVICE_NAME = "dev"
@@ -92,6 +104,13 @@ MESSAGE_IDS = {
             "submit",
             "budget",
             "report",
+            "diagnose",
+            "enter_scope",
+            "scope",
+            "enter_bundle",
+            "bundle",
+            "resume",
+            "rescope",
         ],
         start=1,
     )
@@ -444,6 +463,122 @@ async def _run_report_session() -> None:
     )
 
 
+class _Walk:
+    """A session walked through the app's chat graph, its spans told by the app."""
+
+    def __init__(self, session_id: str) -> None:
+        self.session_id = session_id
+        self.facts = {"specs_ready": False, "run_settled": False}
+        self.graph = graph.chat_graph()
+        engine = Engine(
+            self.graph, InMemoryStore(), facts=lambda _, name: self.facts[name]
+        )
+        self.session: GraphSession = engine.start(graph.CHAT, session_id=session_id)
+
+    def step_of(self, branch_id: str) -> str:
+        return self.session.branch(branch_id).step_ids[-1]
+
+    def walk(self, step_id: str, *, gates: bool = False) -> telemetry.StepWalk:
+        return step_walk(self.session, self.graph, step_id, gates=gates)
+
+    @contextlib.contextmanager
+    def turn(self, name: str) -> Iterator[str]:
+        """Span one turn on main's current step, as `ModelRunner.run` does."""
+        step_id = self.step_of(graph.MAIN)
+        with telemetry.turn_span(
+            self.session_id,
+            MESSAGE_IDS[name],
+            USER_ID,
+            PROJECT_ID,
+            prompt_kind="user",
+            answers=[],
+            own_words="",
+            walk=self.walk(step_id, gates=True),
+        ) as span:
+            yield step_id
+            telemetry.set_walk(span, self.walk(step_id, gates=True))
+
+    def take_next(self, target: str, fields: dict[str, Any]) -> None:
+        self.session.take_next(self.step_of(graph.MAIN), target, fields)
+
+    def side_branch(
+        self,
+        target: str,
+        fields: dict[str, Any],
+        report: dict[str, Any],
+        values: dict[str, Any] | None = None,
+    ) -> None:
+        """Run a blocking call to its report inside its node span."""
+        branch_id = self.session.spawn(self.step_of(graph.MAIN), target, fields)
+        step_id = self.step_of(branch_id)
+        with telemetry.node_span(self.walk(step_id)) as span:
+            for key, value in (values or {}).items():
+                self.session.write(step_id, key, value)
+            self.session.report(step_id, report)
+            telemetry.set_walk(span, self.walk(step_id))
+
+    def watch(self, monitor_id: str) -> str:
+        """Spawn a watch and return its branch, as `watch.spawn_watch` does."""
+        branch_id = self.session.spawn(
+            self.step_of(graph.MAIN), "watch", {"monitor_id": monitor_id}
+        )
+        self.session.wait(self.step_of(branch_id), WaitFor.EVENT)
+        telemetry.emit_node(self.walk(self.step_of(branch_id)))
+        return branch_id
+
+    def wake(self, branch_id: str, monitor_id: str) -> None:
+        """Report the watch outside any turn, as `watch.report_wake` does."""
+        step_id = self.step_of(branch_id)
+        event = {"monitor_id": monitor_id, "wake": "fired", "note": "run finished"}
+        self.session.deliver(step_id, event)
+        JobRunner(self.graph).run(self.session, step_id)
+        telemetry.emit_node(self.walk(step_id))
+
+
+async def _run_walk_session(session_id: str) -> None:
+    """Walk chat, scope, bundle, chat and scope again, with side branches."""
+    clock = itertools.count(_WALK_EPOCH_NS, _WALK_TICK_NS)
+    with mock.patch("opentelemetry.sdk.trace.time_ns", clock.__next__):
+        walk = _Walk(session_id)
+        with walk.turn("diagnose"):
+            walk.side_branch(
+                "diagnosis",
+                {"run_id": "run-1"},
+                {
+                    "outcome": "diagnosed",
+                    "run_id": "run-1",
+                    "cause": "infeasible CO2 limit",
+                    "plain_summary": "The CO2 limit is too tight.",
+                },
+            )
+            first_watch = walk.watch("monitor-1")
+        with walk.turn("enter_scope"):
+            walk.take_next(
+                "study_scope",
+                {"settled": "A Germany 2030 study.", "watches": (first_watch,)},
+            )
+        walk.facts["specs_ready"] = True
+        with walk.turn("scope"):
+            pass
+        walk.wake(first_watch, "monitor-1")
+        with walk.turn("enter_bundle"):
+            walk.take_next("study_bundle", {})
+        with walk.turn("bundle"):
+            walk.side_branch(
+                "bundle_review",
+                {},
+                {"outcome": "reviewed", "plain_summary": "The bundle is sound."},
+                values={"bundle_hash": "b" * 8},
+            )
+            second_watch = walk.watch("monitor-2")
+            walk.take_next("chat", {"watches": (second_watch,)})
+        with walk.turn("resume"):
+            walk.take_next("study_scope", {"watches": (second_watch,)})
+        walk.facts["specs_ready"] = False
+        with walk.turn("rescope"):
+            pass
+
+
 def _fake_hash(value: uuid.UUID) -> str:
     return hashlib.sha256(str(value).encode()).hexdigest()[:32]
 
@@ -495,7 +630,7 @@ def _collect(
     rows = []
     stable: dict[str, str] = {}
     for record in sorted(records, key=lambda r: (r.start_ns, r.span_id)):
-        owner = turns[record.trace_id]
+        owner = turns.get(record.trace_id)
         for key in _RANDOM_ID_ATTRS:
             if key in record.attributes:
                 value = record.attributes[key]
@@ -508,28 +643,46 @@ def _collect(
                 replace(
                     record,
                     resource={**record.resource, "service.instance.id": INSTANCE_ID},
-                    session_id=owner[telemetry.ATTR_SESSION_ID],
-                    message_id=owner[telemetry.ATTR_MESSAGE_ID],
+                    session_id=(owner or record.attributes)[telemetry.ATTR_SESSION_ID],
+                    message_id=owner and owner[telemetry.ATTR_MESSAGE_ID],
                 )
             )
         )
     return rows
 
 
-def main() -> None:
-    FIXTURES.mkdir(parents=True, exist_ok=True)
-    for name, rows in (
-        ("session_content", _collect("content")),
-        (
-            "session_metadata",
-            _collect("metadata", partial(_run_session, METADATA_SESSION_ID), 500),
+def _fixtures() -> dict[str, Callable[[], Any]]:
+    """Return each fixture's content by name, built when called."""
+    return {
+        "session_content": partial(_collect, "content"),
+        "session_metadata": partial(
+            _collect, "metadata", partial(_run_session, METADATA_SESSION_ID), 500
         ),
-        ("session_report", _collect("content", _run_report_session, 1000)),
-    ):
+        "session_report": partial(_collect, "content", _run_report_session, 1000),
+        "session_walk_content": partial(
+            _collect, "content", partial(_run_walk_session, WALK_SESSION_ID), 2000
+        ),
+        "session_walk_metadata": partial(
+            _collect,
+            "metadata",
+            partial(_run_walk_session, WALK_METADATA_SESSION_ID),
+            2500,
+        ),
+        "graph_definition": lambda: describe_graph(graph.chat_graph()).model_dump(
+            mode="json"
+        ),
+    }
+
+
+def main(names: list[str]) -> None:
+    FIXTURES.mkdir(parents=True, exist_ok=True)
+    fixtures = _fixtures()
+    for name in names or fixtures:
+        content = fixtures[name]()
         path = FIXTURES / f"{name}.json"
-        path.write_text(json.dumps(rows, indent=1, sort_keys=True) + "\n")
-        print(f"{path.relative_to(ROOT)}: {len(rows)} spans")
+        path.write_text(json.dumps(content, indent=1, sort_keys=True) + "\n")
+        print(path.relative_to(ROOT))
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

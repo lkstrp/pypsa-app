@@ -8,6 +8,10 @@ const HEADING = /^(#{1,6})\s+(.*)$/
 const BULLET = /^\s*[-*+]\s+(.*)$/
 const NUMBERED = /^\s*\d+[.)]\s+(.*)$/
 const FENCE = /^```/
+/** A fence opened on the line of its list marker. */
+const MARKED_FENCE = /^\s*(?:(?:[-*+]|\d+[.)])\s+)+```[^`]*$/
+
+const indent = (line: string) => line.length - line.trimStart().length
 
 function isHttpUrl(url: string): boolean {
   return /^https?:\/\/[^\s]+$/i.test(url)
@@ -58,6 +62,20 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
 
 const HEADING_CLASS = ["text-lg", "text-base", "text-sm", "text-sm", "text-sm", "text-sm"]
 
+/** A list item with its wrapped lines and any list or fence indented under it. */
+function renderItem(first: string, body: string[], key: string): ReactNode {
+  const at = body.findIndex((l) => BULLET.test(l) || NUMBERED.test(l) || FENCE.test(l.trim()))
+  const wrapped = at < 0 ? body : body.slice(0, at)
+  const nested = at < 0 ? [] : body.slice(at)
+  const depth = Math.min(...nested.filter((l) => l.trim() !== "").map(indent))
+  return (
+    <li key={key} className="whitespace-pre-wrap">
+      {renderInline([first, ...wrapped.map((l) => l.trim())].join("\n"), key)}
+      {nested.length > 0 && renderMarkdown(nested.map((l) => l.slice(depth)).join("\n"))}
+    </li>
+  )
+}
+
 /** Renders `text` as markdown elements. Empty text renders nothing. */
 export function renderMarkdown(text: string): ReactNode {
   const lines = text.replace(/\r\n?/g, "\n").split("\n")
@@ -91,15 +109,26 @@ export function renderMarkdown(text: string): ReactNode {
     } else if (BULLET.test(line) || NUMBERED.test(line)) {
       const ordered = NUMBERED.test(line) && !BULLET.test(line)
       const matcher = ordered ? NUMBERED : BULLET
+      // The first item's number, so a list broken off by other text keeps counting.
+      const start = ordered ? Number.parseInt(line.trim(), 10) : undefined
       const items: ReactNode[] = []
       while (i < lines.length && matcher.test(lines[i])) {
         const content = (matcher.exec(lines[i]) ?? [])[1] ?? ""
-        items.push(<li key={`${key}-${items.length}`}>{renderInline(content, `${key}-${items.length}`)}</li>)
-        i++
+        const opensFence = MARKED_FENCE.test(lines[i])
+        const column = lines[i].length - content.length
+        const marker = indent(lines[i++])
+        // A fence on the marker's own line is nested content, not item text.
+        const body: string[] = opensFence ? [" ".repeat(column) + content] : []
+        let fenced = opensFence
+        while (i < lines.length && (fenced || (lines[i].trim() !== "" && indent(lines[i]) > marker))) {
+          if (FENCE.test(lines[i].trim()) || (!fenced && MARKED_FENCE.test(lines[i]))) fenced = !fenced
+          body.push(lines[i++])
+        }
+        items.push(renderItem(opensFence ? "" : content, body, `${key}-${items.length}`))
       }
       const List = ordered ? "ol" : "ul"
       blocks.push(
-        <List key={key} className={`${ordered ? "list-decimal" : "list-disc"} pl-5`}>
+        <List key={key} start={start} className={`${ordered ? "list-decimal" : "list-disc"} pl-5`}>
           {items}
         </List>,
       )

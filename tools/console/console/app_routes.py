@@ -6,6 +6,7 @@ _SESSIONS = f"{_API}/agent/sessions"
 ROUTES: dict[str, tuple[str, str]] = {
     "auth_setup": ("POST", f"{_API}/auth/setup"),
     "auth_login": ("POST", f"{_API}/auth/login"),
+    "graph": ("GET", f"{_API}/agent/graph"),
     "version": ("GET", f"{_API}/version/"),
     "projects_list": ("GET", f"{_API}/projects/"),
     "project_create": ("POST", f"{_API}/projects/"),

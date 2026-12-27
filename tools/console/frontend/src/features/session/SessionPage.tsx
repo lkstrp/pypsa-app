@@ -13,6 +13,8 @@ import { ArtifactsTab } from "./ArtifactsTab"
 import { OutcomeChip } from "@/components/OutcomeChip"
 import { Composer } from "./Composer"
 import { ConversationTab } from "./ConversationTab"
+import { GraphTab } from "./graph/GraphTab"
+import type { TraceRef } from "./graph/StepDetail"
 import { PromptTab } from "./PromptTab"
 import { RecordPanel } from "./RecordPanel"
 import { RunsTab } from "./RunsTab"
@@ -63,6 +65,7 @@ function SessionView({ id }: { id: string }) {
   const [selectedSpanId, setSelectedSpanId] = useState<string | undefined>(undefined)
   const [scrollRequest, setScrollRequest] = useState<{ index: number; nonce: number } | undefined>(undefined)
   const [tab, setTab] = useState("conversation")
+  const [pickedStep, setPickedStep] = useState<{ sessionId: string; stepId: string } | undefined>(undefined)
 
   const selectedTurn = (selectedIndex !== undefined && turns?.find((turn) => turn.index === selectedIndex)) || turns?.at(-1)
   const selectedMessageId = selectedTurn?.message_id ?? undefined
@@ -78,6 +81,16 @@ function SessionView({ id }: { id: string }) {
     setSelectedIndex(index)
     setSelectedSpanId(undefined)
     setScrollRequest((prev) => ({ index, nonce: (prev?.nonce ?? 0) + 1 }))
+  }
+
+  const openTrace = ({ message_id, span_id }: TraceRef) => {
+    const turn = turns?.find((t) => t.message_id === message_id)
+    if (!turn) return
+    selectTurn(turn.index)
+    // The reset key moves with the turn, or the render would drop the span.
+    setSpanResetKey(message_id)
+    setSelectedSpanId(span_id)
+    setTab("trace")
   }
 
   return (
@@ -119,6 +132,7 @@ function SessionView({ id }: { id: string }) {
               <TabsList variant="line" className="w-full shrink-0 justify-start overflow-x-auto rounded-none border-b border-border px-2">
                 <TabsTrigger value="conversation">Conversation</TabsTrigger>
                 <TabsTrigger value="trace">Trace</TabsTrigger>
+                <TabsTrigger value="graph">Graph</TabsTrigger>
                 <TabsTrigger value="prompt">Prompt</TabsTrigger>
                 <TabsTrigger value="artifacts">Artifacts</TabsTrigger>
                 <TabsTrigger value="runs">Runs</TabsTrigger>
@@ -138,6 +152,14 @@ function SessionView({ id }: { id: string }) {
                   messageId={selectedMessageId}
                   selectedSpanId={selectedSpanId}
                   onSelectSpan={setSelectedSpanId}
+                />
+              </TabsContent>
+              <TabsContent value="graph" className="min-h-0 flex-1">
+                <GraphTab
+                  sessionId={id}
+                  pickedStepId={pickedStep?.sessionId === id ? pickedStep.stepId : undefined}
+                  onPickStep={(stepId) => setPickedStep({ sessionId: id, stepId })}
+                  onOpenTrace={openTrace}
                 />
               </TabsContent>
               <TabsContent value="prompt" className="min-h-0 flex-1">

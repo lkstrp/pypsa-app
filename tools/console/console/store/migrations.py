@@ -170,6 +170,19 @@ INSERT INTO review_weeks (week) SELECT DISTINCT week FROM review_samples;
 # Dropped without a backfill, as nothing reads the value.
 _SCHEMA_9 = "ALTER TABLE outcomes DROP COLUMN seeded;"
 
+# Node spans outside any turn, stored before ingest attributed them.
+_SCHEMA_10 = """
+UPDATE spans SET session_id = json_extract(attributes, '$."pypsa_app.session_id"')
+WHERE session_id IS NULL AND parent_span_id IS NULL AND name GLOB 'node:*';
+"""
+
+_SCHEMA_11 = """
+CREATE TABLE graph_definitions (
+  hash TEXT PRIMARY KEY, definition TEXT NOT NULL,
+  first_seen_ns INTEGER NOT NULL, last_seen_ns INTEGER NOT NULL
+);
+"""
+
 
 # A step is a SQL script or, for a data backfill, a function of the connection.
 type Migration = tuple[int, str | Callable[[sqlite3.Connection], None]]
@@ -185,6 +198,8 @@ MIGRATIONS: list[Migration] = [
     # Migration 5 again, for stores it reached before it moved the request's copy.
     (8, _move_inline_tool_definitions),
     (9, _SCHEMA_9),
+    (10, _SCHEMA_10),
+    (11, _SCHEMA_11),
 ]
 
 

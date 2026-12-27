@@ -209,6 +209,12 @@ All routes sit under the console's own base URL:
 - `GET /api/sessions/{session_id}/conversation` - the conversation rebuilt from its spans.
 - `GET /api/sessions/{session_id}/toolsets` - each model call's tool-definitions hash and whether it changed.
 - `GET /api/tool-definitions/{digest}` - the tool definitions stored under one hash.
+- `GET /api/graph/definitions` - the stored context graph versions, the most recently seen first;
+  `GET /api/graph/definitions/{hash}` - one version's nodes and edges. The console fetches a
+  definition from the app when a span shows a hash it does not hold, which needs an admin app user.
+- `GET /api/sessions/{session_id}/walk` - its walk through the context graph, read from its spans:
+  the branches, the steps with their facts and edges, and at level `content` what each step was
+  handed and gave back. A session without spans answers `missing: "no_spans"`.
 - `GET /api/sessions/{session_id}/artifacts` - its artifacts.
 - `GET /api/sessions/{session_id}/runs` - its runs.
 - `POST /api/sessions/{session_id}/compose` - post a user message.
@@ -419,6 +425,11 @@ its own root.
 
 - **Overview** (`/`) - the home page: a tile per tier, the running batch, reviews, reports and
   receiver health.
+- **Graph** (`/graph`) - a stored definition of the app's context graph, drawn as a map:
+  interactive nodes in a row, autonomous and job nodes below, `next` solid, `spawn` dashed,
+  conditions as edge labels. Selecting a node shows what it declares (tier and model, accepted and
+  report fields, facts, writes, tool families, edges) and its prose. A picker reaches older
+  versions, and `?version=` and `?node=` make a view linkable.
 - **Sessions** (`/sessions`) - the session list (`GET /api/sessions`), with source, outcome, stage,
   signal and batch filters and a "Start session" dialog. The dialog picks a project and model, then an opener: type text
   directly, or pick a packaged persona whose `opener` line seeds the conversation.
@@ -426,10 +437,12 @@ its own root.
   the left rail, a tab strip and the record panel on the right. The tabs: **Conversation** (the
   conversation rebuilt from spans: text, tool calls with nested subagents, ask, chart, report and
   run cards), **Trace** (the turn's span tree and one span's full detail - system instructions,
-  tool definitions, messages), **Prompt** (the reconstructed first model request, diffable against
-  another turn's, and the tool set each model call saw), **Artifacts** (the bundle YAML from the
-  session's latest `write_bundle` call), and
-  **Runs** (anything a turn kicked off). The record panel shows the session record and signals, an
+  tool definitions, messages), **Graph** (the session's walk through the context graph as one lane
+  per branch, the selected step's detail beside a small map of the graph version the session ran
+  on; "Open in Trace" jumps to the step's turn and span), **Prompt** (the reconstructed first model
+  request, diffable against another turn's, and the tool set each model call saw), **Artifacts**
+  (the bundle YAML from the session's latest `write_bundle` call), and **Runs** (anything a turn
+  kicked off). The record panel shows the session record and signals, an
   eval trial's verdict, and the label form when the session is in this week's review queue. The live chip
   goes green once the session's SSE span stream (`GET /api/sessions/{id}/live`) is open, and the
   timeline/trace tab re-fetch without a refresh as spans arrive.

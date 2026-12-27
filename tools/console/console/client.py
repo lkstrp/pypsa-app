@@ -822,6 +822,13 @@ class AppClient:
         rows: list[dict[str, Any]] = response.json()["data"]
         return rows
 
+    async def graph_definition(self) -> dict[str, Any]:
+        """Return the context graph the app has loaded, for admins only."""
+        response = await self._request("graph")
+        _raise_for_status(response)
+        body: dict[str, Any] = response.json()
+        return body
+
     async def version(self) -> dict[str, Any]:
         response = await self._request("version", auth=False)
         _raise_for_status(response)

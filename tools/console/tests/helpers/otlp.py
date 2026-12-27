@@ -25,15 +25,18 @@ from pydantic_ai.agent import InstrumentationSettings
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from console.store.spans import ATTR_MESSAGE_ID, ATTR_SESSION_ID, TURN_SPAN_NAME
+from console.store.spans import (
+    ATTR_MESSAGE_ID,
+    ATTR_SESSION_ID,
+    TURN_SPAN_NAME,
+    SpanRecord,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from opentelemetry.sdk.trace import ReadableSpan
     from pydantic_ai.messages import ModelMessage
-
-    from console.store.spans import SpanRecord
 
 _TRACER_NAME = "pypsa_app.agent"
 
@@ -175,6 +178,26 @@ def _any_value(value: object) -> AnyValue:
 
 def _key_values(values: dict[str, object]) -> list[KeyValue]:
     return [KeyValue(key=k, value=_any_value(v)) for k, v in values.items()]
+
+
+def node_span(session_id: str, *, parent_span_id: str | None = None) -> SpanRecord:
+    """A `node:<id>` span as the app exports it outside any turn, in its own trace."""
+    return SpanRecord(
+        span_id="00000000000000a1",
+        trace_id="000000000000000000000000000000a1",
+        parent_span_id=parent_span_id,
+        name="node:watch",
+        kind=1,
+        status_code=0,
+        status_message=None,
+        start_ns=1_000,
+        end_ns=1_000,
+        attributes={ATTR_SESSION_ID: session_id},
+        resource={"service.name": "dev"},
+        scope=_TRACER_NAME,
+        session_id=None,
+        message_id=None,
+    )
 
 
 def encode_span_records(spans: list[SpanRecord]) -> bytes:

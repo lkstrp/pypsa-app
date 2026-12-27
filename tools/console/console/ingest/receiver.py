@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import time
 from typing import TYPE_CHECKING, Protocol
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -12,8 +13,11 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 )
 
 from console.ingest.otlp import OtlpDecodeError, decode_traces
+from console.store.spans import ATTR_GRAPH_HASH
 
 if TYPE_CHECKING:
+    from console.ingest.definitions import DefinitionFetcher
+    from console.store.graphs import GraphStore
     from console.store.sessions import SessionStore
     from console.store.spans import SpanRecord, SpanStore
 
@@ -74,6 +78,23 @@ async def _ingest_and_publish(
     broker.publish(attributed)
 
 
+async def _fetch_unknown_graphs(
+    graphs: GraphStore, fetcher: DefinitionFetcher, spans: list[SpanRecord]
+) -> None:
+    """Mark the graphs `spans` show as seen, and start a fetch for unknown ones."""
+    shown = {
+        digest
+        for span in spans
+        if isinstance(digest := span.attributes.get(ATTR_GRAPH_HASH), str)
+    }
+    if not shown:
+        return
+    now_ns = time.time_ns()
+    missing = await asyncio.to_thread(graphs.touch, shown, now_ns)
+    if missing:
+        fetcher.start(missing, now_ns)
+
+
 @router.post("/v1/traces", dependencies=[Depends(_require_receiver_token)])
 async def receive_traces(request: Request) -> Response:
     content_type = request.headers.get("content-type", "")
@@ -89,6 +110,9 @@ async def receive_traces(request: Request) -> Response:
         request.app.state.sessions,
         request.app.state.broker,
         decoded,
+    )
+    await _fetch_unknown_graphs(
+        request.app.state.graphs, request.app.state.fetcher, decoded
     )
     return Response(
         content=ExportTraceServiceResponse().SerializeToString(),

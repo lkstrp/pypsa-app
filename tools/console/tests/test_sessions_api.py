@@ -18,7 +18,7 @@ from console.client import TokenTotals
 from console.evals.outcome import Outcome, RunRecord, StudySnapshot
 from console.evals.records import record as record_outcome
 from console.store.sessions import Label
-from tests.helpers.otlp import post_spans
+from tests.helpers.otlp import node_span, post_spans
 from tests.helpers.span_fixtures import CONTENT_ID, load_fixture, moved
 
 if TYPE_CHECKING:
@@ -283,6 +283,24 @@ async def test_detail_of_a_new_session_without_spans_can_act(
     assert detail["record"]["turns"] == 0
     assert detail["record"]["name"] == "fresh"
     assert detail["row"]["stage"] is None
+
+
+async def test_a_session_of_one_lone_node_span_has_no_turns_and_loads(
+    console_app: Harness,
+) -> None:
+    _app, http_client, _fake = console_app
+    session_id = str(uuid4())
+    await post_spans(http_client, [node_span(session_id)])
+
+    listed = await http_client.get("/api/sessions")
+    detail = await http_client.get(f"/api/sessions/{session_id}")
+    conversation = await http_client.get(f"/api/sessions/{session_id}/conversation")
+
+    assert _row(listed.json(), session_id)["turns"] == 0
+    assert detail.status_code == httpx.codes.OK
+    assert detail.json()["record"]["turns"] == 0
+    assert conversation.status_code == httpx.codes.OK
+    assert conversation.json()["turns"] == []
 
 
 async def test_detail_404s_without_spans(console_app: Harness) -> None:

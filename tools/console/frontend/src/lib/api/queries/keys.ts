@@ -24,6 +24,7 @@ export const keys = {
   reviewQueue: () => ["review"],
   session: (id: string) => ["session", id],
   conversation: (id: string) => ["session", id, "conversation"],
+  walk: (id: string) => ["session", id, "walk"],
   /** The prefix of every per-turn read (spans, prompt), so one call refreshes them all. */
   turns: (id: string) => ["session", id, "turns"],
   spans: (id: string, messageId: string) => ["session", id, "turns", messageId, "spans"],
@@ -48,6 +49,8 @@ export const keys = {
   case: (key: string) => ["case", key],
   settings: () => ["settings"],
   connections: () => ["settings", "connections"],
+  graphVersions: () => ["graph", "definitions"],
+  graphDefinition: (hash: string | undefined) => ["graph", "definitions", hash],
   inbox: (filters: InboxFilters = {}) => ["inbox", filters],
   inboxReport: (id: string) => ["inbox", "report", id],
 }

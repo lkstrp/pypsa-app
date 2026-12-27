@@ -2,6 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query"
 import { BrowserRouter, Route, Routes } from "react-router"
 import { NotFound } from "@/components/states"
 import { BatchesPage, BatchPage, CasePanel, SchedulesPage } from "@/features/evals"
+import { GraphPage } from "@/features/graph"
 import { InboxPage, ReportPage } from "@/features/inbox"
 import { OverviewPage } from "@/features/overview"
 import { ReviewPage } from "@/features/review"
@@ -23,6 +24,7 @@ export function AppRoutes() {
       <Route path="/sessions" element={<SessionsPage />} />
       <Route path="/sessions/review" element={<ReviewPage />} />
       <Route path="/sessions/:sessionId" element={<SessionPage />} />
+      <Route path="/graph" element={<GraphPage />} />
       <Route path="/inbox" element={<InboxPage />} />
       <Route path="/inbox/:id" element={<ReportPage />} />
       <Route path="/settings" element={<SettingsPage />} />

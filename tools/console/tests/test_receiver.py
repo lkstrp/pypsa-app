@@ -18,7 +18,12 @@ from console.store.spans import (
     TOOL_DEFINITIONS_HASH_ATTR,
     SpanStore,
 )
-from tests.helpers.otlp import turn_payload, turn_payload_split
+from tests.helpers.otlp import (
+    node_span,
+    post_spans,
+    turn_payload,
+    turn_payload_split,
+)
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -101,6 +106,39 @@ async def test_ingest_returns_every_row_attributed_by_the_call() -> None:
         assert record.session_id == "s1"
         assert record.message_id == "m1"
     db.close()
+
+
+async def test_ingest_attributes_a_lone_node_span_without_a_message_id() -> None:
+    db = open_db(Path(":memory:"))
+    store = SpanStore(db)
+
+    [returned] = store.ingest([node_span("s1")])
+
+    assert (returned.session_id, returned.message_id) == ("s1", None)
+    assert store.spans_for_session("s1") == [returned]
+    db.close()
+
+
+async def test_a_node_span_with_a_parent_waits_for_its_turn(
+    console_app: tuple[FastAPI, httpx.AsyncClient, FakeApp],
+) -> None:
+    app, http_client, _fake = console_app
+    _children, turn_bytes = await turn_payload_split("s1", "m1")
+    [turn] = decode_traces(turn_bytes)
+    nested = replace(
+        node_span("s1", parent_span_id=turn.span_id), trace_id=turn.trace_id
+    )
+    store: SpanStore = app.state.store
+
+    await post_spans(http_client, [nested])
+
+    assert store.spans_for_session("s1") == []
+
+    await _post(http_client, turn_bytes)
+
+    stored = store.span(nested.span_id)
+    assert stored is not None
+    assert (stored.session_id, stored.message_id) == ("s1", "m1")
 
 
 async def test_duplicate_post_leaves_row_count_unchanged(
