@@ -232,6 +232,41 @@ def test_absent_entry_is_a_miss(provider, tmp_path, run) -> None:
     assert not run(_object(provider, f"{KEY}.nc", tmp_path / "o").managed_exists())
 
 
+def test_a_miss_unlinks_the_outputs_fetched_before_it(
+    provider, root, tmp_path, run
+) -> None:
+    _write_pointer(root, f"{KEY}_net.nc", b"net")
+    _write_pointer(root, f"{KEY}_regions/a.geojson", b"regions")
+
+    async def fetch(outputs: dict[str, Path]) -> bool:
+        # Snakemake's `OutputFileCache.fetch`, one task per job.
+        for name, local in outputs.items():
+            obj = _object(provider, name, local)
+            if not await obj.managed_exists():
+                return False
+            await obj.managed_retrieve()
+        return True
+
+    wd = tmp_path / "wd"
+    finished, net, regions = wd / "finished.nc", wd / "net.nc", wd / "regions"
+    assert run(fetch({f"{KEY}_net.nc": finished}))
+    assert not run(
+        fetch(
+            {
+                f"{KEY}_net.nc": net,
+                f"{KEY}_regions": regions,
+                f"{KEY}_busmap.csv": wd / "busmap.csv",
+            }
+        )
+    )
+
+    assert not net.is_symlink()
+    assert not regions.exists()
+    assert finished.read_bytes() == b"net"
+    net.write_bytes(b"rerun")
+    assert _blob(root, b"net").read_bytes() == b"net"
+
+
 def test_copy_fallback_after_link_failure(provider, root, tmp_path, run, monkeypatch):
     calls: list[str] = []
     real_link = os.link
