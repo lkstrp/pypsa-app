@@ -1,5 +1,5 @@
 /**
- * The report schema, StarterKit prose, tables, task lists, images, and the six directive nodes, all
+ * The report schema, StarterKit prose, tables, task lists, images, and the seven directive nodes, all
  * round-tripped through `@tiptap/markdown` via each node's `markdownTokenName` /
  * `parseMarkdown` / `renderMarkdown` / `markdownTokenizer`. `entityRef` is the odd one out,
  * an inline atom (`:run{id="…"}`) rather than a block leaf/container directive, see
@@ -56,6 +56,7 @@ import { numericColumns } from "./numeric-columns"
 import { OpaqueBlock } from "./opaque-block"
 import { keepMarkedOpaqueWhole, OpaqueInline } from "./opaque-inline"
 import { RowContainer } from "./row-node"
+import { TableDirective } from "./table-directive-node"
 
 function writeLinkDestination(link: Mark): Mark {
   return link.extend({
@@ -105,6 +106,7 @@ export function reportExtensions(
       projectId: opts.projectId,
       getReportId: opts.getReportId,
     }),
+    TableDirective.configure({ projectId: opts.projectId }),
     RowContainer,
     math.blockMath,
     OpaqueBlock,

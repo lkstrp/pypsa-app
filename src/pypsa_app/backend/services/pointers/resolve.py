@@ -14,7 +14,6 @@ from pypsa_app.backend.schemas.directive import (
     parse_chart_directives,
 )
 from pypsa_app.backend.schemas.documents import (
-    ChartBody,
     ChartDocumentResponse,
     ReportDocumentResponse,
 )
@@ -24,7 +23,6 @@ from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.charts.registry import title_of
 from pypsa_app.backend.services.documents import service as documents
 from pypsa_app.backend.services.documents import store
-from pypsa_app.backend.services.documents.kinds import name_after
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -94,7 +92,6 @@ def _document_chart(db: Session, access: Access, address: Address) -> ResolvedCh
     assert isinstance(found, ChartDocumentResponse)  # noqa: S101 - a chart address
     row = store.get(db, access.project.id, found.id, "chart")
     newest = store.current(db, [row.id])[row.id]
-    before = ChartBody.model_validate(newest.body)
     return ResolvedChart(
         address=str(Address(surface=found.address, version=address.version)),
         place=None,
@@ -103,8 +100,7 @@ def _document_chart(db: Session, access: Access, address: Address) -> ResolvedCh
         newest=newest.number,
         pinned=address.version is not None,
         listed=row.listed,
-        # The name follows the newest version, which a pin may be behind.
-        title=name_after("chart", found.name, before, found.body),
+        title=found.name,
         caption=found.body.caption,
         definition=found.body.definition,
         frame={},

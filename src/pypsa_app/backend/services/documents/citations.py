@@ -1,4 +1,4 @@
-"""Turn the chart directives of a report being written into citations."""
+"""The charts and tables a report cites, and what writing one does to them."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import re
 import secrets
 import uuid
 from collections import defaultdict
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import ProjectRole
@@ -18,8 +18,9 @@ from pypsa_app.backend.schemas.directive import (
     definition_from_attrs,
     frame_attrs,
     set_directive_id,
+    table_citations,
 )
-from pypsa_app.backend.schemas.documents import ChartBody, ReportBody
+from pypsa_app.backend.schemas.documents import ChartBody, ReportBody, TableBody
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.boards.merge import fingerprint
 from pypsa_app.backend.services.charts.registry import check_definition
@@ -32,9 +33,10 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.schemas.charts import ChartDefinition
+    from pypsa_app.backend.schemas.documents import DocumentKind
     from pypsa_app.backend.services.access.policy import Access
 
-__all__ = ["CitedChart", "cited_charts", "settle"]
+__all__ = ["CitedChart", "CitedTable", "cited_charts", "cited_tables", "settle"]
 
 # The sort of key and its value.
 _Key = tuple[str, "Hashable"]
@@ -50,23 +52,58 @@ class CitedChart(NamedTuple):
     body: ChartBody
 
 
-def cited_charts(
-    db: Session, project_id: uuid.UUID, addresses: Iterable[Address]
-) -> dict[Address, CitedChart]:
-    """Read the project's charts behind `chart:` addresses, in one query."""
+class CitedTable(NamedTuple):
+    """The table document an address shows, at the version it names."""
+
+    document_id: uuid.UUID
+    listed: bool
+    body: TableBody
+
+
+def _cited(
+    db: Session,
+    project_id: uuid.UUID,
+    kind: DocumentKind,
+    addresses: Iterable[Address],
+) -> dict[Address, tuple[uuid.UUID, bool, dict[str, Any]]]:
+    """Read the id, `listed` and body behind the `kind` addresses, in one query."""
     wanted: dict[Address, tuple[uuid.UUID, int | None]] = {}
     for address in addresses:
-        if address.kind != "chart":
+        if address.kind != kind:
             continue
         try:
             wanted[address] = (uuid.UUID(address.id), address.version)
         except ValueError:
             continue
-    found = store.versions_at(db, project_id, "chart", set(wanted.values()))
+    found = store.versions_at(db, project_id, kind, set(wanted.values()))
     return {
-        address: CitedChart(key[0], found[key][0], ChartBody(**found[key][1]))
+        address: (key[0], *found[key])
         for address, key in wanted.items()
         if key in found
+    }
+
+
+def cited_charts(
+    db: Session, project_id: uuid.UUID, addresses: Iterable[Address]
+) -> dict[Address, CitedChart]:
+    """Read the project's charts behind `chart:` addresses, in one query."""
+    return {
+        address: CitedChart(document_id, listed, ChartBody(**body))
+        for address, (document_id, listed, body) in _cited(
+            db, project_id, "chart", addresses
+        ).items()
+    }
+
+
+def cited_tables(
+    db: Session, project_id: uuid.UUID, addresses: Iterable[Address]
+) -> dict[Address, CitedTable]:
+    """Read the project's tables behind `table:` addresses, in one query."""
+    return {
+        address: CitedTable(document_id, listed, TableBody(**body))
+        for address, (document_id, listed, body) in _cited(
+            db, project_id, "table", addresses
+        ).items()
     }
 
 
@@ -211,8 +248,8 @@ def settle(
     definition becomes a citation of a chart document. An equal definition cited by
     `previous` or further up cites that document again, so text sent twice adds none,
     unless that would show a title or caption the line does not have.
-    Cited charts become listed. What cannot be read stays as written, apart from
-    its id.
+    Cited charts and tables become listed. What cannot be read stays as written,
+    apart from its id.
     """
     require(access, ProjectRole.EDITOR)
     charts = _read(body.markdown)
@@ -256,7 +293,8 @@ def settle(
         ending = "\r" if line.endswith("\r") else ""
         lines[chart.number] = cite_directive(address, place, frame) + ending
 
-    found = [cited[a] for a in shown if a in cited]
+    tables = cited_tables(db, access.project.id, table_citations(body.markdown))
+    found = [*(cited[a] for a in shown if a in cited), *tables.values()]
     # sorted, so two writes take the row locks in one order
     for document_id in sorted({c.document_id for c in found if not c.listed}):
         store.set_listed(db, document_id, message_id=message_id)

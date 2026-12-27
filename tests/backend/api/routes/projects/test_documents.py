@@ -13,7 +13,7 @@ from pypsa_app.backend.models import AgentMessage, ProjectRole
 from pypsa_app.backend.schemas.documents import ReportBody
 from pypsa_app.backend.services.documents import service
 from tests.support.agent_monitors import add_session
-from tests.support.documents import compare_body
+from tests.support.documents import compare_body, table_body
 from tests.support.maps import map_layer_json
 from tests.support.users import (
     add_member,
@@ -72,6 +72,7 @@ def test_each_kind_is_created_listed_and_read(setup: Setup) -> None:
         "report": {"markdown": "x"},
         "map": {"version": 1, "layers": [map_layer_json()]},
         "chart": compare_body().model_dump(mode="json"),
+        "table": table_body().model_dump(mode="json"),
     }
     for kind, body in bodies.items():
         res = setup.client.post(

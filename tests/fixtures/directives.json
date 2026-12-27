@@ -181,6 +181,23 @@
     "width": "1/2"
    },
    "canonical": "::chart{address=\"chart:4f0c2a1e-9b7d-4c3a-8e21-5a6b7c8d9e0f@3\" id=\"fig-capacity\" title=\"Capacity\" caption='Say \"hi\"\\nsecond line' width=\"1/2\"}"
+  },
+  {
+   "line": "::table{address=\"table:6f1c1c7e-2f0a-4f5e-9d1a-3b8c2e7a9d10\"}",
+   "name": "table",
+   "attrs": {
+    "address": "table:6f1c1c7e-2f0a-4f5e-9d1a-3b8c2e7a9d10"
+   },
+   "canonical": "::table{address=\"table:6f1c1c7e-2f0a-4f5e-9d1a-3b8c2e7a9d10\"}"
+  },
+  {
+   "line": "::table{address=\"table:6f1c1c7e-2f0a-4f5e-9d1a-3b8c2e7a9d10@2\" caption=\"Capacity by carrier\"}",
+   "name": "table",
+   "attrs": {
+    "address": "table:6f1c1c7e-2f0a-4f5e-9d1a-3b8c2e7a9d10@2",
+    "caption": "Capacity by carrier"
+   },
+   "canonical": "::table{address=\"table:6f1c1c7e-2f0a-4f5e-9d1a-3b8c2e7a9d10@2\" caption=\"Capacity by carrier\"}"
   }
  ],
  "refs": [

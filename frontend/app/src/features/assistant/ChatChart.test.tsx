@@ -30,6 +30,7 @@ import {
   useDeleteDocument,
   useSessionView,
 } from "@/lib/api/queries"
+import { focusedRef, refOf, useLayoutStore } from "@/workspace"
 import { useActiveSessions } from "./sessions"
 import { ChatProjectContext, ChatSessionContext } from "./chat-project"
 import { ChatChart } from "./ChatChart"
@@ -135,6 +136,20 @@ function mount(
   )
   return { ...view, http }
 }
+
+describe("ChatChart open as tab", () => {
+  it("opens the chart's item tab, not the pinned version", async () => {
+    useLayoutStore.setState(useLayoutStore.getInitialState(), true)
+    useLayoutStore.getState().setActiveProject(PROJECT_ID)
+    mount()
+
+    await userEvent.click(await screen.findByRole("button", { name: "Open as tab" }))
+
+    expect(focusedRef(useLayoutStore.getState())).toEqual(
+      refOf({ kind: "chart", projectId: PROJECT_ID, id: CHART_ID }),
+    )
+  })
+})
 
 describe("ChatChart adjust action", () => {
   const USES_PATH = `/api/v1/projects/${PROJECT_ID}/uses`
@@ -247,7 +262,7 @@ describe("ChatChart after the chart's listing changes elsewhere", () => {
     },
   )
 
-  it("does not reread for a drawn chart, which lists nothing", async () => {
+  it.each(["create_chart", "create_table"])("does not reread after %s", async (name) => {
     ScriptedEventSource.reset()
     vi.stubGlobal("EventSource", ScriptedEventSource)
     function Turn() {
@@ -255,7 +270,7 @@ describe("ChatChart after the chart's listing changes elsewhere", () => {
       return null
     }
     const { http, client } = mount(RENDERED, RESOLVED, <Turn />)
-    const call = { type: "tool-call", id: "t1", name: "create_chart" }
+    const call = { type: "tool-call", id: "t1", name }
     const row = { id: "m1", parts_seq: "0", parts: { version: 1, parts: [call] } }
     http.route("/api/v1/agent/sessions/s1", () => ({ id: "s1", seq: "0", messages: [row] }))
     await screen.findByRole("button", { name: "Keep chart" })

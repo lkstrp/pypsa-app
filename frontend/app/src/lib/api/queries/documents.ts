@@ -47,6 +47,8 @@ export const documentKeys = {
     ["documents", projectId, kind] as const,
   details: () => ["document"] as const,
   detail: (id: string | undefined) => ["document", id] as const,
+  /** Under `detail`, so a delete resets it too. */
+  pinned: (id: string | undefined, version: number) => ["document", id, version] as const,
   versions: (id: string | undefined) => ["documents", "versions", id] as const,
   uses: (projectId: string, address: string, sessionId: string | undefined) =>
     ["document-uses", projectId, address, sessionId] as const,
@@ -66,6 +68,7 @@ const KIND_LABEL: Record<DocumentKind, string> = {
   report: "Report",
   map: "Map",
   chart: "Chart",
+  table: "Table",
 }
 
 const listQuery = (projectId: string | undefined, kind: DocumentKind) =>
@@ -91,18 +94,20 @@ export function useDocuments(
   return useQuery({ ...query, ...gated(query, opts) })
 }
 
-const documentQuery = (projectId: string | undefined, id: string | undefined) =>
+const documentQuery = (projectId: string | undefined, id: string | undefined, version?: number) =>
   queryOptions({
     queryKey: documentKeys.detail(id),
+    ...(version !== undefined && { queryKey: documentKeys.pinned(id, version) }),
     queryFn: async ({ signal }): Promise<DocumentResponse> =>
       unwrapSchema<DocumentResponse>(
         await api.GET("/api/v1/projects/{project_id}/documents/{document_id}", {
           signal,
-          params: { path: { project_id: projectId!, document_id: id! } },
+          params: { path: { project_id: projectId!, document_id: id! }, query: { version } },
         }),
       ),
     enabled: !!projectId && !!id,
-    staleTime: 60_000,
+    // Not `static`, which a delete's reset would skip, though a version never changes.
+    staleTime: version === undefined ? 60_000 : Infinity,
   })
 
 /** The newest version of a document. */
@@ -113,6 +118,15 @@ export function useDocument(
 ) {
   const query = documentQuery(projectId, id)
   return useQuery({ ...query, ...gated(query, opts) })
+}
+
+/** The document `address` (`<kind>:<id>[@<n>]`) names, at its pinned version or else the current one. */
+export function useDocumentAt(projectId: string, address: string) {
+  const [, id, pin] = /^[a-z]+:([^@#]+)(?:@(\d+))?$/.exec(address) ?? []
+  return useQuery({
+    ...documentQuery(projectId, id, pin ? Number(pin) : undefined),
+    throwOnError: false,
+  })
 }
 
 /** The ids in `ids` whose document is gone. */
@@ -195,6 +209,14 @@ function refreshLists(qc: QueryClient, doc: DocumentResponse) {
       qc,
       (chart) => !chart.listed && !!chart.document_id && markdown.includes(chart.document_id),
     )
+    // The same goes for a table, whose `listed` is on its document read.
+    void qc.invalidateQueries({
+      queryKey: documentKeys.details(),
+      predicate: (q) => {
+        const cited = q.state.data as DocumentResponse | undefined
+        return cited?.kind === "table" && !cited.listed && markdown.includes(cited.id)
+      },
+    })
   }
   // Board figures and cited charts draw from their chart document.
   if (doc.kind === "chart") {
@@ -206,7 +228,12 @@ function refreshLists(qc: QueryClient, doc: DocumentResponse) {
 /** Cache a write's answer over any read that started before it. */
 async function cacheWritten(qc: QueryClient, doc: DocumentResponse): Promise<void> {
   // A rename adds no version, so a read from before it would pass for a newer copy.
-  await qc.cancelQueries({ queryKey: documentKeys.detail(doc.id) })
+  await qc.cancelQueries({ queryKey: documentKeys.detail(doc.id), exact: true })
+  // A pinned read carries the document's name and `listed`, which a write can change.
+  void qc.invalidateQueries({
+    queryKey: documentKeys.detail(doc.id),
+    predicate: (q) => q.queryKey.length > 2,
+  })
   cacheIfNewer(qc, doc)
   refreshLists(qc, doc)
 }

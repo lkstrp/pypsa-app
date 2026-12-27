@@ -5,6 +5,7 @@ import { ReactNodeViewRenderer } from "@tiptap/react"
 import { Lexer } from "marked"
 import { LEAF_LINE } from "@/lib/directive"
 import { OpaqueBlockView } from "../OpaqueBlockView"
+import { claimsTableLine } from "./table-directive-node"
 
 export const OPAQUE_NAME = "opaqueBlock"
 
@@ -37,7 +38,10 @@ const opaqueBlockTokenizer: MarkdownTokenizer = {
 
   tokenize(src: string): MarkdownToken | undefined {
     const leaf = LEAF_LINE.exec(src)
-    if (leaf) return leaf[1] === "chart" ? undefined : opaqueToken(leaf[0])
+    if (leaf) {
+      const typed = leaf[1] === "chart" || claimsTableLine(leaf[0])
+      return typed ? undefined : opaqueToken(leaf[0])
+    }
 
     const footnote = FOOTNOTE_DEF.exec(src)
     if (footnote) return opaqueToken(footnote[0])

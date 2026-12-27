@@ -47,6 +47,7 @@ __all__ = [
     "report_ref",
     "run_ref",
     "set_directive_id",
+    "table_citations",
 ]
 
 _ATTR_RE = re.compile(
@@ -267,7 +268,7 @@ def cite_directive(
 
 
 def cited_address(attrs: Mapping[str, str]) -> Address | None:
-    """Return the address a `::chart` directive cites, None without a usable one."""
+    """Return the address a directive cites, None without a usable one."""
     if "address" not in attrs:
         return None
     try:
@@ -301,6 +302,15 @@ def citations(markdown: str) -> list[Citation]:
         )
         for leaf in parse_chart_directives(markdown)
     ]
+
+
+def table_citations(markdown: str) -> list[Address]:
+    """Return what the `::table` directives of `markdown` cite, in order.
+
+    A line without the address of a table is text.
+    """
+    cited = (cited_address(x.attrs) for x in parse_leaf_lines(markdown, "table"))
+    return [a for a in cited if a and a.kind == "table"]
 
 
 def recite(

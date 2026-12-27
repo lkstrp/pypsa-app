@@ -68,6 +68,9 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
+# The kinds one tab draws, which a reply may make unlisted.
+_ITEM_KINDS = ("chart", "table")
+
 
 class DocumentConflictError(ConflictError):
     """The document has a newer version than the save was made from."""
@@ -163,7 +166,10 @@ def _missing_version(document: Document, number: int, newest: int) -> NotFoundEr
 def read(
     db: Session, access: Access, document_id: uuid.UUID, version: int | None = None
 ) -> DocumentResponse:
-    """Return the document at ``version``, the newest by default."""
+    """Return the document at ``version``, the newest by default.
+
+    An older version takes its own body's name if the document's name follows its body.
+    """
     require(access, ProjectRole.VIEWER)
     document = store.get(db, access.project.id, document_id)
     newest = _current(db, document)
@@ -176,7 +182,11 @@ def read(
     )
     if found is None:
         raise _missing_version(document, version, newest.number)
-    return responses.response(db, access, document, found)
+    kind = cast("DocumentKind", document.kind)
+    before, after = (KINDS[kind].body.model_validate(v.body) for v in (newest, found))
+    name = name_after(kind, document.name, before, after)
+    shown = responses.response(db, access, document, found)
+    return shown.model_copy(update={"name": name})
 
 
 def resolve(db: Session, access: Access, address: Address) -> DocumentResponse:
@@ -443,7 +453,7 @@ def delete_unlisted_of_session(db: Session, session_id: uuid.UUID) -> None:
     """
     messages = select(AgentMessage.id).where(AgentMessage.session_id == session_id)
     # A running turn cannot add a version under a locked message, so the read below
-    # misses no chart.
+    # misses no document.
     db.execute(messages.order_by(AgentMessage.id).with_for_update())
     ids = sorted(
         db.scalars(
@@ -470,7 +480,7 @@ def delete_unlisted_of_session(db: Session, session_id: uuid.UUID) -> None:
 
 
 def _is_used(db: Session, access: Access, document: Document) -> bool:
-    """Return whether a user kept the chart or a board or a report shows it."""
+    """Return whether a user kept the item or a board or a report shows it."""
     return (
         document.kept
         or is_placed(db, document.id)
@@ -501,9 +511,9 @@ def undo_message(
     not the message's, or that was renamed since, is kept, and so are the rows
     pointing to it. A report or map made by the message alone is deleted. Any other
     with older versions gets a new one with the body from below the message's newest
-    run, by the undoing user. A chart made by the message alone is kept when a user
-    kept it or a board or a report still uses it, else it stays unlisted when the
-    reply shows it (`shown`) and is deleted when not. An earlier chart the message
+    run, by the undoing user. A chart or table made by the message alone is kept when
+    a user kept it or a board or a report still uses it, else it stays unlisted when
+    the reply shows it (`shown`) and is deleted when not. An earlier one the message
     listed leaves the list again, unless it is used so or was changed since. A document
     deleted meanwhile is skipped.
     """
@@ -517,9 +527,11 @@ def undo_message(
             take_back(db, access.project.id, change)
     open_ = [d for d in documents if d.id not in kept]
     for document in open_:
-        if document.kind != "chart" and not _put_back(db, access, document, message_id):
+        if document.kind not in _ITEM_KINDS and not _put_back(
+            db, access, document, message_id
+        ):
             _delete(db, document)
-    # The uses of a chart are read once the reports are back.
+    # The uses of an item are read once the reports are back.
     db.flush()
     written = {d.id for d in documents}
     for document in _listed_by(db, access.project.id, message_id):
@@ -531,7 +543,9 @@ def undo_message(
         if not changed and not _is_used(db, access, document):
             store.set_listed(db, document.id, listed=False)
     for document in open_:
-        if document.kind != "chart" or _put_back(db, access, document, message_id):
+        if document.kind not in _ITEM_KINDS or _put_back(
+            db, access, document, message_id
+        ):
             continue
         if _is_used(db, access, document):
             kept.append(document.id)
@@ -557,8 +571,8 @@ def _put_back(
         spec.model_validate(below.body),
     )
     document.name = name_after(kind, document.name, before, after)
-    # The message id lets deleting the conversation take an unlisted chart along.
-    marked = kind == "chart" and not document.listed
+    # The message id lets deleting the conversation take an unlisted item along.
+    marked = kind in _ITEM_KINDS and not document.listed
     store.append(
         db,
         document,
@@ -581,7 +595,7 @@ def _listed_by(
 
 
 def _touched_after(db: Session, document: Document, message_id: uuid.UUID) -> bool:
-    """Return whether a chart the message did not write was changed since it began."""
+    """Return whether an item the message did not write was changed since it began."""
     began = db.scalars(
         select(AgentMessage.created_at).where(AgentMessage.id == message_id)
     ).one()
