@@ -117,6 +117,15 @@ def has_source(project: Project) -> bool:
     )
 
 
+def is_cold(project: Project) -> bool:
+    """Whether the project's workflow is in its snapshot but not on disk."""
+    return (
+        project.snapshot_version is not None
+        and has_source(project)
+        and not has_workflow(project)
+    )
+
+
 def no_source_detail(project: Project) -> str:
     """Return the sentence for a project that can never get a workflow source."""
     if settings.store_bucket_enabled:

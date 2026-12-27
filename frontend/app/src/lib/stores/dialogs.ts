@@ -46,6 +46,7 @@ export type DialogRequest =
    */
   | { kind: "edit-project"; projectId: string; tab?: "general" | "members" }
   | { kind: "delete-project"; projectId: string }
+  | { kind: "download-history"; projectId: string }
   | { kind: "feedback"; prefill?: FeedbackPrefill }
   /** Every shortcut by group, with Customize leading to Settings. */
   | { kind: "shortcuts" }

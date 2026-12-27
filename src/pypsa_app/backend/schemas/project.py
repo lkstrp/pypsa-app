@@ -114,7 +114,10 @@ class WorkdirEntryResponse(BaseModel):
 class WorkflowStatusResponse(BaseModel):
     """A project's workflow status.
 
-    `failed` carries the last fill's error, `branch` is null before `ready`.
+    `failed` carries the last fill's error, `ready` one only while the checkout is
+    not on disk or only half rebuilt. `branch` is null before `ready`.
+    `history_branch` is the branch a history download carries, null without a commit
+    and while `ready` has an error.
     """
 
     status: Literal["absent", "unfilled", "ready", "failed"]
@@ -122,6 +125,7 @@ class WorkflowStatusResponse(BaseModel):
     workflow_url: str | None = None
     workflow_sha: str | None = None
     branch: str | None = None
+    history_branch: str | None = None
 
 
 class ProjectOpenFileRequest(BaseModel):

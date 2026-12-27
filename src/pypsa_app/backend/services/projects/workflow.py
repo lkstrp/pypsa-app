@@ -11,12 +11,14 @@ from typing import TYPE_CHECKING, Literal
 
 from starlette.concurrency import run_in_threadpool
 
-from pypsa_app.backend.errors import UnprocessableError
+from pypsa_app.backend.errors import UnavailableError, UnprocessableError
 from pypsa_app.backend.schemas.project import WorkflowStatusResponse
+from pypsa_app.backend.services.projects.history import refuse_half_rebuilt
 from pypsa_app.backend.services.projects.template import is_unfilled
 from pypsa_app.backend.workdir import git as workdir_git
+from pypsa_app.backend.workdir import history
 from pypsa_app.backend.workdir import paths as workdir_paths
-from pypsa_app.backend.workdir.paths import not_ready_error
+from pypsa_app.backend.workdir.paths import is_cold, not_ready_error
 
 if TYPE_CHECKING:
     from pypsa_app.backend.models import Project
@@ -47,14 +49,28 @@ def workflow_state(project: Project) -> tuple[WorkflowState, str | None]:
     return "absent", not_ready_error(project).detail
 
 
+def _history_branch(project: Project) -> tuple[str | None, str | None]:
+    """Return the history's branch, and why there is none to download for now."""
+    try:
+        refuse_half_rebuilt(project)
+    except UnavailableError as exc:
+        return None, exc.detail
+    if is_cold(project):
+        return None, not_ready_error(project).detail
+    if history.tip(project) is None:
+        return None, None
+    return history.branch_name(project), None
+
+
 async def workflow_status(project: Project) -> WorkflowStatusResponse:
     """Return the project's workflow status.
 
-    That is `workflow_state` plus the branch when ready.
+    That is `workflow_state` plus the checkout's branch and the history's when ready.
     """
     state, error = await run_in_threadpool(workflow_state, project)
-    branch = None
+    branch = history_branch = None
     if state == "ready":
+        history_branch, error = await run_in_threadpool(_history_branch, project)
         # An unborn HEAD (a registered project's bare `git init` dir) or a
         # checkout damaged on disk after the row was written both raise
         # here; either way there's no branch to report.
@@ -68,4 +84,5 @@ async def workflow_status(project: Project) -> WorkflowStatusResponse:
         workflow_url=project.workflow_url,
         workflow_sha=project.workflow_sha if state == "ready" else None,
         branch=branch,
+        history_branch=history_branch,
     )

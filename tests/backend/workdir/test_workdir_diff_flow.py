@@ -101,6 +101,7 @@ def test_workflow_checkout_carries_an_app_dir(app: FastAPI, tmp_path) -> None:
     assert status["status"] == "ready"
     assert status["workflow_url"] == origin
     assert re.fullmatch(r"[0-9a-f]{40}", status["workflow_sha"])
+    assert re.fullmatch(r"pypsa-app/[a-z0-9-]+", status["history_branch"])
 
     # The checkout is the project dir itself, no workflow/ level anywhere.
     assert (provisioned_dir(project_id) / ".git").is_dir()
@@ -141,6 +142,7 @@ def test_get_workflow_absent_when_never_filled(app: FastAPI) -> None:
     assert body["status"] == "absent"
     assert body["workflow_url"] is None
     assert body["workflow_sha"] is None
+    assert body["history_branch"] is None
 
 
 def _checkout_project(db, tmp_path) -> uuid.UUID:

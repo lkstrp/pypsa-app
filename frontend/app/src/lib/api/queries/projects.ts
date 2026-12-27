@@ -41,6 +41,7 @@ export const projectKeys = {
   root: () => ["project"] as const,
   detail: (id: string | undefined) => ["project", id] as const,
   contents: (id: string | undefined) => ["project", id, "contents"] as const,
+  workflow: (id: string | undefined) => ["project", id, "workflow"] as const,
   workdir: (projectId: string | undefined, path: string, at = "") =>
     ["project", projectId, "workdir", path, ...(at ? [at] : [])] as const,
   /** The whole workdir tree of one project, every directory at once. */
@@ -131,6 +132,27 @@ const projectContentsQuery = (id: string | undefined) =>
 /** What a project holds, the delete's blast radius and the project outline. */
 export function useProjectContents(id: string | undefined, opts?: ReadOptions) {
   const query = projectContentsQuery(id)
+  return useQuery({ ...query, ...gated(query, opts) })
+}
+
+const projectWorkflowQuery = (id: string | undefined) =>
+  queryOptions({
+    queryKey: projectKeys.workflow(id),
+    queryFn: async ({ signal }) =>
+      unwrap(
+        await api.GET("/api/v1/projects/{project_id}/workflow", {
+          signal,
+          params: { path: { project_id: id! } },
+        }),
+      ),
+    enabled: !!id,
+    // A fill changes the answer without any request of ours, so every mount asks again.
+    staleTime: 0,
+  })
+
+/** The project's workflow status and the branch its history downloads as. */
+export function useProjectWorkflow(id: string | undefined, opts?: ReadOptions) {
+  const query = projectWorkflowQuery(id)
   return useQuery({ ...query, ...gated(query, opts) })
 }
 

@@ -38,15 +38,16 @@ on the first need for the source and never again. See
 ## Project history
 
 The git commits the app keeps on top of the commit a project started from: on a branch of its own
-in an app-owned project, on `refs/pypsa-app/history` in a registered directory. See
+in an app-owned project, on `refs/pypsa-app/history` in a registered directory. It can be
+[downloaded](workdirs.md#download-the-history) as one git bundle. See
 [workdirs](workdirs.md#history).
 
 ## Turn commit
 
 A commit of the files an assistant turn changed or added, except ignored ones, authored by the
 assistant identity on behalf of the user. A turn that starts a run also commits before that run, so
-it can have more than one. Only the end commit's subject comes from the reply's closing text. A turn
-that changed none has no commit.
+it can have more than one. The subject names the changed files, not the reply's text. A turn that
+changed none has no commit.
 
 ## Outside commit
 

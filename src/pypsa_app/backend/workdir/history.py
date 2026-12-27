@@ -14,8 +14,9 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from itertools import chain, count
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, BinaryIO, NamedTuple
 
+from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.workdir import git
 
 if TYPE_CHECKING:
@@ -30,6 +31,7 @@ _HISTORY_REF = "refs/pypsa-app/history"
 _BRANCHES = "refs/heads/pypsa-app/"
 _SUBJECT_CHARS = 72
 _SLUG_CHARS = 48
+_SHA256_HEX = 64
 
 
 def _clean(value: str) -> str:
@@ -153,14 +155,72 @@ def _load_index(project: Project, commit: str) -> None:
         )
 
 
+def _slug(project: Project) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", project.name.lower()).strip("-")
+    return slug[:_SLUG_CHARS].rstrip("-") or f"project-{str(project.id)[:8]}"
+
+
+def branch_name(project: Project) -> str:
+    """Return the branch a bundle carries, which the checkout's may differ from."""
+    return f"{_BRANCHES.removeprefix('refs/heads/')}{_slug(project)}"
+
+
+def write_bundle(project: Project, pin: str | None, out: BinaryIO) -> bool:
+    """Write the history as a git bundle of one branch, False without any commit.
+
+    The receiver needs `pin` and the bundle leaves out what `pin` has. A pin the
+    history does not contain is ignored, which makes the bundle complete. No ref
+    moves.
+    """
+    head = tip(project)
+    if head is None:
+        return False
+    try:
+        needed = _prerequisites(project, head, pin)
+        # By hand, as `git bundle` drops a branch without new commits and names it
+        # after a ref of the checkout.
+        lines = ["# v2 git bundle"]
+        if len(head) == _SHA256_HEX:
+            # Only v3 can name an object format other than SHA-1.
+            lines = ["# v3 git bundle", "@object-format=sha256"]
+        lines += [f"-{sha}" for sha in needed]
+        lines += [f"{head} refs/heads/{branch_name(project)}", "", ""]
+        out.write("\n".join(lines).encode())
+        out.flush()
+        git.pack_commits(project, head, needed, out)
+    except UnprocessableError as exc:
+        # The error holds git's own words, which can name a host path.
+        logger.warning(
+            "The history was not packed",
+            exc_info=True,
+            extra={"project_id": str(project.id)},
+        )
+        msg = "The project's history could not be packed"
+        raise UnprocessableError(msg) from exc
+    return True
+
+
+def _prerequisites(project: Project, head: str, pin: str | None) -> list[str]:
+    """Return the commits a bundle of `head` leaves to its receiver."""
+    found = git.resolve_ref(project, f"{pin}^{{commit}}") if pin else None
+    needed = [found] if found and git.contains(project, head, found) else []
+    # The checkout lacks the parents of these.
+    boundary = [
+        sha
+        for sha in git.shallow_commits(project)
+        if git.resolve_ref(project, f"{sha}^{{commit}}")
+        and git.contains(project, head, sha)
+        and not any(git.contains(project, known, sha) for known in needed)
+    ]
+    return needed + boundary
+
+
 def _own_branch(project: Project, head: str) -> str:
     """Put HEAD on a branch of the project's that holds nothing outside `head`."""
-    slug = re.sub(r"[^a-z0-9]+", "-", project.name.lower()).strip("-")
-    slug = slug[:_SLUG_CHARS].rstrip("-") or f"project-{str(project.id)[:8]}"
     # A branch of the user's called `pypsa-app` leaves no room for names under it.
     flat = git.resolve_ref(project, _BRANCHES.rstrip("/")) is not None
     prefix = f"{_BRANCHES.rstrip('/')}-" if flat else _BRANCHES
-    branch = f"{prefix}{slug}"
+    branch = f"{prefix}{_slug(project)}"
     names = chain([branch], (f"{branch}-{n}" for n in count(2)))
     current = git.head_branch(project)
     if current is not None:
