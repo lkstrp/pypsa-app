@@ -52,6 +52,24 @@ from pypsa_app.backend.services.runs.config_deviations import compute_deviations
             [],
             id="identical-configs-have-no-deviations",
         ),
+        pytest.param(
+            "lines:\n  types:\n    220.: a\n    380.: b\n",
+            "lines:\n  types:\n    220.: a\n    380.: b\n",
+            [],
+            id="float-keys-unchanged-have-no-deviations",
+        ),
+        pytest.param(
+            "costs:\n  co2:\n    2030: 100\n",
+            "costs:\n  co2:\n    2030: 120\n",
+            [("costs.co2.2030", 100, 120)],
+            id="int-key-is-dotted-as-text",
+        ),
+        pytest.param(
+            "lines:\n  types:\n    220.: a\n",
+            "lines:\n  types:\n    220.: b\n",
+            [("lines.types.220.0", "a", "b")],
+            id="float-key-is-dotted-as-text",
+        ),
     ],
 )
 def test_compute_deviations_emits_only_dotted_leaf_deviations(

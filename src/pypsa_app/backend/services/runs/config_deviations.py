@@ -48,9 +48,9 @@ def _parse_mapping(text: str) -> dict[str, Any]:
 
 
 def _walk(
-    merged: dict[str, Any],
+    merged: dict[Any, Any],
     default: object,
-    prefix: list[str],
+    prefix: list[Any],
     out: list[ConfigDeviation],
 ) -> None:
     """Collect deviating leaves of merged against default under prefix."""
@@ -58,7 +58,7 @@ def _walk(
     for key, value in merged.items():
         path = [*prefix, key]
         default_value = default_map.get(key, _ABSENT)
-        dotted = ".".join(path)
+        dotted = ".".join(map(str, path))
         if isinstance(value, dict):
             _walk(value, default_value, path, out)
         elif default_value is _ABSENT:
