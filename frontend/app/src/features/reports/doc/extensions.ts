@@ -30,7 +30,6 @@ import { PluginKey } from "@tiptap/pm/state"
 import type { Transaction } from "@tiptap/pm/state"
 import { Markdown } from "@tiptap/markdown"
 import { Placeholder } from "@tiptap/extensions"
-import { TaskItem, TaskList } from "@tiptap/extension-list"
 import { TableKit } from "@tiptap/extension-table"
 import { StarterKit } from "@tiptap/starter-kit"
 import { ReactRenderer } from "@tiptap/react"
@@ -57,6 +56,7 @@ import { OpaqueBlock } from "./opaque-block"
 import { keepMarkedOpaqueWhole, OpaqueInline } from "./opaque-inline"
 import { RowContainer } from "./row-node"
 import { TableDirective } from "./table-directive-node"
+import { ReportTaskItem, ReportTaskList } from "./task-list"
 
 function writeLinkDestination(link: Mark): Mark {
   return link.extend({
@@ -97,9 +97,9 @@ export function reportExtensions(
     ReportHighlight,
     TableKit,
     numericColumns(),
-    TaskList,
+    ReportTaskList,
     // The library's node view never sets `data-type` on the `li`, which the CSS and e2e selectors need.
-    TaskItem.configure({ nested: true, HTMLAttributes: { "data-type": "taskItem" } }),
+    ReportTaskItem.configure({ nested: true, HTMLAttributes: { "data-type": "taskItem" } }),
     ReportImage.configure({ projectId: opts.projectId }),
     CalloutNode,
     ChartDirective.configure({
