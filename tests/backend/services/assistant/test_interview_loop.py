@@ -28,7 +28,6 @@ from pypsa_app.backend.agent import (
 from pypsa_app.backend.models import (
     AgentSession,
     ComputeBackendRow,
-    MonitorKind,
     Project,
     ProjectMember,
     ProjectRole,
@@ -223,7 +222,6 @@ async def test_interview_loop_walks_policy_to_post_oracle(
     monitor = monitors_module.arm_monitor(
         db,
         session=session,
-        kind=MonitorKind.RUN,
         subject_id=run_id,
         name=str(run_id),
         message="watching the bundle run",

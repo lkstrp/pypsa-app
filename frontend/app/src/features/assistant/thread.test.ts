@@ -58,11 +58,12 @@ describe("assistantStatus", () => {
   })
 
   it("watches a run that is not terminal", () => {
-    expect(
-      assistantStatus({ ...base, monitors: [{ kind: "run", run_status: "RUNNING" }] }),
-    ).toEqual({ phrase: "watching the run", busy: true })
-    expect(
-      assistantStatus({ ...base, monitors: [{ kind: "run", run_status: "COMPLETED" }] }).phrase,
-    ).toBe("ready")
+    expect(assistantStatus({ ...base, monitors: [{ run_status: "RUNNING" }] })).toEqual({
+      phrase: "watching the run",
+      busy: true,
+    })
+    expect(assistantStatus({ ...base, monitors: [{ run_status: "COMPLETED" }] }).phrase).toBe(
+      "ready",
+    )
   })
 })

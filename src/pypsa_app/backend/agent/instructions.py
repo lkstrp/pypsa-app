@@ -109,7 +109,7 @@ def monitor_instructions(ctx: RunContext[TurnDeps]) -> str | None:
     if monitors.armed:
         lines.append(TREE.render("armed-monitors"))
         lines += [
-            f"- {m.kind} {m.name}, id {m.subject_id}, monitor {m.id}, "
+            f"- run {m.name}, id {m.subject_id}, monitor {m.id}, "
             f"armed {m.started_at}, deadline {m.deadline or 'none'}"
             for m in monitors.armed
         ]

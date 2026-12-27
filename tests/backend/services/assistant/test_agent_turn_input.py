@@ -19,7 +19,6 @@ from pypsa_app.backend.models import (
     AgentModel,
     AgentSession,
     ComputeBackendRow,
-    MonitorKind,
     Project,
     ProjectMember,
     ProjectRole,
@@ -445,7 +444,6 @@ def test_build_turn_input_monitors_carry_the_armed_ones(db: Session) -> None:
     monitor = arm_monitor(
         db,
         session=session,
-        kind=MonitorKind.RUN,
         subject_id=subject_id,
         name="n",
         message="watching",
@@ -454,9 +452,8 @@ def test_build_turn_input_monitors_carry_the_armed_ones(db: Session) -> None:
     turn = _build(db, message)
 
     (armed,) = turn.monitors.armed
-    assert (armed.id, armed.kind, armed.subject_id, armed.name) == (
+    assert (armed.id, armed.subject_id, armed.name) == (
         str(monitor.id),
-        "run",
         str(subject_id),
         "n",
     )

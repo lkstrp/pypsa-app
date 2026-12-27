@@ -28,7 +28,6 @@ from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     AgentMonitor,
     Job,
-    MonitorKind,
     MonitorState,
     Project,
     Run,
@@ -94,7 +93,6 @@ def test_run_outcome_text_includes_networks_bundle_and_log_tail(
     monitor = monitors_module.arm_monitor(
         db,
         session=monitor_world.session,
-        kind=MonitorKind.RUN,
         subject_id=run.id,
         name="bundle.yaml",
         message="watching",
@@ -126,7 +124,6 @@ def test_run_outcome_text_does_not_enqueue_or_commit_reconcile_work(
     monitor = monitors_module.arm_monitor(
         db,
         session=monitor_world.session,
-        kind=MonitorKind.RUN,
         subject_id=run.id,
         name="a.yaml",
         message="watching",
@@ -184,7 +181,6 @@ def test_run_outcome_text_log_tail_degrades_without_a_log_file(
     monitor = monitors_module.arm_monitor(
         db,
         session=monitor_world.session,
-        kind=MonitorKind.RUN,
         subject_id=run.id,
         name=run.workflow,
         message="watching",
@@ -889,7 +885,6 @@ async def test_an_expired_delivered_sibling_does_not_mark_a_first_verdict(
         id=uuid.uuid4(),
         session_id=session.id,
         subject_id=monitor.subject_id,
-        kind=MonitorKind.RUN,
         name="w",
         message="watching",
         state=MonitorState.EXPIRED,
@@ -977,7 +972,6 @@ async def test_a_stamp_on_a_rewritten_verdict_keeps_the_rewrite_pending(
 def test_an_early_pointer_line_drops_the_correction_notice() -> None:
     monitor = AgentMonitor(
         id=uuid.uuid4(),
-        kind=MonitorKind.RUN,
         name="r",
         subject_id=uuid.uuid4(),
         outcome={"corrected": True},

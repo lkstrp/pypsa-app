@@ -427,7 +427,6 @@ describe("AssistantColumn", () => {
       monitors: [
         {
           id: "mon-1",
-          kind: "run",
           subject_id: "run-1",
           name: "cfg.yaml",
           state: "armed",
@@ -1022,7 +1021,6 @@ describe("hidden chat status pill", () => {
         monitors: [
           {
             id: "mon-1",
-            kind: "run",
             subject_id: "run-1",
             name: "cfg.yaml",
             state: "armed",

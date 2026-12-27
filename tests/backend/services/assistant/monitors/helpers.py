@@ -14,7 +14,6 @@ if TYPE_CHECKING:
 from pypsa_app.backend.models import (
     AgentMonitor,
     AgentSession,
-    MonitorKind,
     MonitorState,
     Project,
     Run,
@@ -34,7 +33,6 @@ class MonitorWorld:
 
 def _monitor(
     *,
-    kind: MonitorKind,
     state: MonitorState,
     outcome: dict[str, Any] | None,
     name: str = "widget",
@@ -45,7 +43,6 @@ def _monitor(
         id=uuid.uuid4(),
         session_id=uuid.uuid4(),
         subject_id=uuid.uuid4(),
-        kind=kind,
         name=name,
         message="watching",
         state=state,
@@ -59,7 +56,6 @@ def _fired_run_monitor(db: Session, run: Run, session: AgentSession) -> AgentMon
     monitor = monitors_module.arm_monitor(
         db,
         session=session,
-        kind=MonitorKind.RUN,
         subject_id=run.id,
         name=run.workflow,
         message="watching",

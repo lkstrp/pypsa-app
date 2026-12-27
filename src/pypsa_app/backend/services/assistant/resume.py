@@ -71,7 +71,7 @@ def _pointer(monitor: AgentMonitor, *, early: bool) -> str:
         else ""
     )
     return (
-        f"Monitor {monitor.id} on {monitor.kind} {monitor.name} "
+        f"Monitor {monitor.id} on run {monitor.name} "
         f"({monitor.subject_id}) settled{corrected}; "
         "call get_run_status or monitor for details."
     )
@@ -297,7 +297,6 @@ def monitor_context(
     armed = [
         {
             "id": str(monitor.id),
-            "kind": str(monitor.kind),
             "subject_id": str(monitor.subject_id),
             "name": monitor.name,
             "started_at": monitor.created_at.isoformat(),

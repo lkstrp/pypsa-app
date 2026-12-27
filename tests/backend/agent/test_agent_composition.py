@@ -267,7 +267,6 @@ async def test_a_real_turn_orders_the_parts_stable_first(
             armed=[
                 ArmedMonitor(
                     id="mon-1",
-                    kind="run",
                     subject_id="r1",
                     name="a.yaml",
                     started_at="2026-01-01",
@@ -603,7 +602,6 @@ def test_monitor_instructions_list_the_armed_monitors_and_the_notes() -> None:
             armed=[
                 ArmedMonitor(
                     id="mon-1",
-                    kind="run",
                     subject_id="r1",
                     name="a.yaml",
                     started_at="t0",

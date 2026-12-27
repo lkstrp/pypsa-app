@@ -32,7 +32,6 @@ from pypsa_app.backend.models import (
     Job,
     LedgerEntry,
     MessageStatus,
-    MonitorKind,
     MonitorState,
     Run,
     RunJob,
@@ -137,7 +136,6 @@ def test_the_sweep_stops_each_run_once_and_each_session_gets_one_delivery(
     engine_db.add(
         AgentMonitor(
             session_id=early.id,
-            kind=MonitorKind.RUN,
             subject_id=watched.id,
             name="m",
             message="m",
@@ -148,7 +146,6 @@ def test_the_sweep_stops_each_run_once_and_each_session_gets_one_delivery(
         session = add_session(engine_db, user, project)
         monitor = AgentMonitor(
             session_id=session.id,
-            kind=MonitorKind.RUN,
             subject_id=watched.id,
             name="m",
             message="m",

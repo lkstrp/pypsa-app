@@ -182,7 +182,6 @@ export type Monitor = components["schemas"]["MonitorResponse"]
 
 export const runMonitor = (over: Partial<Monitor> = {}): Monitor => ({
   id: "mon-1",
-  kind: "run",
   subject_id: "run-1",
   name: "cfg.yaml",
   state: "armed",

@@ -5785,11 +5785,6 @@ export interface components {
              * Format: uuid
              */
             id: string;
-            /**
-             * Kind
-             * @constant
-             */
-            kind: "run";
             /** Name */
             name: string;
             run_status?: components["schemas"]["RunStatus"] | null;

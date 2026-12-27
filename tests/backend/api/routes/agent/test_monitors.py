@@ -13,7 +13,6 @@ from pypsa_app.backend.models import (
     AgentMonitor,
     AgentSession,
     ComputeBackendRow,
-    MonitorKind,
     MonitorState,
     Project,
     ProjectMember,
@@ -74,7 +73,6 @@ def test_session_monitors_lists_monitors_ordered_by_arming_time(
     run_monitor = monitors_module.arm_monitor(
         db,
         session=session,
-        kind=MonitorKind.RUN,
         subject_id=run.id,
         name="cfg.yaml",
         message="watching the run",
@@ -82,7 +80,6 @@ def test_session_monitors_lists_monitors_ordered_by_arming_time(
     gone_monitor = monitors_module.arm_monitor(
         db,
         session=session,
-        kind=MonitorKind.RUN,
         subject_id=uuid.uuid4(),
         name="gone.yaml",
         message="watching a run whose row is gone",
@@ -91,10 +88,8 @@ def test_session_monitors_lists_monitors_ordered_by_arming_time(
     monitors = _session_row(agent_client, session_id)["monitors"]
 
     assert [m["id"] for m in monitors] == [str(run_monitor.id), str(gone_monitor.id)]
-    assert monitors[0]["kind"] == "run"
     assert monitors[0]["subject_id"] == str(run.id)
     assert monitors[0]["run_status"] == "RUNNING"
-    assert monitors[1]["kind"] == "run"
     assert monitors[1]["run_status"] is None
 
 
@@ -112,7 +107,6 @@ def test_session_monitors_shows_a_fired_monitor_as_pending_until_delivered(
     monitor = monitors_module.arm_monitor(
         db,
         session=session,
-        kind=MonitorKind.RUN,
         subject_id=run.id,
         name="cfg.yaml",
         message="watching the run",
@@ -150,7 +144,6 @@ def test_post_message_delivers_a_fired_monitor_inline_and_clears_it(
     monitor = monitors_module.arm_monitor(
         db,
         session=session,
-        kind=MonitorKind.RUN,
         subject_id=run.id,
         name="cfg.yaml",
         message="watching the run",
@@ -201,7 +194,6 @@ def test_agent_session_summary_model_validate_does_not_select_monitor_rows(
     monitors_module.arm_monitor(
         db,
         session=session,
-        kind=MonitorKind.RUN,
         subject_id=uuid.uuid4(),
         name="a.yaml",
         message="watching",
@@ -231,7 +223,6 @@ def test_agent_session_view_explicit_monitors_kwarg_survives_validation() -> Non
     """
     monitor = MonitorResponse(
         id=uuid.uuid4(),
-        kind="run",
         subject_id=uuid.uuid4(),
         name="a.yaml",
         state="armed",

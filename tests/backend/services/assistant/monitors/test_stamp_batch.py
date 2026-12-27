@@ -6,7 +6,7 @@ import uuid
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from pypsa_app.backend.models import AgentMonitor, MonitorKind, MonitorState
+from pypsa_app.backend.models import AgentMonitor, MonitorState
 from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.services.assistant import resume as resume_module
 
@@ -25,7 +25,6 @@ def test_the_settled_stamp_takes_a_thousand_pending_wakes(
             id=uuid.uuid4(),
             session_id=monitor_world.session.id,
             subject_id=uuid.uuid4(),
-            kind=MonitorKind.RUN,
             name="w",
             message="watching",
             state=MonitorState.FIRED,
