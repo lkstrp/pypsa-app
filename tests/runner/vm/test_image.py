@@ -114,7 +114,9 @@ async def test_boot_probe_boots_a_throwaway_vm_at_the_probe_size(
     [call] = fake_sdk.create_calls
     assert call["name"].startswith("boot-probe-")
     assert (call["cpus"], call["memory"]) == (PROBE_CPUS, PROBE_MEMORY_MIB)
-    assert call["network"] == Network.none()
+    assert call["network"].policy == Network.none().policy
+    assert call["network"].http is not None
+    assert call["network"].http.deny_response is False
     assert call["ephemeral"] is True
     assert fake_image.oci_root_disks == [RootDisk.managed(4096)]
 
