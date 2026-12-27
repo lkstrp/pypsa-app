@@ -153,6 +153,15 @@ class ChartPart(BaseModel):
     title: str
 
 
+class TablePart(BaseModel):
+    """A table a turn made, shown in chat at the version its address pins."""
+
+    type: Literal["table"]
+    project_id: UUID
+    address: str
+    title: str
+
+
 class DocumentRefPart(BaseModel):
     """A write to a document, rendered as a row of the turn card linking it."""
 
@@ -291,6 +300,7 @@ MessagePart = Annotated[
     | RunRefPart
     | ChangeCardPart
     | ChartPart
+    | TablePart
     | DocumentRefPart
     | ChartRefPart
     | CompactionPart

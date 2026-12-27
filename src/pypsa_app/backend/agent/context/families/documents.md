@@ -1,5 +1,5 @@
-Documents and charts. A project holds documents: reports (markdown), maps and
-charts. `list_documents` takes a kind and returns addresses. A document is
+Documents and charts. A project holds documents: reports (markdown), maps,
+charts and tables. `list_documents` takes a kind and returns addresses. A document is
 named by its address `<kind>:<id>`; a report also by `report:<slug>`, the part
 the stage block shows. `@<n>` after an address names version n, for reading
 only. Leave the document argument out for the focused report only; with none focused or
@@ -27,6 +27,10 @@ chart can draw is a project PNG, `![caption](figures/<name>.png)`, never SVG.
 width="1/3", "1/2" or "2/3"; a row of charts counts as its finding's one chart
 directive. Frame attributes title, subtitle, caption, credit and width override
 whichever defaults the chart already carries.
+
+A report cites a table on a line of its own,
+`::table{address="table:<id>" caption="..."}`, with `@<n>` after the id to pin a
+version; the caption is optional. Change the table itself with `save_document`.
 
 Prose and refs may sit anywhere. Call `read_document`, then `edit_report` on one
 unique snippet. `save_document` is for a whole rewrite or a map. A plain file

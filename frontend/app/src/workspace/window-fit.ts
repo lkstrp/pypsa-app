@@ -6,7 +6,7 @@ import { SHELL } from "@/lib/shell-dimensions"
 import { refKey, type SurfaceRef } from "./layout/model"
 import { activeSlice, focusedGroup, inspectorOpen, useLayoutStore } from "./layout/store"
 import { rendererOf } from "./registry"
-import { clampChatShare, resolve, type Panel } from "./window-rule"
+import { clampChatShare, resolve, roomForGroup, type Panel } from "./window-rule"
 
 const NOTHING: readonly Panel[] = []
 
@@ -21,15 +21,33 @@ function fitted() {
   return { s, tab, groups: layout.groups.length }
 }
 
+function chatShareOf(s: ReturnType<typeof useLayoutStore.getState>): number {
+  const stored = (s.frame.sizes["workspace-split"] as { assistant?: unknown } | undefined)
+    ?.assistant
+  return Number.isFinite(stored) ? (stored as number) / 100 : SHELL.chatDefault
+}
+
+/** Whether the window has room for one more group, never on a phone or in chat-only mode. */
+export function hasRoomBeside(): boolean {
+  const s = useLayoutStore.getState()
+  const layout = activeSlice(s)?.history.present
+  if (isMobileViewport() || s.chatOnly || !layout) return false
+  if (layout.groups.length >= s.frame.maxGroups) return false
+  return roomForGroup({
+    width: window.innerWidth,
+    chatShare: chatShareOf(s),
+    groups: Math.max(layout.groups.length, 1), // An empty stage gets its first group without asking.
+    chat: !s.frame.chatHidden,
+  })
+}
+
 export function windowFit(): { closedByWindow: readonly Panel[] } {
   const fit = fitted()
   if (!fit) return { closedByWindow: NOTHING }
   const { s, tab, groups } = fit
-  const stored = (s.frame.sizes["workspace-split"] as { assistant?: unknown } | undefined)
-    ?.assistant
   const { closedByWindow } = resolve({
     width: window.innerWidth,
-    chatShare: Number.isFinite(stored) ? (stored as number) / 100 : SHELL.chatDefault,
+    chatShare: chatShareOf(s),
     groups,
     want: {
       view: !!useShellStore.getState().views[s.activeProjectId!],

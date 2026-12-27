@@ -44,9 +44,9 @@ def test_the_same_version_hits_the_cache_and_a_changed_version_misses() -> None:
         return run
 
     dump = {"source": "table"}
-    cached_payload(dump, "v1", compute("first"))
-    cached_payload(dump, "v1", compute("again"))
-    cached_payload(dump, "v2", compute("changed"))
+    cached_payload(dump, "v1", compute("first"), model=ChartPayload, prefix="chart")
+    cached_payload(dump, "v1", compute("again"), model=ChartPayload, prefix="chart")
+    cached_payload(dump, "v2", compute("changed"), model=ChartPayload, prefix="chart")
 
     assert calls == ["first", "changed"]
 
@@ -57,5 +57,5 @@ def test_the_key_hashes_the_salt_the_definition_the_version_and_the_tiles() -> N
         json.dumps([ENGINE_SALT, dump, "v1", "none"], sort_keys=True).encode()
     ).hexdigest()
 
-    assert cache_key(dump, "v1") == f"chart:{digest}"
+    assert cache_key(dump, "v1", "chart") == f"chart:{digest}"
     assert ENGINE_SALT == "15"

@@ -11,9 +11,11 @@ from pypsa_app.backend.schemas.documents import (
     ChartBody,
     MapSpec,
     ReportBody,
+    TableBody,
 )
 from pypsa_app.backend.services.charts.registry import check_definition, title_of
 from pypsa_app.backend.services.maps.layers import validate_spec
+from pypsa_app.backend.services.tables.render import check_table, table_title
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -64,6 +66,14 @@ def _chart_name(body: ChartBody) -> str:
     return title_of(body.definition)[:NAME_MAX]
 
 
+def _check_table(body: TableBody) -> None:
+    check_table(body.definition)
+
+
+def _table_name(body: TableBody) -> str:
+    return table_title(body.definition)[:NAME_MAX]
+
+
 KINDS: dict[DocumentKind, Kind] = {
     "report": Kind(
         body=ReportBody,
@@ -83,6 +93,12 @@ KINDS: dict[DocumentKind, Kind] = {
         empty=None,
         check=_check_chart,
         derived_name=_chart_name,
+    ),
+    "table": Kind(
+        body=TableBody,
+        empty=None,
+        check=_check_table,
+        derived_name=_table_name,
     ),
 }
 

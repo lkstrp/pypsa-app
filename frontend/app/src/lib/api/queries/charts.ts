@@ -108,7 +108,7 @@ const chartRenderQuery = (
   })
 
 /** How often a render re-asks while a run holds its file live. */
-const LIVE_POLL_MS = 3000
+export const LIVE_POLL_MS = 3000
 
 /** The files door's answer when a render's file is not present, null for any other error. */
 export function fileState(error: unknown): DoorErrorBody | null {

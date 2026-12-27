@@ -134,6 +134,18 @@ describe("AddToReportMenu", () => {
     expect(items.map((i) => i.textContent)).toEqual(["Create report…"])
   })
 
+  it("cites a table by a ::table line", async () => {
+    const http = mount({ addition: { address: "table:t1" } })
+    routeReport(http, 2, "Bravo")
+    const user = await openMenu()
+    await user.click(await screen.findByRole("menuitem", { name: "Bravo" }))
+
+    await waitFor(() => expect(appends(http)).toHaveLength(1))
+    expect(appends(http)[0].body).toMatchObject({
+      body: { markdown: '::table{address="table:t1"}' },
+    })
+  })
+
   it("posts the block to the chosen report and toasts with Open", async () => {
     const http = mount()
     routeReport(http, 2, "Bravo")

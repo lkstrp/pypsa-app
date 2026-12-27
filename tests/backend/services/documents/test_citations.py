@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pypsa_app.backend.errors import NotFoundError, UnprocessableError
+from pypsa_app.backend.models import AgentMessage
 from pypsa_app.backend.schemas.address import Address
 from pypsa_app.backend.schemas.directive import (
     Citation,
@@ -17,6 +18,7 @@ from pypsa_app.backend.schemas.directive import (
     cite_directive,
     parse_chart_directives,
     recite,
+    table_citations,
 )
 from pypsa_app.backend.schemas.documents import (
     REPORT_TEXT_MAX,
@@ -26,6 +28,9 @@ from pypsa_app.backend.schemas.documents import (
 )
 from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.services.documents import reports, service, store
+from pypsa_app.backend.services.pointers.uses import uses_of
+from tests.support.agent_monitors import add_session
+from tests.support.documents import table_body
 from tests.support.users import add_project, add_user, editor_access
 
 if TYPE_CHECKING:
@@ -493,3 +498,78 @@ def test_an_unsettled_previous_version_hands_on_its_id(
     assert attrs["id"] == "old"
     assert attrs["address"].startswith("chart:")
     assert charts(db, access) == ["Optimal capacity"]
+
+
+def unlisted_table(db: Session, access: Access) -> str:
+    return service.create(db, access, "table", None, table_body(), listed=False).address
+
+
+def test_table_citations_reads_table_lines_outside_fences() -> None:
+    one, two = (f"table:{uuid.UUID(int=n)}" for n in (1, 2))
+    markdown = "\n".join(
+        [
+            f'::table{{address="{one}" caption="Capacity"}}',
+            "```",
+            f'::table{{address="{two}"}}',
+            "```",
+            f'::table{{address="{two}@3"}}',
+            "::table",
+            '::table{address="nonsense"}',
+            f'::table{{address="chart:{uuid.UUID(int=3)}"}}',
+            f'see ::table{{address="{two}"}}',
+        ]
+    )
+
+    assert table_citations(markdown) == [
+        Address.parse(one),
+        Address.parse(f"{two}@3"),
+    ]
+
+
+def test_a_cited_table_becomes_listed_and_shows_the_report_as_a_use(
+    db: Session, access: Access
+) -> None:
+    address = unlisted_table(db, access)
+    markdown = f'# T\n\n::table{{address="{address}"}}\n'
+
+    report = make(db, access, markdown)
+
+    assert text_of(db, access, report) == markdown
+    [listed] = service.list_documents(db, access, "table")
+    assert listed.address == address
+    [use] = uses_of(db, access, address)
+    assert (use.holder, use.address, use.title, use.pinned) == (
+        "report",
+        f"report:{report}",
+        "R",
+        False,
+    )
+
+
+def test_a_report_reads_the_networks_of_its_cited_tables(
+    db: Session, access: Access
+) -> None:
+    address = unlisted_table(db, access)
+    markdown = f':network{{id="b.nc"}}\n::table{{address="{address}"}}\n'
+    report = make(db, access, markdown)
+
+    found = reports.network_paths(db, access.project.id, {report: markdown})
+
+    assert found == {report: ["b.nc", "a.nc"]}
+
+
+def test_undo_keeps_a_table_of_the_turn_that_a_report_cites(
+    db: Session, access: Access
+) -> None:
+    session = add_session(db, access.user, access.project)
+    message = AgentMessage(session_id=session.id, role="assistant", parts={})
+    db.add(message)
+    db.commit()
+    table = service.create(
+        db, access, "table", None, table_body(), listed=False, message_id=message.id
+    )
+    make(db, access, f'::table{{address="{table.address}"}}')
+
+    kept = service.undo_message(db, access, message.id)
+
+    assert kept == [table.id]

@@ -11,6 +11,9 @@ export const MAX_ROW_DEPTH = 4
 
 let rowDepth = 0
 
+/** Whether the markdown being lexed is a row's. */
+export const inRowSource = () => rowDepth > 0
+
 const containerDirectiveTokenizer: MarkdownTokenizer = {
   name: "containerDirective",
   level: "block",

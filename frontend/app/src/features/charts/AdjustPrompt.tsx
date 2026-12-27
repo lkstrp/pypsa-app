@@ -1,4 +1,4 @@
-/** The Adjust control of a chart, a popover that hands a chat message to `onSend`. */
+/** The Adjust control of a chart or table, a popover that hands a chat message to `onSend`. */
 import { useEffect, useState } from "react"
 import { SlidersHorizontal } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -12,12 +12,20 @@ import { useUses } from "@/lib/api/queries"
 import { CHART_PILL_POPOVER_OFFSET } from "./ChartPill"
 import { UsedIn } from "./UsedIn"
 
-const EXAMPLES = [
-  "only the winter weeks",
-  "group by carrier",
-  "show it as a stacked area",
-  "leave out the batteries",
-]
+const EXAMPLES = {
+  chart: [
+    "only the winter weeks",
+    "group by carrier",
+    "show it as a stacked area",
+    "leave out the batteries",
+  ],
+  table: [
+    "add a row per country",
+    "group by carrier",
+    "show capital cost instead",
+    "only wind and solar",
+  ],
+}
 const ROTATE_MS = 3000
 
 export function AdjustPrompt({
@@ -41,19 +49,22 @@ export function AdjustPrompt({
   const [text, setText] = useState("")
   const [chosen, setChosen] = useState<AdjustScope | null>(null)
   const [example, setExample] = useState(0)
-  const uses = useUses(projectId, target.address, { sessionId, enabled: open })
+  const examples = EXAMPLES[target.kind ?? "chart"]
+  const isChart = target.kind !== "table"
+  const uses = useUses(projectId, target.address, { sessionId, enabled: open && isChart })
   const loading = uses.isFetching
   const failed = !loading && !!uses.error
   const others = uses.data?.filter((use) => use.address !== target.place) ?? []
   const shared = !failed && others.some((use) => !use.pinned)
-  const choice = !loading && (shared || !!target.older)
+  // Only a chart shown at a place can be changed there alone.
+  const choice = isChart && !!target.place && !loading && (shared || !!target.older)
   const scope = choice ? (chosen ?? (target.older ? "here" : "everywhere")) : "everywhere"
 
   useEffect(() => {
     if (!open) return
-    const timer = setInterval(() => setExample((i) => (i + 1) % EXAMPLES.length), ROTATE_MS)
+    const timer = setInterval(() => setExample((i) => (i + 1) % examples.length), ROTATE_MS)
     return () => clearInterval(timer)
-  }, [open])
+  }, [open, examples])
 
   const onOpenChange = (next: boolean) => {
     setOpen(next)
@@ -99,7 +110,7 @@ export function AdjustPrompt({
               autoFocus
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder={EXAMPLES[example]}
+              placeholder={examples[example]}
               aria-label="What to change"
             />
             <Button type="submit" disabled={!text.trim() || loading}>
@@ -113,27 +124,25 @@ export function AdjustPrompt({
               {!target.older && " The change applies everywhere, and the reply names those places."}
             </p>
           )}
+          {!loading && shared && (
+            <UsedIn
+              projectId={projectId}
+              uses={others}
+              onOpenSession={onOpenSession}
+              onLeave={() => setOpen(false)}
+            />
+          )}
           {choice && (
-            <>
-              {shared && (
-                <UsedIn
-                  projectId={projectId}
-                  uses={others}
-                  onOpenSession={onOpenSession}
-                  onLeave={() => setOpen(false)}
-                />
-              )}
-              <ToggleGroup
-                variant="segmented"
-                size="sm"
-                aria-label="Where the change applies"
-                value={[scope]}
-                onValueChange={([next]) => next && setChosen(next as AdjustScope)}
-              >
-                <ToggleGroupItem value="everywhere">Change everywhere</ToggleGroupItem>
-                <ToggleGroupItem value="here">Change only here</ToggleGroupItem>
-              </ToggleGroup>
-            </>
+            <ToggleGroup
+              variant="segmented"
+              size="sm"
+              aria-label="Where the change applies"
+              value={[scope]}
+              onValueChange={([next]) => next && setChosen(next as AdjustScope)}
+            >
+              <ToggleGroupItem value="everywhere">Change everywhere</ToggleGroupItem>
+              <ToggleGroupItem value="here">Change only here</ToggleGroupItem>
+            </ToggleGroup>
           )}
         </form>
       </PopoverContent>

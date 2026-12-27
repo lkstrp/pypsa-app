@@ -48,6 +48,7 @@ function validPart(part: unknown): boolean {
       return Array.isArray(part.files) && optStr(part.parent) && optStr(part.commit)
     case "chart":
     case "chart-ref":
+    case "table":
       return isStr(part.title)
     case "ask":
       return Array.isArray(part.questions)

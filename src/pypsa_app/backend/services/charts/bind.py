@@ -1,4 +1,4 @@
-"""What a chart definition is bound to, and the one version that keys its render.
+"""What a chart or table definition is bound to, and the version keying its render.
 
 `bind` names the paths (network ids or project-relative files) and versions them
 without fetching. `materialize` brings them to local paths through the files door;
@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
     from pypsa_app.backend.models import Project
     from pypsa_app.backend.schemas.charts import ChartDefinition
+    from pypsa_app.backend.schemas.tables import TableDefinition
     from pypsa_app.backend.services.store.digest import Stamp
 
 __all__ = [
@@ -54,7 +55,9 @@ def _hashes(locals_: Mapping[str, Path]) -> dict[str, tuple[Stamp | None, str]]:
     return {path: content_digest(local) for path, local in locals_.items()}
 
 
-def _bind_records(project: Project, definition: ChartDefinition) -> Bound:
+def _bind_records(
+    project: Project, definition: ChartDefinition | TableDefinition
+) -> Bound:
     paths = [PurePosixPath(p).as_posix() for p in getattr(definition, "networks", ())]
     records = [_record(project, path) for path in paths]
     if len(set(records)) != len(records):
@@ -63,7 +66,7 @@ def _bind_records(project: Project, definition: ChartDefinition) -> Bound:
             for path, record in zip(paths, records, strict=True)
             if records.count(record) > 1
         )
-        msg = f"duplicate network {dup} in the chart's networks"
+        msg = f"duplicate network {dup} in the definition's networks"
         raise UnprocessableError(msg)
     try:
         versions = [record_version(r) for r in records]
@@ -73,7 +76,7 @@ def _bind_records(project: Project, definition: ChartDefinition) -> Bound:
     return Bound("records", tuple(paths), _combine(paths, versions))
 
 
-def _file_paths(definition: ChartDefinition) -> tuple[str, ...]:
+def _file_paths(definition: ChartDefinition | TableDefinition) -> tuple[str, ...]:
     """`files` plus the window's file, normalized and deduped in order."""
     window = getattr(getattr(definition, "query", None), "window", None)
     paths = list(getattr(definition, "files", ()))
@@ -106,7 +109,9 @@ def _bind_files(
     return out
 
 
-def bind(db: Session, project: Project, definition: ChartDefinition) -> Bound:
+def bind(
+    db: Session, project: Project, definition: ChartDefinition | TableDefinition
+) -> Bound:
     """Return the paths `definition` names and their version. Never fetches."""
     if binding_of(definition) == "records":
         return _bind_records(project, definition)

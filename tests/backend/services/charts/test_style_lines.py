@@ -113,7 +113,9 @@ def test_styles_differing_definitions_share_one_cache_entry() -> None:
 
     assert cache_dump(plain) == cache_dump(styled)
     # seed the entry; a miss below would render the unreadable record and raise
-    first = cached_payload(cache_dump(plain), bound.version, compute)
+    first = cached_payload(
+        cache_dump(plain), bound.version, compute, model=ChartPayload, prefix="chart"
+    )
     second = render_cached(styled, bound)
 
     assert len(calls) == 1

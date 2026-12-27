@@ -158,7 +158,7 @@ function sentence(clauses: string[]): string {
   return text && `${text.charAt(0).toUpperCase()}${text.slice(1)}.`
 }
 
-const DOCUMENT_KINDS: DocumentKind[] = ["report", "map", "chart"]
+const DOCUMENT_KINDS: DocumentKind[] = ["report", "map", "chart", "table"]
 
 /** One count per kind of document, `lead` before the noun. */
 const countedDocuments = (documents: ChangeCardPart["documents"], lead = "") =>

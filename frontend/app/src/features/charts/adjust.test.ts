@@ -17,3 +17,15 @@ describe("adjustMessage", () => {
     )
   })
 })
+
+describe("adjustMessage for a table", () => {
+  it("names the table and its address", () => {
+    expect(
+      adjustMessage(
+        { kind: "table", address: "table:t1", title: "Costs" },
+        "add losses",
+        "everywhere",
+      ),
+    ).toBe('Adjust the table "Costs" (table table:t1): add losses')
+  })
+})

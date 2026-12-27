@@ -225,4 +225,45 @@ describe("AdjustPrompt", () => {
     expect(button).toBeDisabled()
     expect(onSend).not.toHaveBeenCalled()
   })
+
+  it("lists a chart's uses without a choice where no place asks", async () => {
+    const http = stubFetch()
+    http.route(USES_PATH, [place({})])
+    const onSend = vi.fn()
+    renderApp(
+      <AdjustPrompt
+        projectId="p1"
+        target={{ kind: "chart", address: "chart:c1", title: "Capacity" }}
+        onSend={onSend}
+        onOpenSession={vi.fn()}
+      />,
+      { stub: http },
+    )
+    await open()
+    expect(await screen.findByText("Q3 review")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Change only here" })).not.toBeInTheDocument()
+    await type("stack it")
+    await send()
+    expect(onSend).toHaveBeenCalledWith('Adjust the chart "Capacity" (chart chart:c1): stack it')
+  })
+
+  it("sends the table form with no choice and reads no uses", async () => {
+    const http = stubFetch()
+    const onSend = vi.fn()
+    renderApp(
+      <AdjustPrompt
+        projectId="p1"
+        target={{ kind: "table", address: "table:t1", title: "Costs" }}
+        onSend={onSend}
+        onOpenSession={vi.fn()}
+      />,
+      { stub: http },
+    )
+    await open()
+    expect(screen.getByRole("textbox").getAttribute("placeholder")).toBe("add a row per country")
+    await type("add losses")
+    await send()
+    expect(onSend).toHaveBeenCalledWith('Adjust the table "Costs" (table table:t1): add losses')
+    expect(http.requests.filter((r) => r.path === USES_PATH)).toHaveLength(0)
+  })
 })

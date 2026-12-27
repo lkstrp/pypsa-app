@@ -83,7 +83,10 @@ def network_detail(db: Session, access: Access, path: str) -> NetworkDetail:
 
 
 def _clear_upload_failure(db: Session, project: Project, path: str) -> bool:
-    """Clear the failed-upload verdict at `path` when no source file is there."""
+    """Clear the failed-upload verdict at `path`, leaving any file there in place.
+
+    Refused when the failure is the conversion failure of a source file at `path`.
+    """
     verdict = read_verdicts(db, project).get(path)
     if (
         verdict is None
@@ -96,7 +99,11 @@ def _clear_upload_failure(db: Session, project: Project, path: str) -> bool:
     except DomainError:
         pass
     else:
-        return False
+        if not any(
+            entry.path == path and entry.state == "failed" and entry.origin == "upload"
+            for entry in scan(db, project, live=False).entries
+        ):
+            return False
     set_verdict(db, project, path, None)
     return True
 

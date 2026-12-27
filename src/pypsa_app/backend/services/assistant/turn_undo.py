@@ -26,6 +26,7 @@ from pypsa_app.backend.schemas.agent import (
     CardUndone,
     ChangeCardPart,
     ChartPart,
+    TablePart,
     TurnUndoResponse,
 )
 from pypsa_app.backend.services.access.policy import require
@@ -242,11 +243,11 @@ def _revert_files(
 
 
 def _drawn(envelope: AgentMessageParts) -> set[uuid.UUID]:
-    """Return the chart documents the reply shows."""
+    """Return the chart and table documents the reply shows."""
     return {
         uuid.UUID(Address.parse(part.address).id)
         for part in envelope.parts
-        if isinstance(part, ChartPart)
+        if isinstance(part, ChartPart | TablePart)
     }
 
 

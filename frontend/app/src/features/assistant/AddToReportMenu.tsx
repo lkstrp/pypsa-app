@@ -1,5 +1,5 @@
 /**
- * The Add to report menu, which adds a chart as the citation of its `address` and anything else as
+ * The Add to report menu, which adds a chart or table as the citation of its `address` and anything else as
  * the markdown `block`.
  */
 import { useState, type ComponentProps } from "react"
@@ -24,6 +24,7 @@ import {
 } from "@/lib/api/queries"
 import type { ProjectReportRef } from "@/lib/api/types"
 import { citeDirective } from "@/features/charts"
+import { tableDirective } from "@/lib/directive"
 import { canEdit } from "@/lib/roles"
 import { focusedReportId, openReportIds, tabHref } from "@/workspace"
 
@@ -101,7 +102,12 @@ export function AddToReportMenu({
     append.mutate(
       {
         reportId,
-        markdown: address === undefined ? block : citeDirective(address),
+        markdown:
+          address === undefined
+            ? block
+            : address.startsWith("table:")
+              ? tableDirective(address)
+              : citeDirective(address),
         cites: address,
       },
       {

@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 
 class Document(Base):
-    """A report, map or chart of a project. Its content lives in its versions."""
+    """A report, map, chart or table of a project. Its content lives in its versions."""
 
     __tablename__ = "documents"
     __table_args__ = (
