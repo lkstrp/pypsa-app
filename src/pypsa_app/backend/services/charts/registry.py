@@ -26,6 +26,7 @@ if TYPE_CHECKING:
         ChartLint,
         ChartPayload,
     )
+    from pypsa_app.backend.schemas.tables import TableDefinition
     from pypsa_app.backend.services.charts.source import ChartSource
 
 _BUILTIN: tuple[ChartSource[Any], ...] = (
@@ -45,8 +46,11 @@ _BUILTIN: tuple[ChartSource[Any], ...] = (
 SOURCES: dict[str, ChartSource[Any]] = {source.name: source for source in _BUILTIN}
 
 
-def binding_of(definition: ChartDefinition) -> Binds:
-    """Return what the definition's source binds: network records or run files."""
+def binding_of(definition: ChartDefinition | TableDefinition) -> Binds:
+    """Return the network records or run files the definition's source binds.
+
+    A table's sources are named as the chart sources that bind the same.
+    """
     return SOURCES[definition.source].binds
 
 

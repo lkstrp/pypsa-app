@@ -243,6 +243,32 @@ def test_a_corrupt_upload_lists_failed_and_leaves_no_record(
     assert path not in listing(client, project.id)
 
 
+def test_a_corrupt_upload_under_a_taken_name_lists_failed_beside_the_network(
+    app: FastAPI, sources: dict[str, Path], corrupt_nc: Path, db: Session
+) -> None:
+    client = TestClient(app)
+    project = add_project(db, admin_user(db))
+    uploaded(client, sources[".nc"], project.id)
+
+    path = upload(
+        client, corrupt_nc.rename(corrupt_nc.with_name("grid.nc")), str(project.id)
+    )
+    drain_jobs(kinds=("reconcile",))
+    entries = listing(client, project.id)
+
+    assert path == "networks/grid.nc"
+    assert set(entries) == {"networks/grid.record", path}
+    assert entries["networks/grid.record"]["state"] == "ready"
+    assert entries[path]["state"] == "failed"
+    assert entries[path]["error"] == "grid.nc could not be read as a NetCDF file"
+
+    res = client.delete(f"/projects/{project.id}/networks", params={"path": path})
+
+    assert res.status_code == 200, res.text
+    assert set(listing(client, project.id)) == {"networks/grid.record"}
+    assert_networks_dir(workdir_of(project.id), "grid.nc", "grid.record")
+
+
 @pytest.mark.parametrize("suffix", [".nc", ".h5"])
 def test_an_upload_with_data_in_another_file_lists_failed_with_the_reason(
     app: FastAPI, sources: dict[str, Path], tmp_path: Path, suffix: str, db: Session

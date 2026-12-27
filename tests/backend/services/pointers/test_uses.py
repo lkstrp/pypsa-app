@@ -15,6 +15,7 @@ from pypsa_app.backend.schemas.agent import (
     LayoutPane,
     LayoutPart,
     StageSurface,
+    TablePart,
     TextPart,
 )
 from pypsa_app.backend.schemas.directive import (
@@ -24,10 +25,10 @@ from pypsa_app.backend.schemas.directive import (
 )
 from pypsa_app.backend.schemas.documents import ReportBody
 from pypsa_app.backend.services import pointers
-from pypsa_app.backend.services.documents import store
+from pypsa_app.backend.services.documents import service, store
 from tests.support.agent_monitors import add_session
 from tests.support.chart_world import SHOWN, ChartWorld
-from tests.support.documents import compare_body
+from tests.support.documents import add_item, compare_body, table_body
 from tests.support.users import add_member, add_user, editor_access
 
 if TYPE_CHECKING:
@@ -135,6 +136,24 @@ def test_another_members_chat_is_named_by_them_and_carries_no_id(
     assert user.username != world.owner.username
 
 
+def test_a_table_shown_in_another_chat_is_a_use(world: World) -> None:
+    table = service.create(
+        world.db, world.access, "table", None, table_body(), listed=False
+    )
+    part = TablePart(
+        type="table",
+        project_id=world.project.id,
+        address=f"table:{table.id}@1",
+        title=table.name,
+    )
+    other = world.chat(world.owner, "Earlier", part)
+    asking = world.chat(world.owner, "Now", part)
+
+    [use] = world.uses(f"table:{table.id}", session=asking)
+
+    assert (use.holder, use.session_id, use.pinned) == ("chat", other.id, True)
+
+
 def test_a_pinned_citation_is_marked_pinned(world: World) -> None:
     _, chart = world.placed()
     world.report(cite_directive(f"{chart}@1", "cited"))
@@ -223,6 +242,15 @@ def test_a_stage_layout_showing_a_report_is_one_use_per_chat(world: World) -> No
         ("layout", "Stage", session.id),
     ]
     assert world.uses(report, session=session) == uses[:1]
+
+
+@pytest.mark.parametrize("kind", ["chart", "table"])
+def test_an_open_item_tab_is_no_use(world: World, kind: str) -> None:
+    ident = str(add_item(world.db, world.project, kind).id)
+    pane = LayoutPane(type="pane", tabs=[StageSurface(kind=kind, id=ident)], active=0)
+    world.chat(world.owner, "Stage", LayoutPart(type="layout", layout=pane, adds=[]))
+
+    assert world.uses(f"{kind}:{ident}") == []
 
 
 def test_a_chart_line_kept_inline_has_no_uses(world: World) -> None:

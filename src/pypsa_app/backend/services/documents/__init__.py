@@ -1,1 +1,1 @@
-"""Documents: versioned reports, maps and charts of a project."""
+"""Documents: versioned reports, maps, charts and tables of a project."""

@@ -12,6 +12,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from microsandbox import (
+    HttpConfig,
     Image,
     MicrosandboxError,
     Network,
@@ -75,7 +76,11 @@ async def boot_probe(
             image=Image.oci(image.ref, root_disk=RootDisk.managed(rootfs_mib)),
             cpus=cpus,
             memory=memory_mib,
-            network=Network.none(),
+            # With denial pages on, the SDK first runs `msb __launch-protocol` under
+            # a fixed two-second limit and reports a cold binary as `UnsupportedError`.
+            network=Network(
+                policy=Network.none().policy, http=HttpConfig(deny_response=False)
+            ),
             ephemeral=True,
             pull_policy=PullPolicy.ALWAYS
             if image.pull_policy is PullPolicy.IF_MISSING

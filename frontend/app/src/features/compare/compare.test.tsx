@@ -16,7 +16,7 @@ import { fromWireSurface, toWireSurface } from "@/workspace/assistant-layout/wir
 import { decodeLayout, encodeLayout } from "@/workspace/layout/codec"
 import { refKey } from "@/workspace/layout/model"
 import { LAYOUT_STORAGE_KEY } from "@/workspace/layout/store"
-import { resetLayoutStore, seedTabs } from "@/workspace/layout/test-support"
+import { itemDesc, resetLayoutStore, seedTabs } from "@/workspace/layout/test-support"
 import { rendererOf } from "@/workspace/registry"
 import { decodeCompareId, encodeCompareId } from "./compare-id"
 import type { CompareDescriptor } from "./kind"
@@ -181,6 +181,14 @@ describe("Compare with…", () => {
       id: encodeCompareId(report("r1"), run("u1")),
     })
     expect(focusedGroup(s)?.tabs.filter((t) => t.ref.kind === "compare")).toHaveLength(1)
+  })
+
+  it("leaves out chart and table tabs, focused or not", () => {
+    const chart = itemDesc("c1", "p1")
+    seedTabs([report("r1"), chart, run("u1")])
+    expect(compareCommands().map((c) => c.id)).toEqual(["compare.run.u1"])
+    seedTabs([chart, report("r1")])
+    expect(compareCommands()).toEqual([])
   })
 
   it("offers nothing when the focused tab is a compare", () => {

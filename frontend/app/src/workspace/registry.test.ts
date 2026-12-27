@@ -4,9 +4,10 @@ import { registerRenderer, rendererOf, renderers } from "./registry"
 import type { Renderer } from "./registry"
 
 describe("renderer registry", () => {
-  it("holds the eight built-ins with their URL tokens", () => {
+  it("holds the built-ins with their URL tokens", () => {
     const tokens = Object.fromEntries(renderers().map((r) => [r.id, r.token]))
     expect(tokens).toEqual({
+      chart: "chart",
       compare: "cmp",
       file: "file",
       home: "home",
@@ -15,19 +16,20 @@ describe("renderer registry", () => {
       network: "net",
       report: "report",
       run: "run",
+      table: "table",
     })
   })
 
   it("returns undefined for an unknown kind", () => {
-    expect(rendererOf("chart")).toBeUndefined()
+    expect(rendererOf("sheet")).toBeUndefined()
     expect(rendererOf("toString")).toBeUndefined()
     expect(rendererOf("__proto__")).toBeUndefined()
   })
 
   it("rejects a token already taken by another kind", () => {
-    const clash = { id: "chart", token: "map" } as unknown as Renderer
+    const clash = { id: "sheet", token: "map" } as unknown as Renderer
     expect(() => registerRenderer(clash)).toThrow(/Token "map"/)
-    expect(rendererOf("chart")).toBeUndefined()
+    expect(rendererOf("sheet")).toBeUndefined()
   })
 
   it("rejects a kind registered twice", () => {
@@ -36,8 +38,8 @@ describe("renderer registry", () => {
   })
 
   it("accepts a new kind", () => {
-    const chart = { id: "chart", token: "chart" } as unknown as Renderer
-    registerRenderer(chart)
-    expect(rendererOf("chart")).toBe(chart)
+    const sheet = { id: "sheet", token: "sheet" } as unknown as Renderer
+    registerRenderer(sheet)
+    expect(rendererOf("sheet")).toBe(sheet)
   })
 })

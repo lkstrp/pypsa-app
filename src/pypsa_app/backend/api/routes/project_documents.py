@@ -1,4 +1,4 @@
-"""A project's documents: reports, maps and charts, with their versions."""
+"""A project's documents: reports, maps, charts and tables, with their versions."""
 
 from typing import Annotated
 from uuid import UUID

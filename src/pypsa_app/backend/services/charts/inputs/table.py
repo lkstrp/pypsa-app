@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Final, Literal
 
@@ -39,7 +40,11 @@ if TYPE_CHECKING:
 
     import xarray as xr
 
-    from pypsa_app.backend.schemas.chart_inputs import TableQuery
+    from pypsa_app.backend.schemas.chart_inputs import (
+        Filters,
+        Reduction,
+        TableQuery,
+    )
 
 # Panels whose largest values are further apart than this get their own axes.
 OWN_AXES_ABOVE: Final = 4.0
@@ -53,16 +58,7 @@ def _netcdf_frame(
     path: Path, shown: str, query: TableQuery, keep: set[str]
 ) -> tuple[pd.DataFrame, list[str]]:
     with open_dataset(path, shown) as ds:
-        names = [str(v) for v in ds.data_vars]
-        variable = query.variable
-        if variable is None:
-            if len(names) != 1:
-                msg = f"set `variable`. Variables: {', '.join(names)}"
-                raise UnprocessableError(msg)
-            variable = names[0]
-        elif variable not in names:
-            msg = f"unknown variable {variable!r}. Variables: {', '.join(names)}"
-            raise UnprocessableError(msg)
+        variable = _variable(ds, query.variable)
         da: xr.DataArray = ds[variable]
         dims = [str(d) for d in da.dims]
         # Checked before reducing, as a key outside the dims reduces da to a scalar.
@@ -73,13 +69,7 @@ def _netcdf_frame(
                 f"Dimensions: {', '.join(dims)}"
             )
             raise UnprocessableError(msg)
-        for dim in query.reduce:
-            if dim not in dims or dim in keep:
-                msg = (
-                    f"unknown dimension {dim!r} to reduce. "
-                    f"Dimensions: {', '.join(d for d in dims if d not in keep)}"
-                )
-                raise UnprocessableError(msg)
+        _check_reduce(query.reduce, dims, keep)
         notes: list[str] = []
         for dim in [d for d in dims if d not in keep]:
             how = query.reduce.get(dim)
@@ -88,8 +78,76 @@ def _netcdf_frame(
                 how = "first"
             da = reduce_dim(da, dim, how)
         da = da.load()
-    frame = da.to_series().reset_index() if da.ndim else da.to_frame().reset_index()
-    return frame.rename(columns={da.name or variable: variable}), notes
+    return _long_frame(da, variable), notes
+
+
+def _variable(ds: xr.Dataset, variable: str | None) -> str:
+    names = [str(v) for v in ds.data_vars]
+    if variable is None:
+        if len(names) != 1:
+            msg = f"set `variable`. Variables: {', '.join(names)}"
+            raise UnprocessableError(msg)
+        return names[0]
+    if variable not in names:
+        msg = f"unknown variable {variable!r}. Variables: {', '.join(names)}"
+        raise UnprocessableError(msg)
+    return variable
+
+
+def _check_reduce(
+    reduce: dict[str, Reduction], dims: list[str], keep: set[str]
+) -> None:
+    for dim in reduce:
+        if dim not in dims or dim in keep:
+            msg = (
+                f"unknown dimension {dim!r} to reduce. "
+                f"Dimensions: {', '.join(d for d in dims if d not in keep)}"
+            )
+            raise UnprocessableError(msg)
+
+
+def _long_frame(da: xr.DataArray, variable: str) -> pd.DataFrame:
+    if not da.ndim:
+        return pd.DataFrame({variable: da.to_numpy().reshape(1)})
+    frame = da.to_series().reset_index()
+    return frame.rename(columns={da.name or variable: variable})
+
+
+def netcdf_rows(
+    path: Path,
+    shown: str,
+    variable: str | None,
+    reduce: dict[str, Reduction],
+    filters: Filters,
+) -> pd.DataFrame:
+    """Return a variable as one row per cell of the dimensions not reduced.
+
+    Filters on those dimensions and the row limit apply before the variable is read,
+    as a mean or sum reads every cell left.
+    """
+    with open_dataset(path, shown) as ds:
+        variable = _variable(ds, variable)
+        da: xr.DataArray = ds[variable]
+        _check_reduce(reduce, [str(d) for d in da.dims], set())
+        dims = [str(d) for d in da.dims if str(d) not in reduce]
+        unknown = sorted(set(filters) - {*dims, variable})
+        if unknown:
+            msg = (
+                f"unknown column {unknown[0]!r}. "
+                f"Columns: {', '.join([*dims, variable])}"
+            )
+            raise UnprocessableError(msg)
+        for dim in [d for d in dims if d in filters]:
+            labels = pd.DataFrame({dim: da[dim].to_numpy()})
+            kept = apply_filters(labels, {dim: filters[dim]})
+            # Without a coordinate, the kept positions would be numbered anew from 0.
+            da = da.assign_coords({dim: da[dim]}).isel({dim: kept.index.to_numpy()})
+        require_within_row_limit(math.prod(da.sizes[d] for d in dims))
+        for dim, how in reduce.items():
+            da = reduce_dim(da, dim, how)
+        da = da.load()
+    rest = {k: v for k, v in filters.items() if k not in dims}
+    return apply_filters(_long_frame(da, variable), rest)
 
 
 def _value_column(frame: pd.DataFrame, query: TableQuery, used: set[str]) -> str:

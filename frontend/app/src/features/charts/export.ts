@@ -9,10 +9,12 @@ const filename = (title: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "")
 
+type CsvValue = string | number | boolean | null
+
 // A spreadsheet runs a text cell starting with one of these as a formula (OWASP CSV injection).
 const FORMULA_LEAD = /^[=+\-@\t\r]/
 
-const csvField = (value: string | number | null) => {
+const csvField = (value: CsvValue) => {
   let text = value === null ? "" : String(value)
   if (typeof value === "string" && FORMULA_LEAD.test(value)) text = `'${text}`
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
@@ -23,17 +25,14 @@ const csvField = (value: string | number | null) => {
  * Text starting with =, +, -, @, tab or CR gets a leading apostrophe so spreadsheets show it
  * as text, not a formula; numbers, negative ones included, pass through unchanged.
  */
-function toCsv(data: { columns: string[]; rows: (string | number | null)[][] }): string {
+function toCsv(data: { columns: string[]; rows: CsvValue[][] }): string {
   return (
     [data.columns, ...data.rows].map((row) => row.map(csvField).join(",")).join("\r\n") + "\r\n"
   )
 }
 
 /** Download a chart's data table as a CSV file named like its PNG. */
-export function downloadCsv(
-  data: { columns: string[]; rows: (string | number | null)[][] },
-  title: string,
-) {
+export function downloadCsv(data: { columns: string[]; rows: CsvValue[][] }, title: string) {
   const url = URL.createObjectURL(new Blob([toCsv(data)], { type: "text/csv;charset=utf-8" }))
   const link = document.createElement("a")
   link.href = url
