@@ -97,7 +97,7 @@ function DropdownMenuItem({
       data-variant={variant}
       className={cn(
         overlayRowVariants({ tier, tone: variant === "destructive" ? "destructive" : "default" }),
-        "group/dropdown-menu-item data-inset:pl-7",
+        "group/dropdown-menu-item data-inset:pl-7 max-md:min-h-11",
         className,
       )}
       {...props}
@@ -121,7 +121,11 @@ function DropdownMenuSubTrigger({
     <MenuPrimitive.SubmenuTrigger
       data-slot="dropdown-menu-sub-trigger"
       data-inset={inset}
-      className={cn(overlayRowVariants({ tier: "menu" }), "data-inset:pl-7", className)}
+      className={cn(
+        overlayRowVariants({ tier: "menu" }),
+        "data-inset:pl-7 max-md:min-h-11",
+        className,
+      )}
       {...props}
     >
       {children}
@@ -167,7 +171,11 @@ function DropdownMenuCheckboxItem({
     <MenuPrimitive.CheckboxItem
       data-slot="dropdown-menu-checkbox-item"
       data-inset={inset}
-      className={cn(overlayRowVariants({ tier: "menu" }), "pr-8 data-inset:pl-7", className)}
+      className={cn(
+        overlayRowVariants({ tier: "menu" }),
+        "pr-8 data-inset:pl-7 max-md:min-h-11",
+        className,
+      )}
       checked={checked}
       {...props}
     >
@@ -200,7 +208,11 @@ function DropdownMenuRadioItem({
     <MenuPrimitive.RadioItem
       data-slot="dropdown-menu-radio-item"
       data-inset={inset}
-      className={cn(overlayRowVariants({ tier: "menu" }), "pr-8 data-inset:pl-7", className)}
+      className={cn(
+        overlayRowVariants({ tier: "menu" }),
+        "pr-8 data-inset:pl-7 max-md:min-h-11",
+        className,
+      )}
       {...props}
     >
       <span

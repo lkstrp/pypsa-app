@@ -166,6 +166,9 @@ const ALLOWED_THROW_OPT_OUT = [
   "features/assistant/live-work.ts", // run status on a watch row and the running line
   "features/assistant/TurnCard.tsx", // run status on a turn card, a gone run reads "unavailable"
   "shell/ProjectSwitcher.tsx", // the project name on the trigger
+  // The phone bar's chat title sits outside any boundary, so a failed read leaves it empty.
+  "shell/PhoneBar.tsx",
+  "features/assistant/ChatTitle.tsx",
   "shell/use-balance-cue.ts", // the account menu's balance cue, hidden when the wallet read fails
   "workspace/references/cards.tsx", // source-run and network cards inside a reference
   "features/boards/watch.ts", // attention watcher, renders nothing

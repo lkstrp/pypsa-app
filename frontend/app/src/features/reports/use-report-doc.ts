@@ -97,6 +97,8 @@ export function useReportDoc(
   // The metadata as the pending save will read it, since setState is not immediate.
   const current = useRef<ReportDocument | null>(null)
   const editorRef = useRef<Editor | null>(null)
+  // The content of an editor a cleanup destroyed, to rebuild it when a hidden Activity shows again.
+  const parked = useRef<string | null>(null)
   // Bumped every time a conflict adopts the server's copy. A save queued in
   // `chain` behind the one that conflicted captured its markdown before that
   // adoption, but by the time its turn comes up `current.current.version`
@@ -173,6 +175,10 @@ export function useReportDoc(
           },
         })
         savedMarkdown.current = [markdown]
+        if (parked.current === markdown && isReportDocument(saved)) {
+          parked.current = saved.body.markdown
+          savedMarkdown.current.push(parked.current)
+        }
         // Keep the local metadata and take the new token. A rename typed since stays pending.
         const latest = current.current
         if (latest && latest.id === saved.id) {
@@ -212,9 +218,12 @@ export function useReportDoc(
           // keystroke typed while the PUT above was in flight lives only in
           // the editor, and `setContent` below is about to overwrite it with
           // the server's copy, so it has to be captured before that happens.
+          // A hidden or closed report has no live editor, its text is parked.
           const liveEditor = editorRef.current
           const currentMarkdown =
-            liveEditor && !liveEditor.isDestroyed ? editorMarkdown(liveEditor) : markdown
+            liveEditor && !liveEditor.isDestroyed
+              ? editorMarkdown(liveEditor)
+              : (parked.current ?? markdown)
           // Disarm the debounce a keystroke during the in-flight save may
           // have re-armed: the editor content it would have sent is already
           // gone (folded into the stash above, then overwritten below), so
@@ -229,6 +238,10 @@ export function useReportDoc(
             stashDraft(meta.id, { markdown: currentMarkdown })
           }
           apply(server)
+          if (parked.current !== null) {
+            parked.current = server.body.markdown
+            savedMarkdown.current = [parked.current]
+          }
           clearAgentEdit(server.id)
           if (liveEditor && !liveEditor.isDestroyed) {
             endReplay(liveEditor)
@@ -376,6 +389,37 @@ export function useReportDoc(
   // on a genuine *later* refetch, never on the object the seed pass itself
   // just handled.
   const handledFetch = useRef<ReportDocument | null>(null)
+  const mount = useCallback(
+    (doc: ReportDocument, markdown: string): Editor => {
+      const created = newReportEditor({
+        content: markdown,
+        editable: canEdit(doc.effective_role),
+        placeholder: PLACEHOLDER,
+        slashMenu: true,
+        atPicker: { getItems: () => atItemsRef.current },
+        projectId: doc.project_id,
+        getReportId: () => current.current?.id,
+        onUpdate: () => schedule(),
+      })
+      editorRef.current = created
+      setEditor(created)
+      // jsdom cannot measure for simulated typing, so tests drive the editor's own API.
+      if (import.meta.env.MODE === "test") {
+        ;(globalThis as Record<string, unknown>).__reportEditor = created
+      }
+      return created
+    },
+    [schedule],
+  )
+  // Declared before the effects that write into the editor, which run after it on a re-show.
+  useEffect(() => {
+    if (parked.current === null || !current.current) return
+    const created = mount(current.current, parked.current)
+    // Saved text stays saved in the new editor's spelling of it.
+    if (savedMarkdown.current.includes(parked.current))
+      savedMarkdown.current.push(editorMarkdown(created))
+    parked.current = null
+  }, [mount])
   useEffect(() => {
     if (!fetched || seeded.current === fetched.id) return
     seeded.current = fetched.id
@@ -389,25 +433,7 @@ export function useReportDoc(
       setStashedMarkdown(stashed.markdown)
     }
 
-    const created = newReportEditor({
-      content: fetched.body.markdown,
-      editable: canEdit(fetched.effective_role),
-      placeholder: PLACEHOLDER,
-      slashMenu: true,
-      atPicker: { getItems: () => atItemsRef.current },
-      projectId: fetched.project_id,
-      getReportId: () => current.current?.id,
-      onUpdate: () => schedule(),
-    })
-    savedMarkdown.current = [editorMarkdown(created)]
-    editorRef.current = created
-    setEditor(created)
-    // ProseMirror measures the DOM, which jsdom does not do, so tests drive
-    // edits through the editor's own transaction API instead of simulated
-    // typing, the same seam the CodeMirror editor this replaces exposed.
-    if (import.meta.env.MODE === "test") {
-      ;(globalThis as Record<string, unknown>).__reportEditor = created
-    }
+    savedMarkdown.current = [editorMarkdown(mount(fetched, fetched.body.markdown))]
     // Runs once per report arrival (guarded by `seeded` above), not per render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetched])
@@ -518,8 +544,13 @@ export function useReportDoc(
 
   useEffect(
     () => () => {
-      editorRef.current?.destroy()
+      const live = editorRef.current
+      if (!live) return
+      parked.current = editorMarkdown(live)
+      live.destroy()
       editorRef.current = null
+      // A destroyed editor has no storage, so nothing may render with it.
+      setEditor(null)
       if (import.meta.env.MODE === "test") {
         delete (globalThis as Record<string, unknown>).__reportEditor
       }

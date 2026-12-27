@@ -11,13 +11,10 @@ import { RECENTS_CAP, useShellStore } from "./store"
 /** The fields a recent row shows, under the API's names, so it reads like a project list row. */
 export type RecentProject = Pick<ProjectResponse, "id" | "name" | "effective_role" | "updated_at">
 
-export function useRecentProjects(): {
-  projects: RecentProject[]
-  isPending: boolean
-} {
+export function useRecentProjects(): RecentProject[] {
   const activeProjectId = useProjectId()
   const recentProjects = useShellStore((s) => s.recentProjects)
-  const { data, isPending } = useProjects(PROJECT_NAME_LOOKUP)
+  const { data } = useProjects(PROJECT_NAME_LOOKUP)
 
   const rows = new Map(
     (data?.data ?? []).map(({ id, name, effective_role, updated_at }) => [
@@ -34,11 +31,9 @@ export function useRecentProjects(): {
 
   const resolvedRecents = resolve(recentProjects)
   // The active project must show, marked, even if it hasn't made it into recents yet.
-  const projects = (
+  return (
     activeProjectId && !resolvedRecents.some((p) => p.id === activeProjectId)
       ? [...resolve([activeProjectId]), ...resolvedRecents]
       : resolvedRecents
   ).slice(0, RECENTS_CAP)
-
-  return { projects, isPending }
 }

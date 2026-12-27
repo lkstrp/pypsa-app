@@ -153,7 +153,7 @@ export function Row({
           ) : (
             trailing
           )}
-          {menu && <RowMenu {...menu} overlay={swap} />}
+          {menu && <RowMenu {...menu} overlay={swap} touch={view} />}
         </ItemActions>
       )}
     </Item>
@@ -165,7 +165,12 @@ function RowMenu({
   content,
   reveal,
   overlay,
-}: NonNullable<Parameters<typeof Row>[0]["menu"]> & { overlay: boolean }) {
+  touch,
+}: NonNullable<Parameters<typeof Row>[0]["menu"]> & {
+  overlay: boolean
+  /** A rail view's row, whose trigger is a thumb target below `md`. */
+  touch: boolean
+}) {
   return (
     // React events bubble out of the menu's portal, and Enter or a click would activate the row.
     <span
@@ -182,7 +187,15 @@ function RowMenu({
       )}
     >
       <DropdownMenu>
-        <DropdownMenuTrigger render={<IconButton label={label} size="icon-xs" />}>
+        <DropdownMenuTrigger
+          render={
+            <IconButton
+              label={label}
+              size="icon-xs"
+              className={touch ? "max-md:size-11" : undefined}
+            />
+          }
+        >
           <MoreHorizontal className="size-3.5" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">{content}</DropdownMenuContent>
@@ -225,7 +238,7 @@ export function ErrorState({
       {/* Reads do not refetch on focus, so without this a blip strands the view. */}
       {onRetry && (
         <AlertDescription className="mt-1.5">
-          <Button variant="outline" size="sm" onClick={onRetry}>
+          <Button variant="outline" size="sm" className="max-md:min-h-11" onClick={onRetry}>
             Retry
           </Button>
         </AlertDescription>

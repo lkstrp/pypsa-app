@@ -27,7 +27,7 @@ function Command({
   ...props
 }: React.ComponentProps<typeof Autocomplete.Root> & {
   className?: string
-  /** `palette` is the title-bar palette, the body of a centred dialog with its own rows. */
+  /** `palette` is the command palette, the body of a centred dialog with its own rows. */
   variant?: "default" | "palette"
 }) {
   return (

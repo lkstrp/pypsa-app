@@ -52,14 +52,12 @@
   background-color: color-mix(in oklab, var(--foreground) 3%, transparent);
 }
 /* Clips a resizable panel without cutting off the edge and shadow a card paints outside its box.
-   Desktop only: below md the stage draws no edge. Safari has no clip margin, so it does not clip. */
+   Safari has no clip margin, so it does not clip. */
 @utility overflow-card {
-  @variant md {
-    overflow: visible;
-    @supports (overflow-clip-margin: 4px) {
-      overflow: clip;
-      overflow-clip-margin: 4px;
-    }
+  overflow: visible;
+  @supports (overflow-clip-margin: 4px) {
+    overflow: clip;
+    overflow-clip-margin: 4px;
   }
 }
 @utility shadow-header-rule {
@@ -397,6 +395,13 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
   top: 1rem;
   right: 1rem;
 }
+/* The sheet's close is 44px on phones: the smaller inset keeps its icon in place. */
+@media (width < 48rem) {
+  [data-slot="sheet-content"] > [data-slot="sheet-close"] {
+    top: 0.375rem;
+    right: 0.375rem;
+  }
+}
 /* Footer: a plain row with the primary rightmost. On phones the buttons stack,
    primary on top. A child with md:mr-auto is the start slot for escape hatches. */
 :is([data-slot="dialog-footer"], [data-slot="alert-dialog-footer"]) {
@@ -418,21 +423,18 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
 }
 
 /* Sheets float inset from the edge, the same surface as a dialog. */
-[data-slot="sheet-content"]:is([data-side="right"], [data-side="left"]) {
+[data-slot="sheet-content"][data-side="right"] {
   top: 0.5rem;
   bottom: 0.5rem;
   height: auto;
   width: calc(100% - 1rem);
   max-width: 26rem;
-  border: 0;
-}
-[data-slot="sheet-content"][data-side="right"] {
   right: 0.5rem;
+  border: 0;
 }
 /* The rail view's sheet. Focus falls to the popup, a container and no control, when a
    loading view swaps out its stand-in's Close; an outline there reads as a stray line. */
 [data-slot="sheet-content"][data-side="left"] {
-  left: 0.5rem;
   outline-style: none;
 }
 [data-slot="sheet-content"][data-side="left"] [data-slot="shell-card-header"] {

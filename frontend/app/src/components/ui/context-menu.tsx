@@ -99,7 +99,7 @@ function ContextMenuItem({
           tier: "menu",
           tone: variant === "destructive" ? "destructive" : "default",
         }),
-        "group/context-menu-item data-inset:pl-7",
+        "group/context-menu-item data-inset:pl-7 max-md:min-h-11",
         className,
       )}
       {...props}
@@ -123,7 +123,11 @@ function ContextMenuSubTrigger({
     <ContextMenuPrimitive.SubmenuTrigger
       data-slot="context-menu-sub-trigger"
       data-inset={inset}
-      className={cn(overlayRowVariants({ tier: "menu" }), "data-inset:pl-7", className)}
+      className={cn(
+        overlayRowVariants({ tier: "menu" }),
+        "data-inset:pl-7 max-md:min-h-11",
+        className,
+      )}
       {...props}
     >
       {children}
@@ -149,7 +153,11 @@ function ContextMenuCheckboxItem({
     <ContextMenuPrimitive.CheckboxItem
       data-slot="context-menu-checkbox-item"
       data-inset={inset}
-      className={cn(overlayRowVariants({ tier: "menu" }), "pr-8 data-inset:pl-7", className)}
+      className={cn(
+        overlayRowVariants({ tier: "menu" }),
+        "pr-8 data-inset:pl-7 max-md:min-h-11",
+        className,
+      )}
       checked={checked}
       {...props}
     >
@@ -179,7 +187,11 @@ function ContextMenuRadioItem({
     <ContextMenuPrimitive.RadioItem
       data-slot="context-menu-radio-item"
       data-inset={inset}
-      className={cn(overlayRowVariants({ tier: "menu" }), "pr-8 data-inset:pl-7", className)}
+      className={cn(
+        overlayRowVariants({ tier: "menu" }),
+        "pr-8 data-inset:pl-7 max-md:min-h-11",
+        className,
+      )}
       {...props}
     >
       <span className="pointer-events-none absolute right-2">

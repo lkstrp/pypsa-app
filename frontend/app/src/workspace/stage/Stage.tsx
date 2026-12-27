@@ -5,11 +5,9 @@ import { ShellCard, ShellCardBody } from "@/components/ui/shell-card"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
-import { useIsMobile } from "@/lib/hooks/use-mobile"
 import { MIN_CONTENT_PX } from "@/lib/shell-dimensions"
-import { findGroup } from "../layout/model"
 import type { Group as GroupModel, Side } from "../layout/model"
-import { activeSlice, focusedGroup, isStageEmpty, useLayoutStore } from "../layout/store"
+import { activeSlice, isStageEmpty, useLayoutStore } from "../layout/store"
 import { Surface } from "@/components/ui/surface"
 import { roundedSizes } from "./fit"
 import { EmptyStageHeader, Group } from "./Group"
@@ -136,8 +134,6 @@ export function Stage({
   const projectId = useLayoutStore((s) => s.activeProjectId)
   const layout = useLayoutStore((s) => activeSlice(s)?.history.present)
   const isEmpty = useLayoutStore(isStageEmpty)
-  const isMobile = useIsMobile()
-  const targetGroupId = useLayoutStore((s) => focusedGroup(s)?.id)
   const picking = usePicking()
   const stageRef = useRef<HTMLDivElement>(null)
   const settled = useRef(onSettled)
@@ -166,11 +162,7 @@ export function Stage({
   }, [layout])
 
   if (!projectId) return null
-  const groups = layout
-    ? isMobile && targetGroupId && findGroup(layout, targetGroupId)
-      ? [findGroup(layout, targetGroupId)!]
-      : layout.groups
-    : []
+  const groups = layout?.groups ?? []
   return (
     <div ref={stageRef} data-stage className="relative h-full min-h-0 min-w-0">
       {isEmpty || groups.length === 0 ? (
@@ -188,13 +180,7 @@ export function Stage({
       ) : (
         <>
           {groups.length === 1 ? (
-            <Group
-              group={groups[0]}
-              // Below md only the target group shows, under its own number.
-              index={layout!.groups.indexOf(groups[0]) + 1}
-              last={groups[0] === layout!.groups.at(-1)}
-              projectId={projectId}
-            />
+            <Group group={groups[0]} index={1} last projectId={projectId} />
           ) : (
             <GroupRow groups={groups} projectId={projectId} />
           )}

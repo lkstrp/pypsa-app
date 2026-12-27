@@ -18,7 +18,7 @@ TypeScript 5.
 ## The shape of the app
 
 Almost every screen is an ordinary routed page inside `shell/AppShell.tsx`: a rail of icons
-on the left (below `md`, a top bar above), the routed page beside it. Networks, runs, projects, settings and admin
+on the left (below `md`, a slim bar above), the routed page beside it. Networks, runs, projects, settings and admin
 are all just pages, declared in one route table in `src/App.tsx`.
 
 The exception is the workspace, the app's one tabbed surface, mounted under
@@ -28,7 +28,7 @@ The exception is the workspace, the app's one tabbed surface, mounted under
 rail | assistant column | stage (1 to 3 groups)
 ```
 
-The rail, the top bar, the project switcher, the command palette and On stage belong to the shell (`src/shell/`); `App.tsx` is the route table only. `workspace/WorkspaceFrame.tsx` owns the
+The rail, the phone bar, the sidebar drawer, the project switcher and the command palette belong to the shell (`src/shell/`); `App.tsx` is the route table only. `workspace/WorkspaceFrame.tsx` owns the
 assistant column and the stage as two resizable columns, each a card on desktop. On desktop the column stands alone
 while no tab is open, and beside a stage it can be hidden (⌘J). `workspace/` remembers how wide the two sit,
 so a reload restores the frame the user left. Below md the stage and the column swap, an empty stage shows Home, and
@@ -36,7 +36,7 @@ only a fresh project with no networks, runs or reports shows the column alone. `
 the same shell with no project: a blank assistant column whose first send creates the project.
 
 `src/workspace/` is the engine of that surface; `src/shell/` is the chrome (`RootLayout`,
-`AppShell`, rail, top bar, command palette, On stage, dialog host, shell store). Each
+`AppShell`, rail, phone bar, sidebar drawer, command palette, dialog host, shell store). Each
 library kind declares an `explorer` entry on its `kind.ts`. The Explorer view (`features/library`) and the palette's
 entity commands iterate those kinds and read one shared listing (`features/library/use-project-listing.ts`).
 
@@ -63,7 +63,7 @@ explain most of the shell.
 |---|---|
 | `src/components/ui/` | Base UI primitives (Base UI + Tailwind), no domain knowledge |
 | `src/workspace/` | The one tabbed surface: kind table, layout store and codec (`layout/`), URL sync, stage of groups and pills (`stage/`), tab page |
-| `src/shell/` | App chrome: `RootLayout`, rail, top bar, project switcher, command palette, On stage, dialog host, shell store |
+| `src/shell/` | App chrome: `RootLayout`, rail, phone bar, sidebar drawer, project switcher, command palette, dialog host, shell store |
 | `src/components/` (root) | Widgets shared across features — list controls and rows, confirm dialog, error boundary |
 | `src/features/<domain>/` | One domain each: its pages, its panels, its dialogs |
 | `src/lib/stores/` | Zustand stores and the hooks that read them. `auth.ts` is the session and capability source of truth |

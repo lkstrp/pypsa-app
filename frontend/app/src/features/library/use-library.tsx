@@ -110,7 +110,7 @@ export function useLibrary({
               <button
                 type="button"
                 onClick={body.action.run}
-                className="underline-offset-2 hover:text-foreground hover:underline"
+                className="underline-offset-2 hover:text-foreground hover:underline max-md:min-h-11"
               >
                 {body.action.label}
               </button>
@@ -156,7 +156,7 @@ export function useLibrary({
                 <button
                   type="button"
                   onClick={() => setExpandedMore((s) => new Set(s).add(key))}
-                  className="h-6 truncate pr-3 pl-8 text-left text-2xs text-muted-foreground hover:text-foreground"
+                  className="h-6 truncate pr-3 pl-8 text-left text-2xs text-muted-foreground hover:text-foreground max-md:min-h-11"
                 >
                   {`${group.more.length} more`}
                 </button>

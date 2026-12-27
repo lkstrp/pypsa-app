@@ -228,7 +228,7 @@ function PaletteBody({ onDone }: { onDone: () => void }) {
 
 const ALL_CONTEXTS = ["outside", "composer", "field"] as const
 
-/** The palette's dialog and shortcut, mounted once. The rail and the phone's title bar toggle it. */
+/** The palette's dialog and shortcut, mounted once. */
 export function CommandPalette() {
   const open = useShellStore((s) => s.paletteOpen)
   const setOpen = useShellStore((s) => s.setPaletteOpen)

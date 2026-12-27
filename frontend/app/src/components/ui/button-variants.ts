@@ -26,8 +26,6 @@ export const buttonVariants = cva(
           "text-destructive underline underline-offset-4 hover:text-destructive/80",
         // The primary action that stays at full strength while it cannot fire yet.
         send: "bg-primary text-primary-foreground hover:bg-primary/80 disabled:opacity-100",
-        dock: "size-7 rounded-(--radius-control) p-0 text-muted-foreground hover:bg-foreground/8 hover:text-foreground aria-expanded:bg-foreground/8 aria-expanded:text-foreground data-popup-open:bg-foreground/8 data-popup-open:text-foreground aria-[current]:bg-primary/14 aria-[current]:text-primary aria-pressed:bg-primary/14 aria-pressed:text-primary data-active:bg-primary/14 data-active:text-primary",
-        bar: "rounded-(--radius-control) text-muted-foreground hover:bg-foreground/8 hover:text-foreground aria-expanded:bg-foreground/8 aria-expanded:text-foreground dark:hover:bg-foreground/8",
         rail: "text-muted-foreground hover:bg-foreground/8 hover:text-foreground aria-expanded:bg-foreground/8 aria-expanded:text-foreground data-popup-open:bg-foreground/8 data-popup-open:text-foreground aria-[current]:bg-foreground/8 aria-[current]:text-foreground data-shut:outline-1 data-shut:outline-dashed data-shut:outline-ring dark:hover:bg-foreground/8 [&_svg:not([class*='size-'])]:size-4.5",
         tile: "border-border border-dashed text-xs font-normal text-muted-foreground hover:bg-muted",
         chip: "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30",
@@ -52,8 +50,11 @@ export const buttonVariants = cva(
       },
     },
     compoundVariants: [
-      { variant: "dock", size: "default", className: "p-0" },
-      { variant: "rail", size: "default", className: "size-9 rounded-(--radius-control) p-0" },
+      {
+        variant: "rail",
+        size: "default",
+        className: "size-9 rounded-(--radius-control) p-0 max-md:size-11",
+      },
       { variant: "tile", size: "default", className: "rounded-sm" },
     ],
     defaultVariants: {

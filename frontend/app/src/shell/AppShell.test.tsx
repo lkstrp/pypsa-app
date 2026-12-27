@@ -1,4 +1,4 @@
-/** The shell frame around the routed page, with the rail or the phone top bar. */
+/** The shell frame around the routed page, with the rail or the phone bar. */
 import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { Route, Routes, useNavigate, type NavigateFunction } from "react-router"
@@ -6,6 +6,7 @@ import { AssistantColumn, useActiveSessions } from "@/features/assistant"
 import { DEFAULT_FRAME } from "@/workspace"
 import {
   LIST_META,
+  NETWORK_ENTRY,
   PROJECT as BASE_PROJECT,
   renderApp,
   routeAuth,
@@ -15,7 +16,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { GlobalPage } from "@/components/global-page"
 import { ShellCardHeader, ShellCardPath } from "@/components/ui/shell-card"
-import { useLayoutStore } from "@/workspace"
+import { openTab, useLayoutStore } from "@/workspace"
 import { isMac } from "@/lib/keys"
 import { useDialogStore } from "@/lib/stores/dialogs"
 import type { components } from "@/lib/api/schema"
@@ -30,7 +31,7 @@ beforeEach(() => {
   useDialogStore.setState({ open: null })
 })
 
-describe("AppShell chat toggle", () => {
+describe("AppShell chrome", () => {
   const renderShell = () => {
     const stub = stubFetch()
     stub.route("/api/v1/projects/", {
@@ -38,13 +39,16 @@ describe("AppShell chat toggle", () => {
       meta: { ...LIST_META, count: 1, total: 1 },
     })
     routeProject(stub, BASE_PROJECT)
-    return renderApp(
-      <Routes>
-        <Route element={<AppShell />}>
-          <Route path="/projects/:projectId/*" element={null} />
-        </Route>
-      </Routes>,
-      { route: "/projects/p1", stub },
+    return Object.assign(
+      renderApp(
+        <Routes>
+          <Route element={<AppShell />}>
+            <Route path="/projects/:projectId/*" element={null} />
+          </Route>
+        </Routes>,
+        { route: "/projects/p1", stub },
+      ),
+      { stub },
     )
   }
 
@@ -111,14 +115,16 @@ describe("AppShell chat toggle", () => {
       window.innerWidth = width
     })
 
-    it("keeps the assistant toggle, reaches Project settings and has no rail or menu button", async () => {
+    it("keeps the place switch, reaches Project settings and has no rail while the drawer is shut", async () => {
       useLayoutStore.setState({ activeProjectId: "p1" })
       useDialogStore.setState({ open: null })
-      renderShell()
-      expect(screen.getByRole("button", { name: "Show assistant" })).toBeInTheDocument()
+      const { stub } = renderShell()
+      // The drawer opens on the Chats view, which lists the sessions.
+      stub.route("/api/v1/agent/sessions/", [])
+      expect(screen.getByRole("group", { name: "Show" })).toBeInTheDocument()
       expect(screen.queryByRole("navigation", { name: "Rail" })).not.toBeInTheDocument()
-      expect(screen.queryByRole("button", { name: "Menu" })).not.toBeInTheDocument()
 
+      await userEvent.click(screen.getByRole("button", { name: "Open sidebar" }))
       await userEvent.click(await screen.findByRole("button", { name: "Switch project" }))
       await userEvent.click(await screen.findByRole("button", { name: "Project settings" }))
       expect(useDialogStore.getState().open).toEqual({ kind: "edit-project", projectId: "p1" })
@@ -306,10 +312,14 @@ describe("AppShell Chats view", () => {
     sessions = SESSIONS,
     role = "owner" as const,
     column = false,
+    opener = false,
+    networks,
   }: {
     sessions?: typeof SESSIONS
     role?: (typeof BASE_PROJECT)["effective_role"]
     column?: boolean
+    opener?: boolean
+    networks?: (typeof NETWORK_ENTRY)[]
   } = {}) => {
     const stub = stubFetch()
     const project = { ...BASE_PROJECT, effective_role: role }
@@ -317,7 +327,7 @@ describe("AppShell Chats view", () => {
       data: [project],
       meta: { ...LIST_META, count: 1, total: 1 },
     })
-    routeProject(stub, project)
+    routeProject(stub, project, { networks })
     stub.route("/api/v1/agent/sessions/", sessions)
     for (const s of sessions) {
       const view: components["schemas"]["AgentSessionView"] = {
@@ -330,12 +340,13 @@ describe("AppShell Chats view", () => {
       stub.route(`/api/v1/agent/sessions/${s.id}`, view, 200)
     }
     routeAuth(stub, { version: { agent: "ready", pixi_available: true } })
+    const open = <button onClick={() => useShellStore.getState().openDrawer("p1")}>Opener</button>
     renderApp(
       <Routes>
         <Route element={<AppShell />}>
           <Route
             path="/projects/:projectId/*"
-            element={column ? <AssistantColumn projectId="p1" /> : null}
+            element={column ? <AssistantColumn projectId="p1" /> : opener ? open : null}
           />
         </Route>
       </Routes>,
@@ -409,54 +420,138 @@ describe("AppShell Chats view", () => {
     expect(await within(panel()).findByText("No chats yet")).toBeInTheDocument()
   })
 
-  describe("below md", () => {
+  describe("on a phone", () => {
     beforeEach(() => {
-      window.innerWidth = 500
+      window.innerWidth = 390
     })
-    const openSheet = () => act(() => useShellStore.getState().setSheetView("chats"))
 
-    it("keeps the remembered desktop view closed", () => {
+    const drawer = () => screen.queryByRole("dialog", { name: "Sidebar" })
+    const findDrawer = () => screen.findByRole("dialog", { name: "Sidebar" })
+    const rail = () => within(within(drawer()!).getByRole("navigation", { name: "Rail" }))
+    const open = () => act(() => useShellStore.getState().openDrawer("p1"))
+    const closed = () => waitFor(() => expect(drawer()).toBeNull())
+
+    it("keeps the drawer closed over a remembered desktop view", () => {
       useShellStore.setState({ views: { p1: "chats" } })
       renderChats()
+      expect(drawer()).toBeNull()
       expect(screen.queryByRole("region", { name: "Chats" })).toBeNull()
     })
 
-    it("closes the sheet on a pick", async () => {
+    it("opens the sidebar with Chats when nothing is remembered", async () => {
       renderChats()
-      openSheet()
-      await screen.findByRole("region", { name: "Chats" })
+      open()
+      await findDrawer()
+      await row(/Baseline costs/)
+      expect(rail().getByRole("button", { name: "Chats" })).toHaveAttribute("aria-expanded", "true")
+    })
+
+    it("opens with the view last open beside the rail, though closed there", async () => {
+      useShellStore.getState().openView("p1", "explorer")
+      useShellStore.getState().closeView("p1")
+      renderChats()
+      open()
+      await findDrawer()
+      expect(await screen.findByRole("region", { name: "Explorer" })).toBeInTheDocument()
+    })
+
+    it("switches the view from a rail icon and remembers it", async () => {
+      renderChats()
+      open()
+      await findDrawer()
+      await userEvent.click(rail().getByRole("button", { name: "Explorer" }))
+      expect(await screen.findByRole("region", { name: "Explorer" })).toBeInTheDocument()
+      expect(screen.queryByRole("region", { name: "Chats" })).toBeNull()
+      await userEvent.click(rail().getByRole("button", { name: "Explorer" }))
+      expect(screen.getByRole("region", { name: "Explorer" })).toBeInTheDocument()
+      expect(useShellStore.getState().lastViews).toEqual({ p1: "explorer" })
+      expect(useShellStore.getState().views).toEqual({})
+    })
+
+    it("closes on a chat row and switches the chat", async () => {
+      renderChats()
+      open()
+      await findDrawer()
       await userEvent.click(await row(/Baseline costs/))
       expect(useActiveSessions.getState().activeSessions.p1).toBe("s1")
-      await waitFor(() => expect(screen.queryByRole("region", { name: "Chats" })).toBeNull())
-      expect(useShellStore.getState().sheetView).toBeNull()
+      await closed()
     })
 
-    it("closes the sheet from its Close button", async () => {
+    it("closes on an Explorer row", async () => {
+      renderChats({ networks: [NETWORK_ENTRY] })
+      act(() => useShellStore.getState().openDrawer("p1", "explorer"))
+      await userEvent.click(await screen.findByRole("button", { name: /^base/ }))
+      await closed()
+    })
+
+    it("closes on the current project's row", async () => {
       renderChats()
-      openSheet()
-      await screen.findByRole("region", { name: "Chats" })
-      await userEvent.click(within(panel()).getByRole("button", { name: "Close" }))
-      expect(useShellStore.getState().sheetView).toBeNull()
+      open()
+      await findDrawer()
+      await userEvent.click(rail().getByRole("button", { name: "Switch project" }))
+      const rows = await screen.findAllByRole("button", {
+        name: new RegExp(BASE_PROJECT.name),
+      })
+      await userEvent.click(rows.find((r) => r.getAttribute("aria-current") === "true")!)
+      await closed()
     })
 
-    it("keeps a sheet opened while the project is still activating", async () => {
+    it("closes on Project settings, which opens its dialog", async () => {
+      renderChats()
+      open()
+      await findDrawer()
+      await userEvent.click(rail().getByRole("button", { name: "Switch project" }))
+      await userEvent.click(await screen.findByRole("button", { name: "Project settings" }))
+      expect(useDialogStore.getState().open).toEqual({ kind: "edit-project", projectId: "p1" })
+      await closed()
+    })
+
+    it("closes on Search, leaving focus in the palette", async () => {
+      renderChats()
+      open()
+      await findDrawer()
+      await userEvent.click(rail().getByRole("button", { name: "Search and commands" }))
+      const input = await screen.findByPlaceholderText(/search commands/i)
+      await closed()
+      await waitFor(() => expect(input).toHaveFocus())
+    })
+
+    it("closes on Escape and returns focus to the opener", async () => {
+      renderChats({ opener: true })
+      await userEvent.click(screen.getByRole("button", { name: "Opener" }))
+      const dialog = await findDrawer()
+      await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement))
+      await userEvent.keyboard("{Escape}")
+      await closed()
+      await waitFor(() => expect(screen.getByRole("button", { name: "Opener" })).toHaveFocus())
+    })
+
+    it("closes from the view's Close button", async () => {
+      renderChats()
+      open()
+      await findDrawer()
+      await userEvent.click(within(panel()).getByRole("button", { name: "Close" }))
+      await closed()
+    })
+
+    it("keeps a drawer opened while the project is still activating", async () => {
       useLayoutStore.setState({ activeProjectId: null })
       renderChats()
-      openSheet()
-      await screen.findByRole("region", { name: "Chats" })
+      open()
+      await findDrawer()
       act(() => useLayoutStore.setState({ activeProjectId: "p1" }))
-      expect(useShellStore.getState().sheetView).toBe("chats")
+      expect(drawer()).not.toBeNull()
     })
 
-    it("forgets the sheet on crossing to md", async () => {
+    it("forgets the drawer on crossing to md", async () => {
       renderChats()
-      openSheet()
-      await screen.findByRole("region", { name: "Chats" })
+      open()
+      await findDrawer()
       act(() => {
         window.innerWidth = 1024
         mediaListeners.forEach((listener) => listener())
       })
-      expect(useShellStore.getState().sheetView).toBeNull()
+      expect(useShellStore.getState().drawerOpen).toBe(false)
     })
   })
 })
@@ -498,23 +593,32 @@ describe("AppShell retired layout links", () => {
   it("opens the Explorer view beside the rail", async () => {
     renderLink("/projects/p1#v2/lib.")
     expect(await explorer()).toBeInTheDocument()
-    expect(useShellStore.getState().sheetView).toBeNull()
+    expect(useShellStore.getState().drawerOpen).toBe(false)
   })
 
-  it("opens the Explorer sheet below md, leaving the desktop view closed", async () => {
+  it("opens the Explorer drawer on a phone, leaving the desktop view closed", async () => {
     window.innerWidth = 500
     renderLink("/projects/p1/library/")
     expect(await explorer()).toBeInTheDocument()
     expect(useShellStore.getState().views).toEqual({})
   })
 
-  it("keeps the sheet a link opens on the way into another project", async () => {
+  it("keeps the drawer a link opens on the way into another project", async () => {
     window.innerWidth = 500
     renderLink("/projects/p2")
     await act(async () => {
       await router.navigate("/projects/p1/activity/")
     })
     expect(await explorer()).toBeInTheDocument()
-    expect(useShellStore.getState().sheetView).toBe("explorer")
+    expect(useShellStore.getState().drawerOpen).toBe(true)
+  })
+
+  it("keeps the drawer open while the layout rewrites the path", async () => {
+    window.innerWidth = 390
+    renderLink("/projects/p1/activity/")
+    await explorer()
+    act(() => openTab({ kind: "home", projectId: "p1" }))
+    await waitFor(() => expect(useLayoutStore.getState().projects.p1).toBeDefined())
+    expect(screen.getByRole("dialog", { name: "Sidebar" })).toBeInTheDocument()
   })
 })

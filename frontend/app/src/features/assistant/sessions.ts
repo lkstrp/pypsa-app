@@ -175,13 +175,17 @@ export function resolveActiveSession(
 }
 
 /** A project's session list and the id its choice resolves to. */
-export function useProjectSessions(projectId: string | undefined): {
+export function useProjectSessions(
+  projectId: string | undefined,
+  opts?: { throwOnError?: boolean },
+): {
   sessions: AgentSessionSummary[] | undefined
   activeId: string | null | undefined
 } {
   const { mode } = useAuth()
   const choice = useActiveSessions((s) => (projectId ? s.activeSessions[projectId] : undefined))
   const { data: sessions } = useAgentSessions(projectId ? projectFilterQ(projectId) : undefined, {
+    ...opts,
     enabled: !!projectId && mode !== "loading",
   })
   return { sessions, activeId: resolveActiveSession(choice, sessions) }

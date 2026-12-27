@@ -14,9 +14,9 @@ import type { ReportDescriptor } from "./kind"
 
 const MUTED = "text-xs text-muted-foreground"
 
-export function OutlineSection() {
+export function OutlineSection({ onJump }: { onJump?: () => void }) {
   const [editor] = useTabBridge<Editor>("editor")
-  return <Outline editor={editor} />
+  return <Outline editor={editor} onJump={onJump} />
 }
 
 export function PropertiesSection({ desc }: { desc: ReportDescriptor }) {

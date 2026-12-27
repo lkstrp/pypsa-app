@@ -1,5 +1,15 @@
 import { useEffect, useRef, useState } from "react"
-import { Ellipsis, House, PanelRight, Pin, PinOff, Plus, X, XSquare } from "lucide-react"
+import {
+  Ellipsis,
+  House,
+  PanelRight,
+  Pin,
+  PinOff,
+  Plus,
+  SlidersHorizontal,
+  X,
+  XSquare,
+} from "lucide-react"
 import { dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter"
 import { autoScrollForElements } from "@atlaskit/pragmatic-drag-and-drop-auto-scroll/element"
 import { combine } from "@atlaskit/pragmatic-drag-and-drop/combine"
@@ -57,7 +67,10 @@ export function Group({
   const areaRef = useRef<HTMLDivElement>(null)
   const lit = usePickingLit(group.id)
   const surfaces = group.tabs.map((t) => resolveSurface(t.ref, projectId))
-  const signature = group.tabs.map((t) => refKey(t.ref)).join("|")
+  const mobile = useIsMobile()
+  // On a phone the active pill is wider by its close button, so a switch changes pill widths.
+  const signature =
+    group.tabs.map((t) => refKey(t.ref)).join("|") + (mobile ? `@${group.active}` : "")
   const metrics = useStripMetrics(stripRef, signature, areaRef)
 
   const fit = metrics
@@ -84,12 +97,14 @@ export function Group({
 
   const activeSurface = surfaces[group.active] ?? null
   const activeTab = group.tabs[group.active]
-  const mobile = useIsMobile()
   // Tokens of surfaces that showed the missing state (404 or another project's): they get no inspector.
   const [gone, setGone] = useState<ReadonlySet<string>>(() => new Set())
   const activeGone = !!activeSurface && gone.has(activeSurface.token)
   const hasInspector =
-    !mobile && !!activeSurface?.desc && !activeGone && !!activeSurface.renderer?.inspector.length
+    !!activeSurface?.desc && !activeGone && !!activeSurface.renderer?.inspector.length
+  // The phone's sheet, keyed by the tab and apart from the remembered `inspector` flag.
+  const [sheetToken, setSheetToken] = useState<string | null>(null)
+  const sheetOpen = !!activeSurface && sheetToken === activeSurface.token
   const inspectorShowing = !!useInspectorShowing(group.id, activeTab?.ref)
   // Whether this group had focus before the latest pointerdown focused it: in an unfocused group the
   // Inspector button means "show", not "toggle the remembered flag".
@@ -118,7 +133,7 @@ export function Group({
           data-tabstrip={group.id}
           actions={
             <>
-              {last && !mobile && <UndoRedo size="icon-xs" variant="muted" />}
+              {last && !mobile && <UndoRedo />}
               <DropdownMenu>
                 <Tooltip>
                   <TooltipTrigger
@@ -158,7 +173,19 @@ export function Group({
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
-              {hasInspector && (
+              {hasInspector && mobile && (
+                <IconButton
+                  label="Inspector"
+                  variant="muted"
+                  size="icon-xs"
+                  aria-haspopup="dialog"
+                  aria-expanded={sheetOpen}
+                  onClick={() => setSheetToken(activeSurface.token)}
+                >
+                  <SlidersHorizontal className="size-3.5" />
+                </IconButton>
+              )}
+              {hasInspector && !mobile && (
                 <IconButton
                   label="Inspector"
                   shortcut={inspectorKey}
@@ -204,6 +231,8 @@ export function Group({
                     index={i}
                     hidden={!shown.has(i)}
                     onlyTab={group.tabs.length === 1}
+                    closeButton={mobile && i === group.active}
+                    canSplit={!mobile}
                     onClose={() => closeAt(i)}
                     onCloseOthers={() => closeOthersAt(i)}
                   />
@@ -238,6 +267,7 @@ export function Group({
           surface={activeSurface}
           onClose={() => closeSurface(activeSurface)}
           gone={activeGone}
+          sheet={{ open: sheetOpen, onClose: () => setSheetToken(null) }}
           onGone={() =>
             setGone((s) => (s.has(activeSurface.token) ? s : new Set(s).add(activeSurface.token)))
           }

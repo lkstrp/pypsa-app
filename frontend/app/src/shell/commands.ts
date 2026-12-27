@@ -242,8 +242,9 @@ export const commands: Command[] = [
     run: (c) => {
       const projectId = activeProject()
       const shell = useShellStore.getState()
-      if (c.isMobile) shell.setSheetView(id)
-      else if (projectId) shell.openView(projectId, id)
+      if (!projectId) return
+      if (c.isMobile) shell.openDrawer(projectId, id)
+      else shell.openView(projectId, id)
     },
   })),
   {
@@ -317,7 +318,7 @@ export const commands: Command[] = [
     group: "View",
     icon: Undo2,
     shortcutId: "layout.undo",
-    enabled: (c) => inWorkspace(c) && canUndo(useLayoutStore.getState()),
+    enabled: (c) => inWorkspace(c) && !c.isMobile && canUndo(useLayoutStore.getState()),
     run: () => undoLayout(),
   },
   {
@@ -326,7 +327,7 @@ export const commands: Command[] = [
     group: "View",
     icon: Redo2,
     shortcutId: "layout.redo",
-    enabled: (c) => inWorkspace(c) && canRedo(useLayoutStore.getState()),
+    enabled: (c) => inWorkspace(c) && !c.isMobile && canRedo(useLayoutStore.getState()),
     run: () => redoLayout(),
   },
   {
@@ -414,7 +415,7 @@ export function entityCommands(
 }
 
 /** Make an open surface active and its group the target, as On stage and its commands do. */
-export function activateOnStage(ref: SurfaceRef) {
+function activateSurface(ref: SurfaceRef) {
   const s = useLayoutStore.getState()
   s.activate(ref)
   // Below md the chat may fill the frame, so bring the stage back for the pick to show.
@@ -467,7 +468,7 @@ export function stageCommands(): Command[] {
         group: ON_STAGE,
         surface,
         icon: surface.desc ? (kindOf(surface.desc) as TabKind).Icon : undefined,
-        run: () => activateOnStage(t.ref as SurfaceRef),
+        run: () => activateSurface(t.ref as SurfaceRef),
       }
     }),
   )

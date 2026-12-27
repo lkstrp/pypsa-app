@@ -1,4 +1,4 @@
-/** The desktop rail at the app shell, its entries and the top bar it replaces. */
+/** The desktop rail at the app shell, its entries and the phone bar that takes its place. */
 import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { Route, Routes, useLocation, useNavigationType } from "react-router"
@@ -75,7 +75,7 @@ const rail = () => screen.getByRole("navigation", { name: "Rail" })
 const inRail = () => within(rail())
 /** Resolves once auth has, which is when the account menu mounts. */
 const account = () => screen.findByRole("button", { name: "Account" })
-const titleBar = () => document.querySelector('[data-slot="title-bar"]')
+const phoneBar = () => screen.queryByRole("banner")
 const palettes = () => screen.queryAllByPlaceholderText(/search commands/i)
 const pressPaletteKey = () =>
   userEvent.keyboard(isMac ? "{Meta>}k{/Meta}" : "{Control>}k{/Control}")
@@ -99,13 +99,13 @@ describe("Rail", () => {
     ["/admin/users", ["Start", "Projects", "Search and commands", "Settings", "Account"]],
     ["/settings", ["Start", "Projects", "Search and commands", "Settings", "Account"]],
     ["/settings/usage", ["Start", "Projects", "Search and commands", "Settings", "Account"]],
-  ])("lists its entries in order at %s, with no top bar", async (route, names) => {
+  ])("lists its entries in order at %s, with no phone bar", async (route, names) => {
     renderShell(route)
     await account()
     const entries = [...rail().querySelectorAll("a[href], button")]
     expect(entries).toHaveLength(names.length)
     entries.forEach((entry, i) => expect(entry).toHaveAccessibleName(names[i]))
-    expect(titleBar()).toBeNull()
+    expect(phoneBar()).not.toBeInTheDocument()
   })
 
   it.each([
@@ -213,10 +213,10 @@ describe("Rail", () => {
     expect(palettes()).toHaveLength(1)
   })
 
-  it("gives way to the top bar below md", () => {
+  it("gives way to the phone bar below md", () => {
     window.innerWidth = 500
     renderShell(PROJECT_ROUTE)
-    expect(titleBar()).not.toBeNull()
+    expect(phoneBar()).toBeInTheDocument()
     expect(screen.queryByRole("navigation", { name: "Rail" })).not.toBeInTheDocument()
   })
 
@@ -224,7 +224,7 @@ describe("Rail", () => {
     renderShell("/projects")
     await userEvent.type(screen.getByRole("textbox", { name: "Draft" }), "half a thought")
     resize(500)
-    expect(titleBar()).not.toBeNull()
+    expect(phoneBar()).toBeInTheDocument()
     expect(screen.getByRole("textbox", { name: "Draft" })).toHaveValue("half a thought")
     resize(1024)
     expect(rail()).toBeInTheDocument()

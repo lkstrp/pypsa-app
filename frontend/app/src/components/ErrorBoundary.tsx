@@ -70,7 +70,12 @@ export function ErrorDisclosure({ error, reset }: { error: Error; reset: () => v
     return (
       <div className="flex h-full flex-col items-start gap-3 p-6">
         <p className="text-sm">The app was updated since this page loaded.</p>
-        <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
+        <Button
+          variant="outline"
+          size="sm"
+          className="max-md:min-h-11"
+          onClick={() => window.location.reload()}
+        >
           Reload app
         </Button>
       </div>
@@ -80,7 +85,9 @@ export function ErrorDisclosure({ error, reset }: { error: Error; reset: () => v
     <div className="flex h-full flex-col items-start gap-3 p-6">
       <p className="text-sm">This view could not be displayed.</p>
       <Collapsible>
-        <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="-ml-3" />}>
+        <CollapsibleTrigger
+          render={<Button variant="ghost" size="sm" className="-ml-3 max-md:min-h-11" />}
+        >
           Show details
         </CollapsibleTrigger>
         <CollapsibleContent>
@@ -89,7 +96,7 @@ export function ErrorDisclosure({ error, reset }: { error: Error; reset: () => v
           </pre>
         </CollapsibleContent>
       </Collapsible>
-      <Button variant="outline" size="sm" onClick={reset}>
+      <Button variant="outline" size="sm" className="max-md:min-h-11" onClick={reset}>
         Reload view
       </Button>
     </div>

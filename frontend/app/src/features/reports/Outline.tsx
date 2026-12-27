@@ -27,7 +27,14 @@ function collectHeadings(editor: Editor): OutlineHeading[] {
   return headings
 }
 
-export function Outline({ editor }: { editor: Editor | undefined }) {
+export function Outline({
+  editor,
+  onJump,
+}: {
+  editor: Editor | undefined
+  /** Called after a jump, for a host that covers the document. */
+  onJump?: () => void
+}) {
   const [headings, setHeadings] = useState<OutlineHeading[]>(() =>
     editor ? collectHeadings(editor) : [],
   )
@@ -57,6 +64,7 @@ export function Outline({ editor }: { editor: Editor | undefined }) {
       .chain()
       .setTextSelection(heading.pos + 1)
       .run()
+    onJump?.()
   }
 
   return (

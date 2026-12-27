@@ -178,6 +178,7 @@ export function ListPage<T, R extends ListResult<T>, N extends string, K extends
     header: string
     sortField: string
     hint?: string
+    className?: string
     cell: (row: T) => ReactNode
   }
   rowKey: (row: T) => string
@@ -269,6 +270,7 @@ export function ListPage<T, R extends ListResult<T>, N extends string, K extends
           primaryHeader={primary.header}
           primaryHint={primary.hint}
           primarySortField={primary.sortField}
+          primaryClassName={primary.className}
           sortBy={list.sortBy}
           sortDir={list.sortDir}
           onSort={toggleSort}
