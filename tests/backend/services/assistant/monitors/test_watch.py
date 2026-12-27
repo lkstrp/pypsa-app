@@ -6,7 +6,6 @@ import uuid
 from typing import TYPE_CHECKING
 
 from contextgraph import WaitFor
-from pypsa_app.backend.models import AgentMonitor, AgentSession, MonitorKind
 from pypsa_app.backend.services.assistant import monitors as monitors_module
 from pypsa_app.backend.services.assistant.graph import MAIN, chat_engine
 from tests.support.agent_monitors import add_session, open_watches
@@ -15,12 +14,13 @@ from tests.support.users import add_project, add_user
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
+    from pypsa_app.backend.models import AgentMonitor, AgentSession
+
 
 def _arm(db: Session, session: AgentSession, subject_id: uuid.UUID) -> AgentMonitor:
     return monitors_module.arm_monitor(
         db,
         session=session,
-        kind=MonitorKind.RUN,
         subject_id=subject_id,
         name="baseline",
         message="watching the run",

@@ -24,21 +24,25 @@ from pydantic_ai.usage import RunUsage, UsageLimits
 
 from contextgraph import NodeKind
 from contextgraph.nodes import handle_fields
-from pypsa_app.backend.agent import calls, telemetry
+from pypsa_app.backend.agent import calls
 from pypsa_app.backend.agent import model as model_seam
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.events import Tag, TreeBudgetExceeded, stream_nodes
 from pypsa_app.backend.agent.loop import strip_instructions
 from pypsa_app.backend.agent.tree import TreeError
+from pypsa_app.backend.observability import telemetry
 from pypsa_app.backend.schemas.agent import CallTarget, GraphNode
 from pypsa_app.backend.services.assistant import side_branch
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
+    from contextlib import AbstractContextManager
 
+    from opentelemetry.trace import Span
     from sqlalchemy.orm import Session
 
     from contextgraph import Fields, Graph, Node
+    from pypsa_app.backend.observability.telemetry import StepWalk
     from pypsa_app.backend.schemas.turn import ModelConfig
 
 logger = logging.getLogger(__name__)
@@ -231,68 +235,66 @@ async def _drive(child: _Child) -> None:
     assert child.ctx.tool_call_id is not None  # noqa: S101 run_spawn checked it
     tag = Tag(agent=child.target, parent_id=child.ctx.tool_call_id)
     built = model_seam.build_model(child.config)
-    with telemetry.role_span(f"node:{child.target}"):
-        async with parent.slots:
-            history: list[Any] | None = None
-            prompt = SALVAGE_PROMPT
+    async with parent.slots:
+        history: list[Any] | None = None
+        prompt = SALVAGE_PROMPT
+        try:
+            async with child.agent.iter(
+                child.brief,
+                deps=child.deps,
+                model=built,
+                usage=child.usage,
+                usage_limits=UsageLimits(request_limit=SIDE_REQUEST_LIMIT),
+            ) as run:
+                async for event in stream_nodes(
+                    run,
+                    budget=parent.budget,
+                    tag=tag,
+                    stop=lambda: child.deps.halt is not None,
+                ):
+                    await parent.events.put(event)
+                if run.result is None and child.deps.halt is not None:
+                    # A halt leaves the request carrying the tool returns unrun.
+                    history = run.all_messages()
+                    if Agent.is_model_request_node(run.next_node):
+                        history.append(run.next_node.request)
+                    prompt = _halt_prompt(child.deps.halt)
+        except TreeBudgetExceeded:
+            child.messages = run.all_messages()
+            raise
+        except UsageLimitExceeded:
+            history = run.all_messages()
+        if history is not None:
+            child.partial = True
+            salvager: Agent[TurnDeps, Any] = Agent(
+                name=child.target,
+                deps_type=TurnDeps,
+                instructions=(child.graph.prose(child.target) or "").strip(),
+                output_type=child.report,
+            )
+            # A fresh usage, the exhausted one would trip the salvage limit.
+            salvage_usage = RunUsage()
             try:
-                async with child.agent.iter(
-                    child.brief,
+                async with salvager.iter(
+                    prompt,
+                    message_history=history,
                     deps=child.deps,
                     model=built,
-                    usage=child.usage,
-                    usage_limits=UsageLimits(request_limit=SIDE_REQUEST_LIMIT),
+                    usage=salvage_usage,
+                    usage_limits=UsageLimits(request_limit=SALVAGE_REQUEST_LIMIT),
                 ) as run:
-                    async for event in stream_nodes(
-                        run,
-                        budget=parent.budget,
-                        tag=tag,
-                        stop=lambda: child.deps.halt is not None,
-                    ):
+                    async for event in stream_nodes(run, budget=parent.budget, tag=tag):
                         await parent.events.put(event)
-                    if run.result is None and child.deps.halt is not None:
-                        # A halt leaves the request carrying the tool returns unrun.
-                        history = run.all_messages()
-                        if Agent.is_model_request_node(run.next_node):
-                            history.append(run.next_node.request)
-                        prompt = _halt_prompt(child.deps.halt)
             except TreeBudgetExceeded:
                 child.messages = run.all_messages()
                 raise
-            except UsageLimitExceeded:
-                history = run.all_messages()
-            if history is not None:
-                child.partial = True
-                salvager: Agent[TurnDeps, Any] = Agent(
-                    deps_type=TurnDeps,
-                    instructions=(child.graph.prose(child.target) or "").strip(),
-                    output_type=child.report,
-                )
-                # A fresh usage, the exhausted one would trip the salvage limit.
-                salvage_usage = RunUsage()
-                try:
-                    async with salvager.iter(
-                        prompt,
-                        message_history=history,
-                        deps=child.deps,
-                        model=built,
-                        usage=salvage_usage,
-                        usage_limits=UsageLimits(request_limit=SALVAGE_REQUEST_LIMIT),
-                    ) as run:
-                        async for event in stream_nodes(
-                            run, budget=parent.budget, tag=tag
-                        ):
-                            await parent.events.put(event)
-                except TreeBudgetExceeded:
-                    child.messages = run.all_messages()
-                    raise
-                finally:
-                    child.usage.incr(salvage_usage)
-            child.messages = run.all_messages()
-            if run.result is None:
-                msg = "the node ended without a report"
-                raise RuntimeError(msg)
-            child.output = run.result.output
+            finally:
+                child.usage.incr(salvage_usage)
+        child.messages = run.all_messages()
+        if run.result is None:
+            msg = "the node ended without a report"
+            raise RuntimeError(msg)
+        child.output = run.result.output
 
 
 async def _run_hooks(
@@ -377,6 +379,7 @@ async def run_spawn(  # noqa: PLR0913 the graph, agents and families come with t
             moved=None,
             received={},
             received_note=None,
+            walk=None,
         ),
         agent=agents[target],
         graph=graph,
@@ -415,25 +418,27 @@ async def run_spawn(  # noqa: PLR0913 the graph, agents and families come with t
             started_at=started_at,
         )
 
-    # A cancel anywhere before the close commits leaves a cancelled report.
-    try:
-        error, exhausted = await _run_child(child)
-        report_note = None
-        if child.partial and error is None:
-            halt = child.deps.halt
-            report_note = (
-                CUT_SHORT if halt is None else f"cut short while waiting on {halt}"
-            )
-        if error is None:
-            error = await _run_hooks(child, families, opened.step_id)
-        closed = await _close(deps, graph, opened.branch_id, target, close)
-    except asyncio.CancelledError:
+    with _node_span(target, opened.walk) as span:
+        # A cancel anywhere before the close commits leaves a cancelled report.
         try:
-            await asyncio.shield(_cancel(deps, graph, opened.branch_id))
-        except Exception:
-            # The close may have committed before the cancel arrived.
-            logger.warning("Cancelling a side branch failed", exc_info=True)
-        raise
+            error, exhausted = await _run_child(child, span)
+            report_note = None
+            if child.partial and error is None:
+                halt = child.deps.halt
+                report_note = (
+                    CUT_SHORT if halt is None else f"cut short while waiting on {halt}"
+                )
+            if error is None:
+                error = await _run_hooks(child, families, opened.step_id)
+            closed = await _close(deps, graph, opened.branch_id, target, close)
+        except asyncio.CancelledError:
+            try:
+                walk = await asyncio.shield(_cancel(deps, graph, opened.branch_id))
+                _set_walk(span, walk)
+            except Exception:
+                logger.warning("Cancelling a side branch failed", exc_info=True)
+            raise
+        _set_walk(span, closed.walk)
 
     if exhausted is not None:
         raise exhausted
@@ -447,13 +452,29 @@ async def run_spawn(  # noqa: PLR0913 the graph, agents and families come with t
     }
 
 
-async def _run_child(child: _Child) -> tuple[str | None, TreeBudgetExceeded | None]:
+def _node_span(target: str, walk: StepWalk | None) -> AbstractContextManager[Span]:
+    """Return the child's span, without its walk when that could not be read."""
+    if walk is None:
+        return telemetry.role_span(f"node:{target}")
+    return telemetry.node_span(walk)
+
+
+def _set_walk(span: Span, walk: StepWalk | None) -> None:
+    if walk is not None:
+        telemetry.set_walk(span, walk)
+
+
+async def _run_child(
+    child: _Child, span: Span
+) -> tuple[str | None, TreeBudgetExceeded | None]:
     """Drive the child, return its failure and whether the tree budget stopped it."""
     try:
         await _drive(child)
     except TreeBudgetExceeded as e:
+        telemetry.record_error(span, e)
         return "request budget exhausted", e
     except Exception as e:
+        telemetry.record_error(span, e)
         logger.warning(
             "Spawned node failed", extra={"node": child.target}, exc_info=True
         )
@@ -477,9 +498,10 @@ async def _close(
     except calls.CallError as e:
         logger.warning("Closing a side branch failed", extra={"node": target})
         reason = str(e)[:_NOTE_CAP]
+        walk = None
         with contextlib.suppress(calls.CallError):
-            await _close_failed(deps, graph, branch_id, reason)
-        return side_branch.Closed(reason)
+            walk = await _close_failed(deps, graph, branch_id, reason)
+        return side_branch.Closed(reason, walk)
 
 
 def _failed(reason: str | None) -> dict[str, Any]:
@@ -488,8 +510,8 @@ def _failed(reason: str | None) -> dict[str, Any]:
 
 async def _close_failed(
     deps: TurnDeps, graph: Graph, branch_id: str, reason: str
-) -> None:
-    await _transact(
+) -> StepWalk | None:
+    return await _transact(
         deps,
         lambda db: side_branch.fail_branch(
             db, graph, deps.session_id, branch_id, reason
@@ -498,8 +520,8 @@ async def _close_failed(
     )
 
 
-async def _cancel(deps: TurnDeps, graph: Graph, branch_id: str) -> None:
-    await _transact(
+async def _cancel(deps: TurnDeps, graph: Graph, branch_id: str) -> StepWalk | None:
+    return await _transact(
         deps,
         lambda db: side_branch.cancel_branch(db, graph, deps.session_id, branch_id),
         "spawn_cancel",

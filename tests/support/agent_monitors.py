@@ -13,7 +13,6 @@ from pypsa_app.backend.models import (
     AgentMonitor,
     AgentSession,
     Job,
-    MonitorKind,
     Run,
     RunJob,
     RunJobCauseClass,
@@ -98,7 +97,6 @@ def arm_run(db: Session, session: AgentSession, run: Run) -> AgentMonitor:
     return arm_monitor(
         db,
         session=session,
-        kind=MonitorKind.RUN,
         subject_id=run.id,
         name=run.workflow,
         message="watching",

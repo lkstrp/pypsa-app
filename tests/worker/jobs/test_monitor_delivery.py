@@ -574,7 +574,6 @@ async def test_the_fold_says_deleted_for_a_run_that_is_gone(
     monitor = arm_monitor(
         db,
         session=session,
-        kind=monitors_module.MonitorKind.RUN,
         subject_id=uuid.uuid4(),
         name="gone",
         message="watching",

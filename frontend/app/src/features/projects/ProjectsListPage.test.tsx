@@ -160,6 +160,16 @@ describe("ProjectsListPage", () => {
     expect(screen.getByText("/gone").closest("tr")).toContainElement(badge)
   })
 
+  it("shows a project's name, Created date and row menu", async () => {
+    setup()
+    const row = await screen.findByRole("button", { name: /Nordics 2040/ })
+    expect(screen.getByRole("columnheader", { name: /created/i })).toBeInTheDocument()
+    expect(within(row).getByText(/ago$/)).toBeInTheDocument()
+
+    await userEvent.click(within(row).getByRole("button", { name: "Project actions" }))
+    expect(await screen.findByRole("menuitem", { name: /members/i })).toBeInTheDocument()
+  })
+
   // The gates follow the capability, not the deployment mode.
   it.each([
     { localFiles: true, authEnabled: true },

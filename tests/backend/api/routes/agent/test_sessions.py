@@ -28,7 +28,6 @@ from pypsa_app.backend.models import (
     LedgerKind,
     MessageStatus,
     Meter,
-    MonitorKind,
     Project,
     ProjectMember,
     ProjectRole,
@@ -283,7 +282,6 @@ def test_get_session_attaches_monitors(
     monitor = monitors_module.arm_monitor(
         db,
         session=session,
-        kind=MonitorKind.RUN,
         subject_id=uuid.uuid4(),
         name="cfg.yaml",
         message="watching the run",

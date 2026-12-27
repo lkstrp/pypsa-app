@@ -313,7 +313,7 @@ export function JobSheet({
         if (!next) onClose()
       }}
     >
-      <SheetContent className="gap-0 data-[side=right]:md:max-w-xl">
+      <SheetContent className="gap-0 max-md:[&_a[data-slot=button]]:min-h-11 max-md:[&_button]:min-h-11 data-[side=right]:md:max-w-xl">
         <SheetHeader className="pr-12">
           <SheetTitle className="font-mono">{shown.rule}</SheetTitle>
           <SheetDescription className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -329,7 +329,10 @@ export function JobSheet({
           onValueChange={(value) => onTab(value as SheetTab)}
           className="min-h-0 flex-1 gap-0"
         >
-          <TabsList variant="line" className="mx-4 mt-3 shrink-0">
+          <TabsList
+            variant="line"
+            className="mx-4 mt-3 shrink-0 max-md:group-data-horizontal/tabs:h-auto"
+          >
             <TabsTrigger value="summary">Summary</TabsTrigger>
             <TabsTrigger value="data">Data</TabsTrigger>
             <TabsTrigger value="log">Log</TabsTrigger>

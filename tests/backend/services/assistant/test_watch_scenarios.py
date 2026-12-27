@@ -5,8 +5,11 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
+import pytest
+
 from contextgraph import Outcome
 from pypsa_app.backend.agent.next_tools import _held_handles
+from pypsa_app.backend.database import begin_write
 from pypsa_app.backend.models import (
     AgentMessage,
     AgentMonitor,
@@ -16,7 +19,7 @@ from pypsa_app.backend.models import (
     RunStatus,
     utcnow,
 )
-from pypsa_app.backend.services.assistant import side_branch
+from pypsa_app.backend.services.assistant import side_branch, watch
 from pypsa_app.backend.services.assistant.graph import (
     chat_engine,
     chat_graph,
@@ -39,15 +42,44 @@ from tests.support.agent_monitors import (
     turn_jobs,
 )
 from tests.support.jobs import drain_jobs
+from tests.support.tracing import finished, fresh_telemetry, tracing
 from tests.support.users import add_project, add_user, editor_access
 
 if TYPE_CHECKING:
     import uuid
+    from typing import Any
 
     from fastapi import FastAPI
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+        InMemorySpanExporter,
+    )
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import Project
+
+
+_fresh_telemetry = pytest.fixture(autouse=True)(fresh_telemetry)
+
+
+def _watch_spans(exporter: InMemorySpanExporter) -> list[dict[str, Any]]:
+    spans = finished(exporter)
+    assert all(s.name == "node:watch" and s.parent is None for s in spans)
+    return [dict(s.attributes) for s in spans]
+
+
+def _assert_armed(span: dict[str, Any], session: AgentSession, branch_id: str) -> None:
+    assert span["pypsa_app.session_id"] == str(session.id)
+    assert span["pypsa_app.branch_id"] == branch_id
+    assert span["pypsa_app.step_status"] == "waiting"
+    assert span["pypsa_app.blocking"] is False
+    assert "pypsa_app.outcome" not in span
+    assert "pypsa_app.message_id" not in span
+
+
+def _assert_ended(span: dict[str, Any], armed: dict[str, Any], outcome: str) -> None:
+    assert span["pypsa_app.step_id"] == armed["pypsa_app.step_id"]
+    assert span["pypsa_app.step_status"] == "closed"
+    assert span["pypsa_app.outcome"] == outcome
 
 
 def _armed(
@@ -242,3 +274,61 @@ async def test_the_fold_reports_the_wake_and_the_delivery_job_reports_nothing_tw
     assert report_of(db, session, branch_id) == report
     assert open_watches(db, session) == []
     assert turn_jobs(db) == turns_before
+
+
+async def test_a_fired_watch_exports_its_arming_and_its_end(
+    app: FastAPI, db: Session
+) -> None:
+    exporter = tracing()
+    session, _project, run, monitor = _armed(db)
+    branch_id = monitor.branch_id
+    (armed,) = _watch_spans(exporter)
+    _assert_armed(armed, session, branch_id)
+    _move(db, run.id, RunStatus.COMPLETED, exit_code=0)
+
+    await evaluate_monitors(MemorySessionLog())
+    assert drain_jobs(kinds=("delivery",)) == 1
+
+    _, ended = _watch_spans(exporter)
+    _assert_ended(ended, armed, "done")
+    assert "pypsa_app.report" not in ended
+    assert "pypsa_app.report_note" not in ended
+
+
+async def test_an_early_wake_exports_the_end_and_then_the_new_branch(
+    app: FastAPI, db: Session
+) -> None:
+    exporter = tracing()
+    session, _project, run, monitor = _armed(db)
+    fail_job(db, run)
+
+    await evaluate_monitors(MemorySessionLog())
+    assert drain_jobs(kinds=("delivery",)) == 1
+
+    armed, ended, again = _watch_spans(exporter)
+    _assert_ended(ended, armed, "done")
+    db.refresh(monitor)
+    _assert_armed(again, session, monitor.branch_id)
+    assert again["pypsa_app.step_id"] != armed["pypsa_app.step_id"]
+
+
+async def test_a_cancelled_watch_exports_cancelled(app: FastAPI, db: Session) -> None:
+    exporter = tracing()
+    _session, _project, run, _monitor = _armed(db)
+    _move(db, run.id, RunStatus.CANCELLED)
+
+    await evaluate_monitors(MemorySessionLog())
+
+    armed, ended = _watch_spans(exporter)
+    _assert_ended(ended, armed, "cancelled")
+
+
+def test_a_rolled_back_delivery_exports_nothing(app: FastAPI, db: Session) -> None:
+    exporter = tracing()
+    session, _project, _run, monitor = _armed(db)
+
+    begin_write(db)
+    watch.report_wake(db, session.id, monitor, "early", "a job failed")
+    db.rollback()
+
+    assert len(_watch_spans(exporter)) == 1

@@ -11,7 +11,6 @@ from contextgraph import Outcome
 from pypsa_app.backend.models import (
     AgentMonitor,
     AgentSession,
-    MonitorKind,
     MonitorState,
     ProjectMember,
     ProjectRole,
@@ -107,7 +106,6 @@ async def test_a_failing_cancel_leaves_the_clear_committed(
     monitor = monitors_module.arm_monitor(
         db,
         session=session,
-        kind=MonitorKind.RUN,
         subject_id=uuid.uuid4(),
         name="gone",
         message="watching",

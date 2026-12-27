@@ -32,12 +32,17 @@ export interface SectionDef<
   component: ComponentType<{ entity: E }>
 }
 
-/** One section of a tab's inspector column. */
+/** One section of a tab's inspector, a column or, on a phone, a sheet. */
 interface InspectorSectionDef<D = unknown> {
   id: string
   label: string
-  /** Bivariant in `D`, like a method, so a kind stays assignable to `TabKind<TabDescriptor>`. */
-  component: { bivarianceHack(props: { desc: D }): ReactNode }["bivarianceHack"]
+  /**
+   * Bivariant in `D`, like a method, so a kind stays assignable to `TabKind<TabDescriptor>`.
+   * `onJump` closes what covers the content, for a section that scrolls it.
+   */
+  component: {
+    bivarianceHack(props: { desc: D; onJump?: () => void }): ReactNode
+  }["bivarianceHack"]
 }
 
 /** One palette action of the focused tab. */
@@ -181,7 +186,7 @@ export interface TabKind<
   content: ComponentType
   /** A tab of this kind opens next to what the user is reading, see `openBeside`. */
   opensBeside?: true
-  /** Sections of the inspector column. Empty means the kind has no inspector and no button. */
+  /** Sections of the inspector. Empty means the kind has no inspector and no button. */
   inspector: readonly InspectorSectionDef<D>[]
   /** The tab's palette actions. */
   actions?(desc: D, ctx: TabActionCtx<T>): readonly TabAction[]

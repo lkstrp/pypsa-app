@@ -5,13 +5,19 @@ import type { RequestFailure } from "@/lib/api/errors"
 import { useIsMobile } from "@/lib/hooks/use-mobile"
 import { kindOf } from "../kinds"
 import { TabProvider } from "../TabProvider"
-import { Inspector } from "./Inspector"
+import { Inspector, InspectorSheet } from "./Inspector"
 import { useInspectorShowing } from "../window-fit"
 import { PaneSkeleton } from "./PaneSkeleton"
 import { PaneState } from "./PaneState"
 import type { DragSource, DropTarget } from "./resolve-drop"
 import { isDragSource } from "./use-stage-drop"
 import { nounOf, type ResolvedSurface } from "./surface"
+
+/** Whether the phone's inspector sheet is up. */
+interface SheetState {
+  open: boolean
+  onClose: () => void
+}
 
 /** The group body, doubling as the drop zone that appends a dragged surface. A tint previews the outcome. */
 function BodyDropZone({
@@ -60,12 +66,14 @@ function Surface({
   onClose,
   gone,
   onGone,
+  sheet,
 }: {
   groupId: string
   surface: ResolvedSurface
   onClose: () => void
   gone: boolean
   onGone: () => void
+  sheet: SheetState
 }) {
   const { desc } = surface
   const noun = nounOf(surface.renderer)
@@ -87,7 +95,7 @@ function Surface({
   return (
     // Keyed by the surface: content never has to handle its artifact changing under it.
     <TabProvider key={surface.token} groupId={groupId} desc={desc}>
-      <SurfaceRow groupId={groupId} surface={surface} gone={gone} onGone={onGone}>
+      <SurfaceRow groupId={groupId} surface={surface} gone={gone} onGone={onGone} sheet={sheet}>
         <QueryBoundary notFound={missing} onNotFound={onGone} renderError={renderError}>
           {/* The owner read can suspend too, so the skeleton covers it as well as the content. */}
           <Suspense fallback={<PaneSkeleton />}>
@@ -111,12 +119,14 @@ function SurfaceRow({
   surface,
   gone,
   onGone,
+  sheet,
   children,
 }: {
   groupId: string
   surface: ResolvedSurface
   gone: boolean
   onGone: () => void
+  sheet: SheetState
   children: React.ReactNode
 }) {
   return (
@@ -128,7 +138,7 @@ function SurfaceRow({
         <QueryBoundary notFound={null} renderError={() => null}>
           <Suspense fallback={null}>
             <OwnerCheck surface={surface} placeholder={<ReportGone onGone={onGone} />}>
-              <InspectorColumn groupId={groupId} surface={surface} />
+              <InspectorPane groupId={groupId} surface={surface} sheet={sheet} />
             </OwnerCheck>
           </Suspense>
         </QueryBoundary>
@@ -137,12 +147,25 @@ function SurfaceRow({
   )
 }
 
-/** The inspector column, only for the focused group's tab with the flag set and room or a request for it. */
-function InspectorColumn({ groupId, surface }: { groupId: string; surface: ResolvedSurface }) {
+/**
+ * The sheet on a phone, else the column for the focused group's tab with the flag set and room
+ * or a request for it.
+ */
+function InspectorPane({
+  groupId,
+  surface,
+  sheet,
+}: {
+  groupId: string
+  surface: ResolvedSurface
+  sheet: SheetState
+}) {
   const mobile = useIsMobile()
   const showing = useInspectorShowing(groupId, surface.ref)
   const sections = surface.renderer?.inspector
-  if (!showing || mobile || !sections?.length || !surface.desc) return null
+  if (!sections?.length || !surface.desc) return null
+  if (mobile) return <InspectorSheet desc={surface.desc} sections={sections} {...sheet} />
+  if (!showing) return null
   return <Inspector desc={surface.desc} sections={sections} floating={showing === "floating"} />
 }
 
@@ -175,6 +198,7 @@ export function GroupBody({
   allow,
   gone,
   onGone,
+  sheet,
 }: {
   groupId: string
   surface: ResolvedSurface
@@ -183,10 +207,18 @@ export function GroupBody({
   /** Whether the surface showed its missing state: no inspector column then. */
   gone: boolean
   onGone: () => void
+  sheet: SheetState
 }) {
   return (
     <BodyDropZone groupId={groupId} allow={allow}>
-      <Surface groupId={groupId} surface={surface} onClose={onClose} gone={gone} onGone={onGone} />
+      <Surface
+        groupId={groupId}
+        surface={surface}
+        onClose={onClose}
+        gone={gone}
+        onGone={onGone}
+        sheet={sheet}
+      />
     </BodyDropZone>
   )
 }

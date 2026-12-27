@@ -816,10 +816,12 @@ describe("frame", () => {
       expect(frame().mobileView).toBe("chat")
     })
 
-    it("toggleChat flips mobileView", () => {
-      s().toggleChat()
+    it("setMobileView shows either place and leaves a hidden desktop chat hidden", () => {
+      s().setChatHidden(true)
+      s().setMobileView("chat")
       expect(frame().mobileView).toBe("chat")
-      s().toggleChat()
+      expect(frame().chatHidden).toBe(true)
+      s().setMobileView("editor")
       expect(frame().mobileView).toBe("editor")
     })
 
@@ -865,7 +867,7 @@ describe("frame", () => {
   })
 
   it("writes sizes, never mobileView", () => {
-    s().toggleChat()
+    s().setMobileView("chat")
     s().setSizes("shell", [25, 75])
     const written = JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY)!)
     expect(written.state.frame).toEqual({

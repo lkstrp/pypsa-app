@@ -66,6 +66,7 @@ function setup(doc: DocumentResponse) {
       allow={() => false}
       gone={false}
       onGone={vi.fn()}
+      sheet={{ open: false, onClose: vi.fn() }}
     />,
     { stub: http },
   )
@@ -205,6 +206,7 @@ describe("ItemTab", () => {
           allow={() => false}
           gone={false}
           onGone={vi.fn()}
+          sheet={{ open: false, onClose: vi.fn() }}
         />,
         { stub: http },
       )

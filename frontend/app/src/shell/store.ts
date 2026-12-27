@@ -19,11 +19,15 @@ export interface ShellState {
   paletteTarget: string | null
   /** Per project id, the view open beside the rail, if any. */
   views: Record<string, ViewId>
-  /** The view shown in the sheet below `md`. Never persisted. */
-  sheetView: ViewId | null
+  /** Per project id, the view last opened, beside the rail or in the drawer. */
+  lastViews: Record<string, ViewId>
+  /** The phone's sidebar drawer. Never persisted. */
+  drawerOpen: boolean
   openView: (projectId: string, id: ViewId) => void
   closeView: (projectId: string) => void
-  setSheetView: (id: ViewId | null) => void
+  /** Open the drawer, on `view` if given. */
+  openDrawer: (projectId: string, view?: ViewId) => void
+  closeDrawer: () => void
   setPaletteOpen: (open: boolean) => void
   /** Open the palette scoped to a group. */
   openPaletteFor: (groupId: string) => void
@@ -31,7 +35,7 @@ export interface ShellState {
   visitProject: (projectId: string) => void
 }
 
-type ShellData = Pick<ShellState, "recentProjects" | "views">
+type ShellData = Pick<ShellState, "recentProjects" | "views" | "lastViews">
 
 /** String entries only, deduped, order preserved. */
 const cleanIds = (v: unknown): string[] =>
@@ -52,6 +56,7 @@ export function parseShellState(raw: unknown): ShellData {
   return {
     recentProjects: cleanIds(p.recentProjects).slice(0, RECENTS_CAP),
     views: cleanViews(p.views),
+    lastViews: cleanViews(p.lastViews),
   }
 }
 
@@ -62,15 +67,25 @@ export const useShellStore = create<ShellState>()(
       paletteOpen: false,
       paletteTarget: null,
       views: {},
-      sheetView: null,
+      lastViews: {},
+      drawerOpen: false,
 
-      openView: (projectId, id) => set((s) => ({ views: { ...s.views, [projectId]: id } })),
+      openView: (projectId, id) =>
+        set((s) => ({
+          views: { ...s.views, [projectId]: id },
+          lastViews: { ...s.lastViews, [projectId]: id },
+        })),
       closeView: (projectId) =>
         set((s) => {
           const { [projectId]: _drop, ...views } = s.views
           return { views }
         }),
-      setSheetView: (id) => set({ sheetView: id }),
+      openDrawer: (projectId, view) =>
+        set((s) => ({
+          drawerOpen: true,
+          lastViews: view ? { ...s.lastViews, [projectId]: view } : s.lastViews,
+        })),
+      closeDrawer: () => set({ drawerOpen: false }),
 
       setPaletteOpen: (open) =>
         set(open ? { paletteOpen: true } : { paletteOpen: false, paletteTarget: null }),
@@ -91,6 +106,7 @@ export const useShellStore = create<ShellState>()(
     persisted<ShellState, ShellData>("pypsa-sidebar", parseShellState, (s) => ({
       recentProjects: s.recentProjects,
       views: s.views,
+      lastViews: s.lastViews,
     })),
   ),
 )

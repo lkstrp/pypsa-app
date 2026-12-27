@@ -23,7 +23,6 @@ from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     AgentMonitor,
     AgentSession,
-    MonitorKind,
     MonitorState,
     Project,
     ProjectRole,
@@ -523,7 +522,6 @@ async def test_session_submit_returns_the_run_and_arms_a_monitor(
         assert monitor is not None
         assert monitor.session_id == session.id
         assert monitor.subject_id == body.run_id
-        assert monitor.kind == MonitorKind.RUN
         assert monitor.name == "bundle-o1"
         assert monitor.state == MonitorState.ARMED
     assert open_study_of(db, session.id) is not None

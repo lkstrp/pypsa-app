@@ -6,9 +6,10 @@ Combines sub-routers into a single `router` that `main.py` mounts under
 
 from fastapi import APIRouter
 
-from pypsa_app.backend.api.routes.agent import sessions
+from pypsa_app.backend.api.routes.agent import graph, sessions
 
 router = APIRouter()
 router.include_router(sessions.router)
+router.include_router(graph.router)
 
 __all__ = ["router"]

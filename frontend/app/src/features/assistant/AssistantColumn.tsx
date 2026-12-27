@@ -1,15 +1,8 @@
 /** The assistant column of a project workspace, scoped to that project's sessions. */
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, type ReactNode } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "react-router"
-import {
-  ChevronDown,
-  History,
-  MessageSquare,
-  Settings,
-  SquarePen,
-  TriangleAlert,
-} from "lucide-react"
+import { History, MessageSquare, Settings, SquarePen, TriangleAlert } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -22,7 +15,6 @@ import {
 } from "@/components/ui/empty"
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { IconButton } from "@/components/icon-button"
-import { RenameInput } from "@/components/rename-input"
 import { layoutCallbacks, reveal, setTurnUndoer, useChatOnly } from "@/workspace"
 import { useChatShowing } from "@/workspace/use-chat-showing"
 import { undoTurn } from "./undo-turn"
@@ -30,23 +22,17 @@ import { useIsMobile } from "@/lib/hooks/use-mobile"
 import { cn } from "@/lib/utils"
 import { ChatHistoryPopover, type ChatHistorySession } from "./ChatHistoryPopover"
 import { ChatPane } from "./ChatPane"
+import { ChatTitle } from "./ChatTitle"
 import { ModelSettingsHint } from "./ModelSettingsHint"
 import { NewChatComposer } from "./NewChatComposer"
 import { PromptInput } from "./PromptInput"
-import { SessionMenu } from "./SessionMenu"
 import { useStartChat } from "./start-chat"
-import {
-  useCancelAgentSession,
-  useProject,
-  useSessionView,
-  useUpdateAgentSession,
-} from "@/lib/api/queries"
+import { useCancelAgentSession, useProject, useSessionView } from "@/lib/api/queries"
 import { modelsTarget } from "@/lib/model-names"
 import { canEdit } from "@/lib/roles"
 import { useAuth } from "@/lib/stores/auth"
 import { useShortcut } from "@/lib/shortcuts/dispatch"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Surface } from "@/components/ui/surface"
 import { AssistantHeader } from "./AssistantHeader"
 import { assistantGate } from "./gate"
 import { HiddenAgentStatus } from "./HiddenAgentStatus"
@@ -180,52 +166,6 @@ function SessionGone({ projectId }: { projectId: string }) {
   )
 }
 
-/** The active session's name, with a chevron menu for an editor and plain text for a viewer. */
-function SessionTitle({
-  session,
-  canEdit,
-}: {
-  session: ChatHistorySession | undefined
-  canEdit: boolean
-}) {
-  const [renaming, setRenaming] = useState(false)
-  const update = useUpdateAgentSession(session?.id ?? "")
-  if (!session) return <span className="truncate">New chat</span>
-  if (!canEdit) return <span className="truncate">{session.name}</span>
-  // Keep the menu mounted during rename, or Base UI's focus-restore races autoFocus and a spurious blur cancels it.
-  return (
-    <>
-      {renaming && (
-        <RenameInput
-          initial={session.name}
-          label="Session name"
-          onDone={(value) => {
-            setRenaming(false)
-            const name = value?.trim()
-            if (name && name !== session.name) update.mutate({ name })
-          }}
-        />
-      )}
-      <span className={renaming ? "hidden" : "flex min-w-0"}>
-        <SessionMenu
-          session={session}
-          onRename={() => setRenaming(true)}
-          trigger={
-            <Surface
-              variant="inline"
-              render={<button type="button" />}
-              className="flex min-w-0 cursor-pointer items-center gap-1 focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              <span className="truncate">{session.name}</span>
-              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-            </Surface>
-          }
-        />
-      </span>
-    </>
-  )
-}
-
 function ColumnLoading() {
   return (
     <div className="flex flex-col gap-2.5 px-3.5 pt-3.5" data-testid="panel-loading">
@@ -285,9 +225,7 @@ function ColumnBody({ projectId }: { projectId: string }) {
     gated: gate.kind === "gate",
   })
   // With no open chat the title and the new-chat button have nothing to act on.
-  const title = activeId ? (
-    <SessionTitle key={active?.id} session={active} canEdit={canStartSession} />
-  ) : undefined
+  const title = activeId ? <ChatTitle projectId={projectId} /> : undefined
   const headerAction = (
     <HeaderActions
       sessions={sessions ?? []}

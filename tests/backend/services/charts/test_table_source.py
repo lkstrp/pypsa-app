@@ -106,6 +106,13 @@ def test_aggregate_sums_duplicates(tmp_path: Path) -> None:
     assert data.rows == [["a", 1.5], ["b", 5.0]]
 
 
+def test_a_blank_cell_has_no_value_and_a_measured_zero_stays(tmp_path: Path) -> None:
+    path = tmp_path / "blank.csv"
+    path.write_text("country,capacity\nDE,100\nFR,\nPL,nan\nAT,0\nDE,\n")
+    data = _data(_table({"x": "country", "value": "capacity"}, path))
+    assert data.rows == [["DE", 100.0], ["FR", None], ["PL", None], ["AT", 0]]
+
+
 def test_netcdf_reduced_to_time_by_name(tmp_path: Path) -> None:
     path = tmp_path / "t.nc"
     time = pd.date_range("2030-01-01", periods=3, freq="h")

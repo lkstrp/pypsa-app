@@ -22,7 +22,17 @@ if TYPE_CHECKING:
 def git(*args: str, cwd: Path) -> str:
     """Run ``git *args`` in ``cwd`` under a fixed test identity, return stdout."""
     result = subprocess.run(
-        ["git", "-c", "user.email=test@test", "-c", "user.name=test", *args],
+        [
+            "git",
+            "-c",
+            "user.email=test@test",
+            "-c",
+            "user.name=test",
+            # A detached maintenance run would change `.git` while a test copies it.
+            "-c",
+            "maintenance.auto=false",
+            *args,
+        ],
         cwd=cwd,
         check=True,
         capture_output=True,

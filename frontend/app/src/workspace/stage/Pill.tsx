@@ -1,4 +1,5 @@
 import { Columns2, Pin, PinOff, X, XSquare } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { MenuShortcut } from "@/lib/shortcuts/ShortcutKbd"
 import { RenameInput } from "@/components/rename-input"
 import {
@@ -78,6 +79,8 @@ export function Pill({
   index,
   hidden,
   onlyTab,
+  closeButton,
+  canSplit,
   onClose,
   onCloseOthers,
 }: {
@@ -88,6 +91,9 @@ export function Pill({
   /** Overflowed: kept mounted so it can be measured, but not shown. */
   hidden: boolean
   onlyTab: boolean
+  /** The phone's way to close: the More menu and Delete stay the keyboard way. */
+  closeButton: boolean
+  canSplit: boolean
   onClose: () => void
   onCloseOthers: () => void
 }) {
@@ -152,6 +158,21 @@ export function Pill({
             className="size-1.5 shrink-0 rounded-full bg-primary"
           />
         )}
+        {closeButton && (
+          <Button
+            variant="muted"
+            size="icon-xs"
+            aria-label="Close tab"
+            tabIndex={-1}
+            className="-mr-1.5"
+            onClick={(e) => {
+              e.stopPropagation()
+              onClose()
+            }}
+          >
+            <X />
+          </Button>
+        )}
       </ContextMenuTrigger>
       <ContextMenuContent>
         {tab.pinned ? (
@@ -165,14 +186,16 @@ export function Pill({
             Pin
           </ContextMenuItem>
         )}
-        <ContextMenuItem
-          onClick={() => useLayoutStore.getState().newGroup(tab.ref, "right", groupId)}
-          disabled={onlyTab || atCap}
-        >
-          <Columns2 />
-          Move to new group
-          <MenuShortcut id="group.new" />
-        </ContextMenuItem>
+        {canSplit && (
+          <ContextMenuItem
+            onClick={() => useLayoutStore.getState().newGroup(tab.ref, "right", groupId)}
+            disabled={onlyTab || atCap}
+          >
+            <Columns2 />
+            Move to new group
+            <MenuShortcut id="group.new" />
+          </ContextMenuItem>
+        )}
         <ContextMenuSeparator />
         <ContextMenuItem onClick={onClose}>
           <X />

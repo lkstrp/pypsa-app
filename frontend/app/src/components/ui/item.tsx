@@ -57,9 +57,13 @@ const itemVariants = cva(
       // The size classes come after the variant's in the output, so a variant's own padding is restated here.
       { variant: "bubble", size: ["default", "sm", "xs"], class: "px-3 py-[7px]" },
       { variant: "row", size: ["default", "sm", "xs"], class: "gap-[9px] px-3 py-1.5" },
-      { variant: "panel", size: ["default", "sm", "xs"], class: "min-h-8 gap-2.5 px-2.5 py-1" },
+      {
+        variant: "panel",
+        size: ["default", "sm", "xs"],
+        class: "min-h-8 gap-2.5 px-2.5 py-1 max-md:min-h-11",
+      },
       { variant: "option", size: ["default", "sm", "xs"], class: "gap-2 px-1.5 py-1" },
-      { variant: "view", size: ["default", "sm", "xs"], class: "gap-2 px-2 py-0" },
+      { variant: "view", size: ["default", "sm", "xs"], class: "gap-2 px-2 py-0 max-md:min-h-11" },
     ],
     defaultVariants: {
       variant: "default",

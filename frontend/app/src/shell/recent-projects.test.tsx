@@ -46,8 +46,9 @@ describe("useRecentProjects", () => {
 
     const { result } = renderAppHook(() => useRecentProjects(), { stub: http })
 
-    await waitFor(() => expect(result.current.isPending).toBe(false))
-    expect(result.current.projects.map((p) => p.id)).toEqual(["P1", "P2", "P3", "P4", "P5"])
+    await waitFor(() =>
+      expect(result.current.map((p) => p.id)).toEqual(["P1", "P2", "P3", "P4", "P5"]),
+    )
   })
 
   it("still pins the URL project first when recents alone already fill the cap", async () => {
@@ -58,9 +59,10 @@ describe("useRecentProjects", () => {
 
     const { result } = renderAppHook(() => useRecentProjects(), { stub: http })
 
-    await waitFor(() => expect(result.current.isPending).toBe(false))
     // P9 (the URL project, not yet in recents) leads, still capped at five.
-    expect(result.current.projects.map((p) => p.id)).toEqual(["P9", "P1", "P2", "P3", "P4"])
+    await waitFor(() =>
+      expect(result.current.map((p) => p.id)).toEqual(["P9", "P1", "P2", "P3", "P4"]),
+    )
   })
 
   it("drops ids the project lookup no longer returns", async () => {
@@ -69,7 +71,6 @@ describe("useRecentProjects", () => {
 
     const { result } = renderAppHook(() => useRecentProjects(), { stub: http })
 
-    await waitFor(() => expect(result.current.isPending).toBe(false))
-    expect(result.current.projects.map((p) => p.id)).toEqual(["P1"])
+    await waitFor(() => expect(result.current.map((p) => p.id)).toEqual(["P1"]))
   })
 })

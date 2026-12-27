@@ -128,8 +128,8 @@ interface LayoutStore {
 
   /** Panel sizes, chatHidden, the mobile view and the group cap. Only sizes and chatHidden persist. */
   frame: FrameState
-  /** Flip the mobile view between stage and assistant. The desktop column is always there. */
-  toggleChat: () => void
+  /** Show the stage or the assistant on a phone. The desktop column is always there. */
+  setMobileView: (view: FrameState["mobileView"]) => void
   showChat: () => void
   /** Collapse or restore the desktop chat column. */
   setChatHidden: (v: boolean) => void
@@ -398,11 +398,10 @@ export const useLayoutStore = create<LayoutStore>()(
         const recent = [ref, ...slice.recent.filter((r) => M.refKey(r) !== key)]
         return { ...slice, recent: recent.slice(0, M.RECENT_CAP) }
       })
+    const setMobileView = (view: FrameState["mobileView"]) =>
+      set((s) => (s.frame.mobileView === view ? s : { frame: { ...s.frame, mobileView: view } }))
     /** A surface opened behind the mobile full-frame chat must not stay hidden. */
-    const showEditor = () =>
-      set((s) =>
-        s.frame.mobileView === "editor" ? s : { frame: { ...s.frame, mobileView: "editor" } },
-      )
+    const showEditor = () => setMobileView("editor")
 
     const groupOf = (ref: M.SurfaceRef) => (l: M.Layout) => M.findTabGroup(l, ref)?.id
     const maxGroups = (): number => useLayoutStore.getState().frame.maxGroups
@@ -686,13 +685,7 @@ export const useLayoutStore = create<LayoutStore>()(
           return { ...slice, dirty }
         }),
 
-      toggleChat: () =>
-        set((s) => ({
-          frame: {
-            ...s.frame,
-            mobileView: s.frame.mobileView === "chat" ? "editor" : "chat",
-          },
-        })),
+      setMobileView,
       showChat: () =>
         set((s) => ({
           frame: { ...s.frame, mobileView: "chat", chatHidden: false },

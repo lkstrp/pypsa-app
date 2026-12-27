@@ -22,15 +22,17 @@ export function ProjectNameCell({
           aria-label="Visible to everyone on this instance"
         />
       )}
-      <div className="min-w-0">
-        <div className="max-w-72 truncate font-medium">{project.name}</div>
-        {/* Shows the path, the only thing telling apart two checkouts of the same workflow. */}
-        {project.path && (
-          <div className="truncate font-mono text-xs text-muted-foreground">{project.path}</div>
-        )}
+      <div className="flex min-w-0 flex-col items-start md:flex-row md:items-center md:gap-2">
+        <div className="max-w-full min-w-0">
+          <div className="truncate font-medium md:max-w-72">{project.name}</div>
+          {/* Shows the path, the only thing telling apart two checkouts of the same workflow. */}
+          {project.path && (
+            <div className="truncate font-mono text-xs text-muted-foreground">{project.path}</div>
+          )}
+        </div>
+        {/* Registered directories can be moved or removed outside the app. */}
+        {project.path_missing && <Badge variant="destructive">directory missing</Badge>}
       </div>
-      {/* Registered directories can be moved or removed outside the app. */}
-      {project.path_missing && <Badge variant="destructive">directory missing</Badge>}
     </div>
   )
 }

@@ -62,10 +62,12 @@ from pypsa_app.backend.services.assistant import (
     turn_open,
     turn_undo,
     versions,
+    walk,
 )
 from pypsa_app.backend.services.assistant import files as agent_files
 from pypsa_app.backend.services.assistant import fork as agent_fork
 from pypsa_app.backend.services.assistant.backends import add_backend
+from pypsa_app.backend.services.assistant.graph import chat_graph
 from pypsa_app.backend.services.assistant.session import create_session
 from pypsa_app.backend.services.boards import service as boards_service
 from pypsa_app.backend.services.boards.address import (
@@ -570,6 +572,9 @@ READS: dict[str, Call] = {
     ),
     "stage.resolve_shown": lambda s, a: stage.resolve_shown(
         s.db, a, f"report:{s.document_slug}"
+    ),
+    "walk.read_walk": lambda s, a: walk.read_walk(
+        s.db, a, s.session.id, "s1", chat_graph()
     ),
 }
 

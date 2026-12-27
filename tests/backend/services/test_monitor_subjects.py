@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.models import (
-    MonitorKind,
     MonitorState,
     RunStatus,
     utcnow,
@@ -33,7 +32,6 @@ def test_armed_subject_ids_returns_only_the_users_own_armed_subjects(
     arm_monitor(
         db,
         session=session,
-        kind=MonitorKind.RUN,
         subject_id=armed_run.id,
         name="a.yaml",
         message="watching",
@@ -42,7 +40,6 @@ def test_armed_subject_ids_returns_only_the_users_own_armed_subjects(
     fired = arm_monitor(
         db,
         session=session,
-        kind=MonitorKind.RUN,
         subject_id=fired_run.id,
         name="b.yaml",
         message="watching",
@@ -51,7 +48,6 @@ def test_armed_subject_ids_returns_only_the_users_own_armed_subjects(
     arm_monitor(
         db,
         session=other_session,
-        kind=MonitorKind.RUN,
         subject_id=other_run.id,
         name="c.yaml",
         message="watching",

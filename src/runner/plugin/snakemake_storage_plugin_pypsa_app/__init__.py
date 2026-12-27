@@ -20,6 +20,7 @@ output is a symlink straight to the blob.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import errno
 import hashlib
@@ -27,6 +28,7 @@ import os
 import shutil
 import time
 import uuid
+import weakref
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -170,6 +172,23 @@ class StorageProvider(StorageProviderBase):
         self.client: StoreClient | None = None
         # Set by the first Unreachable, after which no remote call is made.
         self.offline = False
+        # Local paths fetched so far, per task: Snakemake fetches each job's outputs
+        # in a task of its own, while two jobs can share a cache key.
+        self._fetched: weakref.WeakKeyDictionary[
+            asyncio.Task[Any] | None, list[Path]
+        ] = weakref.WeakKeyDictionary()
+
+    def note_fetched(self, local: Path) -> None:
+        self._fetched.setdefault(asyncio.current_task(), []).append(local)
+
+    def undo_fetched(self) -> None:
+        """Remove the outputs the current task fetched.
+
+        Snakemake fetches a rule's outputs one by one and runs the rule on the first
+        miss, which would then write through the links into read-only blobs.
+        """
+        for local in self._fetched.pop(asyncio.current_task(), []):
+            _remove_path(local)
 
     def online_client(self, host: str) -> StoreClient | None:
         """Return the store client for `host`, None for no host or once offline."""
@@ -334,7 +353,10 @@ class StorageObject(StorageObjectRead, StorageObjectWrite):
         return None
 
     def exists(self) -> bool:
-        return self._local_exists() or self._pull()
+        if self._local_exists() or self._pull():
+            return True
+        self.provider.undo_fetched()
+        return False
 
     def _host(self) -> str:
         return urlparse(self.query).netloc
@@ -464,6 +486,7 @@ class StorageObject(StorageObjectRead, StorageObjectWrite):
 
     def retrieve_object(self) -> None:
         local = self.local_path()
+        self.provider.note_fetched(local)
         pointer = self._pointer()
         if pointer.is_dir():
             _remove_path(local)

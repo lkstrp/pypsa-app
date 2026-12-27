@@ -118,7 +118,6 @@ async def test_monitor_instructions_reach_the_model_request(
             armed=[
                 ArmedMonitor(
                     id="mon-1",
-                    kind="run",
                     subject_id="run-1",
                     name="a.yaml",
                     started_at="2026-01-01T00:00:00",
@@ -126,7 +125,6 @@ async def test_monitor_instructions_reach_the_model_request(
                 ),
                 ArmedMonitor(
                     id="mon-2",
-                    kind="run",
                     subject_id="run-9",
                     name="c.yaml",
                     started_at="2026-01-01T00:05:00",
@@ -143,8 +141,6 @@ async def test_monitor_instructions_reach_the_model_request(
         "Armed monitors, already waking this session, never re-arm one "
         "(a listed live run allows one `get_run_status` read per turn):"
     ) in instructions
-    # A monitor's own kind renders, not a word hardcoded regardless of it, so
-    # a task monitor is never read as a run.
     assert "run a.yaml, id run-1, monitor mon-1" in instructions
     assert "armed 2026-01-01T00:00:00, deadline none" in instructions
     assert "run c.yaml, id run-9, monitor mon-2" in instructions

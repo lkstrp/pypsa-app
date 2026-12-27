@@ -15,7 +15,7 @@ Range.prototype.getBoundingClientRect = () => new DOMRect()
 
 let editor: Editor
 
-function Harness({ content }: { content: string }) {
+function Harness({ content, onJump }: { content: string; onJump?: () => void }) {
   const [instance] = useState(() => newReportEditor({ content, editable: true }))
   useEffect(() => {
     editor = instance
@@ -24,7 +24,7 @@ function Harness({ content }: { content: string }) {
   return (
     <div className="report-doc">
       <EditorContent editor={instance} />
-      <Outline editor={instance} />
+      <Outline editor={instance} onJump={onJump} />
     </div>
   )
 }
@@ -47,6 +47,15 @@ describe("Outline", () => {
     const scrollIntoView = vi.spyOn(HTMLElement.prototype, "scrollIntoView")
     await userEvent.click(sub)
     expect(scrollIntoView).toHaveBeenCalled()
+  })
+
+  it("reports a jump to its host", async () => {
+    const onJump = vi.fn()
+    render(<Harness content={"## Section One"} onJump={onJump} />)
+
+    await userEvent.click(await screen.findByRole("button", { name: "Section One" }))
+
+    expect(onJump).toHaveBeenCalledOnce()
   })
 
   it("refreshes after a non-emitting setContent (conflict adoption), not just a normal edit", async () => {

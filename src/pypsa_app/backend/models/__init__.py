@@ -19,7 +19,6 @@ from pypsa_app.backend.models.agent import (
     AgentRun,
     AgentSession,
     MessageStatus,
-    MonitorKind,
     MonitorState,
     TitleSource,
 )
@@ -101,7 +100,6 @@ __all__ = [
     "LedgerKind",
     "MessageStatus",
     "Meter",
-    "MonitorKind",
     "MonitorState",
     "NetworkSourceVerdict",
     "PendingSignup",

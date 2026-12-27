@@ -38,8 +38,9 @@ export function UrlSync({ settled = 0 }: { settled?: number }) {
   const { projectId } = useParams()
   const location = pathname + search + hash
   const isMobile = useIsMobile()
-  useShortcut("layout.undo", undoLayout)
-  useShortcut("layout.redo", redoLayout)
+  // A phone has no layout undo.
+  useShortcut("layout.undo", undoLayout, !isMobile)
+  useShortcut("layout.redo", redoLayout, !isMobile)
 
   const current = useRef(location)
   current.current = location
@@ -183,7 +184,7 @@ export function UrlSync({ settled = 0 }: { settled?: number }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layout, settled, projectId])
 
-  // A passive effect, since AppShell's cleanup would close a sheet opened any earlier.
+  // A passive effect, since AppShell's cleanup would close a drawer opened any earlier.
   useEffect(() => {
     const id = retiredFor.current
     if (!id) return

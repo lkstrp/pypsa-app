@@ -453,7 +453,7 @@ describe("AppRoutes bare project route", () => {
     populated()
 
     expect(await screen.findByRole("group", { name: /start/i })).toBeVisible()
-    expect(screen.getByRole("button", { name: "Show assistant" })).toBeInTheDocument()
+    expect(screen.getByRole("group", { name: "Show" })).toBeInTheDocument()
   })
 
   it("keeps a half-typed message in the workspace composer across a visit to Settings", async () => {
@@ -682,9 +682,11 @@ describe("AppRoutes run page", () => {
           runs: [runRef()],
         })
       })
-      expect(await screen.findByRole("button", { name: "Switch project" })).toHaveTextContent(
-        "Acme",
-      )
+      const { default: userEvent } = await import("@testing-library/user-event")
+      await userEvent.click(await screen.findByRole("button", { name: "Open sidebar" }))
+      const switcher = await screen.findByRole("button", { name: "Switch project" })
+      // The rail's mark is the project's first letter.
+      await waitFor(() => expect(switcher).toHaveTextContent("A"))
     } finally {
       window.innerWidth = width
     }

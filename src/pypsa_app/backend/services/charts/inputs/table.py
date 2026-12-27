@@ -237,12 +237,13 @@ class TableSource:
             msg = f"value column {value!r} is not numeric"
             raise UnprocessableError(msg)
         keys = list(dict.fromkeys(keys))
-        grouped = (
-            frame.groupby(keys, sort=False, dropna=False)[value]
-            .agg(query.aggregate)
-            .reset_index()
-            .rename(columns={value: VALUE})
+        groups = frame.groupby(keys, sort=False, dropna=False)[value]
+        combined = (
+            groups.sum(min_count=1)
+            if query.aggregate == "sum"
+            else groups.agg(query.aggregate)
         )
+        grouped = combined.reset_index().rename(columns={value: VALUE})
         if query.scale is not None:
             grouped[VALUE] *= query.scale
         require_within_row_limit(len(grouped))

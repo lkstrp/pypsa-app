@@ -117,6 +117,8 @@ export default function ProjectsListPage() {
           primary={{
             header: "Name",
             sortField: "name",
+            // Takes the leftover width on a phone, so long names end in an ellipsis.
+            className: "max-md:w-full max-md:max-w-0",
             cell: (p) => <ProjectNameCell project={p} showVisibility={authEnabled} />,
           }}
           rowKey={(p) => p.id}
