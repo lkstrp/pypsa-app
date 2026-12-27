@@ -332,7 +332,7 @@ def test_a_side_branch_step_says_who_spawned_it_and_whether_it_blocks(
 def test_the_turn_input_carries_the_start_walk_only_with_tracing_on(
     db: Session, level: str
 ) -> None:
-    settings_override(mode="local", agent={"llm_api_key": "sk-test"})
+    settings_override(mode="server", agent={"llm_api_key": "sk-test"})
     seed_agent_models(db, "test")
     message = seed_turn(db)
     telemetry.configure(InMemorySpanExporter(), level=level)
