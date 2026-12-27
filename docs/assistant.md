@@ -47,18 +47,20 @@ confirmation the same way.
 Beside a reply, the assistant may point at one figure that carries the reply's point, and never
 twice at the same one in a session. Say "no charts" and it stops for the rest of the session.
 
-Reports, maps and charts are documents: a save adds a version, and the assistant's saves are
-marked "with the assistant" and carry the chat they came from. While one person types in a report
-or edits a map, the autosaves keep about one version per ten minutes, plus the last. A save made
-from an older version than the current one is refused with the current document, and the assistant
-reads it again before retrying. A chart on a board must keep fitting it: a save the board would not
-place is refused. Undo on a turn's card takes back what that turn wrote to documents: a document the turn
-created is deleted, and one it edited gets a new version holding the text from before the turn,
-written by the user who undid it. A chart the turn created stays while a board or a report uses it
-or when someone kept it, and stays unlisted when the reply shows it. An earlier chat chart the turn
-put on a board or in a report leaves the project's lists again under the same conditions. A document someone changed after the turn is left as it is, and
-the card says so. Other people's versions are never removed, so Restore in the document's history
-brings any of them back.
+Reports, maps and charts are documents: a save adds a version, and the assistant's saves are marked
+"with the assistant" and carry the chat they came from. While one person types in a report or edits
+a map, the autosaves keep about one version per ten minutes, plus the last. A save made from an
+older version than the current one is refused with the current document, and the assistant reads it
+again before retrying. A chart on a board must keep fitting it: a save the board would not place is
+refused. A turn that changed tracked files ends in a commit, and Undo on its card adds a commit that
+reverts it (see [History](workdirs.md#history)). Undo also takes back what that turn wrote to
+documents: a document the turn created is deleted, and one it edited gets a new version holding the
+text from before the turn, written by the user who undid it. A chart the turn created stays while a
+board or a report uses it or when someone kept it, and stays unlisted when the reply shows it. An
+earlier chat chart the turn put on a board or in a report leaves the project's lists again under the
+same conditions. A document someone changed after the turn is left as it is, and the card says so.
+Other people's versions are never removed, so Restore in the document's history brings any of them
+back.
 
 History is a section of the inspector on a report or map tab. It names the author, "with the
 assistant" where it applies, and "from a chat by <name>", then lists the versions newest first,

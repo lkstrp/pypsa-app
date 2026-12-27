@@ -42,6 +42,7 @@ from pypsa_app.backend.models.projects import (
     ProjectMember,
     ProjectRole,
     SourceState,
+    WorkdirWrite,
     WorkflowTemplate,
 )
 from pypsa_app.backend.models.runs import (
@@ -137,6 +138,7 @@ __all__ = [
     "UserStatus",
     "VerdictKind",
     "Wallet",
+    "WorkdirWrite",
     "WorkflowTemplate",
     "backend_allowlist",
     "email_matches",

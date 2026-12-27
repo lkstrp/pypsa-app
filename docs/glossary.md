@@ -30,14 +30,33 @@ server project binds at creation. A template is read-only and holds no history.
 ## Fill
 
 The one-time step that gives a template-bound project its own source: the template's files and a
-git history of one commit, written into the project's workdir and recorded as a snapshot. It runs
+git history of one commit, written into the project's workdir and recorded as a snapshot. That
+commit starts the project history, and edits made before the fill are committed on top. It runs
 on the first need for the source and never again. See
 [workdirs](workdirs.md#unfilled-and-filled-projects).
 
+## Project history
+
+The git commits the app keeps on top of the commit a project started from: on a branch of its own
+in an app-owned project, on `refs/pypsa-app/history` in a registered directory. See
+[workdirs](workdirs.md#history).
+
+## Turn commit
+
+A commit of the files an assistant turn changed or added, except ignored ones, authored by the
+assistant identity on behalf of the user. A turn that starts a run also commits before that run, so
+it can have more than one. Only the end commit's subject comes from the reply's closing text. A turn
+that changed none has no commit.
+
+## Outside commit
+
+The commit of changed and new files, except ignored ones, that came from outside a turn, such as
+an upload or a run writing into the project, authored by the user it is credited to.
+
 ## Snapshot
 
-One version of a project's tree: every file by path, content hash, size, mtime and mode, plus a
-git bundle of the checkout's history. For a project filled from a template the bundle holds only
+One version of a project's tree: every file by path, content hash, size, mtime and mode, plus the
+checkout's commit and a git bundle of its history. For a project filled from a template the bundle holds only
 what the project added, and a restore needs the template's bundle first. A snapshot holds no bytes
 itself, only names of blobs.
 

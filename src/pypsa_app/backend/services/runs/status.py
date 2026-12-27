@@ -47,6 +47,7 @@ REASON_GIT_UNREADABLE = (
 REASON_WORKDIR_UNAVAILABLE = (
     "The project files could not be restored from the store, try again later"
 )
+REASON_COMMIT_FAILED = "The project's changes could not be committed, try again later"
 REASON_NONZERO_EXIT = "snakemake exited with code {code}"
 REASON_PROCESS_DIED = "The snakemake process ended without reporting an exit code"
 REASON_JOB_UNKNOWN = "The execution backend no longer knows the job"
@@ -158,6 +159,7 @@ __all__ = [
     "REASON_ADOPTION_FAILED",
     "REASON_BACKEND_UNREACHABLE",
     "REASON_BUDGET",
+    "REASON_COMMIT_FAILED",
     "REASON_GIT_UNREADABLE",
     "REASON_JOB_UNKNOWN",
     "REASON_NONZERO_EXIT",

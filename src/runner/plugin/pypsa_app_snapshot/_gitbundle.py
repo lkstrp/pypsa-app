@@ -96,10 +96,11 @@ def _has_repo(workdir: Path) -> bool:
     return (workdir / ".git" / "HEAD").is_file()
 
 
-def head_commit(workdir: Path) -> str | None:
+def head_commit(workdir: Path, ref: str | None = None) -> str | None:
     """Return the commit HEAD names, None without a repository or before its first one.
 
-    Raises `GitError` for a `.git` that is there but cannot be read.
+    A `ref` that exists is read in HEAD's place. Raises `GitError` for a `.git`
+    or `ref` that is there but cannot be read.
     """
     dot_git = workdir / ".git"
     try:
@@ -112,13 +113,20 @@ def head_commit(workdir: Path) -> str | None:
         # A `.git` file names a repository elsewhere, which is never followed.
         msg = f".git is not a readable folder: {exc.strerror}"
         raise GitError(msg) from exc
+    if ref and _has_repo(workdir):
+        # `show-ref --exists` would need git 2.43.
+        listed = git(workdir, "for-each-ref", "--format=%(refname)", ref)
+        # A broken ref is only named on stderr.
+        if listed.stdout or ref in listed.stderr:
+            found = git(workdir, "rev-parse", "--verify", f"{ref}^{{commit}}")
+            return found.stdout.strip()
     head = git(workdir, "rev-parse", "-q", "--verify", "HEAD^{commit}", check=False)
     if head.returncode == 0:
         return head.stdout.strip()
     branch = git(workdir, "symbolic-ref", "-q", "HEAD", check=False).stdout.strip()
     if branch:
-        ref = git(workdir, "show-ref", "--exists", branch, check=False)
-        if ref.returncode == _REF_MISSING:
+        shown = git(workdir, "show-ref", "--exists", branch, check=False)
+        if shown.returncode == _REF_MISSING:
             return None
     msg = f"HEAD names no readable commit: {head.stderr.strip()}"
     raise GitError(msg)
@@ -172,8 +180,6 @@ def create_thin_bundle(workdir: Path, dest: Path, pin: str) -> None:
     tmp = dest.with_suffix(".tmp")
     branch = git(workdir, "symbolic-ref", "-q", "HEAD", check=False).stdout.strip()
     with _shallow_refs(workdir):
-        # A turn anchor is a tree, and only `^<tree>` keeps the pin's files out of it.
-        pin_tree = git(workdir, "rev-parse", "--verify", f"{pin}^{{tree}}").stdout
         refs = [f"{git(workdir, 'rev-parse', 'HEAD').stdout.strip()} HEAD"]
         refs += git(
             workdir,
@@ -184,7 +190,7 @@ def create_thin_bundle(workdir: Path, dest: Path, pin: str) -> None:
         ).stdout.splitlines()
         tips = [ref.split(" ", 1)[0] for ref in refs]
         header = "\n".join(["# v2 git bundle", f"-{pin}", *refs])
-        revs = "\n".join([*tips, f"^{pin}", f"^{pin_tree.strip()}"])
+        revs = "\n".join([*tips, f"^{pin}"])
         try:
             with tmp.open("wb") as out:
                 out.write(f"{header}\n\n".encode())
@@ -315,7 +321,7 @@ _LINK_MODE = "120000"
 
 @dataclass(frozen=True)
 class HeadState:
-    """What the checkout's HEAD holds."""
+    """What the checkout's latest commit holds."""
 
     sha: str
     tracked: frozenset[str]
@@ -331,12 +337,12 @@ def _sendable(path: str, target: str) -> bool:
     return path_problem(path) is None
 
 
-def head_state(workdir: Path) -> HeadState | None:
-    """Return the state of HEAD, None without a repository or commit.
+def head_state(workdir: Path, ref: str | None = None) -> HeadState | None:
+    """Return the state of the commit `head_commit` names, None without one.
 
     The paths and links are those of the commit's tree, not of the index.
     """
-    sha = head_commit(workdir)
+    sha = head_commit(workdir, ref)
     if sha is None:
         return None
     tracked: set[str] = set()

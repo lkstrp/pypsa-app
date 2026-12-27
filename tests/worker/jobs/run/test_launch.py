@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import uuid
 from datetime import timedelta
 from pathlib import Path
@@ -23,11 +24,13 @@ from pypsa_app.backend.models import (
     RunStatus,
 )
 from pypsa_app.backend.schemas.store import SnapshotPublish
+from pypsa_app.backend.services.projects.publish import publish_project
 from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.compute import BackendBusyError
 from pypsa_app.backend.services.runs.console import _files
 from pypsa_app.backend.services.runs.record import job_rows
 from pypsa_app.backend.services.runs.status import (
+    REASON_COMMIT_FAILED,
     REASON_GIT_UNREADABLE,
     REASON_JOB_UNKNOWN,
     REASON_PREPARATION_FAILED,
@@ -35,7 +38,12 @@ from pypsa_app.backend.services.runs.status import (
 )
 from pypsa_app.backend.services.store.snapshots import publish_snapshot
 from pypsa_app.backend.services.store.tier import durable_tier
-from pypsa_app.backend.workdir.paths import exclude_app_dir, project_dir
+from pypsa_app.backend.workdir import history
+from pypsa_app.backend.workdir.paths import (
+    exclude_app_dir,
+    project_dir,
+    rebuild_marker,
+)
 from pypsa_app.worker.jobs import run as run_job
 from pypsa_app.worker.jobs.run import _launch, _monitor
 from runner import _control as control
@@ -57,7 +65,7 @@ from tests.support.fakes.compute import (
     install_fake_backend,
 )
 from tests.support.fakes.transport import FakeTransport
-from tests.support.git import git
+from tests.support.git import block_app_ref, git
 from tests.support.jobs import assert_one_archive_log
 from tests.support.settings import settings_override
 from tests.support.timing import FakeClock, fast_timing
@@ -538,6 +546,13 @@ def _commit_checkout(project: Project) -> str:
     return git("rev-parse", "HEAD", cwd=wd)
 
 
+def _filled_checkout(db: Session, project: Project) -> str:
+    """Give a provisioned project a checkout and record its pin."""
+    project.workflow_sha = _commit_checkout(project)
+    db.commit()
+    return project.workflow_sha
+
+
 def _handed(fake: FakeComputeBackend) -> list[str | None]:
     return [spec.git_sha for _job_id, spec in fake.created]
 
@@ -578,6 +593,120 @@ async def test_shared_mode_hands_over_the_checkouts_commit(db: Session) -> None:
     assert _handed(fake) == [sha]
 
 
+async def test_a_registered_folder_hands_over_the_app_refs_commit(
+    db: Session, tmp_path: Path
+) -> None:
+    wd = tmp_path / "registered"
+    wd.mkdir()
+    project = _project(db, path=str(wd))
+    head = _commit_checkout(project)
+    (wd / "Snakefile").write_text("rule changed:\n")
+    commit = history.commit_paths(
+        project, None, author=history.ASSISTANT, subject="change", trailers=[]
+    )
+    run = _queued_run(db, project, _backend(db), workflow=str(wd))
+    fake = _one_shot_fake()
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    assert _handed(fake) == [commit]
+    assert commit != head
+
+
+@pytest.mark.parametrize("shares_storage", [True, False], ids=["local", "remote"])
+def test_a_change_made_while_queued_is_committed_and_launched(
+    db: Session, *, shares_storage: bool
+) -> None:
+    project = _project(db)
+    pin = _filled_checkout(db, project)
+    run = _queued_run(db, project, _backend(db), git_sha=pin)
+    (project_dir(project) / "Snakefile").write_text("rule changed:\n")
+    fake = FakeComputeBackend(
+        [JobStatusResponse(job_id="x", state="exited", exit_code=0)],
+        shares_storage=shares_storage,
+    )
+    install_fake_backend(fake)
+
+    run_job.entry(run.id)
+
+    commit = git("rev-parse", "HEAD", cwd=project_dir(project))
+    assert commit != pin
+    assert _handed(fake) == [commit]
+
+
+def test_a_half_rebuilt_workdir_is_finished_before_the_commit(db: Session) -> None:
+    project = _project(db)
+    pin = _filled_checkout(db, project)
+    publish_project(project.id)
+    wd = project_dir(project)
+    (wd / "Snakefile").unlink()
+    rebuild_marker(wd).touch()
+    run = _queued_run(db, project, _backend(db), git_sha=pin)
+    fake = _one_shot_fake()
+    install_fake_backend(fake)
+
+    run_job.entry(run.id)
+
+    assert _handed(fake) == [pin]
+    assert (wd / "Snakefile").read_text() == "rule all:\n"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+def test_a_run_names_the_file_its_commit_refused(db: Session, tmp_path: Path) -> None:
+    wd = tmp_path / "registered"
+    project = _project(db, path=str(wd))
+    _commit_checkout(project)
+    run = _queued_run(db, project, _backend(db), workflow=str(wd))
+    (wd / "secret.yaml").write_text("a: 1\n")
+    (wd / "secret.yaml").chmod(0)
+    install_fake_backend(_one_shot_fake())
+
+    run_job.entry(run.id)
+
+    db.expire_all()
+    row = db.get(Run, run.id)
+    assert row.status == RunStatus.FAILED
+    assert row.status_reason.startswith(
+        "The app has no permission to read 'secret.yaml'"
+    )
+
+
+def test_a_failing_commit_at_launch_fails_the_run(db: Session, tmp_path: Path) -> None:
+    wd = tmp_path / "registered"
+    project = _project(db, path=str(wd))
+    _commit_checkout(project)
+    run = _queued_run(db, project, _backend(db), workflow=str(wd))
+    (wd / "Snakefile").write_text("rule changed:\n")
+    block_app_ref(wd)
+    fake = _one_shot_fake()
+    install_fake_backend(fake)
+
+    run_job.entry(run.id)
+
+    db.expire_all()
+    row = db.get(Run, run.id)
+    assert (row.status, row.status_reason) == (
+        RunStatus.FAILED,
+        REASON_COMMIT_FAILED,
+    )
+    assert fake.created == []
+
+
+def test_an_adopted_run_commits_nothing(db: Session) -> None:
+    project = _project(db)
+    pin = _filled_checkout(db, project)
+    run = _queued_run(db, project, _backend(db))
+    run.status = RunStatus.RUNNING
+    db.commit()
+    (project_dir(project) / "Snakefile").write_text("rule changed:\n")
+    install_fake_backend(_one_shot_fake())
+
+    run_job.entry(run.id)
+
+    assert git("rev-parse", "HEAD", cwd=project_dir(project)) == pin
+
+
 @pytest.mark.parametrize("busy", [False, True], ids=["unavailable", "busy"])
 async def test_only_a_busy_host_makes_a_retried_launch_read_the_commit_again(
     db: Session, *, busy: bool
@@ -611,6 +740,64 @@ async def test_only_a_busy_host_makes_a_retried_launch_read_the_commit_again(
     second = git("rev-parse", "HEAD~1", cwd=project_dir(project)) if busy else sha
     assert (second != sha) is busy
     assert _handed(fake) == [sha, second]
+
+
+@pytest.mark.parametrize("during", ["busy", "install"])
+async def test_a_change_made_while_launching_is_committed_and_launched(
+    db: Session, during: str
+) -> None:
+    project = _project(db)
+    pin = _filled_checkout(db, project)
+    wd = project_dir(project)
+
+    class _EditedMeanwhile(FakeComputeBackend):
+        async def ensure_env(self, workdir: str) -> None:
+            if during == "install" or self.created:
+                (wd / "Snakefile").write_text("rule changed:\n")
+
+    run = _queued_run(db, project, _backend(db), git_sha=pin)
+    fake = _EditedMeanwhile(
+        [
+            *([BackendBusyError("no free slot")] if during == "busy" else []),
+            JobStatusResponse(job_id="x", state="exited", exit_code=0),
+        ]
+    )
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    launched = _handed(fake)[-1]
+    assert git("show", f"{launched}:Snakefile", cwd=wd) == "rule changed:"
+
+
+async def test_a_failing_commit_while_launching_fails_the_run(
+    db: Session, tmp_path: Path
+) -> None:
+    wd = tmp_path / "registered"
+    project = _project(db, path=str(wd))
+    _commit_checkout(project)
+
+    class _EditedDuringInstall(FakeComputeBackend):
+        async def ensure_env(self, workdir: str) -> None:
+            (wd / "Snakefile").write_text("rule changed:\n")
+            block_app_ref(wd)
+
+    run = _queued_run(db, project, _backend(db), workflow=str(wd))
+    fake = _EditedDuringInstall(
+        [JobStatusResponse(job_id="x", state="exited", exit_code=0)]
+    )
+    install_fake_backend(fake)
+
+    with pytest.raises(run_job.PreparationError):
+        await _execute(run)
+
+    db.expire_all()
+    row = db.get(Run, run.id)
+    assert (row.status, row.status_reason) == (
+        RunStatus.FAILED,
+        REASON_COMMIT_FAILED,
+    )
+    assert fake.created == []
 
 
 async def test_the_commit_is_read_after_the_environment_install(db: Session) -> None:
@@ -766,6 +953,7 @@ async def test_drain_measures_consumed_bytes_not_characters() -> None:
     spec = run_job.RunSpec(
         run_id=uuid.uuid4(),
         project_id=uuid.uuid4(),
+        user_id=None,
         backend_id=uuid.uuid4(),
         backend_name="b",
         workdir=Path("/tmp/does-not-matter"),
@@ -798,6 +986,7 @@ async def test_drain_applies_an_event_line_over_the_tail_limit() -> None:
     spec = run_job.RunSpec(
         run_id=run_id,
         project_id=uuid.uuid4(),
+        user_id=None,
         backend_id=uuid.uuid4(),
         backend_name="b",
         workdir=Path(workdir),
@@ -834,6 +1023,7 @@ async def _drain_console(output: bytes, *, running: bool) -> tuple[str, int, boo
     spec = run_job.RunSpec(
         run_id=run_id,
         project_id=uuid.uuid4(),
+        user_id=None,
         backend_id=uuid.uuid4(),
         backend_name="b",
         workdir=Path(workdir),

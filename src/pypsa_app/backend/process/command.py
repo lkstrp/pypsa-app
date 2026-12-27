@@ -15,8 +15,9 @@ from __future__ import annotations
 import asyncio
 import os
 import subprocess
+import tempfile
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, BinaryIO
 
 from pypsa_app.backend.errors import UnavailableError, UnprocessableError
 from runner import GIT_ENV_NAMES, hardened_env
@@ -29,7 +30,30 @@ if TYPE_CHECKING:
 GIT_TIMEOUT = 120.0
 
 # The identity a handful of git commands insist on, harmless for the rest.
-_GIT_IDENTITY = ("-c", "user.email=pypsa-app@localhost", "-c", "user.name=pypsa-app")
+GIT_APP_NAME = "pypsa-app"
+GIT_APP_EMAIL = "pypsa-app@localhost"
+_GIT_IDENTITY = ("-c", f"user.email={GIT_APP_EMAIL}", "-c", f"user.name={GIT_APP_NAME}")
+
+# For calls whose result must depend on neither the host's nor the repo's settings.
+_ISOLATED_ENV = {
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_SYSTEM": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_NO_REPLACE_OBJECTS": "1",
+    # A fetch of a missing object could run the repo's `core.sshCommand`.
+    "GIT_NO_LAZY_FETCH": "1",
+}
+# The two files are named because git reads them from XDG without any config.
+_ISOLATED_ARGS = (
+    "--git-dir=.git",
+    "--work-tree=.",
+    "-c",
+    f"core.excludesFile={os.devnull}",
+    "-c",
+    f"core.attributesFile={os.devnull}",
+    "-c",
+    "i18n.commitEncoding=UTF-8",
+)
 
 
 @dataclass(frozen=True)
@@ -46,7 +70,7 @@ class CommandResult:
         return self.returncode == 0
 
 
-def run_command(
+def run_command(  # noqa: PLR0913  # keyword-only options of one subprocess
     argv: Sequence[str],
     *,
     cwd: Path,
@@ -55,6 +79,8 @@ def run_command(
     check: bool = True,
     inherit: Collection[str] | None = None,
     exact: bool = False,
+    stdin: bytes | BinaryIO | None = None,
+    stdout: BinaryIO | None = None,
 ) -> CommandResult:
     """Run `argv` in `cwd`, capturing its output.
 
@@ -66,7 +92,24 @@ def run_command(
     when `check`, else comes back as a `returncode=127` result. A timeout
     always raises `UnavailableError`, `check` or not. `exact` decodes stdout as
     a file name, so a path read from it names the same file when passed back.
+    `stdin` is the input, as bytes or an open file read from its position.
+    `stdout` is an open file that takes the output, the result's is then empty.
     """
+    if isinstance(stdin, bytes):
+        with tempfile.TemporaryFile() as spool:
+            spool.write(stdin)
+            spool.seek(0)
+            return run_command(
+                argv,
+                cwd=cwd,
+                timeout=timeout,
+                env=env,
+                check=check,
+                inherit=inherit,
+                exact=exact,
+                stdin=spool,
+                stdout=stdout,
+            )
     full_env = None
     if env or inherit is not None:
         kept = {k: v for k, v in os.environ.items() if inherit is None or k in inherit}
@@ -76,7 +119,9 @@ def run_command(
             argv,
             cwd=cwd,
             env=full_env,
-            capture_output=True,
+            stdin=stdin,
+            stdout=stdout or subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=not exact,
             errors=None if exact else "replace",
             timeout=timeout,
@@ -91,21 +136,21 @@ def run_command(
         return CommandResult(
             argv=tuple(argv), returncode=127, stdout="", stderr=str(exc)
         )
-    stdout, stderr = result.stdout, result.stderr
+    out, stderr = result.stdout, result.stderr
     if exact:
-        stdout, stderr = os.fsdecode(stdout), stderr.decode(errors="replace")
+        out, stderr = os.fsdecode(out or b""), stderr.decode(errors="replace")
     if check and result.returncode != 0:
         message = stderr.strip() or f"{argv[0]} failed (exit {result.returncode})"
         raise UnprocessableError(message)
     return CommandResult(
         argv=tuple(argv),
         returncode=result.returncode,
-        stdout=stdout,
+        stdout=out or "",
         stderr=stderr,
     )
 
 
-def run_git(
+def run_git(  # noqa: PLR0913  # keyword-only options of one subprocess
     args: Sequence[str],
     *,
     cwd: Path,
@@ -113,16 +158,25 @@ def run_git(
     env: Mapping[str, str] | None = None,
     check: bool = True,
     exact: bool = False,
+    stdin: bytes | BinaryIO | None = None,
+    stdout: BinaryIO | None = None,
+    isolated: bool = False,
 ) -> CommandResult:
     """Run a git command in `cwd` under the app's fixed commit identity.
 
     Terminal prompts and credential helpers are always disabled, so a private
     url fails instead of hanging a background flow on a prompt or a helper,
     and the git hardening always applies, whatever `env` says. Of the inherited
-    environment only `GIT_ENV_NAMES` reach git. Raises
+    environment only `GIT_ENV_NAMES` reach git. `isolated` reads the repository
+    at `cwd/.git` without global or system config, ignore or attributes files, or
+    replace refs, and never fetches a missing object. Raises
     `UnprocessableError` or `UnavailableError`, as `run_command` does.
     """
-    full_env = hardened_env({"GIT_TERMINAL_PROMPT": "0", **(env or {})})
+    overrides = {"GIT_TERMINAL_PROMPT": "0", **(env or {})}
+    if isolated:
+        overrides.update(_ISOLATED_ENV)
+        args = [*_ISOLATED_ARGS, *args]
+    full_env = hardened_env(overrides)
     return run_command(
         ["git", *_GIT_IDENTITY, *args],
         cwd=cwd,
@@ -131,6 +185,8 @@ def run_git(
         check=check,
         inherit=GIT_ENV_NAMES,
         exact=exact,
+        stdin=stdin,
+        stdout=stdout,
     )
 
 

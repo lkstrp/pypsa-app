@@ -19,8 +19,20 @@ from ._client import (
 )
 from ._gitbundle import GitError, head_commit
 from ._githardening import GIT_ENV_NAMES, GIT_HARDENING, git_env, hardened_env
-from ._guest_stat import guest_symlink_target, raw_link_target, read_guest_stat
-from ._materialise import Materialised, fetch_blob, fetch_lazy, materialise
+from ._guest_stat import (
+    MAX_TARGET_BYTES,
+    decode_symlink_target,
+    guest_symlink_target,
+    raw_link_target,
+    read_guest_stat,
+)
+from ._materialise import (
+    Materialised,
+    fetch_blob,
+    fetch_lazy,
+    materialise,
+    prefetch,
+)
 from ._publish import GitBase, Producer, PublishResult, publish, upload_blob
 from ._rules import (
     EXCLUDED,
@@ -34,12 +46,22 @@ from ._rules import (
     path_problem,
 )
 from ._uses import TOUCH_INTERVAL_S, touch_use, use_record
-from ._walk import Skipped, Walked, WalkResult, hash_file, load_state, tier_object, walk
+from ._walk import (
+    Skipped,
+    Walked,
+    WalkResult,
+    hash_file,
+    link_text,
+    load_state,
+    tier_object,
+    walk,
+)
 
 __all__ = [
     "EXCLUDED",
     "GIT_ENV_NAMES",
     "GIT_HARDENING",
+    "MAX_TARGET_BYTES",
     "OLD_MTIME_NS",
     "TOUCH_INTERVAL_S",
     "BlobMissing",
@@ -62,6 +84,7 @@ __all__ = [
     "Walked",
     "beneath_link",
     "climbs_after_name",
+    "decode_symlink_target",
     "fetch_blob",
     "fetch_lazy",
     "git_env",
@@ -72,10 +95,12 @@ __all__ = [
     "is_copied",
     "link_destination",
     "link_inside",
+    "link_text",
     "load_state",
     "matches_any",
     "materialise",
     "path_problem",
+    "prefetch",
     "publish",
     "put_part",
     "raw_link_target",

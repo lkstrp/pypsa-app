@@ -19,20 +19,21 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+# Detached auto maintenance drops its lock file while a test copies the repository.
+_CONFIG = (
+    "-c",
+    "user.email=test@test",
+    "-c",
+    "user.name=test",
+    "-c",
+    "maintenance.auto=false",
+)
+
+
 def git(*args: str, cwd: Path) -> str:
     """Run ``git *args`` in ``cwd`` under a fixed test identity, return stdout."""
     result = subprocess.run(
-        [
-            "git",
-            "-c",
-            "user.email=test@test",
-            "-c",
-            "user.name=test",
-            # A detached maintenance run would change `.git` while a test copies it.
-            "-c",
-            "maintenance.auto=false",
-            *args,
-        ],
+        ["git", *_CONFIG, *args],
         cwd=cwd,
         check=True,
         capture_output=True,
@@ -90,3 +91,25 @@ def seed_workflow(project_id: uuid.UUID, origin: str | Path) -> str:
         project.workflow_sha = sha
         db.commit()
     return sha
+
+
+def block_app_ref(folder: Path) -> None:
+    """Make the next commit in a registered folder fail: its ref is locked."""
+    lock = folder / ".git" / "refs" / "pypsa-app" / "history.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.touch()
+
+
+def commits_on_top(wd: Path, fmt: str = "%an|%s") -> list[str]:
+    """The commits a ``clone_seeded`` workdir has on its origin's, oldest first."""
+    out = git("log", "--reverse", f"--format={fmt}", "origin/main..HEAD", cwd=wd)
+    return out.splitlines()
+
+
+def checkout_state(folder: Path) -> tuple[str, str, bytes]:
+    """HEAD, its branch and the index, which the app leaves alone in a user's folder."""
+    return (
+        git("rev-parse", "HEAD", cwd=folder),
+        git("symbolic-ref", "HEAD", cwd=folder),
+        (folder / ".git" / "index").read_bytes(),
+    )

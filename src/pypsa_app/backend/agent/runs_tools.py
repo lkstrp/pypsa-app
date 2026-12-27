@@ -167,6 +167,7 @@ async def run_config(
     except SnakemakeArgsError as e:
         return {"error": str(e)}
     try:
+        await calls.save_changes(ctx.deps)
         created = await calls.acall(
             ctx.deps,
             lambda db, access: turn_actions.start_session_run(

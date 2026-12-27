@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { ArrowUpRight, BarChart3, ChevronDown, FileDiff, Undo2 } from "lucide-react"
+import { ArrowUpRight, BarChart3, ChevronDown, FileDiff, TriangleAlert, Undo2 } from "lucide-react"
 import { Link, type LinkProps } from "react-router"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -361,6 +361,19 @@ function RowOf({ row, undone }: { row: TurnRow; undone?: Undone | null }) {
   }
 }
 
+/** Which file the project's history refuses, and with it the turn's edits. */
+function UncommittedRow({ reason }: { reason: string }) {
+  return (
+    <Item size="xs" className="flex-nowrap items-start text-xs">
+      <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warning" />
+      <div className="min-w-0 flex-1">
+        <div className="font-semibold">File edits not committed</div>
+        <div className="wrap-anywhere text-muted-foreground">{reason}</div>
+      </div>
+    </Item>
+  )
+}
+
 /** The runs Undo would still stop, counting any unread run while the run list loads. */
 function useActiveRunIds(runIds: string[]): string[] {
   const states = useResolvedRunStates(runIds, { throwOnError: false })
@@ -425,7 +438,8 @@ export function TurnCard({
   // A tab a document or run row stands for is left out.
   const tabs = rows.flatMap((r) => (r.type === "tab" ? [r.tab] : []))
   const kept_tabs = useKeptTabs(card?.undone ? turn : undefined, tabs, projectId ?? null)
-  if (rows.length === 0) return null
+  const uncommitted = card?.uncommitted
+  if (rows.length === 0 && !uncommitted) return null
   const undone = card?.undone && { ...card.undone, kept_tabs }
   let footer: ReactNode = null
   if (card && undone) {
@@ -446,6 +460,12 @@ export function TurnCard({
           <RowOf row={row} undone={undone} />
         </Fragment>
       ))}
+      {uncommitted && (
+        <>
+          {rows.length > 0 && <Separator />}
+          <UncommittedRow reason={uncommitted} />
+        </>
+      )}
       {footer}
     </EmbedCard>
   )

@@ -68,6 +68,11 @@ async function undoOnce(qc: QueryClient, turn: TurnRef): Promise<void> {
       toast.error("This turn is still running. Undo it once it has finished.")
       return
     }
+    // A file stands in the way: the turn stays undoable once the user moves or ignores it.
+    if (error instanceof ApiError && error.code === "project_file_refused") {
+      toast.error(error.message)
+      return
+    }
     // Any other refusal but a signed-out one stands, so the mark goes and the next undo steps through the layout.
     if (
       error instanceof ApiError &&

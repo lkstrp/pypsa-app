@@ -96,6 +96,8 @@ class AgentRunStatusResponse(BaseModel):
     cancelling: bool
     # The config the run was dispatched with, so a caller can re-validate it.
     configfile: str | None = None
+    # The commit the run is of.
+    git_sha: str | None = None
     exit_code: int | None = None
     jobs_finished: int | None = None
     total_job_count: int | None = None

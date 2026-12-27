@@ -120,18 +120,19 @@ class CardUndone(BaseModel):
 class ChangeCardPart(BaseModel):
     """What a turn changed: workflow files, surfaces, runs, documents, study steps.
 
-    Live while the turn runs, final once it settles. The tree SHAs are null for
-    a turn without workdir changes. ``restorable`` is true only when
-    ``from_tree`` is the snapshot taken as the turn started: any older base
-    also holds edits that are not the turn's, so Undo leaves the files.
+    Live while the turn runs, final once it settles. ``commit`` is the turn's
+    last commit and ``parent`` the one before its first, both null for a turn
+    without commits. ``restorable`` is false when the turn's
+    own paths are not all known, so Undo leaves the files.
     ``undoable`` is true on a settled turn's own card, never on a live one or
-    on the copy a fork carries, whose row has no record to undo.
+    on the copy a fork carries, whose row has no record to undo. ``uncommitted``
+    says which file kept the turn's last edits out of the project's history.
     """
 
     type: Literal["change-card"]
     files: list[ChangedFileEntry]
-    from_tree: str | None = None
-    to_tree: str | None = None
+    commit: str | None = None
+    parent: str | None = None
     restorable: bool = False
     tabs: list[CardTab] = []
     runs: list[CardRun] = []
@@ -139,6 +140,7 @@ class ChangeCardPart(BaseModel):
     study_steps: list[str] = []
     live: bool = False
     undoable: bool = False
+    uncommitted: str | None = None
     undone: CardUndone | None = None
 
 

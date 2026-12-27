@@ -360,7 +360,9 @@ async def _write(deps: TurnDeps, path: str, content: str, action: str) -> str | 
     try:
         await calls.call(
             deps,
-            lambda db, access: write_workdir_file(db, access, path, content),
+            lambda db, access: write_workdir_file(
+                db, access, path, content, turn_id=deps.message_id
+            ),
             action=action,
         )
     except CallRefusal as e:

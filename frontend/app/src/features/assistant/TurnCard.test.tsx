@@ -55,8 +55,8 @@ const REPORT = reportDoc({ id: "rep1", name: "Summary" })
 
 const CARD: ChangeCardPart = {
   type: "change-card",
-  from_tree: "aaa",
-  to_tree: "bbb",
+  commit: "aaa",
+  parent: "bbb",
   restorable: true,
   undoable: true,
   tabs: [],
@@ -493,6 +493,30 @@ describe("turn card footer", () => {
     expect(footer()).not.toBeInTheDocument()
   })
 
+  it("names the file that kept the edits out of the history, with nothing to undo", () => {
+    renderTurn([card({ uncommitted: "'big.bin' is larger than the 1 MB limit.", undoable: false })])
+    expect(screen.getByTestId("turn-card")).toHaveTextContent(
+      "File edits not committed'big.bin' is larger than the 1 MB limit.",
+    )
+    expect(footer()).not.toBeInTheDocument()
+  })
+
+  it("says Undo keeps the edits that were not committed", () => {
+    renderTurn([
+      card({
+        uncommitted: "'big.bin' is larger than the 1 MB limit.",
+        restorable: false,
+        documents: [chartDoc("c1", "created")],
+      }),
+    ])
+    expect(footer()).toHaveTextContent("Deletes the new chart. Keeps the file edits.")
+  })
+
+  it("says Undo keeps the uncommitted edits next to the files it restores", () => {
+    renderTurn([card({ files: FILES, uncommitted: "'big.bin' is larger than the 1 MB limit." })])
+    expect(footer()).toHaveTextContent("Restores 2 files. Keeps the uncommitted edits.")
+  })
+
   it("has no footer for a viewer", async () => {
     http.route("/api/v1/projects/p1", { ...PROJECT, effective_role: "viewer" }, 200)
     renderTurn([card({ files: FILES })])
@@ -709,7 +733,7 @@ describe("undone turn card", () => {
 
   it("lists the kept files of a card that never diffed them, as a reaped turn's", async () => {
     renderTurn([
-      card({ from_tree: null, to_tree: null, undone: { ...UNDONE, kept_files: ["config.yaml"] } }),
+      card({ commit: null, parent: null, undone: { ...UNDONE, kept_files: ["config.yaml"] } }),
     ])
     expect(row(/Files/)).toHaveTextContent("1 changed")
     expect(row(/Files/)).toHaveTextContent("kept")
