@@ -79,6 +79,10 @@ def _head_sha(repo: Path) -> str:
     return git("rev-parse", "HEAD", cwd=repo)
 
 
+def _parent_sha(repo: Path, sha: str) -> str:
+    return git("rev-parse", f"{sha}^", cwd=repo)
+
+
 def _project(db: Session, **kwargs: object) -> Project:
     project = Project(name=f"p-{uuid.uuid4().hex[:8]}", **kwargs)
     db.add(project)
@@ -168,7 +172,7 @@ def test_local_run_completes_end_to_end_through_the_api(
     run_id = uuid.UUID(run_id)
     assert row.status is RunStatus.COMPLETED
     assert row.exit_code == 0
-    assert row.git_sha == _head_sha(origin_repo)
+    assert _parent_sha(project_dir(project), row.git_sha) == _head_sha(origin_repo)
 
     log_text = console.tail(run_id, 1 << 20)
     assert "snakemake starting" in log_text
@@ -297,6 +301,6 @@ def test_registered_project_runs_in_place_and_leaves_workflow_sha_untouched(
     project = _project(db, path=str(origin_repo), workflow_sha="pinned")
     _, row = _submit_and_settle(app, db, project)
     assert row.status is RunStatus.COMPLETED
-    assert row.git_sha == _head_sha(origin_repo)
+    assert _parent_sha(origin_repo, row.git_sha) == _head_sha(origin_repo)
     with new_session() as db2:
         assert db2.get(Project, project.id).workflow_sha == "pinned"

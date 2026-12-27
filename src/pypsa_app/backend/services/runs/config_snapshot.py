@@ -1,44 +1,39 @@
-"""Capture the config file a run launched with, as a text snapshot.
+"""The config file a run launched with, as a text snapshot.
 
-Read once at creation and never refreshed. Failures return None so a snapshot
-can never break the run creation path.
+Read once at creation and never refreshed.
 """
 
 from __future__ import annotations
 
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
-from pypsa_app.backend.errors import ForbiddenError, NotFoundError
-from pypsa_app.backend.workdir.paths import app_dir_file, is_study_run_configfile
-from pypsa_app.backend.workdir.tree import resolve_workdir_file
+from pypsa_app.backend.errors import (
+    ForbiddenError,
+    NotFoundError,
+    UnprocessableError,
+)
+from pypsa_app.backend.workdir.tree import open_workdir_file
 
 if TYPE_CHECKING:
     from pypsa_app.backend.models import Project, Run
 
 
-def capture_config_snapshot(project: Project, configfile: str | None) -> str | None:
-    """Snapshot the config the run launches with, read from the project's tree.
+def read_run_config(project: Project, configfile: str | None) -> str | None:
+    """Return the exact text of the config a run is to read, None without one.
 
-    A missing, undecodable or unreadable file gives None, and so does an app-dir
-    file that is not a study run's folded config. Any failure returns None and
-    never breaks run creation.
+    Raises `UnprocessableError` for a file that is missing, unreadable, not UTF-8
+    or hidden, which keeps the app's own files out of a run.
     """
     if not configfile:
         return None
-    # Only a study run's folded config is snapshotted from the app dir: it also
-    # holds run credentials, which a caller-supplied configfile must never copy out.
     try:
-        app_file = app_dir_file(project, configfile)
-        if app_file is not None:
-            if not is_study_run_configfile(configfile):
-                return None
-            return app_file.read_text()
-    except (NotFoundError, OSError, UnicodeError):
-        return None
-    try:
-        return resolve_workdir_file(project, configfile).read_text()
-    except (NotFoundError, ForbiddenError, OSError, UnicodeError):
-        return None
+        with open_workdir_file(project, configfile) as handle:
+            return handle.read().decode()
+    except (NotFoundError, ForbiddenError, OSError, ValueError) as exc:
+        name = PurePosixPath(configfile).name if configfile[0] == "/" else configfile
+        msg = f"The config file {name} could not be read as a UTF-8 file of the project"
+        raise UnprocessableError(msg) from exc
 
 
 def read_config_snapshot(run: Run) -> str:

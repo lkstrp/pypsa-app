@@ -33,6 +33,7 @@ from ._materialise import (
     materialise,
     prefetch,
 )
+from ._nofollow import NOT_THERE, open_parent
 from ._publish import GitBase, Producer, PublishResult, publish, upload_blob
 from ._rules import (
     EXCLUDED,
@@ -51,10 +52,12 @@ from ._walk import (
     Walked,
     WalkResult,
     hash_file,
+    hash_open,
     link_text,
     load_state,
     tier_object,
     walk,
+    walk_live,
 )
 
 __all__ = [
@@ -62,6 +65,7 @@ __all__ = [
     "GIT_ENV_NAMES",
     "GIT_HARDENING",
     "MAX_TARGET_BYTES",
+    "NOT_THERE",
     "OLD_MTIME_NS",
     "TOUCH_INTERVAL_S",
     "BlobMissing",
@@ -91,6 +95,7 @@ __all__ = [
     "guest_symlink_target",
     "hardened_env",
     "hash_file",
+    "hash_open",
     "head_commit",
     "is_copied",
     "link_destination",
@@ -99,6 +104,7 @@ __all__ = [
     "load_state",
     "matches_any",
     "materialise",
+    "open_parent",
     "path_problem",
     "prefetch",
     "publish",
@@ -110,4 +116,5 @@ __all__ = [
     "upload_blob",
     "use_record",
     "walk",
+    "walk_live",
 ]

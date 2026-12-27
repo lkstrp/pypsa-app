@@ -5,6 +5,7 @@ its objects in the disk tier and the SSH courier pushes the objects the cluster
 lacks, then pulls the proposal's objects back.
 """
 
+import hashlib
 import json
 from typing import Any
 
@@ -56,6 +57,16 @@ def _proposal_hashes(run_id: str) -> set[str]:
     return {blob["hash"] for blob in json.loads(text)["blobs"]}
 
 
+def _file_hashes(api: httpx.Client, project: dict[str, Any], folder: str) -> set[str]:
+    """The content hashes of a project folder's files."""
+    hashes = set()
+    for path in list_project_files(api, project, folder):
+        opened = read_project_file(api, project, path, as_="download")
+        assert opened.status_code == 200, opened.text
+        hashes.add(hashlib.sha256(opened.content).hexdigest())
+    return hashes
+
+
 def _complete_run(
     api: httpx.Client, project: dict[str, Any], backend_id: str
 ) -> dict[str, Any]:
@@ -69,10 +80,10 @@ def _complete_run(
     return wait_published(api, run["id"])
 
 
-def test_local_hub_round_trip_and_unchanged_rerun_pushes_nothing(
+def test_local_hub_round_trip_and_unchanged_rerun_pushes_only_its_run_folder(
     api: httpx.Client, slurm_local_backend_id: str
 ) -> None:
-    """A run publishes, lists and opens its outputs, and a second run pushes nothing."""
+    """A run's outputs publish, list and open, a second run pushes its folder alone."""
     project = register_fixture_checkout(api)
     try:
         _check_round_trip(api, project, slurm_local_backend_id)
@@ -98,10 +109,12 @@ def _check_round_trip(
     assert before, "the first run pushed nothing into the cluster tier"
 
     # The project is unchanged, so the second run's stage finds every object on
-    # the cluster and the hub pushes none. The run's own propose still writes the
-    # objects it snapshots (a fresh `.snakemake/log` file, say), so the tier may
-    # grow, but only by that run's proposal blobs.
+    # the cluster but the files of the run's own folder, which the hub pushes. The
+    # run's own propose still writes the objects it snapshots (a fresh
+    # `.snakemake/log` file, say), so the tier may grow by that run's proposal
+    # blobs too, and by nothing else.
     second = _complete_run(api, project, slurm_local_backend_id)
     after = _cluster_objects()
     assert before <= after
-    assert after - before <= _proposal_hashes(str(second["id"]))
+    run_folder = _file_hashes(api, project, f"runs/{second['id']}")
+    assert after - before <= _proposal_hashes(str(second["id"])) | run_folder

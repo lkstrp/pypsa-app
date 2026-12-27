@@ -6,20 +6,29 @@ import hashlib
 import importlib
 import json
 import os
+import shutil
 import stat
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 import pytest
 
 from pypsa_app.backend.services.store.snapshots import _check_path
 from runner.plugin.pypsa_app_snapshot._walk import (
-    hash_file,
+    hash_open,
     load_other,
     load_state,
     walk,
+    walk_live,
 )
+from tests.support.folder_swap import swap_while_hashing
 from tests.support.xattr import plant_guest_stat
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from runner.plugin.pypsa_app_snapshot import WalkResult
 
 walk_mod = importlib.import_module("runner.plugin.pypsa_app_snapshot._walk")
 
@@ -87,12 +96,11 @@ def test_unchanged_entries_are_not_rehashed(tmp_path: Path) -> None:
     path = put(work, "a.txt", b"aaaa")
     walk(work, tier)
 
-    hashed: list[Path] = []
-    real = hash_file
+    hashed: list[str] = []
 
-    def counting(p: Path) -> str:
-        hashed.append(p)
-        return real(p)
+    def counting(file: BinaryIO, rel: str) -> str:
+        hashed.append(rel)
+        return hash_open(file)
 
     walk(work, tier, hasher=counting)
     assert hashed == []
@@ -405,7 +413,11 @@ def test_a_guest_link_through_a_guest_link_is_kept(
         put(work, "out", b"alias/a.txt"): "alias/a.txt",
     }
     monkeypatch.setattr(walk_mod, "guest_symlink_target", lambda p: pseudo.get(p))
-    monkeypatch.setattr(walk_mod, "raw_link_target", lambda p, _st=None: pseudo.get(p))
+    monkeypatch.setattr(
+        walk_mod,
+        "raw_link_target",
+        lambda name, _st, dir_fd: pseudo.get(work / name),
+    )
 
     result = walk(work, tier)
 
@@ -462,7 +474,7 @@ def test_a_link_to_a_tier_link_counts_through_a_linked_root(tmp_path: Path) -> N
     view = tmp_path / "view"
     view.symlink_to(real)
 
-    result = walk(view / "work", view / "tier", hasher=lambda p: digest)
+    result = walk(view / "work", view / "tier", hasher=lambda _file, _rel: digest)
 
     assert result.skipped == []
     assert {e.path for e in result.entries} | {f.path for f in result.files} >= {
@@ -481,7 +493,11 @@ def test_repro_lazy_link_through_a_guest_pseudo_link(
     monkeypatch.setattr(walk_mod, "guest_symlink_target", lambda p: pseudo.get(p))
     real = walk_mod.raw_link_target
     monkeypatch.setattr(
-        walk_mod, "raw_link_target", lambda p, st=None: pseudo.get(p) or real(p, st)
+        walk_mod,
+        "raw_link_target",
+        lambda name, st, dir_fd: (
+            pseudo.get(work / name) or real(name, st, dir_fd=dir_fd)
+        ),
     )
     (work / "out").symlink_to("data")
     first = walk(work, tier)
@@ -525,3 +541,228 @@ def test_walk_excludes_in_any_case_and_keeps_git_like_names(tmp_path: Path) -> N
     assert [(s.path, s.reason) for s in result.skipped] == [
         (".Snakemake", "outside_root")
     ]
+
+
+def no_skip(_path: str) -> bool:
+    return False
+
+
+def test_walk_live_rehashes_nothing_and_leaves_the_walk_state_alone(
+    tmp_path: Path,
+) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    walked = put(work, "walked.txt", b"aaaa")
+    walk(work, tier)
+    later = put(work, "later.txt", b"cccc")
+    state = (work / ".pypsa-app/state/walk.json").read_bytes()
+    first = walk_live(work, tier, skip=no_skip)
+
+    # With size, mtime and inode unchanged, a cached hash beats the new bytes.
+    for path in (walked, later):
+        path.write_bytes(b"bbbb")
+        os.utime(path, ns=(1_600_000_000 * 10**9,) * 2)
+    second = walk_live(work, tier, skip=no_skip)
+
+    expected = {"walked.txt": sha(b"aaaa"), "later.txt": sha(b"cccc")}
+    assert by_path(first.files) == expected
+    assert by_path(second.files) == expected
+    assert (work / ".pypsa-app/state/walk.json").read_bytes() == state
+
+
+def test_walk_live_goes_on_from_the_hashes_of_a_stopped_walk(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    for name in ("a.txt", "b.txt", "c.txt"):
+        put(work, name, name.encode())
+    hashed: list[str] = []
+
+    def one_per_walk(file: BinaryIO, rel: str) -> str:
+        if hashed:
+            raise RuntimeError
+        hashed.append(rel)
+        return hash_open(file)
+
+    for name in ("a.txt", "b.txt"):
+        with pytest.raises(RuntimeError):
+            walk_live(work, tier, skip=no_skip, hasher=one_per_walk)
+        assert hashed == [name]
+        hashed.clear()
+
+    result = walk_live(work, tier, skip=no_skip, hasher=one_per_walk)
+
+    assert hashed == ["c.txt"]
+    assert len(result.files) == 3
+
+
+def test_walk_live_leaves_out_what_vanishes_during_the_scan(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    put(work, "a.txt", b"a")
+    put(work, "gone.txt", b"g")
+    put(work, "gone_dir/x.txt", b"x")
+
+    def vanish(path: str) -> bool:
+        if path == "gone.txt":
+            (work / "gone.txt").unlink()
+        if path == "gone_dir/":
+            shutil.rmtree(work / "gone_dir")
+        return False
+
+    result = walk_live(work, tier, skip=vanish)
+
+    assert by_path(result.files) == {"a.txt": sha(b"a")}
+    assert result.skipped == []
+
+
+def test_walk_live_never_enters_a_skipped_folder(tmp_path: Path) -> None:
+    work, tier, outside = tmp_path / "work", tmp_path / "tier", tmp_path / "outside"
+    outside.mkdir()
+    put(work, "logs/run.log", b"log")
+    put(work, "data/logs", b"a file")
+    (work / "results").symlink_to(outside)
+    asked: list[str] = []
+
+    def skip(path: str) -> bool:
+        asked.append(path)
+        return path in ("logs/", "results/")
+
+    result = walk_live(work, tier, skip=skip)
+
+    assert [r.path for r in result.files] == ["data/logs"]
+    assert result.skipped == []
+    assert "logs/run.log" not in asked
+
+
+def test_walk_live_writes_no_cache_through_a_linked_state_folder(
+    tmp_path: Path,
+) -> None:
+    work, tier, outside = tmp_path / "work", tmp_path / "tier", tmp_path / "outside"
+    outside.mkdir()
+    put(work, "a.txt", b"a")
+    (work / ".pypsa-app").mkdir()
+    (work / ".pypsa-app/state").symlink_to(outside)
+
+    result = walk_live(work, tier, skip=no_skip)
+
+    assert by_path(result.files) == {"a.txt": sha(b"a")}
+    assert list(outside.iterdir()) == []
+
+
+def test_walk_live_keeps_a_repointed_link_whose_blob_left_the_tier(
+    tmp_path: Path,
+) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    old = put(tier, f"objects/{sha(b'old')[:2]}/{sha(b'old')}", b"old")
+    new = put(tier, f"objects/{sha(b'newer')[:2]}/{sha(b'newer')}", b"newer")
+    work.mkdir()
+    link = work / "x.nc"
+    link.symlink_to(old)
+    walk(work, tier)
+    link.unlink()
+    link.symlink_to(new)
+    walk_live(work, tier, skip=no_skip)
+    new.unlink()
+
+    result = walk_live(work, tier, skip=no_skip)
+
+    assert [(r.path, r.hash, r.size) for r in result.files] == [
+        ("x.nc", sha(b"newer"), len(b"newer"))
+    ]
+    assert result.skipped == []
+
+
+def _walk_live(workdir: Path, tier: Path) -> WalkResult:
+    return walk_live(workdir, tier, skip=no_skip)
+
+
+@pytest.mark.parametrize("scan", [walk, _walk_live], ids=["walk", "walk_live"])
+def test_a_folder_swapped_for_a_host_link_while_hashing_stays_the_projects(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scan: Callable[[Path, Path], WalkResult],
+) -> None:
+    work, tier, outside = tmp_path / "work", tmp_path / "tier", tmp_path / "outside"
+    for name in ("a.txt", "b.txt", "sub/c.txt"):
+        put(work, f"data/{name}", b"ours")
+    for name in ("a.txt", "b.txt", "sub/c.txt", "sub/secret.txt"):
+        put(outside, name, b"host")
+    swap_while_hashing(monkeypatch, work / "data", outside)
+
+    result = scan(work, tier)
+
+    assert (work / "data").is_symlink()
+    assert by_path(result.files) == dict.fromkeys(
+        ["data/a.txt", "data/b.txt", "data/sub/c.txt"], sha(b"ours")
+    )
+    assert (result.entries, result.skipped) == ([], [])
+
+
+@pytest.mark.parametrize("scan", [walk, _walk_live], ids=["walk", "walk_live"])
+def test_a_folder_swapped_before_it_is_entered_is_a_skipped_link(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scan: Callable[[Path, Path], WalkResult],
+) -> None:
+    work, tier, outside = tmp_path / "work", tmp_path / "tier", tmp_path / "outside"
+    put(work, "a.txt", b"ours")
+    put(work, "data/b.txt", b"ours")
+    put(outside, "secret.txt", b"host")
+    swap_while_hashing(monkeypatch, work / "data", outside)
+
+    result = scan(work, tier)
+
+    assert by_path(result.files) == {"a.txt": sha(b"ours")}
+    assert [(s.path, s.reason) for s in result.skipped] == [("data", "outside_root")]
+
+
+def _swap_before_open(
+    monkeypatch: pytest.MonkeyPatch, name: str, path: Path, outside: Path
+) -> None:
+    """Swap `path` right before `name` is opened, after the scan checked its type."""
+    real = os.open
+
+    def swap_then_open(target: object, *args: Any, **kwargs: Any) -> int:
+        if target == name and not path.is_symlink():
+            path.rename(path.parent.parent / "aside")
+            path.symlink_to(outside)
+        return real(target, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", swap_then_open)
+
+
+@pytest.mark.parametrize("kind", ["folder", "file"])
+def test_what_is_swapped_after_its_check_is_never_followed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    work, tier, outside = tmp_path / "work", tmp_path / "tier", tmp_path / "outside"
+    put(work, "a.txt", b"ours")
+    put(outside, "secret.txt", b"host")
+    if kind == "folder":
+        put(work, "data/b.txt", b"ours")
+        target = outside
+    else:
+        put(work, "data", b"ours")
+        target = outside / "secret.txt"
+    _swap_before_open(monkeypatch, "data", work / "data", target)
+
+    result = walk_live(work, tier, skip=no_skip)
+
+    assert (work / "data").is_symlink()
+    assert by_path(result.files) == {"a.txt": sha(b"ours")}
+
+    (work / "data").unlink()
+    (tmp_path / "aside").rename(work / "data")
+    # A publish would take a left out path as deleted, so its walk stops.
+    with pytest.raises(OSError, match="data") as stopped:
+        walk(work, tier)
+    assert stopped.value.filename == str(work / "data")
+
+
+def test_a_guest_pseudo_link_is_read_through_its_folder(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    put(work, "data/a.txt", b"a")
+    plant_guest_stat(
+        put(work, "data/link", b"a.txt"), uid=1000, gid=1000, mode=0o120777
+    )
+
+    result = walk(work, tier)
+
+    assert [(e.path, e.target) for e in result.entries] == [("data/link", "a.txt")]

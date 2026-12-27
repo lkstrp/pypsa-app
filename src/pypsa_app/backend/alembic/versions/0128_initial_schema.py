@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: 0126
+Revision ID: 0128
 Revises:
-Create Date: 2026-12-27 13:16:45.108724
+Create Date: 2026-12-27 18:00:56.854639
 
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "0126"
+revision: str = "0128"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -846,6 +846,7 @@ def upgrade() -> None:
         sa.Column("snakemake_args", sa.JSON(), nullable=True),
         sa.Column("keep", sa.JSON(), nullable=True),
         sa.Column("config_snapshot", sa.Text(), nullable=True),
+        sa.Column("record_snapshot", sa.Text(), nullable=True),
         sa.Column("store_token_hash", sa.String(length=64), nullable=True),
         sa.Column("log_hash", sa.String(length=64), nullable=True),
         sa.Column("git_sha", sa.String(length=64), nullable=True),
@@ -1020,6 +1021,21 @@ def upgrade() -> None:
         batch_op.create_index(
             batch_op.f("ix_document_versions_message_id"), ["message_id"], unique=False
         )
+
+    op.create_table(
+        "run_inputs",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("run_id", sa.Uuid(), nullable=False),
+        sa.Column("path", sa.Text(), nullable=False),
+        sa.Column("size", sa.BigInteger(), nullable=True),
+        sa.Column("hash", sa.String(length=64), nullable=True),
+        sa.Column("reason", sa.String(length=16), nullable=True),
+        sa.ForeignKeyConstraint(["run_id"], ["runs.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("run_id", "path", name="uq_run_inputs_run_path"),
+    )
+    with op.batch_alter_table("run_inputs", schema=None) as batch_op:
+        batch_op.create_index(batch_op.f("ix_run_inputs_hash"), ["hash"], unique=False)
 
     op.create_table(
         "run_jobs",

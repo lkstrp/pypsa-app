@@ -70,7 +70,7 @@ def test_a_listing_carries_size_type_and_digests_without_hashing(
         raise AssertionError("a listing must not hash")
 
     monkeypatch.setattr(
-        sys.modules["runner.plugin.pypsa_app_snapshot._walk"], "hash_file", boom
+        sys.modules["runner.plugin.pypsa_app_snapshot._walk"], "hash_open", boom
     )
     monkeypatch.setattr("runner.contentstore.stream_digest", boom)
 

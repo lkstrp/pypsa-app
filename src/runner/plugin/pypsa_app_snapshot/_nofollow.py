@@ -9,8 +9,9 @@ from __future__ import annotations
 import contextlib
 import errno
 import os
+import stat
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, BinaryIO
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -42,5 +43,23 @@ def open_parent(
             os.close(fd)
             fd = child
         yield fd, name
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def open_regular(path: str | Path, *, dir_fd: int | None = None) -> Generator[BinaryIO]:
+    """Yield the regular file at `path`, relative to the folder `dir_fd`.
+
+    Raises `OSError` with an errno in `NOT_THERE` when it is gone, a symlink or
+    anything else that is no regular file.
+    """
+    # Without O_NONBLOCK, opening a FIFO waits for its writer.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise FileNotFoundError(errno.ENOENT, "no regular file", str(path))
+        with os.fdopen(fd, "rb", closefd=False) as file:
+            yield file
     finally:
         os.close(fd)

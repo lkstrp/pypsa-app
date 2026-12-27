@@ -2,8 +2,7 @@
 
 One run's control directory, `<workdir>/.pypsa-app/runs/<job_id>`, holds the
 wrapper script, its pid and exit code, the console log and the events JSONL
-file, the git pin, a copy of the logger plugin, and a copy of a configfile
-that lives elsewhere under `.pypsa-app`. Every path here is a pure
+file, the git pin and a copy of the logger plugin. Every path here is a pure
 function of `workdir` and `job_id`, no lookup, no state kept outside the
 directory itself.
 """
@@ -31,7 +30,6 @@ STORAGE_PLUGIN_DIR = "storage-plugin"
 TMP_DIR = "tmp"
 HEARTBEAT_FILE = "heartbeat"
 CANCELLED_FILE = "cancelled"
-CONFIG_FILE = "config.yaml"
 STORE_TOKEN_FILE = "store-token"  # noqa: S105 a file name
 SNAPSHOT_DIR = "snapshot"
 SNAPSHOT_ROWS_FILE = "snapshot.json"
@@ -89,23 +87,6 @@ def split_app_path(path: str) -> tuple[str, str] | None:
             workdir = str(PurePosixPath(*parts[:i])) if i else ""
             return workdir, "/".join(parts[i:])
     return None
-
-
-def is_study_run_configfile(rel: str) -> bool:
-    """Say whether a workdir-relative key has the shape of a study run's folded config.
-
-    That shape is `.pypsa-app/sessions/<s>/runs/<r>/config.yaml`.
-    """
-    match PurePosixPath(rel).parts:
-        case (app, "sessions", session, runs, run, name):
-            return (
-                app == APP_DIR
-                and runs == RUNS_DIR
-                and name == CONFIG_FILE
-                and not {session, run} & {".", ".."}
-            )
-        case _:
-            return False
 
 
 def contained_path(root: str, path: str) -> str | None:

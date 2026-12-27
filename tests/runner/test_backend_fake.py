@@ -12,8 +12,6 @@ import asyncio
 import hashlib
 import json
 import logging
-import os
-import threading
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -21,7 +19,6 @@ import pytest
 from runner import _control as control
 from runner._backend import (
     ShellBackend,
-    _read_app_file,
     build_backend,
     cut_chunk,
 )
@@ -67,15 +64,6 @@ def _config(**overrides: object) -> RunnerConfig:
 
 def _marker(job_id: str = JOB_ID, *, workdir: str = WORKDIR) -> str:
     return str(control.control_file(workdir, job_id, control.RUN_SCRIPT))
-
-
-def _write_hub_config(workdir: Path, data: bytes) -> str:
-    """Write a session configfile under the hub workdir and return its relative path."""
-    source = ".pypsa-app/sessions/s1/runs/1/config.yaml"
-    path = workdir / source
-    path.parent.mkdir(parents=True)
-    path.write_bytes(data)
-    return source
 
 
 def _pid_path(job_id: str = JOB_ID) -> str:
@@ -368,24 +356,6 @@ class TestCreate:
         [(_, _, _, max_duration)] = transport.spawned
         assert max_duration == 3600
 
-    async def test_app_dir_configfile_is_staged_into_the_control_dir(
-        self, tmp_path: Path
-    ) -> None:
-        """A run VM shadows `.pypsa-app` except the run's own control dir, so
-        a configfile elsewhere under it is copied in and the copy is run."""
-        transport = FakeTransport(live_on_spawn=True)
-        workdir = str(tmp_path)
-        source = _write_hub_config(tmp_path, b"fail: false\n")
-        backend = ShellBackend(transport, _config())
-
-        await backend.create(JOB_ID, JobCreate(workdir_path=workdir, configfile=source))
-
-        staged = control.control_file(workdir, JOB_ID, control.CONFIG_FILE)
-        assert transport.files[str(staged)] == b"fail: false\n"
-        script = transport.files[_marker(workdir=workdir)].decode()
-        assert f"--configfile {staged.relative_to(workdir)}" in script
-        assert source not in script
-
     async def test_workflow_configfile_is_passed_through(self) -> None:
         transport = FakeTransport(live_on_spawn=True)
         backend = ShellBackend(transport, _config())
@@ -396,190 +366,28 @@ class TestCreate:
 
         assert "--configfile config/fail.yaml" in transport.files[_marker()].decode()
 
-    async def test_missing_app_dir_configfile_raises_launch_error(
-        self, tmp_path: Path
-    ) -> None:
+    @pytest.mark.parametrize(
+        "configfile",
+        [
+            ".pypsa-app/sessions/s1/runs/1/config.yaml",
+            ".pypsa-app/sessions/s1/review/config.yaml",
+            f".pypsa-app/runs/other/{control.STORE_TOKEN_FILE}",
+            "sub/.pypsa-app/project.json",
+            f"{WORKDIR}/.pypsa-app/project.json",
+        ],
+        ids=["study", "review", "token", "nested", "absolute"],
+    )
+    async def test_an_app_dir_configfile_is_refused(self, configfile: str) -> None:
+        """The app dir holds run credentials, so nothing in it is read as a config."""
         transport = FakeTransport(live_on_spawn=True)
         backend = ShellBackend(transport, _config())
 
-        with pytest.raises(LaunchError, match="configfile not found"):
+        with pytest.raises(LaunchError, match="configfile"):
             await backend.create(
-                JOB_ID,
-                JobCreate(
-                    workdir_path=str(tmp_path),
-                    configfile=".pypsa-app/sessions/s1/runs/1/config.yaml",
-                ),
+                JOB_ID, JobCreate(workdir_path=WORKDIR, configfile=configfile)
             )
 
         assert transport.files == {}
-
-    async def test_undecodable_app_dir_configfile_raises_launch_error(
-        self, tmp_path: Path
-    ) -> None:
-        """A non-UTF-8 study config is refused, never staged with its bytes
-        replaced."""
-        transport = FakeTransport(live_on_spawn=True)
-        source = _write_hub_config(tmp_path, b"a: \xe9\n")
-        backend = ShellBackend(transport, _config())
-
-        with pytest.raises(LaunchError):
-            await backend.create(
-                JOB_ID, JobCreate(workdir_path=str(tmp_path), configfile=source)
-            )
-
-        staged = control.control_file(str(tmp_path), JOB_ID, control.CONFIG_FILE)
-        assert str(staged) not in transport.files
-
-    async def test_directory_app_dir_configfile_raises_launch_error(
-        self, tmp_path: Path
-    ) -> None:
-        transport = FakeTransport(live_on_spawn=True)
-        source = ".pypsa-app/sessions/s1/runs/1/config.yaml"
-        (tmp_path / source).mkdir(parents=True)
-        backend = ShellBackend(transport, _config())
-
-        with pytest.raises(LaunchError, match="configfile not found"):
-            await backend.create(
-                JOB_ID, JobCreate(workdir_path=str(tmp_path), configfile=source)
-            )
-
-        assert transport.files == {}
-
-    async def test_empty_app_dir_configfile_is_still_staged(
-        self, tmp_path: Path
-    ) -> None:
-        transport = FakeTransport(live_on_spawn=True)
-        workdir = str(tmp_path)
-        source = _write_hub_config(tmp_path, b"")
-        backend = ShellBackend(transport, _config())
-
-        await backend.create(JOB_ID, JobCreate(workdir_path=workdir, configfile=source))
-
-        staged = control.control_file(workdir, JOB_ID, control.CONFIG_FILE)
-        assert transport.files[str(staged)] == b""
-
-    async def test_oversized_app_dir_configfile_raises_launch_error(
-        self, tmp_path: Path
-    ) -> None:
-        transport = FakeTransport(live_on_spawn=True)
-        source = _write_hub_config(tmp_path, b"x" * ((1 << 20) + 1))
-        backend = ShellBackend(transport, _config())
-
-        with pytest.raises(LaunchError, match="too large"):
-            await backend.create(
-                JOB_ID, JobCreate(workdir_path=str(tmp_path), configfile=source)
-            )
-
-    async def test_other_runs_store_token_is_not_staged(self, tmp_path: Path) -> None:
-        token = tmp_path / ".pypsa-app" / "runs" / "other" / control.STORE_TOKEN_FILE
-        token.parent.mkdir(parents=True)
-        token.write_bytes(b"bearer-of-other-run\n")
-        transport = FakeTransport(live_on_spawn=True)
-        backend = ShellBackend(transport, _config())
-
-        with pytest.raises(LaunchError):
-            await backend.create(
-                JOB_ID,
-                JobCreate(
-                    workdir_path=str(tmp_path),
-                    configfile=f".pypsa-app/runs/other/{control.STORE_TOKEN_FILE}",
-                ),
-            )
-        assert b"bearer-of-other-run\n" not in transport.files.values()
-
-    async def test_symlinked_app_dir_configfile_is_refused(
-        self, tmp_path: Path
-    ) -> None:
-        secret = tmp_path / "outside-secret"
-        secret.write_bytes(b"hub-secret\n")
-        workdir = tmp_path / "wd"
-        link = workdir / ".pypsa-app" / "sessions" / "s1" / "runs" / "1" / "config.yaml"
-        link.parent.mkdir(parents=True)
-        link.symlink_to(secret)
-        transport = FakeTransport(live_on_spawn=True)
-        backend = ShellBackend(transport, _config())
-
-        with pytest.raises(LaunchError):
-            await backend.create(
-                JOB_ID,
-                JobCreate(
-                    workdir_path=str(workdir),
-                    configfile=".pypsa-app/sessions/s1/runs/1/config.yaml",
-                ),
-            )
-        assert b"hub-secret\n" not in transport.files.values()
-
-    async def test_symlinked_app_dir_parent_is_refused(self, tmp_path: Path) -> None:
-        outside = tmp_path / "outside" / "runs" / "1"
-        outside.mkdir(parents=True)
-        (outside / "config.yaml").write_bytes(b"hub-secret\n")
-        workdir = tmp_path / "wd"
-        sessions = workdir / ".pypsa-app" / "sessions"
-        sessions.mkdir(parents=True)
-        (sessions / "s1").symlink_to(tmp_path / "outside")
-        transport = FakeTransport(live_on_spawn=True)
-        backend = ShellBackend(transport, _config())
-
-        with pytest.raises(LaunchError):
-            await backend.create(
-                JOB_ID,
-                JobCreate(
-                    workdir_path=str(workdir),
-                    configfile=".pypsa-app/sessions/s1/runs/1/config.yaml",
-                ),
-            )
-        assert b"hub-secret\n" not in transport.files.values()
-
-    def test_a_fifo_configfile_is_refused_without_blocking(
-        self, tmp_path: Path
-    ) -> None:
-        rel = ".pypsa-app/sessions/s1/runs/r1/config.yaml"
-        (tmp_path / rel).parent.mkdir(parents=True)
-        os.mkfifo(tmp_path / rel)
-        result: list[BaseException | bytes] = []
-
-        def read() -> None:
-            try:
-                result.append(_read_app_file(str(tmp_path), rel, 1024))
-            except BaseException as exc:  # noqa: BLE001
-                result.append(exc)
-
-        t = threading.Thread(target=read, daemon=True)
-        t.start()
-        t.join(2)
-        blocked = t.is_alive()
-        if blocked:
-            # Unblock the reader so the test process can exit.
-            fd = os.open(tmp_path / rel, os.O_WRONLY | os.O_NONBLOCK)
-            os.close(fd)
-            t.join(2)
-        assert not blocked, "_read_app_file blocked on a FIFO"
-        assert isinstance(result[0], LaunchError)
-
-    async def test_app_dir_configfile_grown_after_the_size_check_is_refused(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """The read itself is capped, so a file that grows past the limit between
-        the fstat and the read is refused, not read whole."""
-        transport = FakeTransport(live_on_spawn=True)
-        source = _write_hub_config(tmp_path, b"x" * ((1 << 20) + 1))
-        real_fstat = os.fstat
-
-        def small_fstat(fd: int) -> os.stat_result:
-            fields = list(real_fstat(fd)[:10])
-            fields[6] = 1
-            return os.stat_result(fields)
-
-        monkeypatch.setattr(os, "fstat", small_fstat)
-        backend = ShellBackend(transport, _config())
-
-        with pytest.raises(LaunchError, match="too large"):
-            await backend.create(
-                JOB_ID, JobCreate(workdir_path=str(tmp_path), configfile=source)
-            )
-
-        staged = control.control_file(str(tmp_path), JOB_ID, control.CONFIG_FILE)
-        assert str(staged) not in transport.files
 
     @pytest.mark.parametrize(
         ("transport", "spec", "error"),

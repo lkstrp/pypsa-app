@@ -13,6 +13,8 @@ import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from ._nofollow import open_regular
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -45,8 +47,8 @@ def _decode_guest_stat(raw: bytes) -> GuestStat | None:
     return GuestStat(uid=uid, gid=gid, mode=mode)
 
 
-def read_guest_stat_strict(path: Path) -> GuestStat | None:
-    """Return the guest-supplied stat recorded on `path`.
+def read_guest_stat_strict(path: Path | int) -> GuestStat | None:
+    """Return the guest-supplied stat recorded on `path`, or on an open file's fd.
 
     The result is `None` when it carries none, is gone, or off Linux. Any other
     `OSError` propagates.
@@ -54,7 +56,7 @@ def read_guest_stat_strict(path: Path) -> GuestStat | None:
     if sys.platform != "linux":
         return None
     try:
-        raw = os.getxattr(path, GUEST_STAT_XATTR, follow_symlinks=False)
+        raw = os.getxattr(path, GUEST_STAT_XATTR, follow_symlinks=isinstance(path, int))
     except OSError as exc:
         if exc.errno in _NO_XATTR:
             return None
@@ -103,10 +105,16 @@ def guest_symlink_target(path: Path) -> str | None:
     return decode_symlink_target(raw)
 
 
-def raw_link_target(path: Path, leaf_stat: os.stat_result | None = None) -> str | None:
+def raw_link_target(
+    path: str | Path,
+    leaf_stat: os.stat_result | None = None,
+    *,
+    dir_fd: int | None = None,
+) -> str | None:
     """Return the target text of a symlink or microvm-guest pseudo-symlink at `path`.
 
-    The result is `None` for anything else, including a path that vanished.
+    The result is `None` for anything else, including a path that vanished. `path`
+    is relative to the folder `dir_fd` when given.
 
     `leaf_stat` is the caller's `lstat` of `path`, taken here when not given. Only a
     file small enough to hold a target is checked for the guest-stat xattr. Any
@@ -115,18 +123,18 @@ def raw_link_target(path: Path, leaf_stat: os.stat_result | None = None) -> str 
     """
     if leaf_stat is None:
         try:
-            leaf_stat = path.lstat()
+            leaf_stat = os.stat(path, dir_fd=dir_fd, follow_symlinks=False)
         except FileNotFoundError:
             return None
     if stat.S_ISLNK(leaf_stat.st_mode):
-        return str(path.readlink())
+        return os.readlink(path, dir_fd=dir_fd)
     if not stat.S_ISREG(leaf_stat.st_mode) or leaf_stat.st_size > MAX_TARGET_BYTES:
         return None
-    guest_stat = read_guest_stat_strict(path)
-    if guest_stat is None or not stat.S_ISLNK(guest_stat.mode):
-        return None
     try:
-        raw = path.read_bytes()
+        with open_regular(path, dir_fd=dir_fd) as file:
+            guest_stat = read_guest_stat_strict(file.fileno())
+            if guest_stat is None or not stat.S_ISLNK(guest_stat.mode):
+                return None
+            return decode_symlink_target(file.read(MAX_TARGET_BYTES))
     except FileNotFoundError:
         return None
-    return decode_symlink_target(raw)

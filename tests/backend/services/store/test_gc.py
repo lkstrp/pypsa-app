@@ -23,6 +23,7 @@ from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import (
     Project,
     Run,
+    RunInput,
     RunStatus,
     SnapshotCause,
     StoreGcCandidate,
@@ -32,10 +33,12 @@ from pypsa_app.backend.models import (
     StorePointer,
     StoreSnapshot,
     StoreTier,
+    Study,
 )
 from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.schemas.store import StoreFile, UploadParts, UploadRequest
 from pypsa_app.backend.services.projects.publish import HubStore
+from pypsa_app.backend.services.runs.queries import run_inputs_page
 from pypsa_app.backend.services.store import (
     apply_cache_cap,
     apply_retention,
@@ -52,6 +55,7 @@ from pypsa_app.backend.services.store.uploads import (
 from tests.support import s3
 from tests.support.log_segments import add_segment
 from tests.support.settings import settings_override
+from tests.support.study import study_of, study_run
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -160,6 +164,18 @@ def _run(db: Session, project: Project, **kw: object) -> Run:
     )
     db.add(run)
     db.commit()
+    return run
+
+
+def _inputs(db: Session, run: Run, **files: str | None) -> None:
+    for name, digest in files.items():
+        db.add(RunInput(run_id=run.id, path=f"data/{name}", size=1, hash=digest))
+    db.commit()
+
+
+def _cited_run(db: Session, project: Project, **files: str | None) -> Run:
+    run = study_run(db, study=study_of(db, project))
+    _inputs(db, run, **files)
     return run
 
 
@@ -476,6 +492,96 @@ def test_chunked_blob_kept_while_named_and_removed_with_parts_when_not(
     assert not _exists(bkt, p1)
     assert not _exists(bkt, p2)
     assert bkt.chunk_list(whole) is None
+
+
+def _listed(db: Session, run: Run) -> list[str]:
+    page = run_inputs_page(db, run, limit=10, offset=0)
+    return [item.path for item in page.items]
+
+
+def test_a_cited_runs_input_outlives_its_snapshot_until_the_study_goes(
+    db: Session, bkt: Bucket
+) -> None:
+    project = _project(db, 9)
+    cited, uncited = _blob(bkt, b"cited"), _blob(bkt, b"uncited")
+    _snapshot(
+        db,
+        project,
+        1,
+        cause=SnapshotCause.TURN,
+        age=timedelta(days=30),
+        files={"data/a": cited, "data/b": uncited},
+    )
+    study_run_row = _cited_run(db, project, a=cited, unhashed=None)
+    plain = _run(db, project)
+    # Settled, so neither run holds its base snapshot any more.
+    for run in (study_run_row, plain):
+        run.status, run.published = RunStatus.COMPLETED, True
+        run.completed_at = utcnow() - timedelta(days=4)
+    db.commit()
+    _inputs(db, plain, b=uncited)
+
+    apply_retention(db, utcnow())
+    _two_passes(db, bkt)
+
+    assert _kept(db, project) == set()
+    assert _exists(bkt, cited)
+    assert not _exists(bkt, uncited)
+    assert _listed(db, study_run_row) == ["data/a", "data/unhashed"]
+    assert _listed(db, plain) == ["data/b"]
+
+    db.execute(delete(Study).where(Study.id == study_run_row.study_id))
+    db.commit()
+    _two_passes(db, bkt)
+
+    assert not _exists(bkt, cited)
+    assert _listed(db, study_run_row) == ["data/a", "data/unhashed"]
+
+
+def test_deleting_a_cited_run_releases_its_input_blob(db: Session, bkt: Bucket) -> None:
+    digest = _blob(bkt, b"input")
+    run = _cited_run(db, _project(db), a=digest)
+    _two_passes(db, bkt)
+    assert _exists(bkt, digest)
+
+    db.execute(delete(Run).where(Run.id == run.id))
+    db.commit()
+    _two_passes(db, bkt)
+
+    assert not _exists(bkt, digest)
+    assert db.scalars(select(RunInput)).all() == []
+
+
+def test_a_cited_runs_chunked_input_keeps_its_parts(db: Session, bkt: Bucket) -> None:
+    p1, p2 = _blob(bkt, b"input-one"), _blob(bkt, b"input-two")
+    whole = hashlib.sha256(b"input-oneinput-two").hexdigest()
+    bkt.write_chunk_list(whole, ChunkList(18, 9, (Part(p1, 9), Part(p2, 9))))
+    _cited_run(db, _project(db), big=whole)
+
+    _two_passes(db, bkt)
+
+    assert _exists(bkt, p1)
+    assert _exists(bkt, p2)
+    assert bkt.chunk_list(whole) is not None
+
+
+def test_a_study_run_committed_after_the_mark_saves_its_input(
+    db: Session, bkt: Bucket, at_checkpoint: Any
+) -> None:
+    digest = _blob(bkt, b"late-input")
+    collect(db, bkt, utcnow())
+    project = _project(db)
+
+    def _commit() -> None:
+        with new_session() as other:
+            _cited_run(other, other.get_one(Project, project.id), a=digest)
+
+    at_checkpoint("store.gc.digest_before_lock", _commit)
+
+    result = collect(db, bkt, utcnow() + LATER)
+
+    assert result.deleted == 0
+    assert _exists(bkt, digest)
 
 
 def test_non_digest_keys_are_never_touched(db: Session, bkt: Bucket) -> None:

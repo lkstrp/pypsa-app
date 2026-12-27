@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import shutil
 import sys
 import time
+import uuid
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from datetime import timedelta
 from typing import TYPE_CHECKING
@@ -27,6 +29,7 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
 from pypsa_app.backend.services.projects.history import (
     commit_pending,
+    commit_run,
     user_identity,
 )
 from pypsa_app.backend.services.projects.publish import (
@@ -39,6 +42,7 @@ from pypsa_app.backend.services.projects.workdir import (
     write_workdir_file,
 )
 from pypsa_app.backend.workdir.paths import store_dir
+from pypsa_app.backend.workdir.tree import write_app_text
 from runner.sitetier import tier_root
 from tests.support.agent_monitors import add_run, add_session
 from tests.support.git import clone_seeded, commits_on_top, git
@@ -672,3 +676,51 @@ def _requests() -> int:
 def _written() -> list[str]:
     with new_session() as other:
         return list(other.scalars(sa.select(WorkdirWrite.path)))
+
+
+def test_a_run_commit_holds_its_files_alone_and_asks_for_a_publish(world) -> None:
+    db, user, project, wd = world
+    (wd / "notes.md").write_text("two\n")
+    run_id = uuid.uuid4()
+
+    sha = commit_run(
+        project.id,
+        user_id=user.id,
+        run_id=run_id,
+        name="base",
+        files={f"runs/{run_id}/record.yaml": "id: x\n"},
+    )
+
+    assert sha == git("rev-parse", "HEAD", cwd=wd)
+    assert commits_on_top(wd, "%an <%ae>|%s") == [
+        f"{user.username} <{user.username}@localhost>|Run base"
+    ]
+    assert git("status", "--porcelain", cwd=wd) == "M notes.md"
+    request = db.scalars(sa.select(StorePublishRequest)).one()
+    assert (request.cause, request.run_id) == ("write", None)
+
+
+def test_a_temp_file_a_crash_left_enters_no_commit(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _db, _user, project, wd = world
+
+    def crash(*_args: object, **_kwargs: object) -> None:
+        raise OSError(errno.EIO, "crash")
+
+    folder = f"runs/{uuid.uuid4()}"
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "rename", crash)
+        patched.setattr(os, "unlink", crash)
+        with pytest.raises(OSError, match="crash"):
+            write_app_text(project, f"{folder}/config.yaml", "a: 1\n")
+        with pytest.raises(OSError, match="crash"):
+            write_app_text(project, "settings.yaml", "a: 1\n")
+    (wd / "notes.md").write_text("two\n")
+
+    commit_pending(project.id, user_id=None)
+
+    assert len(list(wd.glob(".script-*"))) == 1
+    assert len(list((wd / folder).iterdir())) == 1
+    changed = git("show", "--name-only", "--format=", "HEAD", cwd=wd).split()
+    assert changed == ["notes.md"]

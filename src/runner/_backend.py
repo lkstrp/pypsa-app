@@ -12,11 +12,9 @@ import asyncio
 import hashlib
 import json
 import logging
-import os
 import time
 from dataclasses import replace
-from pathlib import Path, PurePosixPath
-from stat import S_ISLNK, S_ISREG
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 from runner import _control as control
@@ -111,37 +109,17 @@ def _token_digest(token: str | None) -> str | None:
     return hashlib.sha256(token.encode()).hexdigest() if token else None
 
 
-def _read_app_file(workdir: str, rel: str, limit: int) -> bytes:
-    """Read `rel` under `workdir` without following a symlink anywhere below `workdir`.
-
-    It is refused when missing, not a regular file or over `limit` bytes.
-    """
-    not_found = LaunchError(f"configfile not found: {rel}")
-    path = Path(workdir)
-    for part in PurePosixPath(rel).parts:
-        path /= part
-        try:
-            if S_ISLNK(path.lstat().st_mode):
-                raise not_found
-        except OSError:
-            raise not_found from None
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except OSError:
-        raise not_found from None
-    stat = os.fstat(fd)
-    if not S_ISREG(stat.st_mode):
-        os.close(fd)
-        raise not_found
-    with os.fdopen(fd, "rb") as fh:
-        too_large = LaunchError(f"configfile too large to stage: {rel}")
-        if stat.st_size > limit:
-            raise too_large
-        # One byte past the cap, so a file grown since the fstat is caught here too.
-        data = fh.read(limit + 1)
-    if len(data) > limit:
-        raise too_large
-    return data
+def _refuse_app_configfile(workdir: str, configfile: str | None) -> None:
+    """Refuse a configfile under an app dir, which holds other runs' credentials."""
+    if configfile is None:
+        return
+    path = PurePosixPath(workdir) / configfile
+    # The workdir itself may sit below an app dir.
+    if path.is_relative_to(workdir):
+        path = path.relative_to(workdir)
+    if control.APP_DIR in path.parts:
+        msg = f"configfile must not be under {control.APP_DIR}: {configfile}"
+        raise LaunchError(msg)
 
 
 class ShellBackend:
@@ -216,6 +194,7 @@ class ShellBackend:
                 }
             ), False
 
+        _refuse_app_configfile(workdir, spec.configfile)
         await self._check_no_live_siblings(job_id, workdir)
 
         control_dir = str(control.control_dir(workdir, job_id))
@@ -234,8 +213,6 @@ class ShellBackend:
                 )
             except SnakemakeArgsError as exc:
                 raise LaunchError(str(exc)) from exc
-
-            configfile = await self._stage_configfile(workdir, job_id, spec.configfile)
 
             if spec.git_sha is not None:
                 await self._transport.write_file(
@@ -271,7 +248,7 @@ class ShellBackend:
             script = build_wrapper_script(
                 pixi_path=await target(self._config.pixi_path),
                 control_dir=await target(control_dir),
-                configfile=configfile,
+                configfile=spec.configfile,
                 snakemake_args=snakemake_args,
                 job_id=job_id,
                 heartbeat_interval=self._config.heartbeat_interval,
@@ -328,44 +305,6 @@ class ShellBackend:
                 job_id,
                 exc_info=True,
             )
-
-    async def _stage_configfile(
-        self, workdir: str, job_id: str, configfile: str | None
-    ) -> str | None:
-        """Return the configfile path the run reads, staged into its control dir.
-
-        It is copied there only when it lives under `.pypsa-app`.
-
-        A microvm run shadows `.pypsa-app` and binds back only its own control
-        dir, so a configfile anywhere else under it (a bundle run's session
-        config) would not exist inside the guest. slurm-ssh never pushes
-        `.pypsa-app/` to the cluster, so the source is read from the hub's own
-        workdir, not through the transport.
-
-        Only a study run's folded config is staged: the app dir also holds other
-        runs' credentials, which a caller-supplied configfile must never copy out.
-        A symlink anywhere on the path is refused, so the read stays in the workdir.
-        """
-        if configfile is None:
-            return None
-        path = PurePosixPath(workdir) / configfile
-        if not path.is_relative_to(PurePosixPath(workdir) / control.APP_DIR):
-            return configfile
-        if not control.is_study_run_configfile(configfile):
-            msg = f"configfile not stageable: {configfile}"
-            raise LaunchError(msg)
-        data = await asyncio.to_thread(
-            _read_app_file, workdir, configfile, _MAX_TAIL_LIMIT
-        )
-        try:
-            text = data.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            # A replaced byte would run a value the user never wrote.
-            msg = f"configfile is not valid UTF-8: {configfile}"
-            raise LaunchError(msg) from exc
-        staged = control.control_file(workdir, job_id, control.CONFIG_FILE)
-        await self._transport.write_file(str(staged), text)
-        return str(staged.relative_to(workdir))
 
     async def _check_no_live_siblings(self, job_id: str, workdir: str) -> None:
         """Refuse a new run while another job's run is `running` or `queued` here.

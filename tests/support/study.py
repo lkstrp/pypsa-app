@@ -36,7 +36,7 @@ from pypsa_app.backend.schemas.study import (
     VersionAnchor,
 )
 from pypsa_app.backend.services.study.facts import study_facts
-from pypsa_app.backend.workdir.paths import study_run_configfile
+from pypsa_app.backend.workdir.paths import run_config_path
 from tests.support.users import add_user
 
 if TYPE_CHECKING:
@@ -246,7 +246,7 @@ def study_run(
         project_id=study.project_id,
         agent_session_id=study.session_id,
         workflow="dummy",
-        configfile=study_run_configfile(study.session_id, run_id),
+        configfile=run_config_path(run_id),
         study_id=study.id,
         status=status,
     )

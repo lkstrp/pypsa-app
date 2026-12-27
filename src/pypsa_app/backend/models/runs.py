@@ -232,6 +232,22 @@ class RunLogSegment(Base):
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP, default=utcnow)
 
 
+class RunInput(Base):
+    """A data file outside git at dispatch, ``size`` and ``hash`` null with a reason."""
+
+    __tablename__ = "run_inputs"
+    __table_args__ = (
+        UniqueConstraint("run_id", "path", name="uq_run_inputs_run_path"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"))
+    path: Mapped[str] = mapped_column(Text)
+    size: Mapped[int | None] = mapped_column(BigInteger)
+    hash: Mapped[str | None] = mapped_column(String(64), index=True)
+    reason: Mapped[str | None] = mapped_column(String(16))
+
+
 class Run(Base):
     """Persists run metadata for statistics.
 
@@ -284,6 +300,8 @@ class Run(Base):
     keep: Mapped[Any | None] = mapped_column(JSON)
     # Deferred so list queries skip the text, paired with a SQL-computed presence flag.
     config_snapshot: Mapped[str | None] = mapped_column(Text, deferred=True)
+    # The run folder's record as dispatched, which the launch puts back on disk.
+    record_snapshot: Mapped[str | None] = mapped_column(Text, deferred=True)
     has_config_snapshot: Mapped[bool] = column_property(config_snapshot.isnot(None))
     # A cancel was requested on the run's open job and the worker has not settled it.
     cancelling: Mapped[bool] = column_property(

@@ -19,8 +19,11 @@ from pypsa_app.backend.models import AgentSession, RunStatus, StudyRun, User
 from pypsa_app.backend.services.projects.publish import publish_project
 from pypsa_app.backend.services.study.submit import submit_bundle
 from pypsa_app.backend.settings import settings
-from pypsa_app.backend.workdir.paths import project_dir
-from runner import _control as control
+from pypsa_app.backend.workdir.paths import (
+    create_session_dir,
+    project_dir,
+    run_config_path,
+)
 from tests.support.git import git
 from tests.support.jobs import drain_jobs, terminal_run
 from tests.support.knowledge import FIXTURE_TREE
@@ -115,6 +118,8 @@ async def _run_study(
     session = AgentSession(user_id=user.id, project_id=project.id)
     db.add(session)
     db.commit()
+    # Session creation stamps the workdir, which the ssh courier reads.
+    create_session_dir(project, session.id)
     study = settle_all(db, study_for(db, session), GOOD_SPECS)
     study.bundle = bundle_doc()
     db.commit()
@@ -151,8 +156,10 @@ async def _run_study(
     return project_dir(project), argv_log, row, verify
 
 
-def _assert_staged_and_run(workdir: Path, remote: Path, argv_log: Path) -> None:
-    [staged] = remote.glob(f"**/{control.APP_DIR}/runs/*/config.yaml")
+def _assert_shipped_and_run(
+    workdir: Path, remote: Path, argv_log: Path, config: str
+) -> None:
+    [shipped] = remote.glob(f"**/{config}")
     # Each snakemake call (unlock included) logs its argv, then a
     # `SNAKEMAKE_OUTPUT_CACHE=` line; split on that line into invocations.
     invocations: list[list[str]] = [[]]
@@ -166,18 +173,17 @@ def _assert_staged_and_run(workdir: Path, remote: Path, argv_log: Path) -> None:
         if "--configfile" in call and "--unlock" not in call
     ]
     flag = argv.index("--configfile")
-    assert argv[flag + 1].endswith(f"runs/{staged.parent.name}/config.yaml")
-    folded = next(workdir.glob(".pypsa-app/sessions/*/runs/*/config.yaml"))
-    assert staged.read_text() == folded.read_text()
+    assert argv[flag + 1] == config
+    assert shipped.read_text() == (workdir / config).read_text()
 
 
-async def test_a_study_run_on_slurm_stages_its_config_and_settles_pass(
+async def test_a_study_run_on_slurm_reads_its_run_folder_and_settles_pass(
     db: Session, tmp_path: Path, cluster: Path
 ) -> None:
     workdir, argv_log, row, verify = await _run_study(
         db, tmp_path, cluster, layout=None
     )
 
-    _assert_staged_and_run(workdir, cluster, argv_log)
+    _assert_shipped_and_run(workdir, cluster, argv_log, run_config_path(row.run_id))
     assert all((workdir / path).is_file() for path in verify)
     assert row.verdict == "pass"

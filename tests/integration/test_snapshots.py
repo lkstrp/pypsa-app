@@ -19,6 +19,7 @@ from tests.integration.helpers import (
     submit_run,
     wait_published,
 )
+from tests.support.waiting import wait_for
 
 WARM_RUN_TIMEOUT = 60.0
 _PROJECTS_ROOT = "/data/projects"
@@ -68,18 +69,29 @@ def test_noop_run_on_a_warm_hub_is_quick_and_up_to_date(
     assert second["work"]["up_to_date"] is True, second
 
 
-# Stops the bucket, so it is safe only because make test-integration runs serially.
+# These stop the bucket, so they are safe only because make test-integration runs
+# serially.
 @pytest.mark.xdist_group("bucket-outage")
-def test_bucket_outage_leaves_the_run_unpublished_and_blocks_new_runs(
+def test_bucket_outage_during_a_run_leaves_it_unpublished_and_blocks_new_runs(
     api: httpx.Client, project: dict[str, Any], local_backend_id: str
 ) -> None:
     ensure_workflow(api, project)
+    # Sleeps once it has written its first output, so the bucket goes mid-run.
+    run = submit_run(api, project, local_backend_id, "config/slow.yaml")
+    status = poll_run(api, run["id"], until={"RUNNING"} | TERMINAL, timeout=RUN_TIMEOUT)
+    assert status == "RUNNING", get_run(api, run["id"])
 
     compose_stop("garage")
     try:
-        # The first run of a fresh workdir writes its outputs, a change to publish.
-        run = _complete(api, project, local_backend_id, RUN_TIMEOUT)
-        assert run["published"] is False, run
+        cancelled = api.post(f"/api/v1/runs/{run['id']}/cancel")
+        assert cancelled.status_code == 200, cancelled.text
+        # The run asks for its publish a moment after the terminal status.
+        wait_for(
+            lambda: get_run(api, run["id"])["published"] is False or None,
+            timeout=120.0,
+            interval=1.0,
+            message=lambda: f"no publish pending: {get_run(api, run['id'])}",
+        )
 
         blocked = api.post(
             "/api/v1/runs/",
@@ -95,3 +107,22 @@ def test_bucket_outage_leaves_the_run_unpublished_and_blocks_new_runs(
         compose_start("garage")
 
     assert wait_published(api, run["id"])["published"] is True
+
+
+@pytest.mark.xdist_group("bucket-outage")
+def test_bucket_outage_before_launch_fails_the_run(
+    api: httpx.Client, project: dict[str, Any], local_backend_id: str
+) -> None:
+    """The bucket must hold a run's inputs before the run can overwrite them."""
+    ensure_workflow(api, project)
+
+    compose_stop("garage")
+    try:
+        run = submit_run(api, project, local_backend_id, "config/config.yaml")
+        status = poll_run(api, run["id"], until=TERMINAL, timeout=RUN_TIMEOUT)
+        failed = get_run(api, run["id"])
+    finally:
+        compose_start("garage")
+
+    assert status == "FAILED", failed
+    assert "could not be restored from the store" in failed["status_reason"], failed

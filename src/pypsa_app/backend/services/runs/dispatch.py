@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select
@@ -29,11 +30,12 @@ from pypsa_app.backend.models import (
     Project,
     ProjectRole,
     Run,
+    RunInput,
     RunStatus,
 )
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.metering import admit, meter_spec
-from pypsa_app.backend.services.projects.history import commit_pending
+from pypsa_app.backend.services.projects.history import commit_pending, commit_run
 from pypsa_app.backend.services.projects.publish import ensure_current
 from pypsa_app.backend.services.projects.source import aensure_source
 from pypsa_app.backend.services.projects.template import is_unfilled
@@ -42,12 +44,21 @@ from pypsa_app.backend.services.runs.backends import (
     select_backend,
 )
 from pypsa_app.backend.services.runs.compute.resolve import resolve_backend
-from pypsa_app.backend.services.runs.config_snapshot import capture_config_snapshot
-from pypsa_app.backend.workdir.git import ProjectFileError
+from pypsa_app.backend.services.runs.config_snapshot import read_run_config
+from pypsa_app.backend.services.runs.inputs import collect_inputs
+from pypsa_app.backend.services.runs.live import label_for
+from pypsa_app.backend.services.runs.run_folder_record import (
+    guest_image,
+    render_record,
+)
+from pypsa_app.backend.workdir.git import ProjectFileError, printable_path
 from pypsa_app.backend.workdir.paths import (
     has_workflow,
     is_half_rebuilt,
     not_ready_error,
+    project_dir,
+    run_config_path,
+    run_record_path,
 )
 from pypsa_app.backend.workdir.tree import read_workflow_layout
 from runner.snakemake_args import SnakemakeArgsError, parse_client_args
@@ -57,6 +68,7 @@ if TYPE_CHECKING:
 
     from pypsa_app.backend.models import StudyRun, User
     from pypsa_app.backend.services.access.policy import Access
+    from pypsa_app.backend.services.runs.inputs import InputFile
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +85,10 @@ class RunCreateParams:
     run_id: uuid.UUID | None = None
     # Inserted in the run's own commit, so a run never exists without its row.
     study_run: StudyRun | None = None
+    # The config the run reads, for a caller that has it as text and not as a file.
+    config_text: str | None = None
+    # What the run commit calls the run, by default its label.
+    name: str | None = None
 
 
 def refuse_unpublished(db: Session, project: Project) -> None:
@@ -137,7 +153,10 @@ def _insert_run(  # noqa: PLR0913 what the dispatch captured for the one row
     project: Project,
     backend: ComputeBackendRow,
     params: RunCreateParams,
+    run_id: uuid.UUID,
+    inputs: list[InputFile],
     config_snapshot: str | None,
+    record_snapshot: str,
     keep: list[str],
     git_sha: str | None,
 ) -> Run:
@@ -152,7 +171,7 @@ def _insert_run(  # noqa: PLR0913 what the dispatch captured for the one row
         db.rollback()
         raise
     run = Run(
-        id=params.run_id or uuid.uuid4(),
+        id=run_id,
         backend_id=backend.id,
         project_id=project.id,
         user_id=user.id,
@@ -162,11 +181,22 @@ def _insert_run(  # noqa: PLR0913 what the dispatch captured for the one row
         snakemake_args=params.snakemake_args,
         keep=keep,
         config_snapshot=config_snapshot,
+        record_snapshot=record_snapshot,
         git_sha=git_sha,
         status=RunStatus.QUEUED,
         study_id=params.study_run.study_id if params.study_run else None,
     )
     db.add(run)
+    db.add_all(
+        RunInput(
+            run_id=run_id,
+            path=item.path,
+            size=item.size,
+            hash=item.hash,
+            reason=item.reason,
+        )
+        for item in inputs
+    )
     if params.study_run is not None:
         db.add(params.study_run)
     queue.enqueue(db, "run", run.id, group_key=f"project:{project.id}")
@@ -181,8 +211,8 @@ def _commit_changes(
     project_id: uuid.UUID,
     user_id: uuid.UUID,
     session_id: uuid.UUID | None,
-) -> str | None:
-    """Commit what is pending and return the commit the run is of, blocking.
+) -> None:
+    """Commit what is pending, blocking.
 
     Of a turn's dispatch, the turn is credited with what its record lists.
     Raises `ProjectFileError` for a file the user has to change first.
@@ -203,7 +233,7 @@ def _commit_changes(
     # may hand over rows it has flushed.
     db.commit()
     try:
-        return commit_pending(project_id, user_id=user_id, turn_id=turn_id)
+        commit_pending(project_id, user_id=user_id, turn_id=turn_id)
     except ProjectFileError:
         raise
     except Exception as exc:
@@ -211,6 +241,57 @@ def _commit_changes(
             "Committing before a run failed", extra={"project_id": str(project_id)}
         )
         msg = "The project's changes could not be committed, try again shortly."
+        raise UnavailableError(msg) from exc
+
+
+def _collect_inputs(project: Project, config_text: str | None) -> list[InputFile]:
+    try:
+        return collect_inputs(project, config_text)
+    except OSError as exc:
+        root = project_dir(project)
+        denied = isinstance(exc, PermissionError) and exc.filename is not None
+        if denied and Path(exc.filename).is_relative_to(root):
+            path = printable_path(str(Path(exc.filename).relative_to(root)))
+            msg = (
+                f"The app has no permission to read {path!r}. "
+                "Make it readable or move it out of the project."
+            )
+            raise ProjectFileError(msg) from exc
+        logger.exception(
+            "Listing a run's inputs failed", extra={"project_id": str(project.id)}
+        )
+        msg = "The project's data files could not be read, try again shortly."
+        raise UnavailableError(msg) from exc
+
+
+def _commit_run(
+    db: Session,
+    *,
+    project: Project,
+    user_id: uuid.UUID,
+    run_id: uuid.UUID,
+    name: str,
+    files: dict[str, str],
+) -> str | None:
+    """Commit the run folder and return the commit the run is of, blocking.
+
+    It refuses while unpublished, as the insert would only do so after the commit.
+    """
+    project_id = project.id
+    refuse_unpublished(db, project)
+    # The commit takes the history lock, so no transaction may stay open.
+    db.commit()
+    try:
+        return commit_run(
+            project_id, user_id=user_id, run_id=run_id, name=name, files=files
+        )
+    except ProjectFileError:
+        raise
+    except Exception as exc:
+        logger.exception(
+            "Committing a run folder failed", extra={"project_id": str(project_id)}
+        )
+        msg = "The run's files could not be committed, try again shortly."
         raise UnavailableError(msg) from exc
 
 
@@ -250,24 +331,46 @@ async def dispatch_run(
         parse_client_args(params.snakemake_args)
     except SnakemakeArgsError as e:
         raise UnprocessableError(str(e)) from e
-    # The layout and config snapshot below read the workdir, which may be cold.
+    # The layout, config and inputs below read the workdir, which may be cold.
     await ensure_workdir(db, project)
-    git_sha = await run_in_threadpool(
+    run_id = params.run_id or uuid.uuid4()
+    # Read before anything is written, so a bad file refuses the create.
+    layout = await run_in_threadpool(read_workflow_layout, project)
+    keep = layout.keep if layout is not None else []
+    config_text = params.config_text
+    if config_text is None:
+        config_text = await run_in_threadpool(
+            read_run_config, project, params.configfile
+        )
+    await run_in_threadpool(
         _commit_changes,
         db,
         project_id=project.id,
         user_id=user.id,
         session_id=params.agent_session_id,
     )
-    # Read before the row exists, so a malformed file refuses the create.
-    layout = await run_in_threadpool(read_workflow_layout, project)
-    keep = layout.keep if layout is not None else []
-
-    # Captured at dispatch so the job executes against what the user submitted.
-    config_snapshot = await run_in_threadpool(
-        capture_config_snapshot,
-        project,
-        params.configfile,
+    inputs = await run_in_threadpool(_collect_inputs, project, config_text)
+    name = params.name or label_for(params.configfile, params.workflow)
+    record = render_record(
+        run_id=run_id,
+        name=name,
+        args=params.snakemake_args or [],
+        with_config=config_text is not None,
+        config_source=None if params.study_run else params.configfile,
+        image=await guest_image(backend),
+        inputs=inputs,
+    )
+    files = {run_record_path(run_id): record}
+    if config_text is not None:
+        files = {run_config_path(run_id): config_text, **files}
+    git_sha = await run_in_threadpool(
+        _commit_run,
+        db,
+        project=project,
+        user_id=user.id,
+        run_id=run_id,
+        name=name,
+        files=files,
     )
 
     run = await run_in_threadpool(
@@ -277,7 +380,10 @@ async def dispatch_run(
         project=project,
         backend=backend,
         params=params,
-        config_snapshot=config_snapshot,
+        run_id=run_id,
+        inputs=inputs,
+        config_snapshot=config_text,
+        record_snapshot=record,
         keep=keep,
         git_sha=git_sha,
     )

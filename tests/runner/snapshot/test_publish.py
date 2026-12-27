@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import os
 import subprocess
 from dataclasses import replace
@@ -11,9 +12,15 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from runner.plugin.pypsa_app_snapshot import GitBase, materialise, tier_object
+from runner.plugin.pypsa_app_snapshot import (
+    GitBase,
+    StoreError,
+    materialise,
+    tier_object,
+)
 from runner.plugin.pypsa_app_snapshot import _gitbundle as gitbundle
 from runner.plugin.pypsa_app_snapshot._publish import Producer, publish
+from tests.support.folder_swap import swap_while_hashing
 from tests.support.git import git
 from tests.support.gitstate import (
     PIN_BYTES,
@@ -123,6 +130,30 @@ def test_publish_reports_a_merge(workdir: Path, tier: Path, store: HttpStore) ->
     stale = publish(workdir, tier, store, base=store.snapshot(1), producer=PRODUCER)
 
     assert (stale.version, stale.merged) == (3, True)
+
+
+def test_a_folder_swapped_for_a_host_link_while_hashing_publishes_nothing_of_it(
+    workdir: Path,
+    tier: Path,
+    store: HttpStore,
+    api: FakeStoreApi,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    outside = tmp_path / "outside"
+    for name in ("a.txt", "b.txt"):
+        put(workdir, f"data/{name}", b"ours")
+        put(outside, name, b"host")
+    put(outside, "secret.txt", b"host")
+    swap_while_hashing(monkeypatch, workdir / "data", outside)
+
+    # The upload reads by path and refuses bytes other than the walked ones.
+    with contextlib.suppress(StoreError, OSError):
+        publish(workdir, tier, store, base=None, producer=PRODUCER)
+
+    assert (workdir / "data").is_symlink()
+    assert b"host" not in api.blobs.values()
+    assert "secret.txt" not in json.dumps(api.snapshot_posts)
 
 
 def test_publish_excludes_the_given_patterns(

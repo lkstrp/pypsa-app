@@ -15,9 +15,9 @@ from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import Select, delete, func, select
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.bucket import bucket
@@ -25,6 +25,7 @@ from pypsa_app.backend.bucket.client import Bucket, BucketUnavailableError
 from pypsa_app.backend.models import (
     Project,
     Run,
+    RunInput,
     RunLogSegment,
     SnapshotCause,
     StoreGcCandidate,
@@ -32,6 +33,7 @@ from pypsa_app.backend.models import (
     StoreNamespace,
     StorePointer,
     StoreSnapshot,
+    StudyRun,
 )
 from pypsa_app.backend.services.store import index
 from pypsa_app.backend.services.store.pending import (
@@ -237,6 +239,15 @@ def _digest_of(key: str, prefix: str) -> str | None:
     return digest if _DIGEST.fullmatch(digest) else None
 
 
+def _cited_inputs(column: Any) -> Select:
+    """``column`` of the hashed inputs of runs a study cites."""
+    return (
+        select(column)
+        .join(StudyRun, StudyRun.run_id == RunInput.run_id)
+        .where(RunInput.hash.is_not(None))
+    )
+
+
 def _mark(db: Session, bucket: Bucket, now: datetime, chunked: set[str]) -> set[str]:
     """Every digest something retained names, with the parts of marked chunk lists.
 
@@ -248,6 +259,7 @@ def _mark(db: Session, bucket: Bucket, now: datetime, chunked: set[str]) -> set[
     )
     marked.update(h for h in db.scalars(select(Run.log_hash).distinct()) if h)
     marked.update(db.scalars(select(RunLogSegment.digest).distinct()))
+    marked.update(db.scalars(_cited_inputs(RunInput.hash).distinct()))
     marked |= pending_upload_live(db, now)
     for digest in marked & chunked:
         chunks = bucket.chunk_list(digest)
@@ -318,6 +330,8 @@ def _named(db: Session, digest: str, now: datetime) -> bool:
         or db.scalar(
             select(RunLogSegment.id).where(RunLogSegment.digest == digest).limit(1)
         )
+        is not None
+        or db.scalar(_cited_inputs(RunInput.id).where(RunInput.hash == digest).limit(1))
         is not None
         or digest_pending_live(db, digest, now)
     )

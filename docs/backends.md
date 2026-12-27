@@ -173,7 +173,7 @@ ready there, before the job starts:
    mid-install, and an ssh failure during the pixi bootstrap are transient and retried; a
    symlinked lock file, a missing `pixi.lock`, a failed bootstrap command and a failed or
    timed-out install fail the run.
-7. **Control files.** The logger plugin, the optional configfile, the wrapper script and the
+7. **Control files.** The logger plugin, the wrapper script and the
    commit the app hands over are written into the run's `.pypsa-app/` control directory on the
    cluster.
 8. **Detach.** The wrapper starts under `setsid`, in the run's directory.
@@ -266,8 +266,8 @@ file is no longer on the cluster; the next run retrieves it again", and the file
 tree. On the cluster, a missing path under a retrieved root does not fail the materialise:
 it stays absent so Snakemake's retrieve rule rebuilds it.
 
-The hub stages a configfile under `.pypsa-app/` (a study run's folded config) into the run's
-control dir separately from the objects, so it also reaches bucket mode.
+A run reads its config from its run folder, `runs/<run id>/config.yaml`, which travels with the
+workdir's other files. The backend refuses a configfile under `.pypsa-app/`.
 
 **A pending pull.** When the hub cannot reach the cluster at the end of a run, the run turns
 terminal with `published` `false`. A `proposal` worker job retries the pull with backoff, and the

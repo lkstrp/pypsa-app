@@ -167,6 +167,7 @@ class FakeComputeBackend:
         # test can assert an offset actually carried forward across ticks.
         self.tail_calls: list[tuple[Stream, int]] = []
         self.health_calls = 0
+        self.stop_calls = 0
         # Workdir-relative path -> file text, what `read_workdir_tail` serves.
         self.workdir_files: dict[str, str] = {}
 
@@ -188,7 +189,7 @@ class FakeComputeBackend:
         pass
 
     async def stop(self) -> None:
-        pass
+        self.stop_calls += 1
 
     async def ensure_env(self, workdir: str) -> None:
         pass

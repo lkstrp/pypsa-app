@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
+import shutil
 import stat
 import uuid
 from datetime import UTC
@@ -35,6 +37,7 @@ from pypsa_app.backend.workdir.verified import open_verified
 from runner.plugin.pypsa_app_snapshot import (
     guest_symlink_target,
     load_state,
+    open_parent,
     read_guest_stat,
 )
 from runner.sitetier import tier_root
@@ -458,6 +461,34 @@ def write_workdir_file(
         path.unlink(missing_ok=True)
         raise
     return WorkdirEntry(path.name, rel.as_posix(), "file", size)
+
+
+def write_app_text(project: Project, path: str, text: str) -> None:
+    """Write `text` as UTF-8 to a path the app owns, following no symlink.
+
+    Raises `OSError` with an errno in `NOT_THERE` when a folder of it is no folder.
+    """
+    with open_parent(project_dir(project), path, create=True) as (folder, name):
+        # `EXCLUDE_LINES` keeps a file a crash left out of commits.
+        temp = f".script-app-{uuid.uuid4().hex}"
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666, dir_fd=folder)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(text.encode())
+            os.rename(temp, name, src_dir_fd=folder, dst_dir_fd=folder)
+        except BaseException:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(temp, dir_fd=folder)
+            raise
+
+
+def remove_app_folder(project: Project, path: str) -> None:
+    """Remove a folder the app wrote and what it holds, following no symlink."""
+    with (
+        contextlib.suppress(FileNotFoundError),
+        open_parent(project_dir(project), path) as (folder, name),
+    ):
+        shutil.rmtree(name, dir_fd=folder)
 
 
 # Leaves room for the `.{name}.{uuid}.lnk` temp link that `_write_into_tier` and

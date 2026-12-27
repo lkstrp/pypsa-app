@@ -93,7 +93,7 @@ def test_a_file_written_after_the_last_publish_is_a_workdir_ref_without_hashing(
         raise AssertionError("mint must not hash")
 
     monkeypatch.setattr(
-        sys.modules["runner.plugin.pypsa_app_snapshot._walk"], "hash_file", boom
+        sys.modules["runner.plugin.pypsa_app_snapshot._walk"], "hash_open", boom
     )
     monkeypatch.setattr("runner.contentstore.stream_digest", boom)
     real = file_links.load_state

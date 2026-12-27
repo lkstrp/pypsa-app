@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import os
 import struct
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -22,6 +21,7 @@ from tests.support.xattr import plant_raw_guest_stat
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 # The recorded guest value from the task spec, version=1, uid=1000, gid=1000,
 # mode=0o120777 (S_IFLNK | 0o777), reserved=0.
@@ -132,7 +132,11 @@ def _guest_link(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
     monkeypatch.setattr(
         guest_stat,
         "read_guest_stat_strict",
-        lambda p: GuestStat(1000, 1000, 0o120777) if p == path else None,
+        lambda fd: (
+            GuestStat(1000, 1000, 0o120777)
+            if os.fstat(fd).st_ino == os.lstat(path).st_ino
+            else None
+        ),
     )
 
 
@@ -162,7 +166,7 @@ def test_raw_link_target_raises_on_an_unreadable_pseudo_link_body(
     path = tmp_path / "pseudo-link"
     path.write_text("results/net.nc")
     _guest_link(monkeypatch, path)
-    monkeypatch.setattr(Path, "read_bytes", _raise(PermissionError("body")))
+    monkeypatch.setattr(os, "fdopen", _raise(PermissionError("body")))
 
     with pytest.raises(PermissionError):
         raw_link_target(path)
@@ -185,6 +189,6 @@ def test_raw_link_target_uses_a_given_lstat(
     path.write_text("results/net.nc")
     leaf = os.lstat(path)
     _guest_link(monkeypatch, path)
-    monkeypatch.setattr(Path, "lstat", _raise(AssertionError("lstat")))
+    monkeypatch.setattr(os, "stat", _raise(AssertionError("lstat")))
 
     assert raw_link_target(path, leaf) == "results/net.nc"

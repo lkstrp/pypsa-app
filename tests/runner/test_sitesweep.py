@@ -254,7 +254,11 @@ def test_a_guest_pseudo_symlink_into_the_tier_is_live(store, tmp_path, monkeypat
     monkeypatch.setattr(
         guest_stat,
         "read_guest_stat_strict",
-        lambda p: GuestStat(1000, 1000, 0o120777) if p == out else None,
+        lambda p: (
+            GuestStat(1000, 1000, 0o120777)
+            if os.path.samefile(p, out)  # noqa: PTH121 takes an fd
+            else None
+        ),
     )
     assert guest_symlink_target(out) == str(blob)
 

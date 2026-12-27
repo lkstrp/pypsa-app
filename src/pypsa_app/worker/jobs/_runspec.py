@@ -11,7 +11,7 @@ from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import ComputeBackendRow, Run
 from pypsa_app.backend.services.runs.compute.resolve import resolve_backend
 from pypsa_app.backend.workdir.history import history_ref
-from pypsa_app.backend.workdir.paths import project_dir
+from pypsa_app.backend.workdir.paths import project_dir, run_config_path
 from pypsa_app.backend.workflows.profile import retrieved_rows
 
 if TYPE_CHECKING:
@@ -80,7 +80,10 @@ def _spec_from(run: Run) -> RunSpec:
         workdir=project_dir(project),
         in_place=in_place,
         workflow_url=run.workflow,
-        configfile=run.configfile,
+        # A run with a config reads the copy in its own folder.
+        configfile=run_config_path(run.id)
+        if run.config_snapshot is not None
+        else run.configfile,
         snakemake_args=run.snakemake_args,
         keep=run.keep or [],
         retrieved=list(retrieved_rows(project)),

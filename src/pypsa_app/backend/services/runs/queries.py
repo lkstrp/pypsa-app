@@ -37,6 +37,7 @@ from pypsa_app.backend.models import (
     Project,
     ProjectRole,
     Run,
+    RunInput,
     RunJob,
     RunJobCache,
     RunJobStatus,
@@ -47,6 +48,8 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.schemas.backend import BackendPublicResponse
 from pypsa_app.backend.schemas.cost import CostBlock
 from pypsa_app.backend.schemas.run import (
+    RunInputFile,
+    RunInputsResponse,
     RunJobFailure,
     RunListMeta,
     RunListResponse,
@@ -198,6 +201,29 @@ def run_response(
         ),
         run_folder=run_folder_of(run),
         work=_run_work(db, run),
+    )
+
+
+def run_inputs_page(
+    db: Session, run: Run, *, limit: int, offset: int
+) -> RunInputsResponse:
+    """One page of ``run``'s inputs, ordered by path."""
+    total, total_size = db.execute(
+        select(func.count(), func.coalesce(func.sum(RunInput.size), 0)).where(
+            RunInput.run_id == run.id
+        )
+    ).one()
+    rows = db.scalars(
+        select(RunInput)
+        .where(RunInput.run_id == run.id)
+        .order_by(RunInput.path)
+        .limit(limit)
+        .offset(offset)
+    )
+    return RunInputsResponse(
+        items=[RunInputFile.model_validate(row) for row in rows],
+        total=total,
+        total_size=total_size,
     )
 
 
