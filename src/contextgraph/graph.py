@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 class Graph:
     """A loaded graph that passed every boot check. An unknown id raises `KeyError`."""
 
-    __slots__ = ("_entries", "_nodes", "_prose")
+    __slots__ = ("_digest", "_entries", "_nodes", "_prose")
 
     def __init__(self, collected: Collected) -> None:
         nodes = {node.id: (stem, node) for stem, node in collected.nodes}
@@ -38,10 +38,16 @@ class Graph:
             }
         )
         self._entries = tuple(node.id for _, node in collected.nodes if node.entry)
+        self._digest = collected.digest
 
     @property
     def ids(self) -> frozenset[str]:
         return frozenset(self._nodes)
+
+    @property
+    def digest(self) -> str:
+        """Identify the source files, so an edited condition body counts as new."""
+        return self._digest
 
     @property
     def entries(self) -> tuple[str, ...]:
@@ -131,6 +137,19 @@ def _import_helpers(
     return helpers, broken
 
 
+def _digest(folder: Path) -> str:
+    """Hash names and bytes, never the folder path, so it holds across installs."""
+    digest = hashlib.sha256()
+    for path in sorted(
+        (*folder.glob("*.py"), *folder.glob("*.md")), key=lambda p: p.name
+    ):
+        # the length prefixes keep bytes from moving between names and contents
+        for part in (path.name.encode(), path.read_bytes()):
+            digest.update(len(part).to_bytes(8, "big"))
+            digest.update(part)
+    return digest.hexdigest()
+
+
 def collect(folder: Path) -> Collected:
     """Import the helpers and node files in `folder`, and read its markdown.
 
@@ -166,7 +185,11 @@ def collect(folder: Path) -> Collected:
         path.stem: path.read_text(encoding="utf-8")
         for path in sorted(folder.glob("*.md"))
     }
-    return Collected(nodes=tuple(nodes), markdown=MappingProxyType(dict(markdown)))
+    return Collected(
+        nodes=tuple(nodes),
+        markdown=MappingProxyType(dict(markdown)),
+        digest=_digest(folder),
+    )
 
 
 def load_graph(folder: Path) -> Graph:

@@ -13,8 +13,9 @@ from contextgraph.nodes import handle_fields
 from pypsa_app.backend.agent import calls
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.spawn import NodeBuildError, edge_args_schema
+from pypsa_app.backend.observability import telemetry
 from pypsa_app.backend.schemas.agent import CallTarget, GraphNode
-from pypsa_app.backend.services.assistant import side_branch
+from pypsa_app.backend.services.assistant import side_branch, walk
 from pypsa_app.backend.services.assistant.graph import chat_engine
 
 if TYPE_CHECKING:
@@ -22,6 +23,8 @@ if TYPE_CHECKING:
 
     from contextgraph import Graph
     from contextgraph.session import Session as GraphSession
+    from contextgraph.state import Branch
+    from pypsa_app.backend.observability.telemetry import StepWalk
 
 MAX_RETRIES = 5
 
@@ -49,6 +52,15 @@ def next_tools(graph: Graph, node_id: str) -> FunctionToolset[TurnDeps]:
     return toolset
 
 
+def _held(session: GraphSession, step_id: str) -> list[Branch]:
+    """Return the open non-blocking branches `step_id` holds."""
+    return [
+        b
+        for b in session.state.branches.values()
+        if b.holder_id == step_id and not b.blocking and b.report is None
+    ]
+
+
 def _held_handles(
     session: GraphSession, graph: Graph, step_id: str, target: str
 ) -> dict[str, str | tuple[str, ...]]:
@@ -58,11 +70,7 @@ def _held_handles(
     the step holds whose report has the field's shape: all of them for a tuple
     field, the newest for a single one.
     """
-    held = [
-        b
-        for b in session.state.branches.values()
-        if b.holder_id == step_id and not b.blocking and b.report is None
-    ]
+    held = _held(session, step_id)
     fields: dict[str, str | tuple[str, ...]] = {}
     for name, (shape, many) in handle_fields(graph.node(target).accepts).items():
         ids = tuple(
@@ -84,17 +92,25 @@ def _tool(graph: Graph, node_id: str, target: str) -> Tool[TurnDeps]:
         deps = ctx.deps
         note = kwargs.pop("note", None)
 
-        def take(db: Session) -> str | None:
+        def take(db: Session) -> tuple[str | None, StepWalk | None]:
             session = chat_engine(db, graph).open(str(deps.session_id))
             fields = {**kwargs, **_held_handles(session, graph, deps.step_id, target)}
+            held = [b.id for b in _held(session, deps.step_id)]
             try:
                 session.take_next(deps.step_id, target, fields, note)
             except Refused as e:
-                return str(e)
-            return None
+                return str(e), None
+            for branch_id in held:
+                # Still held means carried over, a report means cancelled.
+                if session.branch(branch_id).report is not None:
+                    walk.record_branch(db, session, graph, branch_id)
+            # Read here, so the facts are the ones the edge's condition saw.
+            if not telemetry.enabled():
+                return None, None
+            return None, walk.try_step_walk(db, session, graph, deps.step_id)
 
         try:
-            refusal = await calls.call(
+            refusal, taken = await calls.call(
                 deps,
                 lambda db, _access: side_branch.write_transaction(db, take),
                 action=f"next_{target}",
@@ -105,6 +121,7 @@ def _tool(graph: Graph, node_id: str, target: str) -> Tool[TurnDeps]:
         if refusal is not None:
             raise ModelRetry(refusal)
         deps.moved = target
+        deps.walk = taken
         return {"handed_over_to": target}
 
     tool = Tool[TurnDeps].from_schema(

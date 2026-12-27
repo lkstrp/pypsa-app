@@ -10,6 +10,7 @@ from contextgraph import NodeKind
 from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.models import OPEN_STATUSES, AgentMessage
 from pypsa_app.backend.services.assistant.graph import chat_graph
+from pypsa_app.backend.services.assistant.graph_definition import describe_graph
 from pypsa_app.backend.services.llm.catalogue import allowed_models
 from pypsa_app.backend.services.llm.tiers import node_model
 from pypsa_app.backend.settings import settings
@@ -21,6 +22,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import AgentSession
+    from pypsa_app.backend.schemas.graph import GraphDefinition
 
 
 def resolve_node_models(
@@ -44,6 +46,14 @@ def resolve_node_models(
 def node_models(db: Session, overrides: Mapping[str, str]) -> dict[str, str]:
     """Return the model per node for a session's `overrides`."""
     return resolve_node_models(overrides, allowed_models(db))
+
+
+def loaded_definition(db: Session) -> GraphDefinition:
+    """Return the chat graph with the model each node resolves to by default."""
+    definition = describe_graph(chat_graph())
+    models = node_models(db, {})
+    nodes = [n.model_copy(update={"model": models.get(n.id)}) for n in definition.nodes]
+    return definition.model_copy(update={"nodes": nodes})
 
 
 def summaries[S: BaseModel](

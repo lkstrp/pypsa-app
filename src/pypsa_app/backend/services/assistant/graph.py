@@ -113,6 +113,9 @@ def fail_stale_branches(db: Session, session_id: uuid.UUID, step_id: str) -> Non
     A worker that died mid-spawn left such a branch. The caller holds the write
     transaction and commits.
     """
+    # Deferred, the walk module imports this one.
+    from pypsa_app.backend.services.assistant.walk import record_branch  # noqa: PLC0415
+
     session = chat_engine(db).open(str(session_id))
     for branch in sorted(session.state.branches.values(), key=lambda b: b.id):
         # Failing a branch ends its descendants, so each is looked up afresh.
@@ -123,3 +126,4 @@ def fail_stale_branches(db: Session, session_id: uuid.UUID, step_id: str) -> Non
             and current.report is None
         ):
             session.fail(current.id, STALE_BRANCH_NOTE)
+            record_branch(db, session, chat_graph(), current.id)

@@ -17,10 +17,11 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class Collected:
-    """Each node the loader found with its file stem, and the markdown by stem."""
+    """The nodes with their file stem, the markdown by stem and the file digest."""
 
     nodes: tuple[tuple[str, Node], ...]
     markdown: Mapping[str, str]
+    digest: str
 
     @property
     def by_id(self) -> dict[str, Node]:

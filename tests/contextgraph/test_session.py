@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -9,15 +10,19 @@ import pytest
 from contextgraph import (
     Engine,
     Fields,
+    InMemoryStore,
     Outcome,
     Refusal,
     Session,
     StepStatus,
     Via,
     WaitFor,
+    load_graph,
 )
 from contextgraph.session import _check_fields
 from tests.support.contextgraph import at_plan, lookup, refusal_of, run_branch
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "contextgraph"
 
 # start and open
 
@@ -506,3 +511,45 @@ def test_checked_set_fields_with_a_non_finite_number_are_refused(
     assert refusal_of(
         _check_fields, Bag, {"value": container([float("inf")])}, "m"
     ) == (Refusal.NON_FINITE)
+
+
+# entered
+
+
+def test_entered_reads_how_each_step_began(session: Session) -> None:
+    _, side = lookup(session, "s1")
+    plan = at_plan(session)
+
+    assert session.entered("s1") == (Via.START, None)
+    assert session.entered(plan) == (Via.NEXT, "s1")
+    assert session.entered(side) == (Via.SPAWN, "s1")
+
+
+def test_a_fork_of_a_handed_over_step_entered_by_start(
+    engine: Engine, session: Session
+) -> None:
+    forked = engine.fork(session.id, at_plan(session))
+
+    assert forked.step("s1").received.via is Via.NEXT
+    assert forked.entered("s1") == (Via.START, None)
+
+
+# facts
+
+
+def test_facts_reads_each_declared_fact_once() -> None:
+    read: list[str] = []
+
+    def provider(_session_id: str, name: str) -> bool:
+        read.append(name)
+        return True
+
+    graph = load_graph(FIXTURES / "revised")
+    session = Engine(graph, InMemoryStore(), provider).start("home")
+
+    assert session.facts("s1") == {"ready": True}
+    assert read == ["ready"]
+
+
+def test_facts_of_a_node_that_declares_none_is_empty(session: Session) -> None:
+    assert session.facts("s1") == {}

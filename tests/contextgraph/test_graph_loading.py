@@ -155,6 +155,7 @@ def test_broken_fixture_directories_are_all_exercised() -> None:
 
 
 def _write(folder: Path, files: dict[str, str]) -> Path:
+    folder.mkdir(exist_ok=True)
     for name, text in files.items():
         (folder / name).write_text(text)
     return folder
@@ -323,3 +324,30 @@ def test_node_description_defaults_to_empty_and_loads(tmp_path: Path) -> None:
     )
     assert load_graph(folder).node("home").description == "Where it starts."
     assert Interactive(id="x").description == ""
+
+
+_DIGEST_FILES = {
+    "_conditions.py": "def always(view, facts):\n    return True\n",
+    "home.py": "from _conditions import always\n"
+    "from contextgraph import Interactive, Next\n"
+    "node = Interactive(id='home', entry=True,\n"
+    "    next=(Next('home', when=always),))\n",
+    "home.md": "home\n",
+}
+
+
+def test_digest_is_the_same_for_the_same_files_anywhere(tmp_path: Path) -> None:
+    here = _write(tmp_path / "here", _DIGEST_FILES)
+    there = _write(tmp_path / "there", _DIGEST_FILES)
+    first = load_graph(here).digest
+    assert len(first) == 64
+    assert load_graph(here).digest == first
+    assert load_graph(there).digest == first
+
+
+@pytest.mark.parametrize("name", ["home.py", "_conditions.py", "home.md"])
+def test_digest_changes_with_an_edit(tmp_path: Path, name: str) -> None:
+    folder = _write(tmp_path, _DIGEST_FILES)
+    before = load_graph(folder).digest
+    (folder / name).write_text(_DIGEST_FILES[name] + "\n", encoding="utf-8")
+    assert load_graph(folder).digest != before

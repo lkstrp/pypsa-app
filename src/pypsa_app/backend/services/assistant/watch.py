@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Literal
 
 from contextgraph import WaitFor
 from pypsa_app.backend.services.assistant.graph import MAIN, chat_engine, chat_graph
+from pypsa_app.backend.services.assistant.walk import record_branch
 
 if TYPE_CHECKING:
     import uuid
@@ -22,12 +23,16 @@ if TYPE_CHECKING:
 
 
 def _spawn(
-    session: GraphSession, monitor: AgentMonitor, step_id: str | None = None
+    db: Session,
+    session: GraphSession,
+    monitor: AgentMonitor,
+    step_id: str | None = None,
 ) -> str:
     step_id = step_id or session.branch(MAIN).step_ids[-1]
     branch_id = session.spawn(step_id, "watch", {"monitor_id": str(monitor.id)})
     session.wait(session.branch(branch_id).step_ids[0], WaitFor.EVENT)
     monitor.branch_id = branch_id
+    record_branch(db, session, chat_graph(), branch_id)
     return branch_id
 
 
@@ -36,7 +41,7 @@ def spawn_watch(db: Session, session_id: uuid.UUID, monitor: AgentMonitor) -> st
 
     The monitor row must be flushed, and the caller commits the write transaction.
     """
-    return _spawn(chat_engine(db).open(str(session_id)), monitor)
+    return _spawn(db, chat_engine(db).open(str(session_id)), monitor)
 
 
 def _is_open(session: GraphSession, branch_id: str | None) -> bool:
@@ -68,16 +73,19 @@ def report_wake(
 
     session = chat_engine(db).open(str(session_id))
     if not _is_open(session, monitor.branch_id):
-        _spawn(session, monitor)
+        _spawn(db, session, monitor)
     branch_id = str(monitor.branch_id)
     job_step = session.branch(branch_id).step_ids[0]
     session.deliver(
         job_step, {"monitor_id": str(monitor.id), "wake": wake, "note": note}
     )
     JobRunner(chat_graph()).run(session, job_step)
-    landed = str(session.branch(branch_id).holder_id)
+    ended = session.branch(branch_id)
+    landed = str(ended.holder_id)
+    if ended.report is not None:
+        record_branch(db, session, chat_graph(), branch_id)
     if wake == "early":
-        _spawn(session, monitor, landed)
+        _spawn(db, session, monitor, landed)
     return landed
 
 
@@ -89,3 +97,4 @@ def cancel_watches(
     for branch_id in branch_ids:
         if branch_id is not None and _is_open(session, branch_id):
             session.cancel(branch_id, by=None)
+            record_branch(db, session, chat_graph(), branch_id)

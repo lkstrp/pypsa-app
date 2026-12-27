@@ -1,5 +1,7 @@
 """OpenTelemetry tracing for assistant turns, gated on the telemetry level.
 
+It sits below the services, which emit spans too and cannot import `agent`.
+
 One process-wide, decide-once tracer provider owns a batch processor and the
 OTLP/HTTP protobuf exporter, and turns on pydantic-ai's built-in
 instrumentation. `turn_events` opens one `turn` span per assistant reply,
@@ -20,14 +22,19 @@ exit, so a local-mode CLI run loses nothing.
 `TURN_SPAN_NAME` and the two attribute keys are the contract tools/console
 ingests against: the turn span is the one named `turn`, its session and message
 id denormalized onto it, with the user and project hashes alongside.
+
+Turn and `node:<id>` spans also carry a `StepWalk`, the session's place in its
+context graph. Its payload fields leave at `content` only.
 """
 
 import contextlib
 import json
+import logging
 import os
 import uuid
 from collections.abc import Generator
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from opentelemetry import trace
@@ -36,6 +43,7 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter
 from opentelemetry.trace import Span, Status, StatusCode
+from pydantic import JsonValue
 from pydantic_ai import Agent
 from pydantic_ai.agent import InstrumentationSettings
 
@@ -52,7 +60,24 @@ ATTR_PROMPT_KIND = "pypsa_app.prompt_kind"
 ATTR_ANSWERS = "pypsa_app.answers"
 ATTR_OWN_WORDS = "pypsa_app.own_words"
 ATTR_FAILURE_KIND = "pypsa_app.failure_kind"
+ATTR_NODE_ID = "pypsa_app.node_id"
+ATTR_STEP_ID = "pypsa_app.step_id"
+ATTR_BRANCH_ID = "pypsa_app.branch_id"
+ATTR_STEP_VIA = "pypsa_app.step_via"
+ATTR_STEP_FROM = "pypsa_app.step_from"
+ATTR_STEP_STATUS = "pypsa_app.step_status"
+ATTR_GRAPH_HASH = "pypsa_app.graph_hash"
+ATTR_FACT_PREFIX = "pypsa_app.fact."
+ATTR_BLOCKING = "pypsa_app.blocking"
+ATTR_OUTCOME = "pypsa_app.outcome"
+ATTR_RECEIVED = "pypsa_app.received"
+ATTR_RECEIVED_NOTE = "pypsa_app.received_note"
+ATTR_REPORT = "pypsa_app.report"
+ATTR_REPORT_NOTE = "pypsa_app.report_note"
+ATTR_VALUES = "pypsa_app.values"
 TRACER_NAME = "pypsa_app.agent"
+
+logger = logging.getLogger(__name__)
 
 Level = Literal["off", "metadata", "content"]
 
@@ -134,7 +159,73 @@ def configure(
     return provider
 
 
-def turn_span(
+def enabled() -> bool:
+    """Whether spans are exported, False too if the provider cannot be built."""
+    try:
+        return configure() is not None
+    except Exception:
+        logger.warning("Telemetry could not be configured", exc_info=True)
+        return False
+
+
+@dataclass(frozen=True)
+class StepWalk:
+    """One step of a session's walk through the context graph, as a span tells it."""
+
+    session_id: str
+    node_id: str
+    step_id: str
+    branch_id: str
+    via: str
+    entered_from: str | None
+    status: str
+    graph_hash: str
+    facts: dict[str, JsonValue]
+    blocking: bool | None
+    outcome: str | None
+    received: dict[str, JsonValue]
+    received_note: str | None
+    report: dict[str, JsonValue] | None
+    report_note: str | None
+    values: dict[str, JsonValue]
+
+
+def _compact(value: object) -> str:
+    return json.dumps(value, separators=(",", ":"))
+
+
+def _walk_attributes(walk: StepWalk) -> dict[str, str | bool | int | float]:
+    """Attributes of `walk` allowed at the decided level, Nones left out."""
+    attributes: dict[str, Any] = {
+        ATTR_NODE_ID: walk.node_id,
+        ATTR_STEP_ID: walk.step_id,
+        ATTR_BRANCH_ID: walk.branch_id,
+        ATTR_STEP_VIA: walk.via,
+        ATTR_STEP_FROM: walk.entered_from,
+        ATTR_STEP_STATUS: walk.status,
+        ATTR_GRAPH_HASH: walk.graph_hash,
+        ATTR_BLOCKING: walk.blocking,
+        ATTR_OUTCOME: walk.outcome,
+    }
+    for name, fact in walk.facts.items():
+        scalar = fact is None or isinstance(fact, str | int | float)
+        attributes[ATTR_FACT_PREFIX + name] = fact if scalar else _compact(fact)
+    if _state.level == "content":
+        attributes[ATTR_RECEIVED] = _compact(walk.received)
+        attributes[ATTR_RECEIVED_NOTE] = walk.received_note
+        attributes[ATTR_REPORT] = None if walk.report is None else _compact(walk.report)
+        attributes[ATTR_REPORT_NOTE] = walk.report_note
+        attributes[ATTR_VALUES] = _compact(walk.values)
+    return {key: value for key, value in attributes.items() if value is not None}
+
+
+def set_walk(span: Span, walk: StepWalk) -> None:
+    """Put `walk` on an open span, again once its status or outcome is known."""
+    if _state.provider is not None:
+        span.set_attributes(_walk_attributes(walk))
+
+
+def turn_span(  # noqa: PLR0913 -- each is one fact of the span
     session_id: str,
     message_id: str,
     user_id: uuid.UUID,
@@ -143,6 +234,7 @@ def turn_span(
     prompt_kind: str,
     answers: list[dict[str, Any]],
     own_words: str,
+    walk: StepWalk | None = None,
 ) -> AbstractContextManager[Span]:
     """Return the per-turn parent span, or a no-op when tracing is off.
 
@@ -156,7 +248,7 @@ def turn_span(
     if _state.provider is None:
         return contextlib.nullcontext(trace.INVALID_SPAN)
     tracer = _state.provider.get_tracer(TRACER_NAME)
-    attributes: dict[str, str] = {
+    attributes: dict[str, str | bool | int | float] = {
         ATTR_SESSION_ID: session_id,
         ATTR_MESSAGE_ID: message_id,
         ATTR_ROLE: "chat",
@@ -167,24 +259,27 @@ def turn_span(
         attributes[ATTR_PROMPT_KIND] = prompt_kind
         attributes[ATTR_ANSWERS] = json.dumps(answers, separators=(",", ":"))
         attributes[ATTR_OWN_WORDS] = own_words
+    if walk is not None:
+        attributes |= _walk_attributes(walk)
     return tracer.start_as_current_span(TURN_SPAN_NAME, attributes=attributes)
 
 
 @contextlib.contextmanager
-def role_span(role: str) -> Generator[Span]:
-    """Return a span for one non-turn model call tagged with its role, or a no-op.
+def _span(
+    name: str, attributes: dict[str, str | bool | int | float]
+) -> Generator[Span]:
+    """Start a current span, or a no-op when tracing is off.
 
-    The no-op applies when tracing is off (same shape as `turn_span`). A failure
-    escaping the block goes through `record_error`, so below `content` no message
-    leaves.
+    A failure escaping the block goes through `record_error`, so below `content`
+    no message leaves.
     """
     if _state.provider is None:
         yield trace.INVALID_SPAN
         return
     tracer = _state.provider.get_tracer(TRACER_NAME)
     with tracer.start_as_current_span(
-        role,
-        attributes={ATTR_ROLE: role},
+        name,
+        attributes=attributes,
         record_exception=False,
         set_status_on_exception=False,
     ) as span:
@@ -193,6 +288,26 @@ def role_span(role: str) -> Generator[Span]:
         except Exception as exc:
             record_error(span, exc)
             raise
+
+
+def role_span(role: str) -> AbstractContextManager[Span]:
+    """Return a span for one non-turn model call tagged with its role, or a no-op."""
+    return _span(role, {ATTR_ROLE: role})
+
+
+def node_span(walk: StepWalk) -> AbstractContextManager[Span]:
+    """Return the span of a node's work outside a turn, or a no-op."""
+    role = f"node:{walk.node_id}"
+    return _span(
+        role,
+        {ATTR_ROLE: role, ATTR_SESSION_ID: walk.session_id} | _walk_attributes(walk),
+    )
+
+
+def emit_node(walk: StepWalk) -> None:
+    """Export a node span with no duration, for a step no work of ours covers."""
+    with node_span(walk):
+        pass
 
 
 def record_error(span: Span, exc: BaseException) -> None:
