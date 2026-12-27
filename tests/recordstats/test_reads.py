@@ -780,6 +780,30 @@ def test_has_results_is_false_once_the_outputs_are_dropped(
         assert not reader.has_results
 
 
+@pytest.mark.parametrize(
+    ("asset", "expected"),
+    [
+        pytest.param({}, True, id="linear"),
+        pytest.param({"committable": True}, False, id="unit-commitment"),
+        pytest.param(
+            {"p_nom_extendable": True, "p_nom_mod": 50.0}, False, id="modular"
+        ),
+        pytest.param({"p_nom_mod": 50.0}, True, id="module-size-not-expanded"),
+    ],
+)
+def test_a_solve_at_zero_prices_has_prices_unless_it_is_mixed_integer(
+    reader_of: Any, ac_network: pypsa.Network, asset: dict[str, Any], *, expected: bool
+) -> None:
+    n = ac_network
+    n.add("Generator", "g0", bus="b0", p_nom=100.0, **asset)
+    assert not reader_of(n).has_prices
+    n.add("Generator", "backup", bus="b0", p_nom=100.0, marginal_cost=10.0)
+    n.add("Load", "l0", bus="b0", p_set=50.0)
+    status = n.optimize(solver_name="highs", log_to_console=False)
+    assert status == ("ok", "optimal")
+    assert reader_of(n).has_prices is expected
+
+
 # --- transmission branches and the SQL door ---------------------------------
 
 

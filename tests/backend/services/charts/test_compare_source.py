@@ -9,10 +9,12 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
+import pypsa
 import pytest
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.services.charts.definition import parse_definition
+from pypsa_app.backend.services.charts.encoding import MAX_SERIES
 from pypsa_app.backend.services.charts.registry import (
     SOURCES,
     binding_of,
@@ -21,6 +23,7 @@ from pypsa_app.backend.services.charts.registry import (
 )
 from pypsa_app.backend.services.charts.sectors import SECTORS
 from pypsa_app.backend.services.charts.sources.compare import waterfall_crosses_zero
+from pypsa_app.backend.workdir.record import convert_to_record
 from tests.backend.services.charts.helpers import (
     WIND_SUPPLY,
     bound_over,
@@ -302,9 +305,207 @@ def test_a_member_that_books_no_emissions_is_noted(
         f.records,
         query={"metric": "emissions", "by": "carrier", "carrier": "onwind"},
     )
-    assert frame(payload).empty
+    data = frame(payload)
+    assert list(data["network"]) == f.networks
+    assert (data["value"] == 0).all()
     own = [n for n in payload.notes if n.endswith("books no emissions")]
     assert own == [f"{n} books no emissions" for n in f.networks]
+
+
+def _one_bus_record(
+    folder: Path,
+    name: str,
+    *,
+    wind: bool,
+    solve: bool,
+    gas_p_nom: float = 200,
+    spare_bus: bool = False,
+    committable: bool = False,
+    start: str = "2030-01-01",
+    idle: int = 0,
+) -> Path:
+    """Convert a one-bus network that burns gas, or runs on free wind when asked.
+
+    `spare_bus` adds a second bus that nothing is attached to. `committable` gives
+    the gas plant unit commitment, so the solve returns no prices. `idle` adds that
+    many plants without capacity, each of its own carrier.
+    """
+    n = pypsa.Network()
+    n.set_snapshots(pd.date_range(start, periods=4, freq="h"))
+    n.add("Carrier", "gas", co2_emissions=0.2)
+    n.add("Carrier", ["wind", "AC"])
+    n.add("Bus", "b", carrier="AC")
+    if spare_bus:
+        n.add("Bus", "spare", carrier="AC")
+    n.add("Load", "l", bus="b", p_set=100)
+    n.add(
+        "Generator",
+        "g",
+        bus="b",
+        carrier="gas",
+        p_nom=gas_p_nom,
+        marginal_cost=50,
+        efficiency=0.5,
+        committable=committable,
+    )
+    if wind:
+        n.add("Generator", "w", bus="b", carrier="wind", p_nom=200)
+    for i in range(idle):
+        n.add("Carrier", f"idle{i}")
+        n.add("Generator", f"idle{i}", bus="b", carrier=f"idle{i}")
+    if solve:
+        status = n.optimize(solver_name="highs", log_to_console=False)
+        assert status == ("ok", "optimal")
+    source = folder / f"{name}.nc"
+    n.export_to_netcdf(source)
+    record = folder / f"{name}.record"
+    convert_to_record(
+        source,
+        record,
+        staging_root=folder / "staging",
+        origin="converted",
+        source_path=None,
+        run_id=None,
+        display_name=name,
+        replace=True,
+        currency=None,
+    )
+    return record
+
+
+@pytest.mark.parametrize("solved", [True, False], ids=["solved", "unsolved"])
+@pytest.mark.parametrize("by", ["carrier", "none"])
+def test_a_zero_member_is_drawn(tmp_path: Path, by: str, solved: bool) -> None:  # noqa: FBT001
+    ids = ["gas", "wind"]
+    records = [
+        _one_bus_record(tmp_path, "gas", wind=False, solve=True),
+        _one_bus_record(tmp_path, "wind", wind=True, solve=solved),
+    ]
+    query = {"metric": "emissions", "by": by}
+    stacked = frame(render(ids, records, query=query))
+    delta = frame(render(ids, records, form="delta", query=query))
+    values = dict(zip(stacked["network"], stacked["value"], strict=True))
+    if not solved:
+        assert values == pytest.approx({"gas": 160.0})
+        assert delta.empty
+        return
+    assert values == pytest.approx({"gas": 160.0, "wind": 0.0})
+    assert list(delta["network"]) == ["wind"]
+    assert list(delta["change"]) == pytest.approx([-160.0])
+
+
+@pytest.mark.parametrize("solved", [True, False], ids=["solved", "unsolved"])
+@pytest.mark.parametrize("curve", ["duration", "monthly"])
+def test_a_zero_member_gets_a_line(tmp_path: Path, curve: str, solved: bool) -> None:  # noqa: FBT001
+    records = [
+        _one_bus_record(tmp_path, "gas", wind=False, solve=True),
+        _one_bus_record(tmp_path, "wind", wind=True, solve=solved),
+    ]
+    window = {"start": "2030-01-01T01:00:00", "end": "2030-01-01T03:00:00"}
+    query = {"metric": "emissions", "curve": curve, "window": window}
+    out = frame(render(["gas", "wind"], records, form="lines", query=query))
+    time = "month" if curve == "monthly" else "snapshot"
+    gas, wind = (out[out["network"] == n] for n in ("gas", "wind"))
+    assert len(gas) == (1 if curve == "monthly" else 2)
+    assert list(wind[time]) == (list(gas[time]) if solved else [])
+    assert (wind["value"] == 0).all()
+
+
+def test_an_idle_plant_has_a_zero_capacity_factor(tmp_path: Path) -> None:
+    records = [
+        _one_bus_record(tmp_path, "gas", wind=False, solve=True),
+        _one_bus_record(tmp_path, "wind", wind=True, solve=True),
+    ]
+    query = {"metric": "capacity_factor", "by": "carrier", "carrier": "gas"}
+    data = frame(render(["gas", "wind"], records, query=query))
+    values = dict(zip(data["network"], data["value"], strict=True))
+    assert values == pytest.approx({"gas": 0.5, "wind": 0.0})
+
+
+def test_an_unsolved_member_without_installed_capacity_is_drawn(
+    tmp_path: Path,
+) -> None:
+    records = [
+        _one_bus_record(tmp_path, "built", wind=False, solve=False),
+        _one_bus_record(tmp_path, "empty", wind=False, solve=False, gas_p_nom=0),
+    ]
+    query = {"metric": "installed_capacity", "by": "carrier"}
+    data = frame(render(["built", "empty"], records, query=query))
+    values = dict(zip(data["network"], data["value"], strict=True))
+    assert values == pytest.approx({"built": 200.0, "empty": 0.0})
+
+
+@pytest.mark.parametrize("solved", [True, False], ids=["solved", "unsolved"])
+def test_a_zero_price_is_drawn(tmp_path: Path, solved: bool) -> None:  # noqa: FBT001
+    records = [
+        _one_bus_record(tmp_path, "gas", wind=False, solve=True),
+        _one_bus_record(tmp_path, "wind", wind=True, solve=solved, spare_bus=True),
+    ]
+    query = {"metric": "prices", "by": "none"}
+    data = frame(render(["gas", "wind"], records, query=query))
+    values = dict(zip(data["network"], data["value"], strict=True))
+    assert values == pytest.approx({"gas": 50.0} | ({"wind": 0.0} if solved else {}))
+    query = {"metric": "prices", "bus_carrier": "AC"}
+    lines = frame(render(["gas", "wind"], records, form="lines", query=query))
+    assert set(lines["network"]) == set(values)
+
+
+@pytest.mark.parametrize("metric", ["prices", "revenue", "market_value"])
+def test_a_solve_without_prices_is_left_out(tmp_path: Path, metric: str) -> None:
+    records = [
+        _one_bus_record(tmp_path, "gas", wind=False, solve=True),
+        _one_bus_record(tmp_path, "milp", wind=False, solve=True, committable=True),
+    ]
+    query = {"metric": metric, "by": "carrier"}
+    payload = render(["gas", "milp"], records, query=query)
+    assert set(frame(payload)["network"]) == {"gas"}
+    assert "milp holds no prices" in payload.notes
+    query = {"metric": metric, "bus_carrier": "AC"}
+    lines = frame(render(["gas", "milp"], records, form="lines", query=query))
+    assert set(lines["network"]) == {"gas"}
+
+
+@pytest.mark.parametrize("form", ["stacked", "delta", "lines"])
+def test_a_member_outside_the_window_is_left_out(tmp_path: Path, form: str) -> None:
+    records = [
+        _one_bus_record(tmp_path, "gas", wind=False, solve=True),
+        _one_bus_record(tmp_path, "later", wind=False, solve=True, start="2040-01-01"),
+    ]
+    window = {"start": "2030-01-01T00:00:00", "end": "2031-01-01T00:00:00"}
+    query = {"metric": "emissions", "window": window}
+    payload = render(["gas", "later"], records, form=form, query=query)
+    drawn = set(frame(payload)["network"])
+    assert drawn == (set() if form == "delta" else {"gas"})
+    assert "later has no snapshots in the window" in payload.notes
+    assert "later books no emissions" not in payload.notes
+
+
+@pytest.mark.parametrize("by", ["carrier", "none"])
+def test_members_that_are_all_zero_are_drawn(tmp_path: Path, by: str) -> None:
+    ids = ["one", "two"]
+    records = [_one_bus_record(tmp_path, n, wind=True, solve=True) for n in ids]
+    query = {"metric": "emissions", "by": by}
+    stacked = frame(render(ids, records, query=query))
+    assert set(stacked["network"]) == set(ids)
+    assert (stacked["value"] == 0).all()
+    if by == "carrier":
+        assert set(stacked["carrier"]) == {"gas", "wind"}
+    delta = frame(render(ids, records, form="delta", query=query))
+    assert set(delta["network"]) == {"two"}
+    assert (delta["change"] == 0).all()
+
+
+@pytest.mark.parametrize("count", [MAX_SERIES, MAX_SERIES + 1])
+def test_all_zero_groups_fold_only_above_the_limit(tmp_path: Path, count: int) -> None:
+    # gas is one of the carriers
+    record = _one_bus_record(
+        tmp_path, "one", wind=False, solve=False, gas_p_nom=0, idle=count - 1
+    )
+    query = {"metric": "installed_capacity", "by": "carrier"}
+    payload = render(["one", "two"], [record, record], query=query)
+    carriers = set(frame(payload)["carrier"])
+    assert len(carriers) == MAX_SERIES
+    assert ("Other" in carriers) == (count > MAX_SERIES)
 
 
 def _stamped(

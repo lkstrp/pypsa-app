@@ -53,6 +53,8 @@ class MetricSpec:
     additive: bool = True
     # The metric reads solved outputs; false when installed values suffice.
     requires_results: bool = True
+    # The metric values energy at the bus prices of the solve.
+    requires_prices: bool = False
     # Values can be negative by meaning (flows, net revenue), not by error.
     signed: bool = False
     # Notes naming how the metric read this record, for the result's reader.
@@ -165,6 +167,7 @@ METRICS: dict[str, MetricSpec] = {
         compute=market.revenue,
         unit=costs.cost_unit,
         at_port="all",
+        requires_prices=True,
         signed=True,
     ),
     "market_value": MetricSpec(
@@ -173,6 +176,7 @@ METRICS: dict[str, MetricSpec] = {
         compute=market.market_value,
         unit=market.market_value_unit,
         at_port="all",
+        requires_prices=True,
         additive=False,
         signed=True,
     ),
@@ -181,6 +185,7 @@ METRICS: dict[str, MetricSpec] = {
         default_groupby=None,
         compute=market.prices,
         unit=market.prices_unit,
+        requires_prices=True,
         components=lambda _query: (),
         additive=False,
         signed=True,

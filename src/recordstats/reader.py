@@ -180,6 +180,20 @@ class RecordReader:
         """Whether the record holds the outputs of a solve."""
         return bool(self.outputs & _RESULT_OUTPUTS)
 
+    @property
+    def has_prices(self) -> bool:
+        """Whether the solve left bus prices.
+
+        A mixed-integer solve returns no duals, which pypsa writes as prices of 0,
+        so prices that are all 0 count only when the inputs make the solve linear.
+        """
+        if "marginal_price" in self.outputs:
+            view = self.output_view("marginal_price")
+            priced = self.query(f"SELECT 1 FROM {view} WHERE value <> 0 LIMIT 1")  # noqa: S608
+            if not priced.empty:
+                return True
+        return self.has_results and not composition.has_integer_decisions(self)
+
     def require_flat(self) -> None:
         """Raise `FlatRecordRequired` unless the record is `flat`."""
         if not self.flat:

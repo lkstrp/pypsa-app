@@ -270,6 +270,24 @@ def emission_factors(reader: RecordReader) -> dict[str, float]:
     }
 
 
+def has_integer_decisions(reader: RecordReader) -> bool:
+    """Whether an asset has unit commitment or expands in whole modules."""
+    for component in reader.components:
+        columns = reader.static_columns(component)
+        if "committable" in columns:
+            frame = reader.static(component, ["committable"])
+            if frame["committable"].eq(True).any():  # noqa: FBT003
+                return True
+        for nominal in ("p_nom", "s_nom", "e_nom"):
+            wanted = [f"{nominal}_extendable", f"{nominal}_mod"]
+            if not all(c in columns for c in wanted):
+                continue
+            frame = reader.static(component, wanted)
+            if (frame[wanted[0]].eq(True) & (frame[wanted[1]] > 0)).any():  # noqa: FBT003
+                return True
+    return False
+
+
 def co2_limit(reader: RecordReader) -> float | None:
     """Return the smallest CO2 cap among the `<=` and `==` global constraints, if any.
 

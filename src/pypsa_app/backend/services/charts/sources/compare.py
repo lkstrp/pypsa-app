@@ -37,6 +37,7 @@ from pypsa_app.backend.services.charts.sources.compare_measure import (
     members_of,
     ordinal,
     require_same_unit,
+    zero_series,
 )
 from pypsa_app.backend.services.charts.sources.compare_scorecard import scorecard
 from pypsa_app.backend.services.charts.titles import default_title
@@ -49,6 +50,7 @@ if TYPE_CHECKING:
         Measured,
         Time,
     )
+    from recordstats import Metric
 
 __all__ = ["SOURCE", "CompareSource", "waterfall_crosses_zero"]
 
@@ -171,12 +173,22 @@ def _grouped(
     notes = _notes(measured)
     group = None if query.by == "none" else query.by
     facet = definition.facet
-    frame = _long(members, measured, group, facet, METRICS[query.metric].additive)
-    if definition.fold is not None and group is not None:
+    frame = _long(members, measured, group, facet, query.metric)
+    fold = definition.fold
+    too_many = group is not None and frame[group].nunique() > MAX_SERIES
+    if (
+        fold is None
+        and definition.form != "dots"
+        and too_many
+        and (frame[VALUE] == 0).all()
+    ):
+        # zeros rank no group above another, so a long list is no reason to refuse
+        fold = MAX_SERIES - 1
+    if fold is not None and group is not None:
         frame, folded = fold_series(
             frame,
             group,
-            definition.fold,
+            fold,
             rank_within=NETWORK,
             drop_rest=definition.form == "dots" or not METRICS[query.metric].additive,
         )
@@ -222,21 +234,78 @@ def _long(
     measured: Sequence[Measured],
     group: str | None,
     facet: str | None,
-    additive: bool,  # noqa: FBT001
+    metric: Metric,
 ) -> pd.DataFrame:
     """One row per member, group and facet, summed or averaged."""
+    keys = [NETWORK, *(c for c in (group, facet) if c is not None)]
+    data = _labelled(members, [x.rows for x in measured], facet)
+    if data.empty:
+        frame = pd.DataFrame({c: [] for c in [*keys, VALUE]})
+    else:
+        grouped = data.groupby(keys, sort=False, as_index=False)[VALUE]
+        additive = METRICS[metric].additive
+        frame = grouped.sum(min_count=1) if additive else grouped.mean()
+    if not METRICS[metric].additive:
+        return frame
+    return _with_zero_members(frame, members, measured, facet, metric)
+
+
+def _labelled(
+    members: Sequence[Member], rows: Sequence[pd.DataFrame], facet: str | None
+) -> pd.DataFrame:
+    """Every member's rows in one frame, with its id and the horizon a facet needs."""
     parts = []
-    for member, x in zip(members, measured, strict=True):
-        part = x.rows.assign(**{NETWORK: member.id})
+    for member, own in zip(members, rows, strict=True):
+        part = own.assign(**{NETWORK: member.id})
         if facet == "horizon":
             part = part.assign(horizon=str(member.horizon))
         parts.append(part)
-    keys = [NETWORK, *(c for c in (group, facet) if c is not None)]
-    data = pd.concat(parts, ignore_index=True)
-    if data.empty:
-        return pd.DataFrame({c: [] for c in [*keys, VALUE]})
-    grouped = data.groupby(keys, sort=False, as_index=False)[VALUE]
-    return grouped.sum(min_count=1) if additive else grouped.mean()
+    return pd.concat(parts, ignore_index=True)
+
+
+def _measured_zero(member: Member, x: Measured, metric: Metric) -> bool:
+    """Whether `member` measured no rows because its value is zero.
+
+    An unsolved member did only for a metric that needs no results.
+    """
+    measurable = member.profile.solved or not METRICS[metric].requires_results
+    return x.ran and x.rows.empty and measurable
+
+
+def _with_zero_members(
+    frame: pd.DataFrame,
+    members: Sequence[Member],
+    measured: Sequence[Measured],
+    facet: str | None,
+    metric: Metric,
+) -> pd.DataFrame:
+    """Add a zero in every group for each member that measured no rows.
+
+    The groups are those the other members draw. When every member is zero they
+    are the groups of the members' own zero rows.
+    """
+    zero = [
+        (m, x)
+        for m, x in zip(members, measured, strict=True)
+        if _measured_zero(m, x, metric)
+    ]
+    if not zero:
+        return frame
+    groups = [c for c in frame.columns if c not in (NETWORK, VALUE)]
+    template = frame
+    if frame.empty and groups:
+        own = _labelled([m for m, _ in zero], [x.zero_rows for _, x in zero], facet)
+        if own.empty:
+            return frame
+        template = own
+    cells = template[groups].drop_duplicates() if groups else pd.DataFrame(index=[0])
+    parts = [] if frame.empty else [frame]
+    for member, _ in zero:
+        zeros = cells.assign(**{NETWORK: member.id, VALUE: 0.0})
+        if facet == "horizon":
+            zeros = zeros.assign(horizon=str(member.horizon))
+        parts.append(zeros[frame.columns].drop_duplicates())
+    return pd.concat(parts, ignore_index=True)
 
 
 def _stacked(
@@ -412,9 +481,12 @@ def _lines(definition: CompareChart, members: Sequence[Member]) -> ChartPayload:
     additive = METRICS[query.metric].additive
     parts = []
     for member, x in zip(members, measured, strict=True):
-        if x.rows.empty:
+        rows = x.rows
+        if additive and _measured_zero(member, x, query.metric):
+            rows = zero_series(member, query.window, time)
+        if rows.empty:
             continue
-        grouped = x.rows.groupby(time, sort=False, as_index=False)[VALUE]
+        grouped = rows.groupby(time, sort=False, as_index=False)[VALUE]
         series = grouped.sum(min_count=1) if additive else grouped.mean()
         parts.append(series.assign(**{NETWORK: member.id}))
     columns = [NETWORK, time, VALUE]

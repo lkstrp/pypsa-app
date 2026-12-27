@@ -27,6 +27,7 @@ from recordstats import (
     StatisticsQuery,
     compute_statistics,
     open_record,
+    to_naive_utc,
 )
 
 if TYPE_CHECKING:
@@ -47,6 +48,7 @@ __all__ = [
     "members_of",
     "ordinal",
     "require_same_unit",
+    "zero_series",
 ]
 
 CAPITAL: Final = "capital"
@@ -70,13 +72,18 @@ class Member:
 
 @dataclasses.dataclass
 class Measured:
-    """One member's measure: tidy rows, the engine's unit and notes."""
+    """One member's measure: tidy rows, the engine's unit and notes.
+
+    `zero_rows` are the rows of a summed total that `rows` leaves out as 0.
+    `ran` is False when the member holds nothing to measure.
+    """
 
     rows: pd.DataFrame
     unit: str | None = None
     notes: list[str] = dataclasses.field(default_factory=list)
     ran: bool = True
     engine_notes: list[str] = dataclasses.field(default_factory=list)
+    zero_rows: pd.DataFrame = dataclasses.field(default_factory=pd.DataFrame)
 
 
 def members_of(
@@ -199,14 +206,18 @@ def measure(  # noqa: PLR0913 one engine call's knobs, all keyword-only
     if storage and metric not in CAPACITY_METRICS:
         msg = f"storage works on the capacity metrics, not {metric!r}"
         raise UnprocessableError(msg)
+    if METRICS[metric].requires_prices and not _has_prices(member):
+        notes.append(f"{member.id} holds no prices")
+        return Measured(_empty(cost_type=cost_type, time=time), notes=notes, ran=False)
     calls: list[tuple[Metric, str | None]] = (
         [("capex", CAPITAL), ("opex", OPERATIONAL)] if cost_type else [(metric, None)]
     )
     frames: list[pd.DataFrame] = []
+    zero_frames: list[pd.DataFrame] = []
     unit: str | None = None
     engine_notes: list[str] = []
     for engine_metric, label in calls:
-        frame, unit, more = _call(
+        frame, zeros, unit, more = _call(
             member,
             engine_metric,
             StatisticsFilters(
@@ -220,16 +231,61 @@ def measure(  # noqa: PLR0913 one engine call's knobs, all keyword-only
             time=time,
         )
         engine_notes.extend(more)
-        frames.append(frame if label is None else frame.assign(cost_type=label))
+        if label is not None:
+            frame = frame.assign(cost_type=label)
+            zeros = zeros.assign(cost_type=label)
+        frames.append(frame)
+        zero_frames.append(zeros)
     rows = pd.concat(frames, ignore_index=True)
+    zero_rows = pd.concat(zero_frames, ignore_index=True)
     if unit is None and metric in ("supply", "withdrawal") and asked:
         units = {b.unit for b in member.profile.bus_carriers if b.name in asked}
         unit = units.pop() if len(units) == 1 else None
     if sector is not None:
         rows = rows[rows[SECTOR].isin(sector)].reset_index(drop=True)
-    if metric == "emissions" and rows.empty:
+        zero_rows = zero_rows[zero_rows[SECTOR].isin(sector)].reset_index(drop=True)
+    ran = not rows.empty or window is None or not _steps(member, window).empty
+    if not ran:
+        notes.append(f"{member.id} has no snapshots in the window")
+    elif metric == "emissions" and rows.empty:
         notes.append(f"{member.id} books no emissions")
-    return Measured(rows, unit, notes, engine_notes=list(dict.fromkeys(engine_notes)))
+    return Measured(
+        rows,
+        unit,
+        notes,
+        ran=ran,
+        engine_notes=list(dict.fromkeys(engine_notes)),
+        zero_rows=zero_rows,
+    )
+
+
+def _has_prices(member: Member) -> bool:
+    with open_record(member.record) as reader:
+        return reader.has_prices
+
+
+def _steps(member: Member, window: SnapshotWindow | None) -> pd.Series:
+    """Return the snapshots of the member's period inside `window`."""
+    with open_record(member.record) as reader:
+        axis = reader.weightings()
+    if member.period is not None:
+        axis = axis[axis["period"] == member.period]
+    steps = axis["snapshot"]
+    if window is not None and window.start is not None:
+        steps = steps[steps >= to_naive_utc(window.start)]
+    if window is not None and window.end is not None:
+        steps = steps[steps < to_naive_utc(window.end)]
+    return steps
+
+
+def zero_series(
+    member: Member, window: SnapshotWindow | None, time: Time
+) -> pd.DataFrame:
+    """Return a zero at each `time` step of the member's period inside `window`."""
+    steps = _steps(member, window)
+    if time == "month":
+        steps = pd.to_datetime(steps).dt.strftime("%b").drop_duplicates()
+    return pd.DataFrame({time: steps, VALUE: 0.0})
 
 
 def _empty(*, cost_type: bool, time: Time) -> pd.DataFrame:
@@ -256,8 +312,8 @@ def _call(
     storage: bool,
     window: SnapshotWindow | None,
     time: Time,
-) -> tuple[pd.DataFrame, str | None, list[str]]:
-    """Return the engine's frame for one member, summed over components."""
+) -> tuple[pd.DataFrame, pd.DataFrame, str | None, list[str]]:
+    """Return one member's rows and zero rows over all components, unit and notes."""
     options: dict[str, Any] = {}
     if time == "snapshot":
         options["groupby_time"] = "none"
@@ -273,7 +329,7 @@ def _call(
         window=window,
         storage=storage,
         direction=direction,
-        drop_zero=time != "snapshot",
+        drop_zero=False,
         **options,
     )
     result = compute_statistics(query, [member.record])
@@ -281,7 +337,11 @@ def _call(
     nonzero = data[VALUE].notna() & (data[VALUE] != 0)
     # the zeros a snapshot series keeps are summed away before anything is drawn
     require_within_row_limit(int(nonzero.sum()))
-    if time == "snapshot" and not METRICS[metric].additive:
+    # an unsolved record holds no prices and reads 0 at every bus
+    measured = member.profile.solved or bool(nonzero.any())
+    named_zeros = time == "total" and METRICS[metric].additive
+    zeros = data[data[VALUE] == 0] if named_zeros else data.iloc[:0]
+    if measured and not METRICS[metric].additive:
         # averaged below, so a bus or carrier at 0 throughout counts too
         data = data[data[VALUE].notna()].reset_index(drop=True)
     elif time == "snapshot":
@@ -290,10 +350,16 @@ def _call(
         data = data[nonzero].reset_index(drop=True)
     if member.period is not None and "period" in data.columns:
         data = data[data["period"] == member.period]
+        zeros = zeros[zeros["period"] == member.period]
     bus = filters.bus_carrier if isinstance(filters.bus_carrier, str) else None
     if bus is None and isinstance(filters.bus_carrier, list):
         bus = filters.bus_carrier[0] if len(filters.bus_carrier) == 1 else None
-    return _tidy(data, metric, time, bus), result.unit, list(result.notes)
+    return (
+        _tidy(data, metric, time, bus),
+        _tidy(zeros, metric, time, bus),
+        result.unit,
+        list(result.notes),
+    )
 
 
 def _tidy(data: pd.DataFrame, metric: str, time: Time, bus: str | None) -> pd.DataFrame:
