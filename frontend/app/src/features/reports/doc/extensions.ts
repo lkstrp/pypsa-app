@@ -45,6 +45,7 @@ import { SLASH_ITEMS, type SlashItem } from "../slash-items"
 import { AgentCaret } from "./agent-caret"
 import { CalloutNode } from "./callout"
 import { ReportCodeBlock } from "./code-block"
+import { markdownDestination } from "./destination"
 import { ENTITY_REF_NAME, EntityRefNode } from "./entity-ref-node"
 import { ReportImage } from "./image-node"
 import { ChartDirective } from "./chart-node"
@@ -56,12 +57,22 @@ import { OpaqueBlock } from "./opaque-block"
 import { keepMarkedOpaqueWhole, OpaqueInline } from "./opaque-inline"
 import { RowContainer } from "./row-node"
 
+function writeLinkDestination(link: Mark): Mark {
+  return link.extend({
+    renderMarkdown: (node, helpers) =>
+      `[${helpers.renderChildren(node)}]` +
+      markdownDestination(node.attrs?.href ?? "", node.attrs?.title ?? ""),
+  })
+}
+
 // Bold, italic, strike, link and the rest keep a span holding math or a chip whole.
 const ReportStarterKit = StarterKit.extend({
   addExtensions() {
-    return (this.parent?.() ?? []).map((ext) =>
-      ext.type === "mark" ? keepMarkedOpaqueWhole(ext as Mark) : ext,
-    )
+    return (this.parent?.() ?? []).map((ext) => {
+      if (ext.type !== "mark") return ext
+      const mark = keepMarkedOpaqueWhole(ext as Mark)
+      return mark.name === "link" ? writeLinkDestination(mark) : mark
+    })
   },
 })
 

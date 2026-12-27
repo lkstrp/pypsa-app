@@ -102,6 +102,35 @@ describe("prose round trip", () => {
     expect(roundtrip(md)).toBe(md)
   })
 
+  it.each([
+    ["an image address with a space", "![plot](<results/my plot.png>)"],
+    ["an image address with a space and a title", '![plot](<results/my plot.png> "A plot")'],
+    ["an image title with quotes", '![plot](x.png "say \\"hi\\"")'],
+    ["a link address with a space", "[notes](<docs/my notes.md>)"],
+    ["a link title with quotes", '[a](x.md "say \\"hi\\"")'],
+    ["a link address with an unmatched parenthesis", "[a](<x(1.md>)"],
+    ["a formatted link whose address has a space", "[a **b** c](<my x.md>)"],
+    ["a link title ending in a backslash", '[a](x.md "c:\\\\")'],
+    ["a spaced address ending in a backslash", "[a](<my dir\\\\>)"],
+    ["a backslash before punctuation in an address", "[a](x\\\\_y.md)"],
+    ["angle brackets in an address", "[a](<x\\<1\\>.md>)"],
+    ["a closing parenthesis before an opening one", "[a](<x)y(z.md>)"],
+    ["a title on an empty address", '[a](<> "T")'],
+    ["a link address with balanced parentheses", "[a](x(1).md)"],
+    ["a plain link address with a title", '[a](https://x.org/a_b?c=d&e=f "T")'],
+  ])("%s", (_name, md) => {
+    const load = (content: string) => {
+      const editor = newReportEditor({ content, editable: true })
+      const loaded = { json: editor.getJSON(), saved: editorMarkdown(editor) }
+      editor.destroy()
+      return loaded
+    }
+    const first = load(md)
+    expect(JSON.stringify(first.json)).toMatch(/"type":"(image|link)"/)
+    expect(first.saved).toBe(md)
+    expect(load(first.saved).json).toEqual(first.json)
+  })
+
   it("bold, italic and inline code", () => {
     const md = "This is **bold**, this is *italic*, this is `code`."
     expect(roundtrip(md)).toBe(md)

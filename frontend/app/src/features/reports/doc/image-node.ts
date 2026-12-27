@@ -9,6 +9,7 @@ import { mergeAttributes } from "@tiptap/core"
 import { ReactNodeViewRenderer } from "@tiptap/react"
 import { fileImageSrc } from "@/lib/api/project-files"
 import { ReportImageView } from "../ReportImageView"
+import { markdownDestination } from "./destination"
 
 export const ReportImage = Image.extend<ImageOptions & { projectId?: string }>({
   addOptions() {
@@ -24,4 +25,7 @@ export const ReportImage = Image.extend<ImageOptions & { projectId?: string }>({
     }
     return ["img", attrs]
   },
+  renderMarkdown: (node) =>
+    `![${node.attrs?.alt ?? ""}]` +
+    markdownDestination(node.attrs?.src ?? "", node.attrs?.title ?? ""),
 })
