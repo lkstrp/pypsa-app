@@ -4,7 +4,6 @@ import { useContext, useEffect, useMemo, useRef, type ReactNode } from "react"
 import { defaultRemarkPlugins, Streamdown, type ExtraProps } from "streamdown"
 import { visit } from "unist-util-visit"
 import { fileImageSrc } from "@/lib/api/project-files"
-import { cn } from "@/lib/utils"
 import { ReferenceChip } from "@/workspace/references/ReferenceChip"
 import { isRefKind } from "@/workspace/references/kinds"
 import { remarkEntityRefs } from "@/workspace/references/remark-entity-refs"
@@ -77,11 +76,10 @@ const components = {
 
 interface ResponseProps {
   children: string
-  className?: string
 }
 
 /** Markdown for assistant prose. Safe to feed a half-finished stream. */
-function Response({ children, className }: ResponseProps) {
+function Response({ children }: ResponseProps) {
   const ref = useRef<HTMLDivElement>(null)
   const projectId = useContext(ChatProjectContext)
   const remark = useMemo(
@@ -112,7 +110,7 @@ function Response({ children, className }: ResponseProps) {
   }, [children])
 
   return (
-    <div ref={ref} data-slot="ai-response" className={cn("text-thread break-words", className)}>
+    <div ref={ref} data-slot="ai-response" className="text-thread break-words">
       <Streamdown
         className="space-y-2"
         parseIncompleteMarkdown

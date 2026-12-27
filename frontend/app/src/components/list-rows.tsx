@@ -29,14 +29,6 @@ export function Row({
   className,
   variant = "panel",
   open,
-  link,
-  onPointerEnter,
-  onPointerLeave,
-  onPointerDown,
-  onPointerUp,
-  onPointerCancel,
-  onFocus,
-  onBlur,
 }: {
   active?: boolean
   onClick?: () => void
@@ -65,15 +57,6 @@ export function Row({
   variant?: "panel" | "view"
   /** What the row stands for is open in a tab. */
   open?: boolean
-  /** Cross-link highlight: "fill" for a linked row, "fade" for an unlinked one in a linked section. */
-  link?: "fill" | "fade"
-  onPointerEnter?: () => void
-  onPointerLeave?: () => void
-  onPointerDown?: () => void
-  onPointerUp?: () => void
-  onPointerCancel?: () => void
-  onFocus?: () => void
-  onBlur?: (e: React.FocusEvent<HTMLElement>) => void
 }) {
   const view = variant === "view"
   const swap = view && !!menu?.reveal
@@ -97,15 +80,7 @@ export function Row({
         }
       }}
       title={title}
-      data-link={link}
       data-current={active || undefined}
-      onPointerEnter={onPointerEnter}
-      onPointerLeave={onPointerLeave}
-      onPointerDown={onPointerDown}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerCancel}
-      onFocus={onFocus}
-      onBlur={onBlur}
       // A colour change alone says nothing to a screen reader.
       aria-current={role === "button" && active ? "true" : undefined}
       aria-selected={ariaSelected}
@@ -116,7 +91,6 @@ export function Row({
         !view && "gap-1.5 rounded-none px-5",
         subtitle ? "py-0.5" : view ? "h-7" : "h-6",
         (open || (view && active)) && "font-medium",
-        link === "fade" && "opacity-45",
         disabled && "opacity-50",
         menu?.reveal && "group/row",
         className,

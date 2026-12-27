@@ -26,12 +26,12 @@ export const ReportCodeBlock = CodeBlock.extend({
   },
 
   parseMarkdown: (token, helpers) => {
-    const raw = token.raw ?? ""
-    const fenced = raw.startsWith("```") || raw.startsWith("~~~")
-    if (!fenced && token.codeBlockStyle !== "indented") {
+    // A fence may be indented by up to three spaces.
+    const opening = /^ {0,3}(`{3,}|~{3,})/.exec(token.raw ?? "")
+    if (!opening && token.codeBlockStyle !== "indented") {
       return []
     }
-    const fence = fenced ? (/^(`+|~+)/.exec(raw)?.[0] ?? DEFAULT_FENCE) : DEFAULT_FENCE
+    const fence = opening?.[1] ?? DEFAULT_FENCE
     return helpers.createNode(
       "codeBlock",
       { language: token.lang || null, fence },

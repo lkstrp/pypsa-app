@@ -56,6 +56,7 @@ from tests.support.networks import (
     age_partial,
     age_verdict,
     cutout_stub_nc,
+    record_verdict,
     stage_file,
     tiny,
     write_nc,
@@ -230,6 +231,25 @@ def test_a_crash_mid_conversion_leaves_the_claimed_transient_row(
     assert verdict.attempts == 1
     assert verdict.detail == f"{INTERRUPTED_DETAIL}; it will be retried"
     assert verdict.retry_at is not None
+
+
+def test_a_claim_left_after_the_record_was_published_is_not_listed(env) -> None:
+    db, project, root = env
+    write_nc(root / "study.nc")
+    reconcile(project)
+    record_verdict(
+        db,
+        project,
+        root,
+        "study.nc",
+        kind=VerdictKind.FAILED,
+        detail=INTERRUPTED_DETAIL,
+        origin=SourceOrigin.UPLOAD,
+    )
+
+    entries = scan(db, project, live=False).entries
+
+    assert [(e.path, e.state) for e in entries] == [("study.record", "ready")]
 
 
 def test_an_orphan_past_grace_is_dropped_and_its_verdict_pruned(env) -> None:

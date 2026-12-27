@@ -390,6 +390,10 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
         lambda s, a: fold_for_review(s.db, a, s.session),
         EDITOR,
     ),
+    "turn_changes.save_record": (
+        lambda s, a: turn_changes.save_record(s.db, a, _id(), {}),
+        EDITOR,
+    ),
     "turn_undo.undo_turn": (
         lambda s, a: turn_undo.undo_turn(s.db, a, s.session.id, _id()),
         EDITOR,

@@ -382,8 +382,8 @@ describe("ChatPane turn card undo", () => {
   const card = (over: Partial<ChangeCardPart> = {}): ChangeCardPart => ({
     type: "change-card",
     files: [{ path: "config.yaml", status: "modified", additions: 1, deletions: 0 }],
-    from_tree: "aaa",
-    to_tree: "bbb",
+    commit: "aaa",
+    parent: "bbb",
     restorable: true,
     undoable: true,
     tabs: [],

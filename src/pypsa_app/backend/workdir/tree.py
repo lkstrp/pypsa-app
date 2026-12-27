@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import stat
 import uuid
+from datetime import UTC
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal, NamedTuple
 
@@ -40,6 +41,7 @@ from runner.sitetier import tier_root
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
+    from datetime import datetime
 
     from pypsa_app.backend.models import Project
 
@@ -107,6 +109,22 @@ def is_lazy_link(target: Path) -> bool:
     return not target.exists() and _tier_blob_digest(target) is not None
 
 
+def store_file(leaf: Path, raw_target: str) -> Path | None:
+    """Return the content store file the link at `leaf` names, fetched if needed.
+
+    None for any other link. Raises `BlobGoneError` for a blob gone everywhere.
+    """
+    target = _resolve_guest_target(leaf, raw_target)
+    if not _is_link_root(target):
+        return None
+    if not target.exists():
+        _fetch_if_lazy(leaf, target)
+    if is_lazy_link(target):
+        msg = "A linked file could not be fetched from the store"
+        raise UnavailableError(msg)
+    return target if target.is_file() else None
+
+
 def visible_stat(
     project: Project,
     rel_path: str,
@@ -135,6 +153,18 @@ def visible_stat(
             raise
         return entry[1], entry[2]
     return st.st_size, st.st_mtime_ns
+
+
+def changed_after(project: Project, path: str, moment: datetime) -> bool:
+    """Whether `path` changed after `moment`, naive UTC, by its folder once gone."""
+    leaf = project_dir(project) / path
+    while True:
+        try:
+            changed = leaf.lstat().st_mtime
+        except (FileNotFoundError, NotADirectoryError):
+            leaf = leaf.parent
+        else:
+            return changed > moment.replace(tzinfo=UTC).timestamp()
 
 
 def _fetch_if_lazy(leaf: Path, target: Path) -> None:
@@ -485,10 +515,3 @@ def _write_into_tier(path: Path, chunks: Iterable[bytes], max_bytes: int) -> int
         link.unlink(missing_ok=True)
         raise
     return size
-
-
-def top_level_symlinks(project: Project) -> list[str]:
-    """Names of the root's direct children that are symlinks."""
-    return [
-        entry.name for entry in project_dir(project).iterdir() if entry.is_symlink()
-    ]

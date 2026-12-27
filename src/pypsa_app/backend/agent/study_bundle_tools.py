@@ -69,6 +69,7 @@ async def submit_bundle(
     never poll it.
     """
     try:
+        await calls.save_changes(ctx.deps)
         submitted = await calls.acall(
             ctx.deps,
             lambda db, access: turn_actions.submit_session_bundle(

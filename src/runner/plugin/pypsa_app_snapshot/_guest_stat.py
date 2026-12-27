@@ -73,7 +73,7 @@ def read_guest_stat(path: Path) -> GuestStat | None:
         return None
 
 
-def _decode_symlink_target(raw: bytes) -> str | None:
+def decode_symlink_target(raw: bytes) -> str | None:
     """Decode a pseudo-symlink's file content to its target.
 
     The result is `None` for text with a NUL.
@@ -100,7 +100,7 @@ def guest_symlink_target(path: Path) -> str | None:
         raw = path.read_bytes()
     except OSError:
         return None
-    return _decode_symlink_target(raw)
+    return decode_symlink_target(raw)
 
 
 def raw_link_target(path: Path, leaf_stat: os.stat_result | None = None) -> str | None:
@@ -129,4 +129,4 @@ def raw_link_target(path: Path, leaf_stat: os.stat_result | None = None) -> str 
         raw = path.read_bytes()
     except FileNotFoundError:
         return None
-    return _decode_symlink_target(raw)
+    return decode_symlink_target(raw)

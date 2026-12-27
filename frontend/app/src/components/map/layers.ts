@@ -209,8 +209,8 @@ export interface BuiltLayers {
   index: Map<string, LayerTarget>
 }
 
-/** A deck id inside a group; the empty prefix (the single-scene form) keeps the bare id. */
-const deckId = (prefix: string, id: string): string => (prefix === "" ? id : `${prefix}/${id}`)
+/** A deck id inside a group. */
+const deckId = (prefix: string, id: string): string => `${prefix}/${id}`
 
 /** Builds one layer through `make`, recording its id in `index`. */
 function register<L extends Layer>(

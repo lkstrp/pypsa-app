@@ -2489,8 +2489,19 @@
     "type": "object"
    },
    "ChangeCardPart": {
-    "description": "What a turn changed: workflow files, surfaces, runs, documents, study steps.\n\nLive while the turn runs, final once it settles. The tree SHAs are null for\na turn without workdir changes. ``restorable`` is true only when\n``from_tree`` is the snapshot taken as the turn started: any older base\nalso holds edits that are not the turn's, so Undo leaves the files.\n``undoable`` is true on a settled turn's own card, never on a live one or\non the copy a fork carries, whose row has no record to undo.",
+    "description": "What a turn changed: workflow files, surfaces, runs, documents, study steps.\n\nLive while the turn runs, final once it settles. ``commit`` is the turn's\nlast commit and ``parent`` the one before its first, both null for a turn\nwithout commits. ``restorable`` is false when the turn's\nown paths are not all known, so Undo leaves the files.\n``undoable`` is true on a settled turn's own card, never on a live one or\non the copy a fork carries, whose row has no record to undo. ``uncommitted``\nsays which file kept the turn's last edits out of the project's history.",
     "properties": {
+     "commit": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Commit"
+     },
      "documents": {
       "default": [],
       "items": {
@@ -2506,7 +2517,12 @@
       "title": "Files",
       "type": "array"
      },
-     "from_tree": {
+     "live": {
+      "default": false,
+      "title": "Live",
+      "type": "boolean"
+     },
+     "parent": {
       "anyOf": [
        {
         "type": "string"
@@ -2515,12 +2531,7 @@
         "type": "null"
        }
       ],
-      "title": "From Tree"
-     },
-     "live": {
-      "default": false,
-      "title": "Live",
-      "type": "boolean"
+      "title": "Parent"
      },
      "restorable": {
       "default": false,
@@ -2551,7 +2562,12 @@
       "title": "Tabs",
       "type": "array"
      },
-     "to_tree": {
+     "type": {
+      "const": "change-card",
+      "title": "Type",
+      "type": "string"
+     },
+     "uncommitted": {
       "anyOf": [
        {
         "type": "string"
@@ -2560,12 +2576,7 @@
         "type": "null"
        }
       ],
-      "title": "To Tree"
-     },
-     "type": {
-      "const": "change-card",
-      "title": "Type",
-      "type": "string"
+      "title": "Uncommitted"
      },
      "undoable": {
       "default": false,

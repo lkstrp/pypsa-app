@@ -328,8 +328,8 @@ const turnCard = (runId: string, extra: object = {}) => ({
   live: false,
   undoable: true,
   restorable: true,
-  from_tree: "a",
-  to_tree: "b",
+  commit: "a",
+  parent: "b",
   tabs: [
     { kind: "network", id: "results/networks/base.record", action: "opened" },
     { kind: "inputs", id: "test", action: "switched" },

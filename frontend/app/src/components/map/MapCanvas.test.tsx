@@ -2,7 +2,7 @@
 import { Activity } from "react"
 import { act, fireEvent, render, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { MapCanvas, type MapCanvasHandle } from "./MapCanvas"
+import { MapCanvas, type MapCanvasHandle, type MapCanvasProps } from "./MapCanvas"
 import type { Scene, ScenePoint, SceneGroup, Viewport } from "./scene"
 import { MOTION } from "@/lib/chart-style"
 
@@ -157,19 +157,7 @@ const URLS = {
   dark: "https://tiles.test/dark.json",
 }
 
-type Props = Parameters<typeof MapCanvas>[0]
-type Overrides = Partial<Omit<Props, "scene" | "groups">> & {
-  scene?: Scene
-  groups?: SceneGroup[]
-}
-
-/** `scene` and `groups` are exclusive, so whichever the caller sets last replaces the other. */
-const merge = (base: Partial<Props>, next: Overrides): Props => {
-  const merged = { ...base, ...next } as Record<string, unknown>
-  if (next.groups) delete merged.scene
-  else if (next.scene) delete merged.groups
-  return merged as unknown as Props
-}
+type Overrides = Partial<MapCanvasProps>
 
 const group = (id: string, pick: SceneGroup["pick"], scene: Partial<Scene> = {}): SceneGroup => ({
   id,
@@ -186,15 +174,15 @@ function canvas(overrides: Overrides = {}) {
     onLasso: vi.fn(),
     onViewport: vi.fn(),
   }
-  const props: Partial<Props> = {
-    scene: EMPTY,
+  const props: MapCanvasProps = {
+    groups: [group("g", "top")],
     viewport: null,
     fitBounds: FIT,
     styleUrls: URLS,
     mode: "pan" as const,
     ...handlers,
   }
-  let current = merge(props, overrides)
+  let current: MapCanvasProps = { ...props, ...overrides }
   const tree = (mode: "visible" | "hidden") => (
     <Activity mode={mode}>
       <MapCanvas {...current} />
@@ -202,7 +190,7 @@ function canvas(overrides: Overrides = {}) {
   )
   const view = render(tree("visible"))
   const rerender = (next: Overrides) => {
-    current = merge(current, next)
+    current = { ...current, ...next }
     view.rerender(tree("visible"))
   }
   /** Hide and show the pane, so the host builds a new map at maplibre's default camera. */
@@ -322,70 +310,77 @@ describe("MapCanvas picks", () => {
 
   it("resolves the picked row's scene id by layer", () => {
     const { onPick } = canvas()
-    click({ id: "b1" }, "pies")
-    expect(onPick).toHaveBeenLastCalledWith({ kind: "point", id: "b1" }, { shift: false })
-    click({ id: "l1" }, "edges")
-    expect(onPick).toHaveBeenLastCalledWith({ kind: "line", id: "l1" }, { shift: false })
+    click({ id: "b1" }, "g/pies")
+    expect(onPick).toHaveBeenLastCalledWith(
+      { kind: "point", id: "b1", layer: "g" },
+      { shift: false },
+    )
+    click({ id: "l1" }, "g/edges")
+    expect(onPick).toHaveBeenLastCalledWith(
+      { kind: "line", id: "l1", layer: "g" },
+      { shift: false },
+    )
   })
 
   it("resolves a raster hover to a cell and a shapes hover to a shape", () => {
     const { onHover } = canvas({
-      scene: {
-        ...EMPTY,
-        rasters: [
-          {
-            id: "r1",
-            bounds: FIT,
-            width: 4,
-            height: 4,
-            pixels: new Uint8ClampedArray(64),
-            alpha: 1,
-          },
-        ],
-        shapes: [
-          {
-            id: "7",
-            geometry: { type: "Polygon", coordinates: [] },
-            fill: null,
-            stroke: null,
-            widthPx: 1,
-            radiusPx: 1,
-            alpha: 1,
-          },
-        ],
-      },
+      groups: [
+        group("g", "top", {
+          rasters: [
+            {
+              id: "r1",
+              bounds: FIT,
+              width: 4,
+              height: 4,
+              pixels: new Uint8ClampedArray(64),
+              alpha: 1,
+            },
+          ],
+          shapes: [
+            {
+              id: "7",
+              geometry: { type: "Polygon", coordinates: [] },
+              fill: null,
+              stroke: null,
+              widthPx: 1,
+              radiusPx: 1,
+              alpha: 1,
+            },
+          ],
+        }),
+      ],
     })
     const onHoverProp = fake.overlayProps.onHover as (info: unknown) => void
     act(() =>
       onHoverProp({
         object: null,
-        layer: { id: "raster:r1" },
+        layer: { id: "g/raster:r1" },
         bitmap: { pixel: [2, 3] },
         x: 5,
         y: 6,
       }),
     )
     expect(onHover).toHaveBeenLastCalledWith({
-      pick: { kind: "cell", id: "r1", column: 2, row: 3 },
-      picks: [{ kind: "cell", id: "r1", column: 2, row: 3 }],
+      pick: { kind: "cell", id: "r1", column: 2, row: 3, layer: "g" },
+      picks: [{ kind: "cell", id: "r1", column: 2, row: 3, layer: "g" }],
       x: 5,
       y: 6,
     })
     act(() =>
       onHoverProp({
         object: { properties: { id: "7" } },
-        layer: { id: "shapes" },
+        layer: { id: "g/shapes" },
         x: 1,
         y: 2,
       }),
     )
     expect(onHover).toHaveBeenLastCalledWith({
-      pick: { kind: "shape", id: "7" },
-      picks: [{ kind: "shape", id: "7" }],
+      pick: { kind: "shape", id: "7", layer: "g" },
+      picks: [{ kind: "shape", id: "7", layer: "g" }],
       x: 1,
       y: 2,
     })
-    act(() => onHoverProp({ object: null, layer: { id: "raster:r1" }, x: 1, y: 2 }))
+    act(() => onHoverProp({ object: null, layer: { id: "g/raster:r1" }, x: 1, y: 2 }))
     expect(onHover).toHaveBeenLastCalledWith(null)
   })
 
@@ -395,14 +390,14 @@ describe("MapCanvas picks", () => {
     act(() =>
       onHoverProp({
         object: { id: "l1" },
-        layer: { id: "flows" },
+        layer: { id: "g/flows" },
         x: 11,
         y: 22,
       }),
     )
     expect(onHover).toHaveBeenLastCalledWith({
-      pick: { kind: "line", id: "l1" },
-      picks: [{ kind: "line", id: "l1" }],
+      pick: { kind: "line", id: "l1", layer: "g" },
+      picks: [{ kind: "line", id: "l1", layer: "g" }],
       x: 11,
       y: 22,
     })
@@ -414,7 +409,7 @@ describe("MapCanvas picks", () => {
 describe("MapCanvas interleaving", () => {
   it("clones every layer with the host's beforeId when interleaved", () => {
     fake.styleLayers = [{ id: "place", type: "symbol" }]
-    canvas({ interleaved: true, scene: { ...EMPTY, points: [POINT] } })
+    canvas({ interleaved: true, groups: [group("g", "top", { points: [POINT] })] })
     act(() => fake.emit("style.load"))
     const layers = fake.overlayProps.layers as {
       props: { beforeId?: string }
@@ -424,7 +419,7 @@ describe("MapCanvas interleaving", () => {
   })
 
   it("draws interleaved layers without depth testing", () => {
-    canvas({ interleaved: true, scene: { ...EMPTY, points: [POINT] } })
+    canvas({ interleaved: true, groups: [group("g", "top", { points: [POINT] })] })
     const layers = fake.overlayProps.layers as {
       props: { parameters?: unknown }
     }[]
@@ -437,7 +432,7 @@ describe("MapCanvas interleaving", () => {
   })
 
   it("leaves layers untouched when not interleaved", () => {
-    canvas({ scene: { ...EMPTY, points: [POINT] } })
+    canvas({ groups: [group("g", "top", { points: [POINT] })] })
     act(() => fake.emit("style.load"))
     const layers = fake.overlayProps.layers as {
       props: { beforeId?: string; parameters?: unknown }
@@ -469,9 +464,17 @@ describe("MapCanvas groups", () => {
   const hover = (info: unknown) =>
     act(() => (fake.overlayProps.onHover as (info: unknown) => void)(info))
 
-  it("keeps the bare deck ids for the scene form", () => {
-    canvas({ scene: { ...EMPTY, rasters: [raster("r")], points: [POINT] } })
-    expect(deckIds()).toEqual(["raster:r", "shapes", "edges", "dots", "flows", "pies", "selected"])
+  it("prefixes every deck id with its group id, rasters first", () => {
+    canvas({ groups: [group("g", "top", { rasters: [raster("r")], points: [POINT] })] })
+    expect(deckIds()).toEqual([
+      "g/raster:r",
+      "g/shapes",
+      "g/edges",
+      "g/dots",
+      "g/flows",
+      "g/pies",
+      "g/selected",
+    ])
   })
 
   it("separates groups whose primitives share an id", () => {
@@ -787,7 +790,7 @@ describe("MapCanvas readiness", () => {
     expect(idleOf(container)).toBe("false")
     act(() => fake.emit("idle"))
     expect(idleOf(container)).toBe("true")
-    rerender({ scene: { ...EMPTY, points: [POINT] } })
+    rerender({ groups: [group("g", "top", { points: [POINT] })] })
     expect(idleOf(container)).toBe("false")
     act(() => fake.emit("idle"))
     expect(idleOf(container)).toBe("true")

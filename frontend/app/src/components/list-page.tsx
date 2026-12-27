@@ -34,20 +34,17 @@ import { useListState, useOffsetGuard, type ListState } from "@/components/use-l
  */
 
 export function ListShell({
-  title,
   description,
   actions,
   children,
 }: {
-  /** Omitted where the card header already carries the page title. */
-  title?: ReactNode
   description?: string
   actions?: ReactNode
   children: ReactNode
 }) {
   return (
     <>
-      <GlobalPageHeader title={title} description={description} actions={actions} />
+      <GlobalPageHeader description={description} actions={actions} />
       <div className="flex flex-col gap-8">{children}</div>
     </>
   )
@@ -164,7 +161,6 @@ export function ListPage<T, R extends ListResult<T>, N extends string, K extends
   onRowClick,
   empty,
   filteredEmpty,
-  toolbar,
   toolbarWhenEmpty,
 }: {
   storageKey: string
@@ -186,7 +182,6 @@ export function ListPage<T, R extends ListResult<T>, N extends string, K extends
   onRowClick?: (row: T) => void
   empty: { icon?: ComponentType; title: string; description?: string; action?: ReactNode }
   filteredEmpty: string
-  toolbar?: ReactNode
   /** An empty list keeps its search and facets above the block (admin sections), at 80px padding. */
   toolbarWhenEmpty?: boolean
 }) {
@@ -256,7 +251,6 @@ export function ListPage<T, R extends ListResult<T>, N extends string, K extends
               onChange={(v) => setList({ hiddenCols: v } as Partial<ListState<N>>)}
             />
           )}
-          {toolbar}
         </>
       }
     >

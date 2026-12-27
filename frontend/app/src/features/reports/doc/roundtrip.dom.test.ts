@@ -15,6 +15,11 @@ function roundtrip(md: string): string {
   return out
 }
 
+/** Every text run under `node`, joined as written. */
+function plainText(node: JSONContent | undefined): string {
+  return node?.text ?? (node?.content ?? []).map(plainText).join("")
+}
+
 describe("prose round trip", () => {
   it("headings", () => {
     const md = "## Section\n\n### Subsection"
@@ -210,6 +215,298 @@ describe("a code block whose text holds a fence line", () => {
 
     expect(blocks).toEqual([outline(node)])
     expect(savedAgain).toBe(saved)
+  })
+})
+
+describe("a list item that starts with a block", () => {
+  /** Loads `md`, saves it and loads the result, so a consistently wrong parse still shows. */
+  function saveAndReload(md: string) {
+    const first = newReportEditor({ content: md, editable: true })
+    const loaded = first.getJSON()
+    const saved = editorMarkdown(first)
+    first.destroy()
+    const second = newReportEditor({ content: saved, editable: true })
+    const reloaded = second.getJSON()
+    second.destroy()
+    return { loaded, saved, reloaded }
+  }
+
+  const at = (doc: JSONContent, path: number[]) =>
+    path.reduce<JSONContent | undefined>((node, index) => node?.content?.[index], doc)
+
+  it.each<[string, string, number[], string, string]>([
+    [
+      "numbered code",
+      "1. ```bash\n   make run\n   make test\n   ```\n2. done",
+      [0, 0, 0],
+      "codeBlock",
+      "make run\nmake test",
+    ],
+    ["bulleted code", "- ```\n  code\n  ```", [0, 0, 0], "codeBlock", "code"],
+    ["a bulleted table", "- | a |\n  | - |\n  | 1 |", [0, 0, 0], "table", "a1"],
+    ["a bulleted quote", "- > quote\n  > two", [0, 0, 0], "blockquote", "quote\ntwo"],
+    ["a numbered quote", "1. > quote\n   > two\n2. b", [0, 0, 0], "blockquote", "quote\ntwo"],
+    ["a numbered table", "1. | a |\n   | - |\n   | 1 |\n2. b", [0, 0, 0], "table", "a1"],
+    ["code under a wide marker", "10. ```\n    code\n    ```", [0, 0, 0], "codeBlock", "code"],
+    [
+      "code before a paragraph",
+      "- ```\n  code\n  ```\n\n  after\n- b",
+      [0, 0, 0],
+      "codeBlock",
+      "code",
+    ],
+    [
+      "code holding a blank line",
+      "1. ```\n   a\n\n     b\n   ```\n2. z",
+      [0, 0, 0],
+      "codeBlock",
+      "a\n\n  b",
+    ],
+    [
+      "code in a nested bullet",
+      "- a\n  - ```\n    code\n    ```\n- b",
+      [0, 0, 1, 0, 0],
+      "codeBlock",
+      "code",
+    ],
+    ["a list", "- - a\n  - b\n- c", [0, 0, 0], "bulletList", "ab"],
+    [
+      "code that reads like list items",
+      "1. ```\n   1. x\n   2. y\n   ```\n2. z",
+      [0, 0, 0],
+      "codeBlock",
+      "1. x\n2. y",
+    ],
+    [
+      "code holding two blank lines in a row",
+      "1. ```\n   a\n\n\n   b\n   ```\n2. z",
+      [0, 0, 0],
+      "codeBlock",
+      "a\n\n\nb",
+    ],
+    ["a table before text", "- | a |\n  | - |\n  | 1 |\n\n  after\n- z", [0, 0, 0], "table", "a1"],
+    [
+      "code in a bullet on a numbered line",
+      "1. - ```\n     x\n     ```\n   - y\n2. z",
+      [0, 0, 0, 0, 0],
+      "codeBlock",
+      "x",
+    ],
+    [
+      "code in a numbered item on a numbered line",
+      "1. 1. ```\n      x\n      ```\n   2. y\n2. z",
+      [0, 0, 0, 0, 0],
+      "codeBlock",
+      "x",
+    ],
+    ["a numbered formula", "1. $$\n   x\n   $$\n2. z", [0, 0, 0], "blockMath", ""],
+    ["a numbered heading", "1. ## a\n2. z", [0, 0, 0], "heading", "a"],
+    ["a numbered divider", "1. ---\n2. z", [0, 0, 0], "horizontalRule", ""],
+    ["a bullet on a numbered line", "1. - a\n2. z", [0, 0, 0], "bulletList", "a"],
+    ["a numbered item on a numbered line", "1. 1. a\n2. z", [0, 0, 0], "orderedList", "a"],
+    ["a numbered item in a bullet", "- 1. a\n- z", [0, 0, 0], "orderedList", "a"],
+    ["a numbered list in a bullet", "- 1. a\n  2. b\n- z", [0, 0, 0], "orderedList", "ab"],
+    ["a lettered list in a bullet", "-\n  a. x\n- z", [0, 0, 0], "orderedList", "x"],
+    ["a bulleted divider", "- ***\n- z", [0, 0, 0], "horizontalRule", ""],
+    [
+      "code with a lettered line",
+      "1. ```\n   y) a\n   a. b\n   ```\n2. z",
+      [0, 0, 0],
+      "codeBlock",
+      "y) a\na. b",
+    ],
+    ["code in a lettered item", "a. ```\n   x\n   ```\nb. z", [0, 0, 0], "codeBlock", "x"],
+    [
+      "code with a tab",
+      "1. ```\n   all:\n   \tmake\n   ```\n2. z",
+      [0, 0, 0],
+      "codeBlock",
+      "all:\n\tmake",
+    ],
+    [
+      "code below text",
+      "1. a\n   ```\n   x\n     y\n   ```\n2. z",
+      [0, 0, 1],
+      "codeBlock",
+      "x\n  y",
+    ],
+    ["a divider below text", "1. a\n\n   ---\n2. z", [0, 0, 1], "horizontalRule", ""],
+    ["an empty bullet below text", "1. a\n   - \n2. z", [0, 0, 1], "bulletList", ""],
+  ])("keeps %s in its item", (_name, md, path, type, text) => {
+    const { loaded, reloaded } = saveAndReload(md)
+    const block = at(loaded, path)
+    expect(block?.type).toBe(type)
+    expect(plainText(block)).toBe(text)
+    expect(reloaded).toEqual(loaded)
+  })
+
+  it("keeps inline marks in the tight items beside it", () => {
+    const md = "1. **a**\n2. ```\n   code\n   ```\n3. z"
+    const { loaded, saved } = saveAndReload(md)
+    expect(at(loaded, [0, 0, 0, 0])).toEqual({ type: "text", text: "a", marks: [{ type: "bold" }] })
+    expect(saved).toBe(md)
+  })
+
+  it.each([
+    ["tight", "1. [ ] foo **b**\n2. ```\n   code\n   ```"],
+    ["loose", "1. [ ] foo **b**\n\n2. ```\n   code\n   ```"],
+  ])("keeps the literal brackets of a %s numbered item beside it", (_name, md) => {
+    const { loaded, reloaded } = saveAndReload(md)
+    expect(plainText(at(loaded, [0, 0]))).toBe("[ ] foo b")
+    expect(reloaded).toEqual(loaded)
+  })
+
+  it.each([
+    ["a name", "- A. Smith\n- z", "A. Smith"],
+    ["a title", "- Dr. Smith wrote\n- z", "Dr. Smith wrote"],
+    ["a place", "1. St. Louis\n2. Mt. Hood", "St. Louis"],
+    ["a year", "- 2024\\. A year\n- z", "2024. A year"],
+    ["a hash", "1. \\# one\n2. z", "# one"],
+  ])("keeps %s that starts an item as text", (_name, md, text) => {
+    const { loaded, saved } = saveAndReload(md)
+    expect(at(loaded, [0, 0, 0])?.type).toBe("paragraph")
+    expect(plainText(at(loaded, [0, 0, 0]))).toBe(text)
+    expect(saved).toBe(md)
+  })
+
+  it("loads a table right below a numbered item as a table", () => {
+    const { loaded, reloaded } = saveAndReload("1. a\n| t | u |\n| - | - |\n| 1 | 2 |")
+    expect(plainText(at(loaded, [0]))).toBe("a")
+    expect(at(loaded, [1])?.type).toBe("table")
+    expect(reloaded).toEqual(loaded)
+  })
+
+  it("keeps a lone lettered item below a task a list", () => {
+    const { loaded, reloaded } = saveAndReload("- [ ] task\n  A. one\n     - sub")
+    expect(at(loaded, [0, 0, 1])).toMatchObject({ type: "orderedList", attrs: { type: "A" } })
+    expect(at(loaded, [0, 0, 1, 0, 1])?.type).toBe("bulletList")
+    expect(reloaded).toEqual(loaded)
+  })
+
+  it("keeps the code of a numbered step unchanged over several saves", () => {
+    const md = "1. Run this\n   ```bash\n   make run\n   ```\n2. done"
+    let saved = md
+    for (let save = 0; save < 3; save++) saved = roundtrip(saved)
+    expect(saved).toBe(md)
+  })
+
+  it.each([
+    ["bullet", "- alpha"],
+    ["numbered item", "1. alpha"],
+  ])("leaves `[ ] ` typed at the start of a %s as text", (_name, md) => {
+    const editor = newReportEditor({ content: md, editable: true })
+    editor.commands.insertContentAt(3, "[ ]")
+    editor.view.someProp("handleTextInput", (type) =>
+      type(editor.view, 6, 6, " ", () => editor.state.tr),
+    )
+    const doc = editor.getJSON()
+    editor.destroy()
+    expect(at(doc, [0, 0])?.content).toHaveLength(1)
+    expect(at(doc, [0, 0, 0])?.type).toBe("paragraph")
+  })
+
+  it("starts a task list at `[ ] ` typed outside a list", () => {
+    const editor = newReportEditor({ content: "[ ]alpha", editable: true })
+    editor.view.someProp("handleTextInput", (type) =>
+      type(editor.view, 4, 4, " ", () => editor.state.tr),
+    )
+    const doc = editor.getJSON()
+    editor.destroy()
+    expect(at(doc, [0])?.type).toBe("taskList")
+  })
+
+  it("leaves a roman list around a numbered code item a list", () => {
+    const { loaded } = saveAndReload("i. a\nii. b\n   1. ```\n      code\n      ```\niii. c")
+    expect(loaded.content?.[0]).toMatchObject({ type: "orderedList", attrs: { type: "i" } })
+    expect(loaded.content?.[0].content).toHaveLength(3)
+  })
+
+  it("leaves an item that opens with a pipe but holds no table a paragraph", () => {
+    const { loaded, reloaded } = saveAndReload("1. |a| is absolute\n2. b")
+    expect(at(loaded, [0, 0, 0])).toMatchObject({
+      type: "paragraph",
+      content: [{ type: "text", text: "|a| is absolute" }],
+    })
+    expect(reloaded).toEqual(loaded)
+  })
+
+  it.each([
+    ["a fence", "1. ```bash\n  make run\n  ```\n2. Check the output\n\nTail"],
+    ["a nested fence", "1. a\n   1. ```\n     make run\n     ```\n   2. Check the output\n\nTail"],
+    [
+      "a fence after text",
+      "1. ```\n   x\n   ```\n2. a\n\n  ```\n  make run\n  ```\n3. Check the output\n\nTail",
+    ],
+  ])("keeps the text after %s indented less than its item", (_name, md) => {
+    const { saved } = saveAndReload(md)
+    expect(saved).toContain("make run")
+    expect(saved).toContain("Check the output")
+    expect(saved).toMatch(/^Tail$/m)
+  })
+
+  it("keeps a fence indented one space more than its item", () => {
+    const { loaded, reloaded } = saveAndReload("1. |a| is abs\n2. b\n    ```\n    code\n    ```")
+    expect(at(loaded, [0, 1, 1])?.type).toBe("codeBlock")
+    expect(plainText(at(loaded, [0, 1, 1]))).toBe("code")
+    expect(reloaded).toEqual(loaded)
+  })
+
+  it("keeps a bullet nested that is indented less than its numbered item", () => {
+    const { loaded } = saveAndReload("1. |a| is abs\n  - sub\n2. b")
+    expect(loaded.content?.[0].content).toHaveLength(2)
+    expect(plainText(at(loaded, [0, 0, 1]))).toBe("sub")
+  })
+
+  it.each([
+    ["numbered", "1. ```\n   code\n   ```\n2. tail"],
+    ["bulleted", "- ```\n  code\n  ```\n- tail"],
+  ])("lets the item after a %s code block be nested in it", (_name, md) => {
+    const editor = newReportEditor({ content: md, editable: true })
+    editor.commands.setTextSelection(editor.state.doc.content.size - 4)
+    expect(editor.commands.sinkListItem("listItem")).toBe(true)
+    const doc = editor.getJSON()
+    editor.destroy()
+    expect(at(doc, [0, 0, 0])?.type).toBe("codeBlock")
+    expect(plainText(at(doc, [0, 0, 1]))).toBe("tail")
+  })
+
+  it.each([
+    ["starts with it", "- ```\n  alphabeta\n  ```\n- z"],
+    ["holds it after text", "- t\n  ```\n  alphabeta\n  ```\n- z"],
+  ])("adds a line on Enter in the code of an item that %s", (_name, md) => {
+    const editor = newReportEditor({ content: md, editable: true })
+    let start = 0
+    editor.state.doc.descendants((node, pos) => {
+      if (node.text === "alphabeta") start = pos
+    })
+    editor.commands.setTextSelection(start + "alpha".length)
+    editor.commands.keyboardShortcut("Enter")
+    const out = editorMarkdown(editor)
+    editor.destroy()
+    expect(out).toBe(md.replace("alphabeta", "alpha\n  beta"))
+  })
+
+  it.each([
+    ["bullet", "- alpha\n- beta", "- [ ] alpha\n\n- beta"],
+    ["numbered item", "1. alpha\n2. beta", "- [ ] alpha\n\n1. beta"],
+  ])("converts a %s to a task instead of nesting it", (_name, md, expected) => {
+    const editor = newReportEditor({ content: md, editable: true })
+    editor.commands.setTextSelection(4)
+    editor.commands.toggleTaskList()
+    const out = editorMarkdown(editor)
+    editor.destroy()
+    expect(out).toBe(expected)
+  })
+
+  it.each([
+    ["code", "1. ```bash\n   make run\n   ```\n2. done"],
+    ["a quote", "- > quote\n  > two\n- b"],
+  ])("leaves %s unchanged when text after the list is edited", (_name, list) => {
+    const editor = newReportEditor({ content: `${list}\n\ntail`, editable: true })
+    editor.commands.insertContentAt(editor.state.doc.content.size - 1, " EDITED")
+    const out = editorMarkdown(editor)
+    editor.destroy()
+    expect(out).toBe(`${list}\n\ntail EDITED`)
   })
 })
 

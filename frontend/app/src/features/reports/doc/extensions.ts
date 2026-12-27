@@ -50,6 +50,7 @@ import { ReportImage } from "./image-node"
 import { ChartDirective } from "./chart-node"
 import { CodeHighlight } from "./highlight"
 import { ReportHighlight } from "./highlight-mark"
+import { ReportListItem, ReportOrderedList, ReportTaskItem, ReportTaskList } from "./list-item"
 import { reportMathExtensions } from "./math-node"
 import { numericColumns } from "./numeric-columns"
 import { OpaqueBlock } from "./opaque-block"
@@ -90,9 +91,13 @@ export function reportExtensions(
   return [
     ReportStarterKit.configure({
       codeBlock: false,
+      listItem: false,
+      orderedList: false,
       heading: { levels: [1, 2, 3, 4, 5, 6] },
     }),
     ReportCodeBlock,
+    ReportListItem,
+    ReportOrderedList,
     CodeHighlight,
     ReportHighlight,
     TableKit,

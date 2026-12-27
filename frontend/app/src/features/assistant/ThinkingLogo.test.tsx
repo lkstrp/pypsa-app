@@ -15,19 +15,16 @@ describe("ThinkingLogo", () => {
     expect(pulse()!.querySelectorAll("circle")[1]).not.toHaveAttribute("style")
   })
 
-  it("leaves out the Thinking caption under reduced motion when not captioned", () => {
+  it("shows the captioned still logo under reduced motion", () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === "(prefers-reduced-motion: reduce)",
       media: query,
       addEventListener: () => {},
       removeEventListener: () => {},
     }))
-    const { rerender } = render(<ThinkingLogo />)
+    render(<ThinkingLogo />)
     expect(screen.getByText("Thinking…")).toBeInTheDocument()
     expect(pulse()).toBeNull()
-
-    rerender(<ThinkingLogo captioned={false} />)
-    expect(screen.queryByText("Thinking…")).toBeNull()
     expect(screen.getByRole("status", { name: "Thinking" })).toBeInTheDocument()
   })
 })

@@ -1,6 +1,6 @@
 /** The URL field codecs, `list()` being the one with room for mistakes. */
 import { describe, expect, it } from "vitest"
-import { camera, itemId, list, weights } from "./field-codecs"
+import { camera, itemId, list } from "./field-codecs"
 
 describe("list", () => {
   const codec = list()
@@ -38,32 +38,6 @@ describe("camera", () => {
   it("refuses a malformed or out-of-range camera", () => {
     expect(camera.parse("10.1,50.2")).toBeNull()
     expect(camera.parse("10.1,91,5")).toBeNull()
-  })
-})
-
-describe("weights", () => {
-  it("round-trips weights as id:value pairs", () => {
-    const raw = weights.format({ a: 0.5, b: 0.25 })
-    expect(raw).toBe("a:0.50,b:0.25")
-    expect(weights.parse(raw)).toEqual({ a: 0.5, b: 0.25 })
-  })
-
-  it("keeps an id that contains a colon or comma", () => {
-    const value = { "x:y,z": 1 }
-    expect(weights.parse(weights.format(value))).toEqual(value)
-  })
-
-  it("formats none as empty and parses empty to none", () => {
-    expect(weights.format({})).toBe("")
-    expect(weights.parse("")).toEqual({})
-  })
-
-  it("refuses values outside 0..1 and malformed pairs", () => {
-    expect(weights.parse("a:1.5")).toBeNull()
-    expect(weights.parse("a:-0.1")).toBeNull()
-    expect(weights.parse("a:x")).toBeNull()
-    expect(weights.parse("a")).toBeNull()
-    expect(weights.parse("a:0.5,b")).toBeNull()
   })
 })
 

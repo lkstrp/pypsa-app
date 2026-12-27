@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
@@ -13,6 +14,7 @@ from ._walk import STATE_DIR, Skipped, hash_file, tier_object, walk
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from contextlib import AbstractContextManager
     from pathlib import Path
 
     from ._client import Snapshot, SnapshotStore
@@ -57,6 +59,41 @@ def _entry_key(e: EntryRow) -> tuple[object, ...]:
     return (e.path, e.kind, e.target, e.mode)
 
 
+def _bundle_files(workdir: Path) -> tuple[Path, Path]:
+    """Return where the last bundle and what it was made from are kept."""
+    state = workdir / STATE_DIR
+    return state / "bundle.git", state / "bundle.json"
+
+
+def _saved_bundle(
+    workdir: Path, digest: str, git_base: GitBase | None
+) -> tuple[str, int, Path] | None:
+    """Return the last bundle, None when it is of other refs or another base."""
+    path, meta = _bundle_files(workdir)
+    base = git_base.bundle_hash if git_base else None
+    try:
+        saved = json.loads(meta.read_text())
+        if (saved["refs_digest"], saved["base"]) == (digest, base) and path.is_file():
+            return saved["hash"], saved["size"], path
+    except (OSError, ValueError, KeyError):
+        pass
+    return None
+
+
+def _fetch_base(
+    workdir: Path, git_base: GitBase, tier: Path, store: SnapshotStore
+) -> None:
+    """Download the base's bundle when `_bundle` is going to compare with it."""
+    digest = gitbundle.refs_digest(workdir)
+    if (
+        digest
+        and digest != git_base.refs_digest
+        and _saved_bundle(workdir, digest, git_base) is None
+        and gitbundle.has_commit(workdir, git_base.commit)
+    ):
+        ensure_bundle(store, tier, git_base.bundle_hash)
+
+
 def _bundle(
     workdir: Path,
     digest: str,
@@ -68,15 +105,11 @@ def _bundle(
 
     The last one is reused when the refs and the base are the same.
     """
-    state = workdir / STATE_DIR
-    path, meta = state / "bundle.git", state / "bundle.json"
+    saved = _saved_bundle(workdir, digest, git_base)
+    if saved is not None:
+        return saved
+    path, meta = _bundle_files(workdir)
     base = git_base.bundle_hash if git_base else None
-    try:
-        saved = json.loads(meta.read_text())
-        if (saved["refs_digest"], saved["base"]) == (digest, base) and path.is_file():
-            return saved["hash"], saved["size"], path
-    except (OSError, ValueError, KeyError):
-        pass
     if git_base is not None and _fits(workdir, git_base, tier, store):
         gitbundle.create_thin_bundle(workdir, path, git_base.commit)
     else:
@@ -152,6 +185,8 @@ def publish(  # noqa: PLR0913 the options are keyword-only
     held: Sequence[str] = (),
     refused: Sequence[str] = (),
     git_base: GitBase | None = None,
+    history_ref: str | None = None,
+    reading: AbstractContextManager[None] | None = None,
 ) -> PublishResult:
     """Propose the tree from `base` and let the store merge it.
 
@@ -165,31 +200,38 @@ def publish(  # noqa: PLR0913 the options are keyword-only
 
     With a `git_base` the bundle holds only what the project added to it, and a
     project that added nothing names the base's bundle.
+
+    The snapshot records the commit of `history_ref`, of HEAD without that ref.
+    `reading` is entered while the files and git state are read, not for the upload.
     """
-    result = walk(workdir, tier, exclude=exclude)
-    walked = [w for w in result.files if not meets_held(w.path, refused)]
-    entries = [e for e in result.entries if not meets_held(e.path, refused)]
-    skipped = tuple(k for k in result.skipped if not meets_held(k.path, refused))
-    digest = gitbundle.refs_digest(workdir)
-    bundle = bundle_hash = None
-    if digest and git_base and git_base.refs_digest == digest:
-        bundle_hash = git_base.bundle_hash
-    elif digest:
-        bundle = _bundle(workdir, digest, git_base, tier, store)
-        bundle_hash = bundle[0]
-    files = [FileRow(w.path, w.hash, w.size, w.mtime_ns, w.mode) for w in walked]
-    if base is not None and keep_absent:
-        present = {f.path for f in files}
-        files += [
-            f
-            for f in base.files
-            if f.path not in present
-            and _under(f.path, keep_absent)
-            and not meets_held(f.path, refused)
-        ]
-        files.sort(key=lambda f: f.path)
-    state = gitbundle.head_state(workdir)
-    tracked = state.tracked if state else frozenset()
+    if git_base is not None:
+        # Ahead of `reading`, which is not to be held for a download.
+        _fetch_base(workdir, git_base, tier, store)
+    with reading or contextlib.nullcontext():
+        result = walk(workdir, tier, exclude=exclude)
+        walked = [w for w in result.files if not meets_held(w.path, refused)]
+        entries = [e for e in result.entries if not meets_held(e.path, refused)]
+        skipped = tuple(k for k in result.skipped if not meets_held(k.path, refused))
+        digest = gitbundle.refs_digest(workdir)
+        bundle = bundle_hash = None
+        if digest and git_base and git_base.refs_digest == digest:
+            bundle_hash = git_base.bundle_hash
+        elif digest:
+            bundle = _bundle(workdir, digest, git_base, tier, store)
+            bundle_hash = bundle[0]
+        files = [FileRow(w.path, w.hash, w.size, w.mtime_ns, w.mode) for w in walked]
+        if base is not None and keep_absent:
+            present = {f.path for f in files}
+            files += [
+                f
+                for f in base.files
+                if f.path not in present
+                and _under(f.path, keep_absent)
+                and not meets_held(f.path, refused)
+            ]
+            files.sort(key=lambda f: f.path)
+        state = gitbundle.head_state(workdir, history_ref)
+        tracked = state.tracked if state else frozenset()
     files = [replace(f, tracked=f.path in tracked) for f in files]
     if (
         base is not None

@@ -468,6 +468,7 @@ ignore_imports = [
     "pypsa_app.backend.services.charts.inputs.describe -> pypsa_app.backend.services.projects.workdir",
     "pypsa_app.backend.services.networks.reconcile -> pypsa_app.backend.services.projects.publish",
     "pypsa_app.backend.services.networks.records -> pypsa_app.backend.services.projects.publish",
+    "pypsa_app.backend.services.runs.dispatch -> pypsa_app.backend.services.projects.history",
     "pypsa_app.backend.services.runs.dispatch -> pypsa_app.backend.services.projects.publish",
     "pypsa_app.backend.services.runs.dispatch -> pypsa_app.backend.services.projects.source",
     "pypsa_app.backend.services.runs.dispatch -> pypsa_app.backend.services.projects.template",

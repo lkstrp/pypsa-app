@@ -208,10 +208,13 @@ def _scan_sources(
 def _scan_uploads(
     project: Project,
     verdicts: dict[str, NetworkSourceVerdict],
-    sources: set[str],
+    own_failures: set[str],
     now: datetime,
 ) -> tuple[list[NetworkEntry], list[StagedUpload], list[str]]:
-    """Return the upload entries, the due uploads and the staging ids to drop."""
+    """Return the upload entries, the due uploads and the staging ids to drop.
+
+    A failure at a path in `own_failures` belongs to the source there, not an upload.
+    """
     # Ids first, so an upload finishing in between is held, never stale.
     staging_ids = workdir_uploads.list_staging_ids(project)
     staged = workdir_uploads.list_staged_uploads(project)
@@ -246,7 +249,7 @@ def _scan_uploads(
         )
         for path in verdicts
         if (verdict := _upload_verdict(verdicts, path)) is not None
-        and path not in sources
+        and path not in own_failures
         and path not in listing_paths
     )
     return entries, due, stale
@@ -261,7 +264,15 @@ def scan(db: Session, project: Project, *, live: bool) -> NetworkListing:
     source_records = {source.record for source in found.sources}
     orphans = [r.path for r in found.records if _is_orphan(r, sources, source_records)]
     pending, due_sources, superseded = _scan_sources(found, verdicts, now)
-    uploads, due_uploads, stale = _scan_uploads(project, verdicts, sources, now)
+    own_failures = {entry.source_path for entry in pending if entry.source_path}
+    # A crash after the record is published leaves the source's own claim behind.
+    own_failures |= {
+        source.path
+        for source in found.sources
+        if (verdict := verdicts.get(source.path)) is not None
+        and (verdict.size, verdict.mtime_ns) == (source.size, source.mtime_ns)
+    }
+    uploads, due_uploads, stale = _scan_uploads(project, verdicts, own_failures, now)
     ready = [
         ready_entry(r)
         for r in found.records

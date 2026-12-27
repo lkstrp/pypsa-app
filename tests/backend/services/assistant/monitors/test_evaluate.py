@@ -394,6 +394,27 @@ def test_a_passing_study_run_fires_with_each_state_once_all_are_settled(
     ]
 
 
+def test_a_failed_upload_never_shadows_the_runs_ready_record(
+    db: Session,
+    monitor_world: MonitorWorld,
+) -> None:
+    monitor, listing = _delivery_monitor(
+        db, {"a.record": "ready"}, monitor_world=monitor_world
+    )
+    [ready] = listing()
+    ready.source_path = "a.nc"
+    upload = NetworkEntry(
+        path="a.nc", state="failed", name="a", error="boom", origin="upload"
+    )
+
+    evaluate_armed(listing=lambda *_: [upload, ready])
+
+    db.refresh(monitor)
+    assert monitor.outcome["records"] == [
+        {"path": "a.nc", "stage": "solved", "state": "ready", "error": None}
+    ]
+
+
 def test_a_passing_study_run_fires_at_the_wait_cap_with_converting(
     db: Session,
     monitor_world: MonitorWorld,

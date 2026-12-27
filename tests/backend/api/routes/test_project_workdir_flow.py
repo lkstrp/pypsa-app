@@ -8,6 +8,7 @@ executes.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
 import uuid
@@ -23,30 +24,47 @@ from pypsa_app.backend.errors import ErrorCode
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.models import (
     ComputeBackendRow,
+    MessageStatus,
     Project,
     Run,
     RunStatus,
+    User,
 )
+from pypsa_app.backend.services.assistant.turn_changes import TurnChanges, save_record
+from pypsa_app.backend.services.assistant.turn_sink import ChangesRecorded, TurnSink
+from pypsa_app.backend.services.assistant.turn_undo import undo_turn
+from pypsa_app.backend.services.projects.history import commit_pending
 from pypsa_app.backend.services.projects.workdir import (
     read_workdir_file,
+    upload_workdir_file,
     write_workdir_file,
 )
 from pypsa_app.backend.services.runs import control
+from pypsa_app.backend.services.runs.dispatch import RunCreateParams, dispatch_run
 from pypsa_app.backend.services.runs.live import RunInProgressError
+from pypsa_app.backend.workdir import history
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs.run import _finalize
 from runner._models import JobStatusResponse
+from tests.support.agent_monitors import add_session
 from tests.support.app import LOCAL_BASE_URL
 from tests.support.fakes.compute import (
     FakeComputeBackend,
     install_fake_backend,
 )
 from tests.support.flows import create_project, create_project_full, local_git_origin
-from tests.support.git import mark_checkout, seed_workflow
+from tests.support.git import (
+    checkout_state,
+    clone_seeded,
+    git,
+    mark_checkout,
+    seed_workflow,
+)
 from tests.support.jobs import drain_jobs
 from tests.support.settings import settings_override
 from tests.support.template import downloads_fail, source_state
-from tests.support.users import editor_access
+from tests.support.turns import add_prompt, add_reply, own_paths
+from tests.support.users import add_project, admin_user, editor_access
 from tests.support.workdir import add_live_run, poll_run_status
 from tests.support.worker import IdleWorker
 
@@ -517,3 +535,106 @@ def test_an_upload_is_a_503_when_the_fill_fails(
 
     assert res.status_code == 503, res.text
     assert source_state(db, project) == "unfilled"
+
+
+# --- the history of a project through upload, turn, run and undo ---------
+
+_TRACKED = {
+    "Snakefile": "rule all:\n",
+    "config.yaml": "clusters: 5\n",
+    "notes.md": "one\n",
+}
+
+
+def _history_project(
+    db: Session, user: User, tmp_path: Path, *, registered: bool
+) -> tuple[Project, Path, str]:
+    """Return a project, its workdir and the commit it is pinned at."""
+    project = add_project(db, user)
+    if registered:
+        wd = tmp_path / "folder"
+        wd.mkdir()
+        git("init", "-b", "main", cwd=wd)
+        for name, text in _TRACKED.items():
+            (wd / name).write_text(text)
+        git("add", ".", cwd=wd)
+        git("commit", "-m", "init", cwd=wd)
+        project.path = str(wd)
+    else:
+        project.workflow_url = WORKFLOW
+        wd = clone_seeded(project, tmp_path, _TRACKED)
+    project.workflow_sha = git("rev-parse", "HEAD", cwd=wd)
+    db.commit()
+    return project, wd, project.workflow_sha
+
+
+@pytest.mark.parametrize("registered", [False, True], ids=["provisioned", "registered"])
+async def test_an_upload_a_turn_with_a_run_and_its_undo_make_one_history(
+    app: FastAPI,
+    db: Session,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    registered: bool,
+) -> None:
+    user = admin_user(db)
+    project, wd, pin = _history_project(db, user, tmp_path, registered=registered)
+    access = editor_access(project, user)
+    backend = add_backend(app, db)
+    _terminal_backend(monkeypatch)
+    before = checkout_state(wd) if registered else None
+
+    upload_workdir_file(db, access, "notes.md", [b"uploaded\n"])
+
+    session = add_session(db, user, project)
+    prompt = add_prompt(db, session)
+    reply = add_reply(db, prompt, TurnChanges(), status=MessageStatus.STREAMING)
+    reply_id = reply.id
+    commit_pending(project.id, user_id=user.id)
+    sink = TurnSink(
+        app.state.session_log,
+        session.id,
+        reply_id,
+        parts=(),
+        handover_line=lambda _: "",
+        window=1000,
+    )
+
+    (wd / "config.yaml").write_text("clusters: 9\n")
+    # The run tool stores the turn's record ahead of its dispatch.
+    save_record(db, access, reply_id, own_paths("config.yaml").to_record())
+    run = await dispatch_run(
+        db,
+        access=access,
+        backend=backend,
+        params=RunCreateParams(
+            workflow=project.path or project.workflow_url,
+            agent_session_id=session.id,
+        ),
+    )
+    run_id = run.id
+    # The run job starts its own event loop.
+    assert await asyncio.to_thread(drain_jobs, kinds=("run",)) == 1
+
+    (wd / "config.yaml").write_text("clusters: 11\n")
+    changes = own_paths("config.yaml")
+    changes.note_run(run_id)
+    sink.put(ChangesRecorded(changes.to_record()))
+    assert await sink.finish("complete")
+    db.expire_all()
+    assert db.get(Run, run_id).status is RunStatus.COMPLETED
+    first_turn_commit = history.turn_commits(project, [reply_id])[0]
+    assert db.get(Run, run_id).git_sha == first_turn_commit
+
+    undo_turn(db, access, session.id, reply_id)
+
+    db.expire_all()
+    tip = history.tip(project)
+    authors = git("log", "--reverse", "--format=%an", f"{pin}..{tip}", cwd=wd)
+    assistant = history.ASSISTANT.name
+    assert authors.splitlines() == [user.username, assistant, assistant, user.username]
+    assert db.get(Run, run_id).git_sha == first_turn_commit
+    assert (wd / "notes.md").read_text() == "uploaded\n"
+    assert (wd / "config.yaml").read_text() == "clusters: 5\n"
+    if registered:
+        assert checkout_state(wd) == before

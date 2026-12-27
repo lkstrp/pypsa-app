@@ -23,7 +23,9 @@ from pypsa_app.backend.errors import (
 )
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
+    AgentMessage,
     ComputeBackendRow,
+    MessageStatus,
     Project,
     ProjectRole,
     Run,
@@ -31,6 +33,7 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.metering import admit, meter_spec
+from pypsa_app.backend.services.projects.history import commit_pending
 from pypsa_app.backend.services.projects.publish import ensure_current
 from pypsa_app.backend.services.projects.source import aensure_source
 from pypsa_app.backend.services.projects.template import is_unfilled
@@ -40,7 +43,12 @@ from pypsa_app.backend.services.runs.backends import (
 )
 from pypsa_app.backend.services.runs.compute.resolve import resolve_backend
 from pypsa_app.backend.services.runs.config_snapshot import capture_config_snapshot
-from pypsa_app.backend.workdir.paths import has_workflow, not_ready_error
+from pypsa_app.backend.workdir.git import ProjectFileError
+from pypsa_app.backend.workdir.paths import (
+    has_workflow,
+    is_half_rebuilt,
+    not_ready_error,
+)
 from pypsa_app.backend.workdir.tree import read_workflow_layout
 from runner.snakemake_args import SnakemakeArgsError, parse_client_args
 
@@ -122,7 +130,7 @@ def resolve_run_target(
     return backend, project.workflow_url
 
 
-def _insert_run(
+def _insert_run(  # noqa: PLR0913 what the dispatch captured for the one row
     db: Session,
     *,
     user: User,
@@ -131,6 +139,7 @@ def _insert_run(
     params: RunCreateParams,
     config_snapshot: str | None,
     keep: list[str],
+    git_sha: str | None,
 ) -> Run:
     """Insert the QUEUED row and its job, blocking.
 
@@ -153,6 +162,7 @@ def _insert_run(
         snakemake_args=params.snakemake_args,
         keep=keep,
         config_snapshot=config_snapshot,
+        git_sha=git_sha,
         status=RunStatus.QUEUED,
         study_id=params.study_run.study_id if params.study_run else None,
     )
@@ -165,12 +175,51 @@ def _insert_run(
     return run
 
 
+def _commit_changes(
+    db: Session,
+    *,
+    project_id: uuid.UUID,
+    user_id: uuid.UUID,
+    session_id: uuid.UUID | None,
+) -> str | None:
+    """Commit what is pending and return the commit the run is of, blocking.
+
+    Of a turn's dispatch, the turn is credited with what its record lists.
+    Raises `ProjectFileError` for a file the user has to change first.
+    """
+    turn_id = None
+    if session_id is not None:
+        turn_id = db.scalar(
+            select(AgentMessage.id)
+            .where(
+                AgentMessage.session_id == session_id,
+                AgentMessage.role == "assistant",
+                AgentMessage.status == MessageStatus.STREAMING,
+            )
+            .order_by(AgentMessage.created_at.desc())
+            .limit(1)
+        )
+    # The commit takes the history lock, so no transaction may stay open: a caller
+    # may hand over rows it has flushed.
+    db.commit()
+    try:
+        return commit_pending(project_id, user_id=user_id, turn_id=turn_id)
+    except ProjectFileError:
+        raise
+    except Exception as exc:
+        logger.exception(
+            "Committing before a run failed", extra={"project_id": str(project_id)}
+        )
+        msg = "The project's changes could not be committed, try again shortly."
+        raise UnavailableError(msg) from exc
+
+
 async def ensure_workdir(db: Session, project: Project) -> None:
-    """Fill an unfilled project, then restore a cold workdir for readers."""
+    """Fill an unfilled project, then restore a cold or half rebuilt workdir."""
     if is_unfilled(project):
         await aensure_source(project.id)
         db.refresh(project)
-    if has_workflow(project):
+    if has_workflow(project) and not is_half_rebuilt(project):
         return
     try:
         await run_in_threadpool(ensure_current, project.id)
@@ -203,6 +252,13 @@ async def dispatch_run(
         raise UnprocessableError(str(e)) from e
     # The layout and config snapshot below read the workdir, which may be cold.
     await ensure_workdir(db, project)
+    git_sha = await run_in_threadpool(
+        _commit_changes,
+        db,
+        project_id=project.id,
+        user_id=user.id,
+        session_id=params.agent_session_id,
+    )
     # Read before the row exists, so a malformed file refuses the create.
     layout = await run_in_threadpool(read_workflow_layout, project)
     keep = layout.keep if layout is not None else []
@@ -223,6 +279,7 @@ async def dispatch_run(
         params=params,
         config_snapshot=config_snapshot,
         keep=keep,
+        git_sha=git_sha,
     )
 
     logger.info(

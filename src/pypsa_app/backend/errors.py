@@ -63,6 +63,7 @@ class ErrorCode(StrEnum):
     RUN_IN_PROGRESS = "run_in_progress"
     EXEC_HOST_MISSING = "exec_host_missing"
     TURN_RUNNING = "turn_running"
+    PROJECT_FILE_REFUSED = "project_file_refused"
 
 
 class DomainError(Exception):

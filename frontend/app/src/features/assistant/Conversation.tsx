@@ -10,13 +10,11 @@ import { cn } from "@/lib/utils"
 import { useFocusedMessage } from "./sessions"
 
 interface ConversationProps {
-  className?: string
   children?: ReactNode
 }
 
 /** Scroll surface for a chat log, following the bottom until the reader scrolls up. */
 function Conversation({
-  className,
   children,
   contextRef,
 }: ConversationProps & { contextRef?: Ref<StickToBottomContext> }) {
@@ -26,7 +24,7 @@ function Conversation({
       initial="smooth"
       resize="smooth"
       contextRef={contextRef}
-      className={cn("relative min-h-0 flex-1", className)}
+      className="relative min-h-0 flex-1"
     >
       {children}
       <ScrollToBottomButton />
@@ -36,7 +34,6 @@ function Conversation({
 
 /** The live region, scoped to the messages so scroll chrome stays unannounced. */
 function ConversationContent({
-  className,
   children,
   narrow = false,
 }: ConversationProps & { narrow?: boolean }) {
@@ -46,7 +43,7 @@ function ConversationContent({
       data-slot="ai-conversation-content"
       className={cn("flex min-h-full flex-col", narrow && "mx-auto w-full max-w-160")}
     >
-      <div role="log" className={cn("flex flex-col gap-4 px-3.5 pt-2 pb-1.5", className)}>
+      <div role="log" className="flex flex-col gap-4 px-3.5 pt-2 pb-1.5">
         {children}
       </div>
     </StickToBottom.Content>
