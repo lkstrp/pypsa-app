@@ -72,7 +72,7 @@ binaries (the `backend` Dockerfile stage installs `openssh-client` and `rsync` f
 | `user` | no | The ssh user. Absent, ssh's own config and default known_hosts decide, under `BatchMode`. |
 | `key_path` | no | Private key file used to authenticate. Absent, ssh's own config and default known_hosts decide, under `BatchMode`. A leading `~` expands on the app host, alongside `${VAR}`. |
 | `known_hosts` | no | A `known_hosts` file the connection is verified against (`StrictHostKeyChecking=yes`); an unknown or mismatched host key refuses the connection rather than prompting or trusting it. The hostname recorded in this file must match `host` exactly, since that is the name ssh looks up in it (for an ssh config alias, its `HostName`, see Local mode). Absent, ssh's own config and default known_hosts decide, under `BatchMode`. A leading `~` expands on the app host, alongside `${VAR}`. |
-| `remote_root` | no (default `~/pypsa-app`) | Directory on the login node under which each project workdir is mirrored, one subdirectory per workdir named `<basename>-<8 hex digest of the hub path>`, so two checkouts sharing a name never collide and a directory registered again at the same path reuses its mirror. A moved directory gets a fresh mirror, which the z3 sweep prunes once it is idle (see Eviction on the cluster). An absolute path writable by the cluster account, or one starting with `~`: `~` is resolved once against the login node's home, and every command the app sends then quotes the resolved path. A relative path fails the file load. |
+| `remote_root` | no (default `~/pypsa-app`) | Directory on the login node under which each project workdir is mirrored, one subdirectory per workdir named `<basename>-<8 hex digest of the hub path>`, so two checkouts sharing a name never collide and a directory registered again at the same path reuses its mirror. A moved directory gets a fresh mirror, which the z3 sweep prunes once it is idle (see Eviction on the cluster). Without a bucket the mirror is named by the project's id instead. An absolute path writable by the cluster account, or one starting with `~`: `~` is resolved once against the login node's home, and every command the app sends then quotes the resolved path. A relative path fails the file load. |
 | `pixi_cache_dir` | no | Package cache for the install job. Absent, `<remote_root>/.cache/pixi`, on the same filesystem as the env store so pixi hardlinks packages into each environment. Override it only when that filesystem misbehaves with pixi's cache file locks. Absolute or `~`-rooted like `remote_root`. |
 | `cache_cap_mib` | no (default unbounded) | Cap in MiB on the blobs under `<remote_root>/.cache/objects`, the output cache's content. Above it the z3 sweep deletes the least recently used blobs until the rest fit. A blob linked from a mirror with a live run, or named by an undelivered `proposal.json`, is never deleted, even when that leaves the tier over the cap. |
 | `idle_days` | no (default `14`) | Days a blob, a mirror or a pixi environment may go unused before the z3 sweep removes it. The hub's own tier uses `PYPSA_APP_STORE_SITE_IDLE_DAYS`. |
@@ -151,7 +151,9 @@ ready there, before the job starts:
 1. **Home probe.** Under the default `~/pypsa-app` root, the first ssh call of a backend is
    `printf %s "$HOME"` on the login node, once per transport, to resolve the `~`. When it prints
    nothing the run fails with `could not resolve the home directory on <host>`.
-2. **Stage.** The project's current version reaches the cluster's tier (see [With a bucket configured](#with-a-bucket-configured) and [Without a bucket: the SSH courier](#without-a-bucket-the-ssh-courier)).
+2. **Stage.** With a bucket, the project's current version reaches the cluster's tier (see
+   [With a bucket configured](#with-a-bucket-configured)). Without one, the hub sends the project
+   folder (see [Without a bucket: the project folder](#without-a-bucket-the-project-folder)).
 3. **Profile lookup.** The Snakemake profile is resolved on the login node, so a missing profile
    fails the run before anything is installed.
 4. **pixi version check.** The binary lives at `<remote_root>/.pixi/bin/pixi`, pinned to the same
@@ -229,55 +231,78 @@ The cluster reaches the hub and the bucket directly. The worker passes it the hu
 `PYPSA_APP_STORE_APP_URL` (`PYPSA_APP_APP_BASE_URL` when unset) and a per-run token, so that URL must name an address the
 login node can reach over https (plain http works only for a loopback host), and the bucket endpoint must resolve there too. SSH carries launching, polling, cancelling and the
 delivery retry: when the bucket or the hub is down at the end of a run, the run turns terminal
-with `published` `false`, the proposal file stays in the control directory, and a `proposal`
+with `delivery` `pending`, the proposal file stays in the control directory, and a `delivery`
 worker job re-runs the delivery over SSH until the hub lands it. Until then the hub refuses a new
 run on the project. The hub takes a proposal only from a run that is live or pending publish, and it
 accepts every pending run, so several runs of one project can each land, merged by path ownership.
-A token of a published run, or of a run with nothing to publish, is refused with 403.
+A token of a delivered run, or of a run with nothing to publish, is refused with 403.
 
-### Without a bucket: the SSH courier
+### Without a bucket: the project folder
 
-Local mode has no bucket, so the hub is the store: it holds the objects of every project in a
-disk tier under `PYPSA_APP_STORE_LOCAL_DIR` (`objects/<aa>/<sha256>`, `<aa>` the hash's first two characters), and
-the SSH connection that launches a run also carries its bytes. The cluster is given no hub URL
-and no run token.
+Local mode has no bucket. The project folder itself goes to the cluster over `rsync` and ssh, and
+what the run changed comes back into it. The cluster is given no run token, and there are no
+versions or snapshots of the folder. The mirror under `remote_root` is named after the project's
+id, so a moved folder keeps its mirror.
 
-**Before the run.** A run on a `slurm-ssh` backend first publishes a version of the project,
-version 1 from a full walk for a project that has none. The stage writes that version's rows to
-`snapshot.json` in the run's control directory and pushes the objects the cluster's tier
-(`<remote_root>/.cache`) lacks with one `rsync --ignore-existing --files-from`, listing every
-hash the hub's tier holds. Objects are immutable, so a second run of an unchanged project pushes
-nothing. The git bundle is not pushed. Before Snakemake the cluster materialises the tree from
-`snapshot.json`, without a `.git`, adopting files already there by hash.
+**Sending.** Before the run the hub makes the mirror match the folder. Only files whose content or
+mode differs from what the mirror holds are sent. A file absent from the folder is removed from the mirror, so a
+local deletion reaches the cluster. The hub then records what it sent in
+`.pypsa-app/runs/<run id>/`. If the folder keeps changing while it is sent, the run fails.
 
-**After the run.** The wrapper writes `proposal.json` and stops. The hub reads it over SSH and
-pulls every object it names, apart from retrieved inputs, into its tier with one
-`rsync --files-from`. It then commits the proposal in-process, the same commit the HTTP route
-runs, and writes `delivered.json` into the control directory. The hub's tier is the durable copy,
-and the cluster's tier is a cache that can be cleared. In an app-owned workdir the files come back
-as links into the tier above the lazy threshold and as copies below it. A registered directory
-gets copies only, never links, and the app touches no git state of the user's there (see
-[History](workdirs.md#history)).
+A file link into the hub's store is sent as the file it stands for. A link inside the project is
+made as a link in the mirror, over ssh. An empty folder is made there too, but one that is empty
+after the run is not fetched, and deleting it locally does not remove it from the mirror.
+
+Left out in both directions:
+
+- `.git` at any depth, `.pixi/` and the app's own `.pypsa-app/`;
+- Snakemake's working directories under `.snakemake/`, such as `locks/`, `conda/` and `storage/`;
+- the patterns of `PYPSA_APP_STORE_EXCLUDE_PATTERNS`, except for the config and record the app
+  writes into `runs/<run id>/`;
+- the `*.record/` directories the app converts networks into;
+- the top-level `katalog/`, the runs attached from the Katalog;
+- links that lead out of the project, apart from links into the store, and special files.
+
+The mirror keeps what it has under `.snakemake/`, `.pypsa-app/` and the `keep` paths of the
+workflow's `workdir-layout.yaml`, even when it is absent from the folder. The one exception is
+Snakemake's marker of an unfinished output that has since been finished in the folder.
 
 **Retrieved inputs stay on the cluster.** The app's built-in workflow profile declares the
-directories it retrieves into rather than versions (`data/` and `cutouts/` for pypsa-eur). Files
-there are rows of the version, but the hub holds them as dangling links and never pulls them
-after a run. Opening one fetches that single object from the cluster by `rsync`. If the cluster
-cannot be reached, the open fails with "The cluster that holds this file is unreachable; open it
-again once the cluster is back". If the object is gone from the cluster, it fails with "This
-file is no longer on the cluster; the next run retrieves it again", and the file leaves the
-tree. On the cluster, a missing path under a retrieved root does not fail the materialise:
-it stays absent so Snakemake's retrieve rule rebuilds it.
+directories a workflow retrieves into (`data/` and `cutouts/` for pypsa-eur). Files there are
+never fetched and never removed from the mirror. A local copy of such a file is still sent. In
+local mode you cannot open retrieved inputs from the app.
 
-A run reads its config from its run folder, `runs/<run id>/config.yaml`, which travels with the
-workdir's other files. The backend refuses a configfile under `.pypsa-app/`.
+**Fetching.** After the run the hub fetches the files and links the run created or changed, and no
+others. Cached rule outputs, which link into the cluster's store, arrive as regular files. A link
+that leads out of the project is not fetched, and the run's delivery note counts it. The files
+wait in `.pypsa-app/runs/<run id>/incoming/` until they are applied. Nothing is fetched while the
+run's stop is still pending. Failed and cancelled runs bring back what they produced.
 
-**A pending pull.** When the hub cannot reach the cluster at the end of a run, the run turns
-terminal with `published` `false`. A `proposal` worker job retries the pull with backoff, and the
-project refuses a new run until it lands, as in the bucket case above.
+**Conflicts.** Your edits and deletions win. A file from the run is written only where the local
+file still has the content that was sent, where there was none then and there is none now, or
+where it already equals the run's file. Otherwise the local state stays, also a deletion, and the path is listed in the
+run's `files_not_applied`. A file the run deleted is never deleted locally, with one exception:
+an output that Snakemake had marked as unfinished before the run, and that the run finished as
+`temp()` or failed to make. Its unfinished local copy goes together with the marker, unless you
+changed it since it was sent. The applied files are
+[committed](workdirs.md#history) as the run's. The app touches no git state of the user's.
 
-The cluster's output cache reads from the hosted instance named by `PYPSA_APP_APP_UPSTREAM_URL`. Nothing in the
-courier reads a bucket.
+The run's version of a file that was not applied stays in the cluster mirror until the next run.
+
+**A pending delivery.** A run whose files cannot be delivered has `delivery` `pending` and says
+why in `delivery_note`. A `delivery` worker job retries with backoff, and the project refuses a
+new run until the files are in. This happens when:
+
+- the cluster or its storage cannot be reached, for example an unmounted file system;
+- the project folder is missing, or is no longer this project's. Put it back, or open it at its
+  new place, and the files follow. Fetching never creates the folder;
+- the project's [history](workdirs.md#history) refuses a file, for example one over the upload
+  limit.
+
+If the run's mirror or the record of what was sent is gone, nothing is left to deliver. The run
+ends with `delivery` `none` and a note. A run that sent nothing settles without a delivery.
+
+The cluster's output cache reads from the hosted instance named by `PYPSA_APP_APP_UPSTREAM_URL`.
 
 #### The shared output cache
 
@@ -316,20 +341,21 @@ idle objects go first, then the least recently used down to `cache_cap_mib`.
 
 - **Blobs** of the cluster tier under `.cache/objects`. A deleted blob takes its `.cache/index`
   pointer and the output cache file that shared its inode. Blobs linked from a live mirror
-  (directly or through a pointer), named by the staged `snapshot.json` rows of a live mirror's
-  run, or named by an undelivered `proposal.json` under any mirror's `.pypsa-app/runs/*/` are
+  (directly or through a pointer), or named by an undelivered `proposal.json` under any mirror's `.pypsa-app/runs/*/` are
   kept.
-- **Mirrors** `<remote_root>/<name>-<digest>`, removed when idle for `idle_days`. A mirror of a
-  workdir with a run that is not settled or not yet published, a run control directory without
+- **Mirrors** `<remote_root>/<name>-<digest>`, or `<remote_root>/<project id>` without a bucket,
+  removed when idle for `idle_days`. A mirror of a
+  workdir with a run that is not settled or whose delivery is pending, a run control directory without
   an exit code, or an undelivered proposal is never removed.
 - **Environments** `<remote_root>/envs/<hash>`, removed when no project's current lock hash names
   them and their `ready` file is idle for `idle_days`. The script takes the install lock first,
   so an install in progress is never cut. When a project's lock cannot be read, no environment
   is removed.
 
-The hub pushes an evicted blob again before the next run that needs it. A retrieved input
-held only on the cluster is gone once evicted, and the next run retrieves it again. A failing
-backend is logged and does not stop the others.
+A later run that needs an evicted blob gets it from the bucket, or runs its rule again. A
+retrieved input held only on the cluster is gone once its blob is evicted or its mirror is
+removed, and the next run retrieves it again. A failing backend is logged and does not stop the
+others.
 
 #### The shared tier
 
@@ -533,10 +559,10 @@ Host hpc
 ```
 
 A registered directory (`pypsa-app ~/my-study`) may run on the entry. Its working tree goes to
-the cluster as a version, and what the cluster produced comes back as copies, never links. The
+the cluster as a snapshot with a bucket, and as the folder itself without one. The
 app never touches the user's HEAD, branches or index, and keeps its [history](workdirs.md#history)
 on its own ref. See
-[Without a bucket: the SSH courier](#without-a-bucket-the-ssh-courier).
+[Without a bucket: the project folder](#without-a-bucket-the-project-folder).
 
 ### Pinning the key and host explicitly
 

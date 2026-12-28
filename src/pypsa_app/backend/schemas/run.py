@@ -8,11 +8,13 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from pypsa_app.backend.models import (
     ProjectRole,
+    RunDelivery,
     RunJobCache,
     RunJobCauseClass,
     RunJobStatus,
     RunLogState,
     RunStatus,
+    RunTransfer,
 )
 from pypsa_app.backend.schemas.backend import BackendPublicResponse
 from pypsa_app.backend.schemas.common import ListMeta
@@ -83,9 +85,10 @@ class RunSummary(BaseModel):
     has_config_snapshot: bool = False
     # A cancel was requested and the worker has not settled the run yet.
     cancelling: bool = False
-    # Whether the run's changes are in the project snapshot, null for a run that never
-    # touched the workdir.
-    published: bool | None = None
+    # Whether the run's changes are in the project, ``none`` for a run with nothing
+    # to deliver.
+    delivery: RunDelivery
+    transfer: RunTransfer | None = None
     # Cancelled because the wallet ran out, so clients need not match prose.
     cancelled_for_budget: bool = False
     # Whether the requesting user has an ARMED monitor on this run, stamped
@@ -222,6 +225,11 @@ class RunResponse(RunSummary):
     # the project's change; a link whose target the merge removed was dropped. Null
     # while the run has no version, empty without any.
     publish_conflicts: list[str] | None = None
+    # Null when the run sent no folder or its delivery has not settled, empty when
+    # every file was applied.
+    files_not_applied: list[str] | None = None
+    # What the user should know about bringing the run's files back.
+    delivery_note: str | None = None
     # The folder under results/ the run writes, null when none can be derived.
     run_folder: str | None = None
     work: RunWork

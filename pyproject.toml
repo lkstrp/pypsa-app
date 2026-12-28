@@ -461,7 +461,8 @@ layers = ["assistant", "study", "projects", "documents", "charts", "map | networ
 # snapshot, and a run create rebuilds a cold workdir from its snapshot, filling an
 # unfilled project first. A run's input list reads the retrieved rows of the publish
 # site's snapshot. The console archive uploads a run's log through the hub's
-# in-process store.
+# in-process store. Settling a delivery commits the run's files and converts its
+# networks.
 ignore_imports = [
     "pypsa_app.backend.services.boards.kinds -> pypsa_app.backend.services.projects.files",
     "pypsa_app.backend.services.charts.bind -> pypsa_app.backend.services.projects.files",
@@ -470,6 +471,9 @@ ignore_imports = [
     "pypsa_app.backend.services.networks.reconcile -> pypsa_app.backend.services.projects.publish",
     "pypsa_app.backend.services.networks.records -> pypsa_app.backend.services.projects.publish",
     "pypsa_app.backend.services.runs.inputs -> pypsa_app.backend.services.projects.publish",
+    "pypsa_app.backend.services.runs.delivery -> pypsa_app.backend.services.networks.reconcile",
+    "pypsa_app.backend.services.runs.delivery -> pypsa_app.backend.services.projects.history",
+    "pypsa_app.backend.services.runs.delivery -> pypsa_app.backend.services.projects.publish",
     "pypsa_app.backend.services.runs.dispatch -> pypsa_app.backend.services.projects.history",
     "pypsa_app.backend.services.runs.dispatch -> pypsa_app.backend.services.projects.publish",
     "pypsa_app.backend.services.runs.dispatch -> pypsa_app.backend.services.projects.source",

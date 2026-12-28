@@ -44,6 +44,7 @@ from pypsa_app.backend.filehost.tokens import (
 from pypsa_app.backend.models import (
     Project,
     Run,
+    RunDelivery,
     RunStatus,
     SnapshotEntryKind,
     StoreSnapshotEntry,
@@ -54,6 +55,7 @@ from pypsa_app.backend.schemas.project_files import (
     ProjectFilesListing,
     RunFileComparison,
 )
+from pypsa_app.backend.services.katalog import blobs as katalog_blobs
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.projects.file_state import FileState
 from pypsa_app.backend.services.runs.live import current_run_id, live_run
@@ -69,7 +71,6 @@ from pypsa_app.backend.workdir.paths import content_store, project_dir
 from pypsa_app.backend.workdir.tree import (
     list_workdir,
     resolve_visible,
-    resolve_workdir_file,
     tier_blob_digest,
     walk_visible,
 )
@@ -260,11 +261,10 @@ def _current_with_mtime(
             )
             return ref, ref.mtime_ns, st.st_mode
         if not target.exists() and bucket() is None:
-            # No bucket to serve a cold blob from, so fetch it as a download would.
-            resolve_workdir_file(project, path)
-            if not content_store().has(digest):
+            if not katalog_blobs.names(digest):
                 msg = "This file is no longer in the store"
                 raise BlobGoneError(msg)
+            katalog_blobs.fetch(digest)
         size = state.size
         if size is None:
             size = content_store().size(digest)
@@ -292,8 +292,10 @@ def _settled(db: Session, project: Project, at: At) -> int | Run | None:
         if run is None or run.project_id != project.id:
             msg = "Run not found"
             raise NotFoundError(msg)
-        # A pending proposal (`published is False`) has no snapshot yet: not settled.
-        if settings.snapshots_enabled and not (_live(run) or run.published is False):
+        # A pending delivery has no snapshot yet, so it is not settled.
+        if settings.snapshots_enabled and not (
+            _live(run) or run.delivery == RunDelivery.PENDING
+        ):
             return run
     return None
 

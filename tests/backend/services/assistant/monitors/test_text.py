@@ -1,5 +1,5 @@
 """The fired-run outcome text, the bundle verdict wait, the early wake and
-the deliveries evaluation enqueues."""
+the wake jobs evaluation enqueues."""
 
 from __future__ import annotations
 
@@ -345,7 +345,7 @@ async def test_a_bundle_run_without_a_verdict_row_stays_armed_until_it_exists(
 
     db.refresh(monitor)
     assert monitor.state == MonitorState.ARMED
-    assert queue.open_job(db, "delivery", monitor_world.session.id) is None
+    assert queue.open_job(db, "wake", monitor_world.session.id) is None
 
     row = add_study_run(db, monitor_world.session, run)
     await evaluate_monitors(MemorySessionLog())
@@ -430,7 +430,7 @@ async def test_a_rewritten_verdict_fires_a_delivered_monitor_again(
     assert monitor.state == MonitorState.FIRED
     assert monitor.delivered_message_id is None
     assert monitor.outcome["corrected"] is True
-    assert queue.open_job(db, "delivery", session.id) is not None
+    assert queue.open_job(db, "wake", session.id) is not None
     text = outcomes_module.outcome_text(db, monitor)
     assert text.startswith(f"The study verdict of run {monitor.subject_id} changed")
     assert "Study verdict: pass" in text
@@ -475,7 +475,7 @@ async def test_an_unchanged_verdict_fires_a_monitor_once(
     db.refresh(monitor)
     assert monitor.state == MonitorState.FIRED
     assert monitor.delivered_message_id is not None
-    assert queue.open_job(db, "delivery", session.id) is None
+    assert queue.open_job(db, "wake", session.id) is None
 
 
 async def test_a_rewritten_verdict_leaves_the_wake_to_an_armed_twin(
@@ -567,7 +567,7 @@ async def test_a_delivery_read_before_a_rewrite_leaves_the_corrected_wake(
         wakes = monitors_module.pending_wakes(stale, session.id)
         assert [m.id for m in wakes.settled] == [monitor.id]
         # The provisional wake goes out elsewhere, then the rewrite fires the row
-        # again before the stale delivery stamps.
+        # again before the stale wake job stamps.
         _deliver(db, monitor)
         row.verdict = "pass"
         row.settled_at = utcnow() + timedelta(seconds=1)
@@ -729,10 +729,10 @@ async def test_a_terminal_in_the_same_tick_fires_the_row_with_no_early_stamp(
     assert monitor.early_fired_at is None
 
 
-# --- evaluate enqueues the deliveries -----------------------------------------
+# --- evaluate enqueues the wake jobs -------------------------------------------
 
 
-async def test_evaluate_enqueues_one_delivery_per_session_with_a_pending_wake(
+async def test_evaluate_enqueues_one_wake_job_per_session_with_a_pending_wake(
     db: Session,
 ) -> None:
     user = add_user(db)
@@ -747,7 +747,7 @@ async def test_evaluate_enqueues_one_delivery_per_session_with_a_pending_wake(
     await evaluate_monitors(MemorySessionLog())
     await evaluate_monitors(MemorySessionLog())
 
-    queued = db.scalars(select(Job).where(Job.kind == "delivery")).all()
+    queued = db.scalars(select(Job).where(Job.kind == "wake")).all()
     assert sorted(job.ref_id for job in queued) == sorted([waking.id, other.id])
     assert {job.group_key for job in queued} == {
         f"session:{waking.id}",
@@ -755,7 +755,7 @@ async def test_evaluate_enqueues_one_delivery_per_session_with_a_pending_wake(
     }
 
 
-async def test_evaluate_enqueues_nothing_for_a_session_with_an_open_delivery(
+async def test_evaluate_enqueues_nothing_for_a_session_with_an_open_wake_job(
     db: Session,
     monitor_world: MonitorWorld,
 ) -> None:
@@ -766,7 +766,7 @@ async def test_evaluate_enqueues_nothing_for_a_session_with_an_open_delivery(
     )
     queue.enqueue(
         db,
-        "delivery",
+        "wake",
         monitor_world.session.id,
         group_key=f"session:{monitor_world.session.id}",
     )
@@ -777,7 +777,7 @@ async def test_evaluate_enqueues_nothing_for_a_session_with_an_open_delivery(
     assert db.scalar(select(func.count()).select_from(Job)) == 1
 
 
-async def test_a_cleared_row_alone_enqueues_no_delivery(
+async def test_a_cleared_row_alone_enqueues_no_wake_job(
     db: Session, monitor_world: MonitorWorld
 ) -> None:
     """A cleared note rides the next turn's fold, it never wakes the session."""

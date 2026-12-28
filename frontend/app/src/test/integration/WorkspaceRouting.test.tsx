@@ -77,6 +77,7 @@ const RUN: RunSummary = {
   effective_role: "owner",
   has_config_snapshot: false,
   cancelling: false,
+  delivery: "none",
   monitored: false,
   cost: { amount: 0, currency: "EUR", unpriced: [] },
   cancelled_for_budget: false,

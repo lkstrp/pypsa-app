@@ -6815,6 +6815,12 @@ export interface components {
             snakemake_args?: string[] | null;
         };
         /**
+         * RunDelivery
+         * @description Whether a run's changes still have to reach the project.
+         * @enum {string}
+         */
+        RunDelivery: "none" | "pending" | "done";
+        /**
          * RunFileComparison
          * @description A run's kept version of one file against the current file.
          */
@@ -7055,12 +7061,17 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            delivery: components["schemas"]["RunDelivery"];
+            /** Delivery Note */
+            delivery_note?: string | null;
             effective_role: components["schemas"]["ProjectRole"];
             /** Error */
             error?: string | null;
             /** Exit Code */
             exit_code?: number | null;
             failed_job?: components["schemas"]["RunJobFailure"] | null;
+            /** Files Not Applied */
+            files_not_applied?: string[] | null;
             /** Git Sha */
             git_sha?: string | null;
             /**
@@ -7093,8 +7104,6 @@ export interface components {
             project_id: string;
             /** Publish Conflicts */
             publish_conflicts?: string[] | null;
-            /** Published */
-            published?: boolean | null;
             /** Run Folder */
             run_folder?: string | null;
             /** Snakemake Args */
@@ -7110,6 +7119,7 @@ export interface components {
             telemetry_missing?: boolean | null;
             /** Total Job Count */
             total_job_count?: number | null;
+            transfer?: components["schemas"]["RunTransfer"] | null;
             work: components["schemas"]["RunWork"];
             /** Workflow */
             workflow: string;
@@ -7150,6 +7160,7 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            delivery: components["schemas"]["RunDelivery"];
             effective_role: components["schemas"]["ProjectRole"];
             /** Exit Code */
             exit_code?: number | null;
@@ -7178,8 +7189,6 @@ export interface components {
              * Format: uuid
              */
             project_id: string;
-            /** Published */
-            published?: boolean | null;
             /** Started At */
             started_at?: string | null;
             status: components["schemas"]["RunStatus"];
@@ -7191,9 +7200,16 @@ export interface components {
             telemetry_missing?: boolean | null;
             /** Total Job Count */
             total_job_count?: number | null;
+            transfer?: components["schemas"]["RunTransfer"] | null;
             /** Workflow */
             workflow: string;
         };
+        /**
+         * RunTransfer
+         * @description How a run's files reach its backend and its results come back.
+         * @enum {string}
+         */
+        RunTransfer: "in_place" | "bucket" | "rsync";
         /**
          * RunWork
          * @description What a run did, derived from its job rows.

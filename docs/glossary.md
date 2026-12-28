@@ -12,9 +12,9 @@ snapshots that list them. In server mode the store lives in the bucket. The layo
 ## Bucket
 
 The S3-compatible object bucket that holds the store. A server deployment requires one. Local
-mode has none: the hub is the store, with a disk tier under `PYPSA_APP_STORE_LOCAL_DIR`, and an SSH courier moves
-the objects a cluster lacks to it and a run's new objects back
-([the SSH courier](backends.md#without-a-bucket-the-ssh-courier)).
+mode has none, so it keeps no snapshots. A cluster run there sends the project folder and brings
+back what the run changed
+([Without a bucket](backends.md#without-a-bucket-the-project-folder)).
 
 ## Site tier
 
@@ -84,7 +84,7 @@ What a site sends after a run: the run's tree as a snapshot against the version 
 from, plus the blobs the bucket does not hold yet. The hub merges a proposal into the project's
 current version by path ownership and answers with the version that results. A proposal that
 cannot be delivered stays pending and is retried. A run token proposes only while its run is live
-or its proposal is still pending (`published` false); a token of any other run is refused with 403.
+or its delivery is still pending (`delivery` `pending`); a token of any other run is refused with 403.
 
 ## Document
 

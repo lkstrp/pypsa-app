@@ -6,7 +6,7 @@ never a script: dispatching runs (`run_config`), writing documents
 (`read_document`, `edit_report`, `save_document`), charts (`create_chart`, `adjust_chart`),
 tables (`create_table`) and refs.
 
-Files may live only on the cluster. `read_file` fetches one itself; for a directory call `fetch_files`. Fetch before a script reads the path.
+On an instance with a bucket, files may live only on the cluster. `read_file` fetches one itself; for a directory call `fetch_files`. Fetch before a script reads the path. Without a bucket (local mode) neither can: a cluster run's outputs come back to the project by themselves, and the inputs it retrieved stay on the cluster.
 
 The app writes `runs/<run id>/` for each run: read it to see what a run assumed, and never edit it.
 

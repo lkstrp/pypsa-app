@@ -156,15 +156,15 @@ async def test_a_failing_hub_leaves_the_proposal_pending_until_it_recovers(
     _, ctl = await _mirror_ctl(make_transport, workdir)
     assert (ctl / control.PROPOSAL_FILE).exists()
     assert not (ctl / control.DELIVERED_FILE).exists()
-    assert await transport.deliver_proposal(JOB_ID, str(workdir)) == "pending"
+    assert await transport.deliver_results(JOB_ID, str(workdir)) == "pending"
 
     hub = load(seeded)
     hub.refuse = False
     save(hub, seeded)
-    assert await transport.deliver_proposal(JOB_ID, str(workdir)) == "delivered"
+    assert await transport.deliver_results(JOB_ID, str(workdir)) == "delivered"
     assert (ctl / control.DELIVERED_FILE).exists()
     assert len(load(seeded).snapshots[PROJECT]) == 2
-    assert await transport.deliver_proposal(JOB_ID, str(workdir)) == "delivered"
+    assert await transport.deliver_results(JOB_ID, str(workdir)) == "delivered"
 
 
 async def test_a_hub_that_cannot_materialise_fails_the_run_with_its_reason(
@@ -181,7 +181,7 @@ async def test_a_hub_that_cannot_materialise_fails_the_run_with_its_reason(
     _, ctl = await _mirror_ctl(make_transport, workdir)
     assert "materialising" in (ctl / control.REASON_FILE).read_text()
     assert (ctl / control.EXIT_FILE).read_text().strip() == "1"
-    assert await make_transport().deliver_proposal(JOB_ID, str(workdir)) == "none"
+    assert await make_transport().deliver_results(JOB_ID, str(workdir)) == "none"
 
 
 async def test_stage_with_a_site_store_makes_the_directories_and_pushes_nothing(

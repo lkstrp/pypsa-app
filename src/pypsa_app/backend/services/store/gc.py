@@ -158,17 +158,17 @@ def _live_run_anchors(db: Session, now: datetime) -> "dict[uuid.UUID, datetime]"
     so ``created_at`` is the anchor that is always before that read.
     """
     anchors: dict[uuid.UUID, datetime] = {}
-    for project_id, status, published, completed, started, created in db.execute(
+    for project_id, status, delivery, completed, started, created in db.execute(
         select(
             Run.project_id,
             Run.status,
-            Run.published,
+            Run.delivery,
             Run.completed_at,
             Run.started_at,
             Run.created_at,
         )
     ):
-        if not may_commit(status, completed, now, published=published):
+        if not may_commit(status, completed, now, delivery=delivery):
             continue
         began = created or started or datetime.min.replace(tzinfo=None)  # noqa: DTZ901 naive column
         if project_id not in anchors or began < anchors[project_id]:

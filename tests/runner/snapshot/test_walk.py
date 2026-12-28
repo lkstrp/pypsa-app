@@ -9,12 +9,14 @@ import os
 import shutil
 import stat
 import time
+import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
 
 import pytest
 
 from pypsa_app.backend.services.store.snapshots import _check_path
+from pypsa_app.backend.workdir.paths import run_config_path, run_record_path
 from runner.plugin.pypsa_app_snapshot._walk import (
     hash_open,
     load_other,
@@ -252,6 +254,27 @@ def test_walk_exclude_patterns_drop_the_paths_under_them(tmp_path: Path) -> None
     rows = walk(tmp_path, tmp_path / "tier", exclude=("*.record",)).files
 
     assert [r.path for r in rows] == ["a.txt", "r/two.txt"]
+
+
+@pytest.mark.parametrize("pattern", ["runs", "*.yaml"])
+def test_no_exclude_pattern_drops_the_files_of_a_run(
+    tmp_path: Path, pattern: str
+) -> None:
+    run_id = uuid.UUID(int=1)
+    kept = [run_config_path(run_id), run_record_path(run_id)]
+    for rel in kept:
+        put(tmp_path, rel, b"a")
+    put(tmp_path, "runs/mine/note.yaml", b"n")
+
+    result = walk(tmp_path, tmp_path / "tier", exclude=(pattern,))
+
+    assert [r.path for r in result.files] == kept
+
+
+def test_an_excluded_runs_folder_is_not_listed_as_empty(tmp_path: Path) -> None:
+    put(tmp_path, "runs/note.txt", b"n")
+
+    assert walk(tmp_path, tmp_path / "tier", exclude=("runs",)).entries == []
 
 
 def test_an_absolute_in_tree_link_is_stored_relative(tmp_path: Path) -> None:
@@ -591,6 +614,35 @@ def test_walk_live_goes_on_from_the_hashes_of_a_stopped_walk(tmp_path: Path) -> 
 
     assert hashed == ["c.txt"]
     assert len(result.files) == 3
+
+
+def test_walk_live_keeps_the_hashes_of_what_another_walk_skips(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    put(work, "a.txt", b"a")
+    put(work, "results/old.nc", b"old")
+    walk_live(work, tier, skip=no_skip)
+    walk_live(work, tier, skip=lambda path: path == "results/")
+    hashed: list[str] = []
+
+    def record(file: BinaryIO, rel: str) -> str:
+        hashed.append(rel)
+        return hash_open(file)
+
+    walk_live(work, tier, skip=no_skip, hasher=record)
+
+    assert hashed == []
+
+
+def test_walk_live_forgets_the_hash_of_a_deleted_file(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    put(work, "a.txt", b"a")
+    gone = put(work, "gone.txt", b"g")
+    walk_live(work, tier, skip=no_skip)
+    gone.unlink()
+    walk_live(work, tier, skip=no_skip)
+
+    saved = json.loads((work / ".pypsa-app/state/inputs.json").read_text())
+    assert set(saved["entries"]) == {"a.txt"}
 
 
 def test_walk_live_leaves_out_what_vanishes_during_the_scan(tmp_path: Path) -> None:

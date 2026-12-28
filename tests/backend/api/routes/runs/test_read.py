@@ -410,6 +410,19 @@ def test_get_run_carries_the_conflicts_its_snapshot_recorded(
     assert res.json()["publish_conflicts"] == ["results/a.csv"]
 
 
+def test_get_run_carries_what_its_delivery_left_out(app: FastAPI, db: Session) -> None:
+    project = add_project(db, admin_user(db))
+    run = add_run(db, project)
+    run.files_not_applied = ["results/a.csv"]
+    run.delivery_note = "The project folder is missing."
+    db.commit()
+
+    body = TestClient(app).get(f"/runs/{run.id}").json()
+
+    assert body["files_not_applied"] == ["results/a.csv"]
+    assert body["delivery_note"] == "The project folder is missing."
+
+
 def _arm_monitor(db: Session, user: User, project: Project, run: Run) -> None:
     session = AgentSession(user_id=user.id, project_id=project.id)
     db.add(session)

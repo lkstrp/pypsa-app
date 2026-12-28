@@ -281,7 +281,7 @@ def test_turns_only_worker_needs_no_io() -> None:
 
 
 @pytest.mark.parametrize(
-    "kinds", ["bogus", "run,bogus", "", "settle", "delivery", "run,cell_run,io"]
+    "kinds", ["bogus", "run,bogus", "", "settle", "wake", "run,cell_run,io"]
 )
 def test_worker_kinds_reject_unknown_or_empty(kinds: str) -> None:
     with pytest.raises(ValidationError, match="PYPSA_APP_RUNS_WORKER_KINDS"):

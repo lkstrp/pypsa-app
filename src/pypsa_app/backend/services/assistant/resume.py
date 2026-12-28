@@ -1,7 +1,7 @@
-"""Deliver settled monitors into their session: the ``delivery`` job and the fold.
+"""Deliver settled monitors into their session: the ``wake`` job and the fold.
 
 ``services/assistant/monitors.py`` decides when a watched run fires,
-expires, clears or wakes early and enqueues one ``delivery`` job per session with a
+expires, clears or wakes early and enqueues one ``wake`` job per session with a
 pending wake. ``deliver`` is that job's body: one ``event`` message carrying the
 note of every pending wake, a fresh ``queued`` assistant row and its ``turn`` job.
 ``monitor_context`` is the fold a turn the user opens first calls, carrying the same
@@ -195,7 +195,7 @@ class Delivery:
 def deliver(session_id: uuid.UUID) -> Delivery:
     """Carry ``session_id``'s pending wakes into it as one event message.
 
-    Its ``delivery`` job is closed too.
+    Its ``wake`` job is closed too.
 
     The event notes only the wakes this call stamped; a wake another writer stamped
     after the read is left out. A gone session, nothing pending, an open row already
@@ -209,7 +209,7 @@ def deliver(session_id: uuid.UUID) -> Delivery:
     with new_session() as db:
 
         def close(*, monitors_dropped: bool = False) -> Delivery:
-            queue.mark_done(db, "delivery", session_id)
+            queue.mark_done(db, "wake", session_id)
             db.commit()
             return Delivery([], monitors_dropped)
 
@@ -267,7 +267,7 @@ def deliver(session_id: uuid.UUID) -> Delivery:
         parts: list[dict[str, Any]] = [{"type": "text", "text": "\n\n".join(notes)}]
         parts += [_ref_part(monitor) for monitor in won_settled]
         event_row.parts = {"version": 1, "parts": parts}
-        queue.mark_done(db, "delivery", session_id)
+        queue.mark_done(db, "wake", session_id)
         db.commit()
         return Delivery([event_row.id, reply_id])
 

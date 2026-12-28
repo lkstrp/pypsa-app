@@ -4,7 +4,7 @@ Each ``Worker`` (``worker/loop.py``) runs one tick per interval, runs enabled or
 a run left on a backend that was removed still has to settle.
 Four phases run in order, each isolated in its own try/except so one failure never
 skips the next. Phase 0 runs the reaper. Phase 1 runs ``sweep_stuck_runs``. Phase 2
-runs ``evaluate_armed``, which also enqueues the ``delivery`` jobs the worker serves.
+runs ``evaluate_armed``, which also enqueues the ``wake`` jobs the worker serves.
 Phase 3 tops up wallets whose month is behind, when billing is on. ``TickHealth``'s
 counter moves at most once per tick however many of the four tries raised. ``store_gc``
 and ``site_sweep`` run in ``run_paced`` in a task of their own, outside the tick and

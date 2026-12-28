@@ -69,7 +69,7 @@ authorises only store pointer writes and uploads on behalf of that run. The app
 keeps the sha256 of the token, never the token, so a database read does not leak
 usable credentials. The token stays valid while the run is live and for
 `PYPSA_APP_RUNS_TOKEN_GRACE` seconds after it finishes, then resolves to nothing. Inside
-the grace, a token of a published or nothing-to-publish run can no longer commit
+the grace, a token of a delivered or nothing-to-deliver run can no longer commit
 a snapshot version: proposals are taken only from live or pending runs. A run
 token publishes snapshots only as proposals: the direct numbered publish is
 refused for it. A run's

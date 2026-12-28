@@ -23,6 +23,7 @@ from pypsa_app.backend.models import (
     ComputeBackendRow,
     Project,
     Run,
+    RunDelivery,
     StorePublishRequest,
 )
 from pypsa_app.backend.services.runs.backends_file import load_backends_file
@@ -57,8 +58,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# A run whose work is not settled or whose snapshot is not yet published.
-LIVE_RUN = Run.status.not_in(TERMINAL_STATUSES) | Run.published.is_(False)
+# A run whose work is not settled or whose delivery is pending.
+LIVE_RUN = Run.status.not_in(TERMINAL_STATUSES) | (Run.delivery == RunDelivery.PENDING)
 
 
 @dataclass(frozen=True)
@@ -154,7 +155,7 @@ def _prune_envs(plan: SitePlan, now: float | None) -> int:
 def _live_workdirs(backend_id: object) -> list[Path]:
     """Return project workdirs with a run on the backend.
 
-    The run is not settled or not yet published.
+    The run is not settled or its delivery is pending.
     """
     with new_session() as db:
         projects = db.scalars(

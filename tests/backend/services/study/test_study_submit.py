@@ -17,8 +17,8 @@ from sqlalchemy import event, select
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import (
     ConflictError,
+    DeliveryPendingError,
     ForbiddenError,
-    PublishPendingError,
     UnavailableError,
     UnprocessableError,
 )
@@ -30,6 +30,7 @@ from pypsa_app.backend.models import (
     Project,
     ProjectRole,
     Run,
+    RunDelivery,
     StorePublishRequest,
     Study,
     StudyRun,
@@ -415,14 +416,14 @@ async def test_an_inactive_named_backend_leaves_nothing_behind(
     assert db.scalars(select(Run)).all() == []
 
 
-async def test_a_publish_pending_project_leaves_nothing_behind(
+async def test_a_delivery_pending_project_leaves_nothing_behind(
     db: Session, tmp_path: Path
 ) -> None:
     user, project, session, _ = _study(db, tmp_path)
-    add_run(db, project=project).published = False
+    add_run(db, project=project).delivery = RunDelivery.PENDING
     db.commit()
 
-    with pytest.raises(PublishPendingError):
+    with pytest.raises(DeliveryPendingError):
         await _submit(db, project, user, session)
 
     assert len(db.scalars(select(Run)).all()) == 1

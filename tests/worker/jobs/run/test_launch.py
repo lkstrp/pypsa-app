@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+import sqlalchemy as sa
 
 from pypsa_app.backend.errors import (
     ConflictError,
@@ -19,11 +20,14 @@ from pypsa_app.backend.errors import (
     UnavailableError,
     UnprocessableError,
 )
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     Project,
     Run,
     RunJobStatus,
     RunStatus,
+    RunTransfer,
+    StorePublishRequest,
 )
 from pypsa_app.backend.schemas.store import SnapshotPublish
 from pypsa_app.backend.services.projects.history import commit_pending
@@ -89,6 +93,7 @@ from tests.worker.jobs.run.helpers import (
     _make_checkout_dir,
     _project,
     _queued_run,
+    bucket_mode,  # noqa: F401 fixture
 )
 
 # --- happy path -------------------------------------------------------------
@@ -565,7 +570,8 @@ def _handed(fake: FakeComputeBackend) -> list[str | None]:
     return [spec.git_sha for _job_id, spec in fake.created]
 
 
-async def test_store_mode_hands_over_the_current_snapshots_commit(
+@pytest.mark.usefixtures("bucket_mode")
+async def test_snapshot_travel_hands_over_the_current_snapshots_commit(
     db: Session,
 ) -> None:
     project = _project(db)
@@ -587,6 +593,7 @@ async def test_store_mode_hands_over_the_current_snapshots_commit(
     assert _handed(fake) == ["b" * 64]
     db.expire_all()
     assert db.get(Run, run.id).git_sha == "b" * 64
+    assert db.get(Run, run.id).transfer is RunTransfer.BUCKET
 
 
 async def test_shared_mode_hands_over_the_checkouts_commit(db: Session) -> None:
@@ -595,10 +602,13 @@ async def test_shared_mode_hands_over_the_checkouts_commit(db: Session) -> None:
     run = _queued_run(db, project, _backend(db))
     fake = _one_shot_fake()
     install_fake_backend(fake)
+    assert run.transfer is None
 
     await _execute(run)
 
     assert _handed(fake) == [sha]
+    db.expire_all()
+    assert db.get(Run, run.id).transfer is RunTransfer.IN_PLACE
 
 
 async def test_a_registered_folder_hands_over_the_app_refs_commit(
@@ -748,6 +758,7 @@ def test_a_change_made_while_queued_is_committed_and_launched(
     assert _handed(fake) == [commit]
 
 
+@pytest.mark.usefixtures("bucket_mode")
 def test_a_half_rebuilt_workdir_is_finished_before_the_commit(db: Session) -> None:
     project = _project(db)
     pin = _filled_checkout(db, project)
@@ -804,6 +815,32 @@ def test_a_failing_commit_at_launch_fails_the_run(db: Session, tmp_path: Path) -
         REASON_COMMIT_FAILED,
     )
     assert fake.created == []
+
+
+@pytest.mark.usefixtures("bucket_mode")
+def test_an_adopted_run_keeps_its_stored_kind(db: Session) -> None:
+    project = _project(db)
+    _filled_checkout(db, project)
+    run = _queued_run(db, project, _backend(db))
+    run.status = RunStatus.RUNNING
+    run.transfer = RunTransfer.IN_PLACE
+    db.commit()
+    fake = FakeComputeBackend(
+        [JobStatusResponse(job_id="x", state="exited", exit_code=0)],
+        shares_storage=False,
+    )
+    install_fake_backend(fake)
+
+    run_job.entry(run.id)
+
+    db.expire_all()
+    row = db.get(Run, run.id)
+    assert row.transfer is RunTransfer.IN_PLACE
+    assert row.status is RunStatus.COMPLETED
+    # Settled in place, as the hub snapshots the workdir, no proposal is awaited.
+    request = sa.select(StorePublishRequest.run_id)
+    assert db.scalars(request).all() == [run.id]
+    assert queue.open_job(db, "delivery", run.id) is None
 
 
 def test_an_adopted_run_commits_nothing(db: Session) -> None:
@@ -1049,6 +1086,7 @@ async def test_missing_checkout_fails_preparation_before_any_create_call(
     row = db.get(Run, run.id)
     assert row.status is RunStatus.FAILED
     assert row.status_reason == REASON_PREPARATION_FAILED
+    assert row.transfer is None
 
 
 # --- the project pin -------------------------------------------------------

@@ -143,7 +143,7 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("pypsa_app.worker.jobs.reconcile", "reconcile"): 1,
     ("pypsa_app.worker.jobs.run._launch", "apply_backend_status"): 1,
     ("pypsa_app.worker.jobs.run._supervise", "ensure_current"): 1,
-    ("pypsa_app.worker.jobs.run._finalize", "reconcile"): 2,
+    ("pypsa_app.worker.jobs.run._transfers", "reconcile"): 2,
     ("pypsa_app.worker.jobs.settle", "settle_study_run"): 1,
     ("pypsa_app.worker.loop", "spawn_service"): 1,
     ("pypsa_app.worker.loop.Worker", "_claim_one"): 1,

@@ -77,7 +77,7 @@ def test_build_worker_serves_the_task_and_io_capacity_kinds() -> None:
         "settle",
         "reconcile",
         "publish",
-        "proposal",
+        "delivery",
         "stop",
         "meter",
         "email",

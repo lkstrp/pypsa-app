@@ -188,7 +188,7 @@ function DataTab({
   const files = useDataFiles(run.project_id, paths, {
     jobs,
     live,
-    published: run.published,
+    delivery: run.delivery,
     runId: run.id,
   })
   return (

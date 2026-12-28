@@ -17,7 +17,7 @@ from tests.integration.helpers import (
     poll_run,
     service_shell,
     submit_run,
-    wait_published,
+    wait_delivered,
 )
 from tests.support.waiting import wait_for
 
@@ -40,7 +40,7 @@ def test_wiped_workdir_is_rebuilt_from_the_snapshot(
     ensure_workflow(api, project)
     first = _complete(api, project, local_backend_id, RUN_TIMEOUT)
     assert first["work"]["jobs_computed"] >= 1, first
-    wait_published(api, first["id"])
+    wait_delivered(api, first["id"])
 
     workdir = f"{_PROJECTS_ROOT}/{project['id']}"
     service_shell("worker", 'rm -rf "$1"', workdir)
@@ -60,7 +60,7 @@ def test_noop_run_on_a_warm_hub_is_quick_and_up_to_date(
 ) -> None:
     ensure_workflow(api, project)
     first = _complete(api, project, local_backend_id, RUN_TIMEOUT)
-    wait_published(api, first["id"])
+    wait_delivered(api, first["id"])
 
     started = time.monotonic()
     second = _complete(api, project, local_backend_id, WARM_RUN_TIMEOUT)
@@ -87,7 +87,7 @@ def test_bucket_outage_during_a_run_leaves_it_unpublished_and_blocks_new_runs(
         assert cancelled.status_code == 200, cancelled.text
         # The run asks for its publish a moment after the terminal status.
         wait_for(
-            lambda: get_run(api, run["id"])["published"] is False or None,
+            lambda: get_run(api, run["id"])["delivery"] == "pending" or None,
             timeout=120.0,
             interval=1.0,
             message=lambda: f"no publish pending: {get_run(api, run['id'])}",
@@ -102,11 +102,11 @@ def test_bucket_outage_during_a_run_leaves_it_unpublished_and_blocks_new_runs(
             },
         )
         assert blocked.status_code == 409, blocked.text
-        assert blocked.json()["code"] == "publish_pending", blocked.text
+        assert blocked.json()["code"] == "delivery_pending", blocked.text
     finally:
         compose_start("garage")
 
-    assert wait_published(api, run["id"])["published"] is True
+    assert wait_delivered(api, run["id"])["delivery"] == "done"
 
 
 @pytest.mark.xdist_group("bucket-outage")

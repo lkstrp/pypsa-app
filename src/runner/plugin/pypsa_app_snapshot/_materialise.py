@@ -84,13 +84,11 @@ def _fetch_missing(
     blobs: dict[str, int | None],
     progress: Callable[[int, int], None] | None,
     jobs: int,
-    optional: set[str],
     paths: dict[str, str],
 ) -> int:
     """Fetch the blobs the tier lacks.
 
-    A blob in `optional` may be missing from the store, any other miss raises
-    `BlobMissing` naming its path.
+    A miss raises `BlobMissing` naming its path.
     """
     missing = {d: n for d, n in blobs.items() if not tier_object(tier, d).exists()}
     done = 0
@@ -103,11 +101,7 @@ def _fetch_missing(
         for digest, future in zip(missing, futures, strict=True):
             try:
                 future.result()
-            except (BlobMissing, FileNotFoundError) as exc:
-                if digest in optional:
-                    continue
-                if not isinstance(exc, BlobMissing):
-                    raise
+            except BlobMissing as exc:
                 msg = f"blob {digest} for {paths[digest]} is not in the site tier"
                 raise BlobMissing(msg) from exc
             done += 1
@@ -121,16 +115,13 @@ def fetch_lazy(
     tier: Path,
     store: SnapshotStore,
     *,
-    optional: Callable[[str], bool] | None = None,
     jobs: int = 8,
 ) -> int:
     """Fetch the missing blobs of the walk state's links into the tier.
 
     It never touches `workdir`, and returns how many landed. A regular file at a
     link's path holding its bytes joins the tier instead of being fetched. A blob
-    the store lacks raises `BlobMissing`, unless every link to it is a path
-    `optional` accepts: a retrieved row the cluster never delivered may stay a
-    dangling link.
+    the store lacks raises `BlobMissing`.
     """
     _written, entries = load_state(workdir)
     links = {
@@ -150,11 +141,8 @@ def fetch_lazy(
     blobs: dict[str, int | None] = {entry[3]: entry[1] for entry in links.values()}
     paths: dict[str, str] = {}
     for path, entry in links.items():
-        if optional is None or not optional(path):
-            paths.setdefault(entry[3], path)
-    return adopted + _fetch_missing(
-        store, tier, blobs, None, jobs, set(blobs) - set(paths), paths
-    )
+        paths.setdefault(entry[3], path)
+    return adopted + _fetch_missing(store, tier, blobs, None, jobs, paths)
 
 
 def _remove_stale(workdir: Path, keep: set[str], only: set[str] | None) -> None:
@@ -567,23 +555,6 @@ def _place_links(workdir: Path, links: dict[str, str], rows: set[str]) -> None:
         dest.symlink_to(target)
 
 
-def _absent(
-    plan: list[tuple[FileRow, bool, bool]],
-    blobs: dict[str, int | None],
-    tier: Path,
-    lazy: Callable[[FileRow], bool] | None,
-) -> set[str]:
-    """Return the paths whose blob was optional, not fetched and not placed dangling."""
-    return {
-        row.path
-        for row, copy, kept in plan
-        if not (kept and copy)
-        and row.hash in blobs
-        and not tier_object(tier, row.hash).exists()
-        and not (not copy and lazy is not None and lazy(row))
-    }
-
-
 def _place_plan(
     plan: list[tuple[FileRow, bool, bool]],
     known: dict[str, list[Any]],
@@ -620,8 +591,8 @@ class _RowPlan:
 
     rows: list[tuple[FileRow, bool, bool]]  # (row, copy, kept)
     blobs: dict[str, int | None]
-    # A path of each blob that must not be missing from the store.
-    required: dict[str, str]
+    # A path of each blob, to name it when the store lacks it.
+    paths: dict[str, str]
     adopted: int
 
     def fetch(
@@ -631,10 +602,7 @@ class _RowPlan:
         progress: Callable[[int, int], None] | None,
         jobs: int,
     ) -> int:
-        optional = self.blobs.keys() - self.required.keys()
-        return _fetch_missing(
-            store, tier, self.blobs, progress, jobs, optional, self.required
-        )
+        return _fetch_missing(store, tier, self.blobs, progress, jobs, self.paths)
 
 
 def _plan_rows(
@@ -644,24 +612,18 @@ def _plan_rows(
     edited: set[str],
     *,
     lazy: Callable[[FileRow], bool] | None,
-    copy_if: Callable[[FileRow], bool] | None,
-    optional: Callable[[FileRow], bool] | None,
 ) -> _RowPlan:
     """Plan every row outside `edited`, adopting files on disk into the tier."""
     written_ns, known = load_state(workdir)
     tracked = {r.path for r in snapshot.files if r.tracked}
     rows: list[tuple[FileRow, bool, bool]] = []
     blobs: dict[str, int | None] = {}
-    required: dict[str, str] = {}
+    paths: dict[str, str] = {}
     adopted = 0
     for row in snapshot.files:
         if row.path in edited:
             continue
-        copy = (
-            is_copied(row.path, tracked)
-            or bool((row.mode or 0) & 0o111)
-            or (copy_if is not None and copy_if(row))
-        )
+        copy = is_copied(row.path, tracked) or bool((row.mode or 0) & 0o111)
         kept = _is_kept(row, known.get(row.path), workdir, tier, written_ns, copy=copy)
         rows.append((row, copy, kept))
         if kept and copy:
@@ -672,9 +634,8 @@ def _plan_rows(
             adopted += 1
         elif not (not copy and lazy is not None and lazy(row)):
             blobs[row.hash] = row.size
-            if optional is None or not optional(row):
-                required.setdefault(row.hash, row.path)
-    return _RowPlan(rows, blobs, required, adopted)
+            paths.setdefault(row.hash, row.path)
+    return _RowPlan(rows, blobs, paths, adopted)
 
 
 def prefetch(  # noqa: PLR0913 the options of `materialise`
@@ -686,8 +647,6 @@ def prefetch(  # noqa: PLR0913 the options of `materialise`
     progress: Callable[[int, int], None] | None = None,
     jobs: int = 8,
     lazy: Callable[[FileRow], bool] | None = None,
-    copy_if: Callable[[FileRow], bool] | None = None,
-    optional: Callable[[FileRow], bool] | None = None,
     keep_local: bool = False,
 ) -> int:
     """Fetch what `materialise` with the same options needs, and count it.
@@ -712,8 +671,6 @@ def prefetch(  # noqa: PLR0913 the options of `materialise`
         tier,
         edited,
         lazy=lazy,
-        copy_if=copy_if,
-        optional=optional,
     )
     return fetched + plan.fetch(store, tier, progress, jobs)
 
@@ -727,23 +684,20 @@ def materialise(  # noqa: PLR0913
     progress: Callable[[int, int], None] | None = None,
     jobs: int = 8,
     lazy: Callable[[FileRow], bool] | None = None,
-    copy_if: Callable[[FileRow], bool] | None = None,
-    optional: Callable[[FileRow], bool] | None = None,
-    prune: Literal["all", "known", "none"] = "all",
+    prune: Literal["all", "known"] = "all",
     keep_local: bool = False,
 ) -> Materialised:
     """Make `workdir` hold the snapshot's files and tracked links.
 
     Only the rows that differ are touched. A placed row stays, a file on disk with the
     row's bytes joins the tier instead of being fetched, a linked row `lazy` selects is
-    placed dangling, and a tracked row or one `copy_if` selects is a copy instead of a
-    link. A row `optional` selects whose blob the store lacks is left absent. `prune`
-    is `all` for every path outside the snapshot, `known` for those the walk state
-    knows, `none` for no path. Unless `none`, a link above a snapshot path goes too, so
-    nothing is placed through it. `keep_local` leaves a path edited since the last walk,
-    or one the walk never saw that holds other bytes, in place and counts it as skipped.
-    A file written since at the path of a link or folder of the snapshot, or at one it
-    no longer has, stays too, and what the snapshot has below it is left out.
+    placed dangling, and a tracked row is a copy instead of a link. `prune` is `all`
+    for every path outside the snapshot and `known` for those the walk state knows. A
+    link above a snapshot path goes too, so nothing is placed through it. `keep_local`
+    leaves a path edited since the last walk, or one the walk never saw that holds other
+    bytes, in place and counts it as skipped. A file written since at the path of a link
+    or folder of the snapshot, or at one it no longer has, stays too, and what the
+    snapshot has below it is left out.
     """
     workdir.mkdir(parents=True, exist_ok=True)
     started = fs_now_ns(workdir)
@@ -752,9 +706,8 @@ def materialise(  # noqa: PLR0913
     links = header.tracked_links
     snapshot_entries = snapshot.entries
     fetched = _restore_git(header, workdir, tier, store)
-    if prune != "none":
-        # The walk skips a link that leaves the project, so the prune may not know it.
-        _unlink_parents(workdir, {r.path for r in (*snapshot.files, *snapshot.entries)})
+    # The walk skips a link that leaves the project, so the prune may not know it.
+    _unlink_parents(workdir, {r.path for r in (*snapshot.files, *snapshot.entries)})
 
     edited: set[str] = set()
     stale = set(known) | set(load_other(workdir))
@@ -783,21 +736,18 @@ def materialise(  # noqa: PLR0913
         tier,
         edited,
         lazy=lazy,
-        copy_if=copy_if,
-        optional=optional,
     )
     fetched += row_plan.fetch(store, tier, progress, jobs)
 
-    absent = _absent(row_plan.rows, row_plan.blobs, tier, lazy)
-    plan = [p for p in row_plan.rows if p[0].path not in absent]
     entry_paths = {e.path for e in snapshot_entries}
-    if prune != "none":
-        _remove_stale(
-            workdir,
-            ({f.path for f in snapshot.files} - absent) | entry_paths | set(links),
-            None if prune == "all" else stale,
-        )
-    linked, copied, nkept, entries = _place_plan(plan, known, edited, workdir, tier)
+    _remove_stale(
+        workdir,
+        {f.path for f in snapshot.files} | entry_paths | set(links),
+        None if prune == "all" else stale,
+    )
+    linked, copied, nkept, entries = _place_plan(
+        row_plan.rows, known, edited, workdir, tier
+    )
     other, refused = _place_entries(snapshot_entries, workdir, tier)
     _place_links(workdir, links, {f.path for f in snapshot.files} | entry_paths)
     save_state(workdir, started, entries, other)

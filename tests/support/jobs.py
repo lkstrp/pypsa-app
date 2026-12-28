@@ -42,7 +42,7 @@ def _execute_run_job(run_id: uuid.UUID) -> object:
 _EXECUTORS: dict[JobKind, Callable[[uuid.UUID], object]] = {
     "run": _execute_run_job,
     "settle": execute_settle,
-    "delivery": deliver,
+    "wake": deliver,
     "reconcile": reconcile_entry,
     "email": deliver_email,
     "archive_log": archive_log_entry,

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from pypsa_app.backend import process_state
 from pypsa_app.backend.errors import UnavailableError, UnprocessableError
 from pypsa_app.backend.models import ComputeBackendRow
 from pypsa_app.backend.services.runs import compute
@@ -20,10 +21,13 @@ from pypsa_app.backend.services.runs.compute.adapter import (
 )
 from pypsa_app.backend.services.runs.compute.kinds.slurm_ssh import SlurmSshBackendSpec
 from pypsa_app.backend.services.runs.compute.resolve import compute_backend_for
+from pypsa_app.backend.services.runs.transfer import site_transfer
 from pypsa_app.backend.settings import settings
 from runner import _control as control
 from runner._backend import ShellBackend
 from runner._models import JobCreate, SiteStore
+from runner._rsync_transfer import RsyncTransfer
+from runner._transfer import BucketTransfer
 from runner._transports.slurm_envs import RemoteEnvStore
 from runner._transports.slurm_ssh import (
     REASON_PROFILE_MISSING,
@@ -32,6 +36,7 @@ from runner._transports.slurm_ssh import (
 from tests.support.git import git
 from tests.support.pixi import write_fake_pixi
 from tests.support.runner import build_slurm_transport
+from tests.support.settings import settings_override
 from tests.support.slurm_shim import write_slurm_profile, write_slurm_shims
 
 if TYPE_CHECKING:
@@ -73,6 +78,8 @@ def shim_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("PATH", f"{directory}:{os.environ['PATH']}")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     write_slurm_profile(tmp_path / "xdg")
+    # These jobs name a store the cluster reads itself, which is server mode.
+    settings_override(mode="server")
     return directory
 
 
@@ -193,6 +200,24 @@ async def test_the_slurm_backend_installs_with_the_specs_site_tier(
     calls = (tmp_path / "shims" / "calls.log").read_text().splitlines()
     (srun,) = [line for line in calls if line.startswith("srun ")]
     assert f"PIXI_CACHE_DIR={cache}" in srun
+
+
+def test_server_settings_move_files_through_the_bucket() -> None:
+    settings_override(mode="server")
+
+    assert isinstance(site_transfer(), BucketTransfer)
+
+
+def test_the_transfer_is_chosen_once_until_process_state_is_reset() -> None:
+    first = site_transfer()
+    settings_override(mode="server")
+
+    assert isinstance(first, RsyncTransfer)
+    assert site_transfer() is first
+
+    process_state.reset()
+    settings_override(mode="server")
+    assert isinstance(site_transfer(), BucketTransfer)
 
 
 def test_compute_reexports_the_transports_profile_error() -> None:

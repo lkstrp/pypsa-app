@@ -23,7 +23,7 @@ from pydantic import SecretStr
 from pypsa_app.backend.api.deps import Authorized
 from pypsa_app.backend.api.no_store import NO_STORE, NoStoreMiddleware
 from pypsa_app.backend.api.routes.project_files import router
-from pypsa_app.backend.errors import BlobCorruptError, ErrorCode, UnprocessableError
+from pypsa_app.backend.errors import ErrorCode, UnprocessableError
 from pypsa_app.backend.filehost import manifests
 from pypsa_app.backend.filehost.tokens import (
     BlobSource,
@@ -32,13 +32,22 @@ from pypsa_app.backend.filehost.tokens import (
     window_end,
     window_exp,
 )
-from pypsa_app.backend.models import RunStatus, SnapshotEntryKind, StoreSnapshotEntry
+from pypsa_app.backend.models import (
+    RunDelivery,
+    RunStatus,
+    SnapshotEntryKind,
+    StoreSnapshotEntry,
+)
+from pypsa_app.backend.services.katalog import index
 from pypsa_app.backend.services.projects import file_links
-from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.projects.file_links import mint_url
 from pypsa_app.backend.settings import FileHostKey, current
-from pypsa_app.backend.workdir import tree
-from pypsa_app.backend.workdir.paths import content_store, project_dir, store_dir
+from pypsa_app.backend.workdir.paths import (
+    content_store,
+    local_store,
+    project_dir,
+    store_dir,
+)
 from runner.plugin.pypsa_app_snapshot._walk import save_state
 from runner.sitetier import tier_root
 from tests.backend.api.routes.projects.helpers import BIG, add_run
@@ -49,6 +58,7 @@ from tests.support.file_links import (
     follow,
     get_link,
 )
+from tests.support.katalog import FakeKatalog, write_run
 from tests.support.settings import settings_override
 from tests.support.users import add_member, add_project, add_user, authenticate_as
 from tests.support.workdir import add_live_run, put_file
@@ -563,61 +573,46 @@ def test_a_live_run_gives_current_and_a_path_off_the_hub_is_409(hubenv) -> None:
     assert off["run_id"] == str(run.id)
 
 
-def test_corrupt_bucket_bytes_at_materialise_are_blob_corrupt(
+def test_a_dangling_lazy_link_without_a_bucket_is_gone(
     hubenv, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _db, project, app = hubenv
-    monkeypatch.setattr(
-        "pypsa_app.backend.services.projects.file_links.bucket", lambda: None
-    )
-
-    def corrupt(digest: str, _size: int | None) -> Path:
-        msg = "does not match its hash"
-        raise BlobCorruptError(msg, digest)
-
-    tree.register_tier_fetcher(corrupt)
-    try:
-        out = one(app, project, path="results/big.nc")
-    finally:
-        tree.register_tier_fetcher(hub.fetch_into_tier)
-
-    assert (out["status"], out["code"]) == (502, ErrorCode.BLOB_CORRUPT)
-
-
-def test_a_dangling_lazy_link_is_fetched_without_a_bucket_under_a_live_run(
-    hubenv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    db, project, app = hubenv
     digest = hashlib.sha256(BIG).hexdigest()
-    local = content_store().local
-    obj = local.root / "objects" / digest[:2] / digest
+    obj = content_store().local.root / "objects" / digest[:2] / digest
     obj.unlink(missing_ok=True)
     monkeypatch.setattr(file_links, "bucket", lambda: None)
-    monkeypatch.setattr("pypsa_app.backend.workdir.paths.bucket", lambda: None)
-    fetched: list[str] = []
 
-    def fetch(d: str, _size: int | None) -> Path:
-        fetched.append(d)
-        src = tmp_path / "blob"
-        src.write_bytes(BIG)
-        local.put(src, move=True)
-        return obj
+    out = one(app, project, path="results/big.nc")
 
-    tree.register_tier_fetcher(fetch)
-    try:
-        run = add_pypsa_eur_run(db, project)
-        out = one(app, project, path="results/big.nc", at=f"run:{run.id}")
-    finally:
-        tree.register_tier_fetcher(hub.fetch_into_tier)
+    assert (out["status"], out["code"]) == (404, ErrorCode.BLOB_GONE)
 
-    assert out["digest"] == digest
-    assert fetched == [digest]
+
+def test_an_evicted_katalog_file_without_a_bucket_is_fetched_again(
+    local, katalog: FakeKatalog, tmp_path: Path
+) -> None:
+    _db, project, app = local
+    katalog.publish(write_run(tmp_path / "runs", "alpha"))
+    settings_override(katalog={"url": katalog.url})
+    index.read_index()
+    data = (tmp_path / "runs" / "alpha" / "networks" / "solved_2030.nc").read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    obj = local_store().local_path(digest)
+    path = "katalog/alpha/networks/solved_2030.nc"
+    link = project_dir(project) / path
+    link.parent.mkdir(parents=True)
+    link.symlink_to(obj)
+    save_state(project_dir(project), 1, {path: [0, len(data), 1, digest, 0o444]})
+
+    out = one(app, project, path=path)
+
+    assert (out["digest"], out["size"]) == (digest, len(data))
+    assert obj.read_bytes() == data
 
 
 def test_a_finished_run_with_a_pending_proposal_gives_the_current_disk(hubenv) -> None:
     db, project, app = hubenv
     run = add_live_run(db, project, RunStatus.COMPLETED)
-    run.published = False
+    run.delivery = RunDelivery.PENDING
     db.commit()
 
     out = one(app, project, path="results/small.csv", at=f"run:{run.id}")

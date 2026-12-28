@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from runner._errors import TransportError
+from runner._errors import ConnectionLost, TransportError
 from runner._transport import CommandResult
 
 if TYPE_CHECKING:
@@ -144,7 +144,7 @@ class SshSession:
         except TimeoutError as exc:
             await _reap(proc)
             msg = f"{argv[0]} timed out after {timeout}s"
-            raise TransportError(msg) from exc
+            raise ConnectionLost(msg) from exc
         except BaseException:
             # An outer cancellation must not leave the ssh or rsync child running.
             await asyncio.shield(_reap(proc))
@@ -157,7 +157,8 @@ class SshSession:
         if result.exit_status == SSH_TRANSPORT_FAILURE_EXIT or (
             check and result.exit_status != 0
         ):
-            raise TransportError(
+            lost = result.exit_status == SSH_TRANSPORT_FAILURE_EXIT
+            raise (ConnectionLost if lost else TransportError)(
                 result.stderr.strip() or f"{argv[0]} failed (exit {result.exit_status})"
             )
         return result

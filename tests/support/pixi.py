@@ -31,6 +31,7 @@ def write_fake_pixi(
     echo_env: Sequence[str] = (),
     snapshot_python: str | None = None,
     writes: dict[str, str] | None = None,
+    script: str = ":",
 ) -> Path:
     """Write a fake `pixi` executable standing in for the real one in `run.sh`.
 
@@ -64,7 +65,8 @@ def write_fake_pixi(
     interpreter and `run python -c "...sys.executable..."` prints it, so the
     wrapper's site step works for real.
     `writes` maps workdir-relative paths to text the main snakemake invocation
-    writes into the current directory, as a rule's outputs.
+    writes into the current directory, as a rule's outputs, and `script` is shell it
+    runs there after them.
     `pixi --version` prints `pixi <version>`. `pixi install ...` logs its argv
     (one line, space-joined) to `argv_log` when given, followed by
     `PIXI_CACHE_DIR=<value>` and `INSTALL_PWD=<cwd>` lines when the cache
@@ -127,7 +129,7 @@ if [ -n "$manifest" ]; then
         if argv_log is not None
         else ":"
     )
-    script = f"""\
+    fake = f"""\
 #!/bin/bash
 if [ "$1" = "--version" ]; then
     echo {shlex.quote(f"pixi {version}")}
@@ -199,6 +201,7 @@ if [ "$cmd" = "snakemake" ]; then
     done
 {echo_lines}
 {write_files}
+{script}
     if [ -n "$events_path" ]; then
 {echo_events}
     fi
@@ -208,6 +211,6 @@ fi
 exit 1
 """
     path = directory / "pixi"
-    path.write_text(script)
+    path.write_text(fake)
     path.chmod(0o755)
     return path

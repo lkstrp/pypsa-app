@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: 0131
+Revision ID: 0134
 Revises:
-Create Date: 2026-12-28 12:30:34.577559
+Create Date: 2026-12-28 22:38:10.022875
 
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "0131"
+revision: str = "0134"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -853,8 +853,33 @@ def upgrade() -> None:
         sa.Column("store_token_hash", sa.String(length=64), nullable=True),
         sa.Column("log_hash", sa.String(length=64), nullable=True),
         sa.Column("git_sha", sa.String(length=64), nullable=True),
-        sa.Column("published", sa.Boolean(), nullable=True),
+        sa.Column(
+            "delivery",
+            sa.Enum(
+                "none",
+                "pending",
+                "done",
+                name="rundelivery",
+                native_enum=False,
+                length=32,
+            ),
+            nullable=False,
+        ),
         sa.Column("publish_conflicts", sa.JSON(), nullable=True),
+        sa.Column(
+            "transfer",
+            sa.Enum(
+                "in_place",
+                "bucket",
+                "rsync",
+                name="runtransfer",
+                native_enum=False,
+                length=32,
+            ),
+            nullable=True,
+        ),
+        sa.Column("files_not_applied", sa.JSON(none_as_null=True), nullable=True),
+        sa.Column("delivery_note", sa.Text(), nullable=True),
         sa.Column(
             "status",
             sa.Enum(

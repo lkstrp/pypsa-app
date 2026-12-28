@@ -23,12 +23,26 @@ CACHE_ARGS=()
 LOGGER_ARGS=(
     --logger pypsa-app --logger-pypsa-app-events "$CTL/events.jsonl"
 )
-if ! PYTHONPATH="$CTL/snapshot" /opt/pixi run --no-install python -m pypsa_app_snapshot materialise --workdir /work/p --tier /tier --rows "$CTL/snapshot.json" --project proj --retrieved data --retrieved cutouts --lazy 'big/*' >> "$CTL/stdout.log" 2>&1; then
+if ! PYTHONPATH="$CTL/snapshot" /opt/pixi run --no-install python -m pypsa_app_snapshot materialise --workdir /work/p --tier /tier --host h:1 --token-file "$CTL/store-token" --project proj --lazy 'big/*' --lazy 'raw/*' >> "$CTL/stdout.log" 2>&1; then
     printf '%s\n' 'materialising the project'"'"'s current version failed' > "$CTL/reason"
     kill "$HEARTBEAT_PID" 2>/dev/null || true
     echo 1 > "$CTL/exitcode"
     exit 1
 fi
+PROPOSAL_PY="$(/opt/pixi run --no-install python -c 'import sys; print(sys.executable)')"
+{ echo '#!/bin/bash'; printf 'PY=%q\n' "$PROPOSAL_PY"; cat <<'PROPOSAL_EOF'
+CTL=/work/p/.pypsa-app/runs/job-1
+export PYTHONPATH="$CTL/snapshot${PYTHONPATH:+:$PYTHONPATH}"
+if [ ! -e "$CTL/proposal.json" ] && [ ! -e "$CTL/delivered.json" ]; then
+    "$PY" -m pypsa_app_snapshot propose --workdir /work/p --tier /tier --control "$CTL" --project proj --run-id job-1 --exclude 'tmp/*' >> "$CTL/stdout.log" 2>&1 || exit 1
+fi
+if [ ! -e "$CTL/delivered.json" ]; then
+    LIMIT=()
+    if command -v timeout >/dev/null 2>&1; then LIMIT=(timeout 900); fi
+    "${LIMIT[@]}" "$PY" -m pypsa_app_snapshot deliver --tier /tier --control "$CTL" --host h:1 --token-file "$CTL/store-token" --project proj >> "$CTL/stdout.log" 2>&1
+fi
+PROPOSAL_EOF
+} > "$CTL/proposal.sh"
 if PYTHONPATH="$ORIG_PYTHONPATH" /opt/pixi run --no-install python -c "import snakemake_storage_plugin_pypsa_app" >/dev/null 2>&1; then
     rm -rf "$CTL/storage-plugin"
 else
@@ -36,7 +50,7 @@ else
 fi
 if /opt/pixi run --no-install python -c 'import snakemake.api; from snakemake.storage import StorageRegistry; StorageRegistry.cache_storage_provider; import snakemake_storage_plugin_pypsa_app' >> "$CTL/stdout.log" 2>&1; then
     mkdir -p /tier/objects /tier/index /tier/storage/job-1
-    export SNAKEMAKE_OUTPUT_CACHE=pypsa-app://
+    export SNAKEMAKE_OUTPUT_CACHE=pypsa-app://h:1
     if [ -f "$CTL/store-token" ]; then
         export SNAKEMAKE_STORAGE_PYPSA_APP_TOKEN="$(cat "$CTL/store-token")"
     fi
@@ -50,12 +64,7 @@ fi
     >> "$CTL/stdout.log" 2>&1
 SNAKEMAKE_EXIT=$?
 rm -rf /tier/storage/job-1
-PYTHONPATH="$CTL/snapshot" /opt/pixi run --no-install python -m pypsa_app_snapshot propose --workdir /work/p --tier /tier --control "$CTL" --project proj --run-id job-1 --exclude 'tmp/*' >> "$CTL/stdout.log" 2>&1 || {
-    if [ "$SNAKEMAKE_EXIT" -eq 0 ]; then
-        printf '%s\n' 'the workflow finished but its outputs could not be recorded on the cluster (see the run log)' > "$CTL/reason"
-        SNAKEMAKE_EXIT=1
-    fi
-}
+bash "$CTL/proposal.sh" || true
 rm -rf "$TMPDIR"
 kill "$HEARTBEAT_PID" 2>/dev/null || true
 echo "$SNAKEMAKE_EXIT" > "$CTL/exitcode"

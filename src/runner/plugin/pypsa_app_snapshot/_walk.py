@@ -10,7 +10,7 @@ import os
 import secrets
 import stat
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal
 
@@ -21,6 +21,7 @@ from ._rules import (
     climbs_after_name,
     holds_excluded,
     is_excluded,
+    left_out,
     link_destination,
     matches_any,
     path_problem,
@@ -50,6 +51,8 @@ _MAX_HOPS = 40
 class Walked(FileRow):
     """A row with the file its bytes are read from."""
 
+    mtime_ns: int
+    mode: int
     source: Path = field(kw_only=True)
 
 
@@ -165,8 +168,13 @@ def walk(
         entries=entries,
         caches=[load_state(workdir)],
         hasher=hasher,
-        skip=lambda _entry, rel: matches_any(rel, exclude),
+        skip=lambda _entry, rel: left_out(rel, exclude),
     )
+    # Entered for the run files, a folder is not empty when all else in it is excluded.
+    entries_kept = [
+        e for e in result.entries if e.kind != "dir" or not matches_any(e.path, exclude)
+    ]
+    result = replace(result, entries=entries_kept)
     save_state(
         workdir,
         started,
@@ -190,14 +198,15 @@ def walk_live(
 
     `skip` is asked about each path before it is read or entered, a folder or a
     link to one with a trailing slash. What vanishes during the scan is left out.
-    The walk state stays as it is, hashes are kept in a cache of its own. A walk
-    that `hasher` stops by raising keeps its hashes too, so the next one goes on there.
+    The walk state stays as it is, hashes are kept in a cache of its own, also those
+    of existing paths this walk skips and another may not. A walk that `hasher` stops by
+    raising keeps its hashes too, so the next one goes on there.
     """
     started = _live_clock(workdir)
     live = _load_live(workdir)
     entries: dict[str, list[Any]] = {}
     try:
-        result = _scan_tree(
+        return _scan_tree(
             workdir,
             tier,
             entries=entries,
@@ -206,16 +215,16 @@ def walk_live(
             skip=lambda entry, rel: skip(f"{rel}/" if _is_folder(entry) else rel),
             vanishing=True,
         )
-    except Exception:
+    finally:
         if started is not None:
             written_ns, saved = live
             # What was too recent for the old clock must not pass under the new one.
-            kept = {rel: row for rel, row in saved.items() if row[2] < written_ns}
+            kept = {
+                rel: row
+                for rel, row in saved.items()
+                if row[2] < written_ns and os.path.lexists(workdir / rel)
+            }
             _save_live(workdir, started, {**kept, **entries})
-        raise
-    if started is not None:
-        _save_live(workdir, started, entries)
-    return result
 
 
 def _live_clock(workdir: Path) -> int | None:

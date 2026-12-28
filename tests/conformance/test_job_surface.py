@@ -28,6 +28,7 @@ from tests.support.runner import (
     wait_for_exit,
     wait_for_state,
 )
+from tests.support.settings import settings_override
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -136,6 +137,8 @@ def make_rig(
             pixi_dir = tmp_path / "remote" / ".pixi" / "bin"
             pixi_dir.mkdir(parents=True)
             write_fake_pixi(pixi_dir, lines=LINES, **pixi_kwargs)
+            # The site-store transfer names the mirror without a project row.
+            settings_override(mode="server")
             slurm, spec = build_slurm_transport(tmp_path, monkeypatch)
             _seed_mirror(workdir, tmp_path / "remote")
             from runner import SlurmSpec, build_job_surface

@@ -137,6 +137,8 @@ def submit_run(
     project: dict[str, Any],
     backend_id: str,
     configfile: str,
+    *,
+    snakemake_args: list[str] | None = None,
 ) -> dict[str, Any]:
     """Submit a run of the fixture workflow and return the created run.
 
@@ -149,6 +151,7 @@ def submit_run(
             "project_id": project["id"],
             "configfile": configfile,
             "backend_id": backend_id,
+            "snakemake_args": snakemake_args,
         },
     )
     assert response.status_code == 201, response.text
@@ -165,18 +168,18 @@ def get_run(api: httpx.Client, run_id: str) -> dict[str, Any]:
     return dict(response.json())
 
 
-def wait_published(api: httpx.Client, run_id: str) -> dict[str, Any]:
-    """Wait until the run is published, a new run in its project needs that."""
+def wait_delivered(api: httpx.Client, run_id: str) -> dict[str, Any]:
+    """Wait until the run is delivered, a new run in its project needs that."""
 
-    def published() -> dict[str, Any] | None:
+    def delivered() -> dict[str, Any] | None:
         run = get_run(api, run_id)
-        return run if run["published"] is True else None
+        return run if run["delivery"] == "done" else None
 
     return wait_for(
-        published,
+        delivered,
         timeout=PUBLISH_TIMEOUT,
         interval=2.0,
-        message=lambda: f"run {run_id} never became published",
+        message=lambda: f"run {run_id} was never delivered",
     )
 
 
@@ -194,7 +197,7 @@ def submit_run_once_published(
         response = api.post("/api/v1/runs/", json=body)
         if (
             response.status_code == 409
-            and response.json().get("code") == "publish_pending"
+            and response.json().get("code") == "delivery_pending"
         ):
             return None
         assert response.status_code == 201, response.text

@@ -1,14 +1,11 @@
 """A study run end to end on `slurm-ssh` over the fake ssh, rsync and slurm shims.
-Submit, stage, launch, deliver the proposal over ssh and settle, no Docker."""
+Submit, stage, launch, fetch the changed files over ssh and settle, no Docker."""
 
 from __future__ import annotations
 
 import asyncio
 import os
-import shlex
 import shutil
-import sys
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -16,7 +13,6 @@ import yaml
 from sqlalchemy import select
 
 from pypsa_app.backend.models import AgentSession, RunStatus, StudyRun, User
-from pypsa_app.backend.services.projects.publish import publish_project
 from pypsa_app.backend.services.study.submit import submit_bundle
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import (
@@ -41,6 +37,8 @@ from tests.support.study import (
 from tests.support.users import editor_access
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from sqlalchemy.orm import Session
 
 pytestmark = pytest.mark.skipif(
@@ -50,7 +48,7 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture
 def settings_overrides() -> dict[str, object]:
-    """Local mode, so outputs come home over the ssh courier, not the bucket."""
+    """Local mode, so the run folder travels over ssh, not through the bucket."""
     return {
         "mode": "local",
         "app": {"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"},
@@ -87,19 +85,6 @@ def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return remote
 
 
-def _snapshot_python(directory: Path) -> Path:
-    """The cluster env's Python, running the real site step for the ssh courier."""
-    plugin = Path(__file__).resolve().parents[4] / "src" / "runner" / "plugin"
-    script = directory / "snapshot-python"
-    script.write_text(
-        "#!/bin/bash\n"
-        f'export PYTHONPATH="{plugin}${{PYTHONPATH:+:$PYTHONPATH}}"\n'
-        f'exec {shlex.quote(sys.executable)} "$@"\n'
-    )
-    script.chmod(0o755)
-    return script
-
-
 async def _run_study(
     db: Session, tmp_path: Path, remote: Path, *, layout: str | None
 ) -> tuple[Path, Path, StudyRun, list[str]]:
@@ -118,7 +103,6 @@ async def _run_study(
     session = AgentSession(user_id=user.id, project_id=project.id)
     db.add(session)
     db.commit()
-    # Session creation stamps the workdir, which the ssh courier reads.
     create_session_dir(project, session.id)
     study = settle_all(db, study_for(db, session), GOOD_SPECS)
     study.bundle = bundle_doc()
@@ -133,9 +117,6 @@ async def _run_study(
     )
     verify = [network.path for network in submitted.spec.verify]
     assert verify
-    # What the run job's `entry` does before launch; `terminal_run` skips it.
-    publish_project(project.id)
-
     pixi_dir = remote / ".pixi" / "bin"
     pixi_dir.mkdir(parents=True)
     argv_log = tmp_path / "argv.log"
@@ -143,7 +124,6 @@ async def _run_study(
         pixi_dir,
         argv_log=argv_log,
         writes=dict.fromkeys(verify, "network"),
-        snapshot_python=str(_snapshot_python(tmp_path)),
     )
 
     # The run job opens its own event loop, so it drains off this one.

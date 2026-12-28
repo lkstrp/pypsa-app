@@ -618,6 +618,9 @@ async def fetch_files(
 ) -> str:
     """Bring cluster-only files into the hub tier, one line per path.
 
+    Only on an instance with a bucket. In local mode a run's retrieved inputs stay on
+    the cluster and are reported missing.
+
     A path is a file or a directory. A directory reports its file count, the size
     sum and its worst state: live, missing, present.
     """

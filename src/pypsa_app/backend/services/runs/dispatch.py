@@ -18,7 +18,7 @@ from starlette.concurrency import run_in_threadpool
 
 from pypsa_app.backend.errors import (
     ConflictError,
-    PublishPendingError,
+    DeliveryPendingError,
     UnavailableError,
     UnprocessableError,
 )
@@ -30,6 +30,7 @@ from pypsa_app.backend.models import (
     Project,
     ProjectRole,
     Run,
+    RunDelivery,
     RunInput,
     RunStatus,
 )
@@ -91,17 +92,20 @@ class RunCreateParams:
     name: str | None = None
 
 
-def refuse_unpublished(db: Session, project: Project) -> None:
-    """Refuse while an earlier run's changes are not in the bucket yet."""
-    unpublished = db.scalar(
-        select(Run.id)
-        .where(Run.project_id == project.id, Run.published.is_(False))
+def refuse_undelivered(db: Session, project: Project) -> None:
+    """Refuse while an earlier run's changes are not delivered yet."""
+    unpublished = db.execute(
+        select(Run.id, Run.delivery_note)
+        .where(Run.project_id == project.id, Run.delivery == RunDelivery.PENDING)
         .order_by(Run.created_at)
         .limit(1)
-    )
+    ).first()
     if unpublished is not None:
+        run_id, note = unpublished
         msg = "an earlier run's changes are not published yet, try again shortly"
-        raise PublishPendingError(msg, unpublished)
+        if note:
+            msg = f"{msg} ({note.rstrip('.')})"
+        raise DeliveryPendingError(msg, run_id)
 
 
 def resolve_run_target(
@@ -123,7 +127,7 @@ def resolve_run_target(
     """
     require(access, ProjectRole.EDITOR)
     user, project = access.user, access.project
-    refuse_unpublished(db, project)
+    refuse_undelivered(db, project)
     backend = select_backend(
         get_user_backends(user, db), backend_id=backend_id, name=backend_name
     )
@@ -166,8 +170,8 @@ def _insert_run(  # noqa: PLR0913 what the dispatch captured for the one row
     """
     db.scalar(select(Project.id).where(Project.id == project.id).with_for_update())
     try:
-        refuse_unpublished(db, project)
-    except PublishPendingError:
+        refuse_undelivered(db, project)
+    except DeliveryPendingError:
         db.rollback()
         raise
     run = Run(
@@ -278,7 +282,7 @@ def _commit_run(
     It refuses while unpublished, as the insert would only do so after the commit.
     """
     project_id = project.id
-    refuse_unpublished(db, project)
+    refuse_undelivered(db, project)
     # The commit takes the history lock, so no transaction may stay open.
     db.commit()
     try:

@@ -11,7 +11,15 @@ import sqlalchemy as sa
 
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import Outcome
-from pypsa_app.backend.models import Job, Project, Run, RunStatus, StorePublishRequest
+from pypsa_app.backend.models import (
+    Job,
+    Project,
+    Run,
+    RunDelivery,
+    RunStatus,
+    RunTransfer,
+    StorePublishRequest,
+)
 from pypsa_app.backend.schemas.store import SnapshotFile, SnapshotPublish
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.runs.status import REASON_WORKDIR_UNAVAILABLE
@@ -56,7 +64,7 @@ def world(local_world) -> tuple[Session, Project, Bucket]:
 
 def _cluster(db: Session, project: Project, state: object = "none", **run: object):
     fake = install_fake_backend(FakeComputeBackend([EXITED], shares_storage=False))
-    fake.proposal_state = state
+    fake.delivery_answer = state
     return fake, _queued_run(db, project, _backend(db), **run)
 
 
@@ -67,7 +75,7 @@ def _launchable(db: Session, project: Project, *, shares_storage: bool):
     return fake, _queued_run(db, project, _backend(db))
 
 
-def _proposal_jobs(db: Session, run: Run, kind: str = "proposal") -> list[Job]:
+def _proposal_jobs(db: Session, run: Run, kind: str = "delivery") -> list[Job]:
     db.expire_all()
     return list(
         db.scalars(
@@ -85,12 +93,12 @@ async def test_a_delivered_proposal_settles_the_run_and_its_study(world) -> None
 
     await _execute(run)
 
-    assert [p[0] for p in fake.proposals] == [str(run.id)]
+    assert [p[0] for p in fake.deliveries] == [str(run.id)]
     site_store = fake.created[0][1].site_store
     assert site_store is not None
     assert site_store.project_id == str(project.id)
     assert site_store.exclude == settings.store.exclude_patterns
-    assert site_store.courier == "bucket"
+    assert site_store.lazy == ["*.record", "katalog"]
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.COMPLETED
     assert _proposal_jobs(db, run) == []
@@ -110,7 +118,7 @@ async def test_a_pending_proposal_defers_the_study_and_leaves_a_job(world) -> No
 
     db.expire_all()
     row = db.get(Run, run.id)
-    assert (row.status, row.published) == (RunStatus.COMPLETED, False)
+    assert (row.status, row.delivery) == (RunStatus.COMPLETED, RunDelivery.PENDING)
     assert len(_proposal_jobs(db, run)) == 1
     assert _proposal_jobs(db, run, "settle") == []
 
@@ -126,17 +134,17 @@ async def test_a_delivered_proposal_whose_sync_is_held_leaves_a_job(world) -> No
     hub._write_marker(workdir, 1)
     _queued_run(db, project, _backend(db))  # the older live run holds the sync
     _fake, run = _cluster(db, project, "delivered", study_id=study_of(db, project).id)
-    run.published = True  # as the hub marks a delivered proposal
+    run.delivery = RunDelivery.DONE  # as the hub marks a delivered proposal
     db.commit()
 
     await _execute(run)
 
     db.expire_all()
     row = db.get(Run, run.id)
-    assert (row.status, row.published) == (RunStatus.COMPLETED, True)
+    assert (row.status, row.delivery) == (RunStatus.COMPLETED, RunDelivery.DONE)
     assert len(_proposal_jobs(db, run)) == 1
     assert hub._marker_version(workdir) == 1
-    # The `proposal` job settles the study once the sync frees.
+    # The `delivery` job settles the study once the sync frees.
     assert _proposal_jobs(db, run, "settle") == []
 
 
@@ -147,7 +155,7 @@ async def test_a_delivery_error_counts_as_pending(world) -> None:
     await _execute(run)
 
     db.expire_all()
-    assert db.get(Run, run.id).published is False
+    assert db.get(Run, run.id).delivery == RunDelivery.PENDING
     assert len(_proposal_jobs(db, run)) == 1
 
 
@@ -250,7 +258,7 @@ def local_hub(store_env) -> tuple[Session, Project]:
 
 
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
-async def test_a_local_cluster_run_couriers_over_ssh(local_hub) -> None:
+async def test_a_local_cluster_run_sends_the_folder(local_hub) -> None:
     db, project = local_hub
     project.model_id = "pypsa-eur"
     db.commit()
@@ -258,41 +266,24 @@ async def test_a_local_cluster_run_couriers_over_ssh(local_hub) -> None:
 
     await _execute(run)
 
-    site_store = fake.created[0][1].site_store
-    assert site_store is not None
-    assert site_store.courier == "ssh"
-    assert site_store.retrieved
+    spec = fake.created[0][1]
+    assert spec.folder is not None
+    assert spec.folder.retrieved
+    assert spec.site_store is None
+    db.expire_all()
+    row = db.get(Run, run.id)
+    assert row.store_token_hash is None
+    assert row.transfer is RunTransfer.RSYNC
 
 
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
-def test_a_local_run_publishes_before_launch(local_hub) -> None:
-    db, project = local_hub
-    put_file(project, "uploads/first.csv", b"1\n")
-    hub.publish_project(project.id)
-    put_file(project, "uploads/in.csv", b"1\n")
-    fake, run = _cluster(db, project)
-    published_at_create: list[bool] = []
-    real_create = fake.create
-
-    async def create(job_id, spec):
-        db.expire_all()
-        published_at_create.append("uploads/in.csv" in current_files(db, project.id))
-        return await real_create(job_id, spec)
-
-    fake.create = create
-
-    run_job.entry(run.id)
-
-    assert published_at_create == [True]
-
-
-@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
-def test_a_local_shared_storage_run_publishes_nothing(local_hub) -> None:
+@pytest.mark.parametrize("reach", ["shared", "cluster"])
+def test_a_local_run_publishes_nothing(local_hub, reach: str) -> None:
     db, project = local_hub
     put_file(project, "uploads/in.csv", b"1\n")
     hub.request_publish(db, project.id, cause="write")
     db.commit()
-    fake, run = _launchable(db, project, shares_storage=True)
+    fake, run = _launchable(db, project, shares_storage=reach == "shared")
     versions_at_create: list[int | None] = []
     real_create = fake.create
 
@@ -306,31 +297,6 @@ def test_a_local_shared_storage_run_publishes_nothing(local_hub) -> None:
     run_job.entry(run.id)
 
     assert versions_at_create == [None]
-
-
-async def test_a_refused_pull_leaves_the_run_unpublished_with_a_proposal_job(
-    store_env,
-) -> None:
-    from tests.support.fakes.compute import FakePullMirror
-
-    db, _user, project = store_env
-    fake, run = _cluster(db, project)
-    fake.pull_mirror = FakePullMirror(
-        {
-            "project_id": str(project.id),
-            "run_id": str(run.id),
-            "base_version": 0,
-            "files": [{"path": "a.txt", "hash": "c" * 64, "size": 1}],
-            "blobs": [],
-        }
-    )
-
-    await _execute(run)
-
-    db.expire_all()
-    row = db.get(Run, run.id)
-    assert (row.status, row.published) == (RunStatus.COMPLETED, False)
-    assert len(_proposal_jobs(db, run)) == 1
 
 
 async def test_a_failing_bucket_leaves_the_run_settled_and_the_job_open(
