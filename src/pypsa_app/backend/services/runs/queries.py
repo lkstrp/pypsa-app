@@ -186,6 +186,7 @@ def run_response(
         snakemake_args=run.snakemake_args,
         keep=run.keep or [],
         error=run.error,
+        telemetry_dropped=run.telemetry_dropped,
         failed_job=(
             RunJobFailure.model_validate(failed_job) if failed_job is not None else None
         ),

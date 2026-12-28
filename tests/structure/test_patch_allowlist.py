@@ -130,6 +130,7 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("pypsa_app.backend.services.runs.console._stream", "LOG_POLL_INTERVAL"): 2,
     ("pypsa_app.backend.services.runs.console._stream", "_CHUNK_SIZE"): 1,
     ("pypsa_app.backend.services.runs.console._stream", "_row_terminal"): 1,
+    ("pypsa_app.backend.services.runs.record", "MAX_JOB_ROWS"): 1,
     ("pypsa_app.backend.services.store.snapshots", "MAX_SNAPSHOT_FILES"): 1,
     ("pypsa_app.backend.services.study.asks", "uuid4"): 1,
     ("pypsa_app.backend.services.study.settle", "_compute"): 1,

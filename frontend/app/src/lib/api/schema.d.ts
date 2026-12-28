@@ -7106,6 +7106,11 @@ export interface components {
             status_reason?: string | null;
             /** Study Id */
             study_id?: string | null;
+            /**
+             * Telemetry Dropped
+             * @default 0
+             */
+            telemetry_dropped: number;
             /** Telemetry Missing */
             telemetry_missing?: boolean | null;
             /** Total Job Count */

@@ -12167,6 +12167,11 @@
       ],
       "title": "Study Id"
      },
+     "telemetry_dropped": {
+      "default": 0,
+      "title": "Telemetry Dropped",
+      "type": "integer"
+     },
      "telemetry_missing": {
       "anyOf": [
        {

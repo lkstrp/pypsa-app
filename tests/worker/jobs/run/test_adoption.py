@@ -79,6 +79,29 @@ async def test_adoption_of_live_job_resumes_console_from_log_size_and_events_fro
     assert fake.created == []
 
 
+async def test_adoption_replaying_the_events_keeps_the_dropped_count(
+    db: Session, run_world: RunWorld
+) -> None:
+    project, backend_row = run_world
+    run = _running_run(db, project, backend_row)
+    run.telemetry_dropped = 2
+    db.commit()
+    install_fake_backend(
+        FakeComputeBackend(
+            statuses=[
+                JobStatusResponse(job_id="x", state="running"),
+                JobStatusResponse(job_id="x", state="exited", exit_code=0),
+            ],
+            events=["not json\n" + jsonl(progress(0, 1)), "not json\n", ""],
+        )
+    )
+
+    await _adopt(run)
+
+    db.expire_all()
+    assert db.get(Run, run.id).telemetry_dropped == 2
+
+
 async def test_adoption_whose_status_poll_raises_settles_failed_and_cancels_the_job(
     db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:

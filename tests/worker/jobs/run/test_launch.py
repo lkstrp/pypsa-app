@@ -35,6 +35,7 @@ from pypsa_app.backend.services.runs.dispatch import (
     RunCreateParams,
     dispatch_run,
 )
+from pypsa_app.backend.services.runs.queries import run_response
 from pypsa_app.backend.services.runs.record import job_rows
 from pypsa_app.backend.services.runs.status import (
     REASON_COMMIT_FAILED,
@@ -56,10 +57,11 @@ from pypsa_app.worker.jobs.run import _launch, _monitor
 from runner import _control as control
 from runner._backend import ShellBackend
 from runner._config import RunnerConfig
-from runner._events import SCHEMA_VERSION, JobError, parse_events
+from runner._events import SCHEMA_VERSION, JobError, ParsedEvents, parse_events
 from runner._models import JobCreate, JobStatusResponse, TailResponse
 from tests.support.events import (
     TS,
+    cap_job_rows,
     job_finished,
     job_info,
     job_started,
@@ -363,6 +365,57 @@ async def test_one_invalid_line_is_skipped_and_the_rest_applied(
     assert row.telemetry_missing is False
     assert len(job_rows(db, row.id)) == 2
     assert any("line 2" in r.getMessage() for r in caplog.records)
+
+
+# Fills a whole tail chunk, so the fake needs an empty entry to end the drain.
+_OVERSIZED = "x" * 65_537 + "\n"
+
+
+async def test_each_drain_adds_its_dropped_lines_to_the_run(db: Session) -> None:
+    row, _ = await _run_with_events(
+        db,
+        [jsonl(job_info(1)) + _OVERSIZED, "", _OVERSIZED + jsonl(job_info(2)), ""],
+    )
+
+    assert row.telemetry_dropped == 2
+    assert len(job_rows(db, row.id)) == 2
+
+
+async def test_the_job_cap_is_logged_once_per_run(
+    db: Session, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    cap_job_rows(monkeypatch, 1)
+    caplog.set_level("WARNING", logger=_monitor.logger.name)
+    row, _ = await _run_with_events(
+        db, [jsonl(job_info(1), job_info(2)), jsonl(job_info(3))]
+    )
+
+    assert row.telemetry_dropped == 2
+    [warning] = [r.getMessage() for r in caplog.records if "job rows" in r.getMessage()]
+    assert str(row.id) in warning
+
+
+async def test_a_run_over_every_limit_completes_and_reports_what_it_dropped(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cap_job_rows(monkeypatch, 2)
+    row, _ = await _run_with_events(
+        db,
+        [
+            jsonl(job_info(1, shellcmd="x" * 20_000))
+            + _OVERSIZED
+            + jsonl(job_started(1), job_started(2), job_started(3), job_finished(1)),
+            "",
+        ],
+    )
+
+    assert row.status is RunStatus.COMPLETED
+    first, second = job_rows(db, row.id)
+    assert (first.snakemake_job_id, first.status) == (1, RunJobStatus.COMPLETED)
+    assert first.shellcmd == "x" * 16_384
+    assert (second.snakemake_job_id, second.status) == (2, RunJobStatus.RUNNING)
+    response = run_response(db, row, editor_access(row.project))
+    assert response.telemetry_dropped == 3
 
 
 async def test_a_failed_exit_settles_the_row_with_its_code_and_reason(
@@ -1111,9 +1164,9 @@ async def test_drain_measures_consumed_bytes_not_characters() -> None:
     assert offset == len(first.encode("utf-8")) + len(second.encode("utf-8"))
 
 
-async def test_drain_applies_an_event_line_over_the_tail_limit() -> None:
-    """A running job's event line longer than one chunk arrives whole, and the
-    events after it are not held back until the run exits."""
+async def test_drain_returns_an_event_line_over_the_tail_limit_whole() -> None:
+    """A running job's event line longer than one chunk arrives whole, for the parser
+    to count, and the events after it are not held back until the run exits."""
     run_id = uuid.uuid4()
     workdir, job_id = "/work/project", str(run_id)
     transport = FakeTransport()
@@ -1139,7 +1192,8 @@ async def test_drain_applies_an_event_line_over_the_tail_limit() -> None:
 
     text, offset, _ = await _monitor._drain(backend, spec, "events", 0)
 
-    assert parse_events(text) == [big, job_started(1)]
+    assert text == content
+    assert parse_events(text) == ParsedEvents([job_started(1)], 1)
     assert offset == len(content.encode())
 
 

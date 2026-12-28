@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
 
+from pypsa_app.backend.services.runs import record
 from runner._events import (
     SCHEMA_VERSION,
     Benchmark,
@@ -18,6 +19,8 @@ from runner._events import (
 )
 
 if TYPE_CHECKING:
+    import pytest
+
     from runner._events import RunEvent
 
 TS = datetime(2025, 1, 1, 10, 0, tzinfo=UTC)
@@ -74,3 +77,8 @@ def benchmark(jobid: int, **metrics: float | None) -> Benchmark:
 
 def error(message: str, exception: str | None = None) -> Error:
     return Error(ts=TS, message=message, exception=exception)
+
+
+def cap_job_rows(monkeypatch: pytest.MonkeyPatch, cap: int) -> None:
+    """Let a run's events create at most `cap` job rows."""
+    monkeypatch.setattr(record, "MAX_JOB_ROWS", cap)

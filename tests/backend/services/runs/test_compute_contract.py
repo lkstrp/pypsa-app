@@ -268,7 +268,7 @@ async def test_events_tail_returns_the_fakes_lines_and_advances_offset(
 
     tail = await backend.tail(JOB_ID, str(workdir), "events", 0)
 
-    assert parse_events(tail.data) == [progress(1, 2)]
+    assert parse_events(tail.data).events == [progress(1, 2)]
     assert tail.next_offset > 0
 
 

@@ -24,6 +24,75 @@ SCHEMA_VERSION = 2
 EXTERNAL_JOBID = re.compile(r"[0-9]+(_[0-9]+)?")
 EXTERNAL_JOBID_MAX = 64
 
+# Enforced on the host, never in the plugin, as code in the run can write the event
+# file itself.
+MAX_EVENT_LINE_BYTES = 65_536
+MAX_JOB_ROWS = 20_000
+# Characters of a name (the `rule` column's width), a path and a free text.
+NAME_MAX = 255
+PATH_MAX = 4_096
+TEXT_MAX = 16_384
+# Entries of a file list, a job's log sections and a mapping.
+LIST_MAX = 1_000
+SECTIONS_MAX = 8
+MAPPING_MAX = 100
+
+
+@dataclass(frozen=True)
+class TextLimit:
+    max: int
+    # Cut the start instead of the end, for text whose last line matters most.
+    keep_end: bool = False
+
+
+@dataclass(frozen=True)
+class ListLimit:
+    max: int
+    item: FieldLimit | None = None
+
+
+@dataclass(frozen=True)
+class MappingLimit:
+    max: int
+    key: TextLimit | None = None
+    value: TextLimit | None = None
+
+
+# A nested dict limits an object's fields by name.
+FieldLimit = TextLimit | ListLimit | MappingLimit | dict[str, TextLimit]
+
+_NAME = TextLimit(NAME_MAX)
+_PATH = TextLimit(PATH_MAX)
+_TEXT = TextLimit(TEXT_MAX)
+_TEXT_END = TextLimit(TEXT_MAX, keep_end=True)
+_PATHS = ListLimit(LIST_MAX, _PATH)
+_PARAMS = MappingLimit(MAPPING_MAX, key=_NAME, value=_PATH)
+
+SECTION_LIMITS = {"path": _PATH, "tail": _TEXT_END}
+SACCT_LIMITS = {"state": _NAME, "exit_code": _NAME, "reason": _NAME}
+
+# By field name across all kinds, without `external_jobid`, as a cut id would name
+# another scheduler job.
+FIELD_LIMITS: dict[str, FieldLimit] = {
+    "rule": _NAME,
+    "benchmark": _PATH,
+    "shellcmd": _TEXT,
+    "reason": _TEXT,
+    "message": _TEXT,
+    "exception": _TEXT,
+    "traceback": _TEXT_END,
+    "input": _PATHS,
+    "output": _PATHS,
+    "log": _PATHS,
+    "jobs": ListLimit(MAX_JOB_ROWS),
+    "wildcards": _PARAMS,
+    "resources": _PARAMS,
+    # The node and link lists stay whole, as a cut node would leave dangling links.
+    "rulegraph": MappingLimit(MAPPING_MAX),
+    "sections": ListLimit(SECTIONS_MAX, SECTION_LIMITS),
+    "sacct": SACCT_LIMITS,
+}
+
 
 def is_external_jobid(value: str) -> bool:
     return bool(EXTERNAL_JOBID.fullmatch(value)) and len(value) <= EXTERNAL_JOBID_MAX

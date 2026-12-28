@@ -52,6 +52,7 @@ from runner.plugin.pypsa_app_snapshot import GIT_ENV_NAMES, hardened_env
 if TYPE_CHECKING:
     from runner._env import subprocess_env
     from runner._events import (
+        MAX_JOB_ROWS,
         SCHEMA_VERSION,
         Benchmark,
         Error,
@@ -59,6 +60,7 @@ if TYPE_CHECKING:
         JobFinished,
         JobInfo,
         JobStarted,
+        ParsedEvents,
         Progress,
         Rulegraph,
         RunEvent,
@@ -94,6 +96,7 @@ if TYPE_CHECKING:
 _LAZY: dict[str, str] = {
     **dict.fromkeys(
         (
+            "MAX_JOB_ROWS",
             "SCHEMA_VERSION",
             "RunEvent",
             "exception_line",
@@ -104,6 +107,7 @@ _LAZY: dict[str, str] = {
             "JobFinished",
             "JobInfo",
             "JobStarted",
+            "ParsedEvents",
             "Progress",
             "Rulegraph",
             "WorkflowStarted",
@@ -155,6 +159,7 @@ def __getattr__(name: str) -> object:
 __all__ = [
     "APP_DIR",
     "GIT_ENV_NAMES",
+    "MAX_JOB_ROWS",
     "SCHEMA_VERSION",
     "Benchmark",
     "EnvBusyError",
@@ -175,6 +180,7 @@ __all__ = [
     "LocalRunsDisabledError",
     "LocalSpec",
     "NoLockfileError",
+    "ParsedEvents",
     "ProfileError",
     "ProfileResources",
     "Progress",
