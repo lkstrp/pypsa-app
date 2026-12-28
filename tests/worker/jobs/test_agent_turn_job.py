@@ -35,7 +35,7 @@ from tests.support.settings import settings_override
 from tests.support.template import source_state
 from tests.support.users import add_project, add_user
 from tests.support.waiting import async_wait_for
-from tests.support.worker import serving_worker
+from tests.support.worker import serving_worker, worker_draining
 
 if TYPE_CHECKING:
     import uuid
@@ -256,6 +256,8 @@ async def test_a_stopping_worker_lets_a_short_turn_finish_within_the_grace(
     async with _worker(log) as worker:
         await _streaming_text(log, reply)
         worker.request_stop()
+        # The turn must see the stop before it can answer, or it runs the extras.
+        await worker_draining(worker)
         release_gate(gate)
         row = await _settled(reply.id)
 

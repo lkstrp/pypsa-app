@@ -89,3 +89,13 @@ async def worker_idle(timeout: float = 5.0) -> None:  # noqa: ASYNC109 poll dead
         interval=0.01,
         message="the worker never parked on the nudge",
     )
+
+
+async def worker_draining(worker: Worker, timeout: float = 5.0) -> None:  # noqa: ASYNC109 poll deadline
+    """Wait until a requested stop reached every in-loop job the worker holds."""
+    await async_wait_for(
+        lambda: all(h.signals.stop.is_set() for h in worker._tasks()) or None,
+        timeout=timeout,
+        interval=0.01,
+        message="the stop never reached the in-loop jobs",
+    )
