@@ -30,6 +30,7 @@ from pydantic import BaseModel, ValidationError
 from pypsa_app.backend.errors import UnavailableError, UnprocessableError
 from pypsa_app.backend.utils.hdf5 import HDF5_LOCK, require_self_contained
 from pypsa_app.backend.workdir.verified import private_copy
+from runner.contentstore import stream_digest
 
 logger = logging.getLogger(__name__)
 
@@ -254,8 +255,14 @@ def convert_to_record(  # noqa: PLR0913
     `FileExistsError`
     unless `replace`. An `OSError` is an `UnavailableError`, an unloadable source an
     `UnprocessableError`.
+
+    Without `source_sha256` the source is hashed here, so the record stays current when
+    a store link of another mtime replaces the file.
     """
     stat = source.stat()
+    if source_sha256 is None:
+        with source.open("rb") as stream:
+            source_sha256 = stream_digest(stream)
     n = load_source_network(source, display_name=display_name)
     stamp = ConversionStamp(
         format=RECORD_FORMAT,

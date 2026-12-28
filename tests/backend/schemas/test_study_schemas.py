@@ -152,7 +152,7 @@ def test_fail_lines_lists_failures_then_a_summary() -> None:
     assert verdict.fail_lines().splitlines() == [
         "[FAIL] d: bad",
         "[FAIL] e: worse",
-        "-- specs: 1 pass, 0 warn, 2 fail, 0 skip",
+        "-- specs: 1 pass, 0 warn, 2 fail, 0 skip, 0 unchecked",
     ]
 
 

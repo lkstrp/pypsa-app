@@ -272,6 +272,36 @@ def test_a_record_built_from_a_linked_source_survives_a_new_store_mtime(env) -> 
     assert not listing.due_sources
 
 
+@pytest.mark.parametrize("uploaded", [True, False], ids=["upload", "plain-file"])
+def test_a_record_survives_its_source_becoming_a_store_link(
+    env, tmp_path: Path, *, uploaded: bool
+) -> None:
+    db, project, root = env
+    built = write_nc(tmp_path / "study.nc")
+    source = root / "networks" / "study.nc"
+    if uploaded:
+        stage_file(project, built)
+    else:
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(built.read_bytes())
+    reconcile(project)
+    content = source.read_bytes()
+
+    # Publishing swaps the file for a link to the blob, here one stored earlier.
+    tier = Path(tier_root(str(store_dir())))
+    stock(tier, content)
+    blob = tier_object(tier, hashlib.sha256(content).hexdigest())
+    os.utime(blob, (1, 1))
+    source.unlink()
+    source.symlink_to(blob)
+
+    listing = scan(db, project, live=False)
+    assert [(e.path, e.state) for e in listing.entries] == [
+        ("networks/study.record", "ready")
+    ]
+    assert not listing.due_sources
+
+
 def test_an_orphan_past_grace_is_dropped_and_its_verdict_pruned(env) -> None:
     db, project, root = env
     rel = add_network(project, rel="networks/gone.record")
