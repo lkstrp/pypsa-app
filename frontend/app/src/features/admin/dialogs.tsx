@@ -189,14 +189,17 @@ export function UserWalletDialog({ request, onOpenChange }: DialogProps<"user-wa
 }
 
 function WalletForm({ userId, wallet }: { userId: string; wallet: WalletResponse }) {
-  const [credit, setCredit] = useState(fromMicros(wallet.monthly_credit))
-  const [hardLimit, setHardLimit] = useState(wallet.hard_limit)
+  // A limit's draft is undefined until edited, so an untouched field follows the wallet's refetches.
+  const [creditDraft, setCreditDraft] = useState<string>()
+  const [hardLimitDraft, setHardLimitDraft] = useState<boolean>()
   const [grantAmount, setGrantAmount] = useState("")
   const [note, setNote] = useState("")
   const update = useUpdateWallet(userId)
   const grant = useGrantCredit(userId)
 
-  const monthlyCredit = toMicros(credit)
+  const credit = creditDraft ?? fromMicros(wallet.monthly_credit)
+  const hardLimit = hardLimitDraft ?? wallet.hard_limit
+  const monthlyCredit = creditDraft === undefined ? wallet.monthly_credit : toMicros(creditDraft)
   const granted = toMicros(grantAmount)
   const grantValid = typeof granted === "number" && granted > 0
 
@@ -205,7 +208,16 @@ function WalletForm({ userId, wallet }: { userId: string; wallet: WalletResponse
   const save = (e: FormEvent) => {
     e.preventDefault()
     if (monthlyCredit === undefined || !dirty) return
-    update.mutate({ monthly_credit: monthlyCredit, hard_limit: hardLimit })
+    update.mutate(
+      { monthly_credit: monthlyCredit, hard_limit: hardLimit },
+      {
+        // An edit made while the save was in flight stays.
+        onSuccess: () => {
+          setCreditDraft((draft) => (draft === creditDraft ? undefined : draft))
+          setHardLimitDraft((draft) => (draft === hardLimitDraft ? undefined : draft))
+        },
+      },
+    )
   }
 
   const submitGrant = (e: FormEvent) => {
@@ -243,7 +255,7 @@ function WalletForm({ userId, wallet }: { userId: string; wallet: WalletResponse
                   className="tabular-nums"
                   autoFocus
                   value={credit}
-                  onChange={(e) => setCredit(e.target.value)}
+                  onChange={(e) => setCreditDraft(e.target.value)}
                 />
                 <FieldDescription>
                   The balance is topped up to this each month. Empty means no credit.
@@ -253,7 +265,7 @@ function WalletForm({ userId, wallet }: { userId: string; wallet: WalletResponse
                 <Switch
                   id="wallet-hard-limit"
                   checked={hardLimit}
-                  onCheckedChange={setHardLimit}
+                  onCheckedChange={setHardLimitDraft}
                   aria-label="Hard limit"
                 />
                 <FieldLabel htmlFor="wallet-hard-limit">Hard limit</FieldLabel>
