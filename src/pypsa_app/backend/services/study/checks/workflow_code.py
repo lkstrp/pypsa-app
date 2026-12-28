@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_right
+from dataclasses import dataclass
 from functools import cache, cached_property
 from itertools import islice
 from pathlib import PurePosixPath
@@ -37,6 +38,11 @@ _LOOKUP = re.compile(
 )
 _WHOLE_READ = re.compile(_READ + r"(?!\s*[\[.])")
 _LINE_END = re.compile(_READ + r",?[ \t]*(?:#.*)?$", re.MULTILINE)
+# The end of a read of a name itself, without a call around it.
+_READ_END = r"""(?:['"](?:\]|(?:,[^()\n]{0,200}+)?+\)))?+"""
+# Neither read further nor assigned to.
+_PASSED_ON = re.compile(_READ_END + r"(?!\s*+(?:[\[.]|=(?!=)))")
+_ASSIGNED = re.compile(_READ_END + r",?[ \t]*+(?:#.*)?$", re.MULTILINE)
 # A value that opens with a quote is a constant, not a read.
 _ASSIGNMENT = re.compile(r"""[ \t]*(\w+)[ \t]*=(?![ \t]*+['"])[^=\n]*""")
 
@@ -59,7 +65,18 @@ class EntriesRead(NamedTuple):
     name: str
 
 
-type Search = str | Read | EntriesRead
+# No tuple, which would equal an `EntriesRead` of the same name as a cache key.
+@dataclass(frozen=True)
+class PassedOn:
+    """A read of the map `name` as a whole, such as an argument of a call.
+
+    Assigning the map to a name is none, but passing on that name is.
+    """
+
+    name: str
+
+
+type Search = str | Read | EntriesRead | PassedOn
 
 
 def is_workflow_code(path: str) -> bool:
@@ -158,6 +175,24 @@ class SourceText:
 
     def aliases(self, block: str) -> Iterator[str]:
         """Yield each name a line ending in a read of `block` assigns it to."""
+        return (name for _, name in self._assignments(block))
+
+    def passes_on(self, name: str, *, alias: bool) -> bool:
+        """Whether the text reads `name` as a whole.
+
+        Assigning it to another name counts for an `alias` only, as the names an
+        alias is assigned to are not followed.
+        """
+        text = self._text
+        assigned = set() if alias else {at for at, _ in self._assignments(name)}
+        return any(
+            _PASSED_ON.match(text, at + len(name))
+            and not (at in assigned and _ASSIGNED.match(text, at + len(name)))
+            for at in self._starts(name)
+        )
+
+    def _assignments(self, block: str) -> Iterator[tuple[int, str]]:
+        """Yield where such a line reads `block`, with the name it assigns."""
         done = 0
         for at in self._starts(block):
             if at < done or not (end := _LINE_END.match(self._text, at + len(block))):
@@ -166,7 +201,7 @@ class SourceText:
             line = self._text.rfind("\n", 0, at) + 1
             head = _ASSIGNMENT.match(self._text, line)
             if head and head.end() >= at:
-                yield head[1]
+                yield at, head[1]
 
     def _uses_as_data(self, name: str) -> bool:
         for at in self._starts(name):
@@ -261,6 +296,14 @@ class WorkflowCode:
                 path
                 for path in self._search(token.name)
                 if (source := self.source(path)) and source.reads_entries(token.name)
+            )
+        if isinstance(token, PassedOn):
+            return (
+                path
+                for name in dict.fromkeys([token.name, *self._aliases(token.name)])
+                for path in self._search(name)
+                if (source := self.source(path))
+                and source.passes_on(name, alias=name != token.name)
             )
         if isinstance(token, Read):
             index = self._read_index(token.how)

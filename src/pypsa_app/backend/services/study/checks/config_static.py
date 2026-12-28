@@ -22,6 +22,7 @@ from pypsa_app.backend.services.study.checks.workflow_code import (
     QUOTED,
     STRING,
     EntriesRead,
+    PassedOn,
     Read,
     Search,
 )
@@ -380,8 +381,10 @@ class ConfigMaps:
         A map that code passes on whole can be read under a name unknown here.
         """
         entries = map(str, deep_get(self.default_cfg, path))
-        return not self.reads_as_data(path) and any(
-            self.reads_beneath(path, entry, assigned=True) for entry in entries
+        return (
+            not self.reads_as_data(path)
+            and not self.is_read(PassedOn(path.rpartition(".")[2]))
+            and any(self.reads_beneath(path, entry, assigned=True) for entry in entries)
         )
 
     def _is_fixed(self, path: str) -> bool:

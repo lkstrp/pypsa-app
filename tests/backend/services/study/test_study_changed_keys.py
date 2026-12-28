@@ -778,3 +778,22 @@ def test_changed_keys_keeps_an_empty_block_that_is_new_or_replaces_a_value() -> 
     study = {"s": {"cap": {}}, "kept": {"block": {}}, "typo": {}}
 
     assert changed_keys(reference, study) == [("s.cap", {}), ("typo", {})]
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "x = factor(f)\n",
+        "x = factor(f).sum()\n",
+        "x = factor(options['overdim'])\n",
+        "g = f\n",
+    ],
+    ids=["alias", "alias-with-result-read", "map", "second-alias"],
+)
+def test_a_new_name_passes_in_a_map_read_by_name_and_passed_on(
+    project: Project, code: str
+) -> None:
+    helper = "def factor(opts):\n    return opts['mixed']\n"
+    _commit_map(project, BY_NAME + helper + code, OVERDIM)
+
+    assert _check(project, {"overdim": {"mixed": 1.5}}).failed is False
