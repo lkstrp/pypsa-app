@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -11,6 +12,7 @@ from sqlalchemy import select
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import Run, StudyRun, utcnow
 from pypsa_app.backend.workdir.paths import run_config_path
+from tests.support.git import git
 from tests.support.katalog import FakeKatalog, katalog, publish_reference  # noqa: F401
 from tests.support.study import (
     STUDY_CONFIG,
@@ -23,8 +25,6 @@ from tests.support.study import (
 from tests.support.workdir import put_file
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from sqlalchemy.orm import Session
 
 
@@ -134,6 +134,23 @@ async def test_the_keys_are_compared_with_the_named_reference_run(
     with pytest.raises(UnprocessableError, match="'foresight'"):
         await setup.start()
     await setup.start(reference="base")
+
+    assert len(setup.rows()[1]) == 1
+
+
+async def test_a_key_from_a_committed_edit_stays_valid_in_the_same_study(
+    db: Session, tmp_path: Path
+) -> None:
+    setup = _Setup(db, tmp_path, {**STUDY_CONFIG, "solar": {"brand_new": 2}})
+    assert setup.project.path is not None
+    checkout = Path(setup.project.path)
+    setup.study.workflow_base = git("rev-parse", "HEAD", cwd=checkout)
+    db.commit()
+    put_file(setup.project, "scripts/new.py", b"c['solar']['brand_new']\n")
+    git("add", "scripts/new.py", cwd=checkout)
+    git("commit", "-q", "-m", "edit", cwd=checkout)
+
+    await setup.start()
 
     assert len(setup.rows()[1]) == 1
 

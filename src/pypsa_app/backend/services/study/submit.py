@@ -8,12 +8,12 @@ own transaction.
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select
+from starlette.concurrency import run_in_threadpool
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import Run, StudyRun, utcnow
@@ -67,8 +67,9 @@ async def submit_bundle(
     await ensure_workdir(db, project)
 
     study = open_study(db, session)
-    # A reference reads the Katalog over HTTP.
-    gated = await asyncio.to_thread(gate, db, study, project)
+    # The gate can snapshot the project's files through git, and a reference reads
+    # the Katalog over HTTP.
+    gated = await run_in_threadpool(gate, db, study, project)
     if gated.bundle is None or gated.verdict.failed:
         raise UnprocessableError(gated.verdict.fail_lines())
     config = gated.config_to_fold()

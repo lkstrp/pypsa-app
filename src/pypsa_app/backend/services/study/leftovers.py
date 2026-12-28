@@ -22,7 +22,7 @@ from pypsa_app.backend.services.runs.live import (
     hold_off_runs,
     require_workdir_writable,
 )
-from pypsa_app.backend.services.study.checks.config_static import is_workflow_code
+from pypsa_app.backend.services.study.checks.workflow_code import is_workflow_code
 from pypsa_app.backend.services.study.lifecycle import open_study_of
 from pypsa_app.backend.workdir import git, history
 from pypsa_app.backend.workdir.paths import has_workflow, not_ready_error
@@ -50,14 +50,16 @@ def workflow_baseline(project: Project) -> str | None:
     return git.resolve_ref(project, "HEAD") if has_workflow(project) else None
 
 
-def workflow_edits(project: Project) -> list[str]:
+def workflow_edits(project: Project, baseline: str | None = None) -> list[str]:
     """Return the workflow files that differ from the baseline, sorted.
 
     Changed and deleted files of the baseline, plus new code. Other new files are
     outputs or configs. A file that only a content filter of the checkout changed
-    is none. Empty without a baseline.
+    is none. `baseline` defaults to `workflow_baseline`, and without one the list is
+    empty.
     """
-    baseline = workflow_baseline(project)
+    if baseline is None:
+        baseline = workflow_baseline(project)
     if baseline is None:
         return []
     tree = git.snapshot_tree(project, history.tip(project) or baseline)

@@ -311,5 +311,6 @@ def _copy_studies(
                 result_run_id=study.result_run_id,
                 leftovers_checked=study.leftovers_checked,
                 leftover_edits=study.leftover_edits,
+                workflow_base=study.workflow_base,
             )
         )

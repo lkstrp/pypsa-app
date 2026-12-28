@@ -238,6 +238,17 @@ def test_an_uncommitted_edit_in_a_checkout_is_reverted_without_touching_git(
     assert registered.study().leftover_edits == []
 
 
+def test_an_edit_committed_since_the_study_opened_is_no_leftover(
+    registered: _Chat,
+) -> None:
+    registered.opened.workflow_base = git("rev-parse", "HEAD", cwd=registered.wd)
+    registered.db.commit()
+    registered.write("scripts/solve.py", "x = 2\n")
+    git("commit", "-q", "-am", "edit", cwd=registered.wd)
+
+    assert registered.record() == []
+
+
 def test_a_reverted_deletion_under_an_ignored_folder_is_in_the_history(
     app_owned: _Chat,
 ) -> None:

@@ -14,6 +14,8 @@ from pypsa_app.backend.services.study.checks.citations import (
 )
 from pypsa_app.backend.services.study.checks.config_static import (
     ConsumerIndex,
+    EditIndex,
+    QuoteIndex,
     check_config_static,
 )
 from pypsa_app.backend.services.study.checks.cross_field import check_cross_field
@@ -35,6 +37,8 @@ def check_bundle(  # noqa: PLR0913 - one merge, the arguments are its checks' in
     workflow_sha: str | None,
     reference: Reference | None = None,
     run_dir: str | None = None,
+    newly_read: EditIndex | None = None,
+    newly_quoted: QuoteIndex | None = None,
 ) -> Verdict:
     """Every pure check on a bundle, merged into one verdict. Pure."""
     verdict = check_cross_field(bundle, prior_run_ids=prior_run_ids)
@@ -44,6 +48,8 @@ def check_bundle(  # noqa: PLR0913 - one merge, the arguments are its checks' in
             schema=schema,
             default_cfg=default_cfg,
             consumers=consumers,
+            newly_read=newly_read,
+            newly_quoted=newly_quoted,
         )
     )
     verdict.merge(

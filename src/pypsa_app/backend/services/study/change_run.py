@@ -93,7 +93,12 @@ async def prepare_change_run(
     await run_in_threadpool(_refuse_workflow_config, project, profile, configfile)
 
     verdict = await run_in_threadpool(
-        check_changed_keys, project, profile, reference_config, config
+        check_changed_keys,
+        project,
+        profile,
+        reference_config,
+        config,
+        workflow_base=study.workflow_base,
     )
     if verdict.failed:
         raise UnprocessableError(verdict.fail_lines())

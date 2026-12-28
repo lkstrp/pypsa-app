@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import logging
+import shutil
+import subprocess
 import uuid
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
+import pytest
 from sqlalchemy import func, select
 
+from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.models import AgentSession, Study, StudyRun, utcnow
 from pypsa_app.backend.services.study.lifecycle import (
     mark_closed,
@@ -15,10 +20,14 @@ from pypsa_app.backend.services.study.lifecycle import (
     open_study_of,
     prior_run_ids,
 )
-from tests.support.study import study_run
+from tests.support.agent_monitors import add_session
+from tests.support.git import git
+from tests.support.study import local_git_repo, registered_project, study_run
 from tests.support.users import add_project, add_user
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from sqlalchemy.orm import Session
 
 
@@ -94,3 +103,56 @@ def test_prior_run_ids_follow_submission_order(db: Session) -> None:
 
     assert prior_run_ids(db, study.id) == [run.id for run in reversed(runs)]
     assert prior_run_ids(db, uuid.uuid4()) == []
+
+
+def _registered_session(db: Session, repo: Path) -> AgentSession:
+    """A session on a folder the user registered, at `repo`."""
+    user = add_user(db)
+    return add_session(db, user, registered_project(db, user, repo))
+
+
+def test_a_study_keeps_the_head_it_opened_on(db: Session, tmp_path: Path) -> None:
+    repo = local_git_repo(tmp_path)
+    session = _registered_session(db, repo)
+    opened_on = git("rev-parse", "HEAD", cwd=repo)
+
+    open_study(db, session)
+    git("commit", "-q", "--allow-empty", "-m", "later", cwd=repo)
+    study = open_study(db, session)
+
+    assert study.workflow_base == opened_on
+
+
+def test_a_study_of_an_app_owned_project_records_no_base(db: Session) -> None:
+    assert open_study(db, _session(db)).workflow_base is None
+
+
+def test_a_study_opens_without_a_base_when_head_cannot_be_read(
+    db: Session, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    repo = local_git_repo(tmp_path)
+    session = _registered_session(db, repo)
+    shutil.rmtree(repo / ".git" / "refs")
+
+    with caplog.at_level(logging.WARNING):
+        study = open_study(db, session)
+
+    assert study.workflow_base is None
+    assert "workflow base" in caplog.text
+
+
+def test_a_failing_git_stores_no_study_so_that_a_retry_records_the_base(
+    db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = _registered_session(db, local_git_repo(tmp_path))
+
+    def timing_out(argv: list[str], **_: object) -> None:
+        raise subprocess.TimeoutExpired(argv, 1)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess, "run", timing_out)
+        with pytest.raises(UnavailableError):
+            open_study(db, session)
+
+    assert open_study_of(db, session.id) is None
+    assert open_study(db, session).workflow_base is not None
