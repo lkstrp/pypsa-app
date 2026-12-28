@@ -10,7 +10,6 @@ from __future__ import annotations
 import contextlib
 import json
 from dataclasses import dataclass
-from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import yaml
@@ -22,11 +21,15 @@ from pypsa_app.backend.schemas.study import Bundle, Verdict
 from pypsa_app.backend.services.projects.source import ensure_source
 from pypsa_app.backend.services.projects.template import is_unfilled
 from pypsa_app.backend.services.study.bundle import check_bundle
-from pypsa_app.backend.services.study.checks.config_static import grep_consumers
 from pypsa_app.backend.services.study.checks.reference import (
     Reference,
     resolve_reference,
 )
+from pypsa_app.backend.services.study.checks.workflow_code import (
+    WorkflowCode,
+    refuse_oversized,
+)
+from pypsa_app.backend.services.study.checks.workflow_edits import WorkflowEdits
 from pypsa_app.backend.services.study.lifecycle import prior_run_ids
 from pypsa_app.backend.services.study.run_spec import fold_config, run_folder
 from pypsa_app.backend.services.study.specs import check_specs
@@ -185,7 +188,12 @@ def gate(db: Session, study: Study, project: Project) -> Gated:
         model_root, layout, profiled=profile is not None, verdict=verdict
     )
     schema = load_default_schema(model_root, layout, verdict)
-    consumers = partial(grep_consumers, model_root) if model_root.is_dir() else None
+    code = WorkflowCode(model_root)
+    if code.oversized:
+        refuse_oversized(verdict)
+        return Gated(bundle, profile, verdict)
+    edits = WorkflowEdits(project, study.workflow_base, code, verdict)
+    consumers = code.readers if model_root.is_dir() else None
     cards = knowledge_for(project.model_id) if project.model_id is not None else None
 
     reference = resolve_reference(bundle.reference, bundle.model, model_root)
@@ -211,6 +219,8 @@ def gate(db: Session, study: Study, project: Project) -> Gated:
             workflow_sha=project.workflow_sha,
             reference=reference,
             run_dir=run_dir,
+            newly_read=edits.newly_reading,
+            newly_quoted=edits.newly_quoting,
         )
     )
     verdict.merge(check_specs(specs, "pre-bundle", profile))

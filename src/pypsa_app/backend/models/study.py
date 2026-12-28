@@ -39,6 +39,9 @@ class Study(Base):
         TIMESTAMP, default=utcnow, onupdate=utcnow
     )
     closed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP, default=None)
+    # A registered folder's `HEAD` as the study opened, so that committing an edit
+    # keeps it an edit of the study.
+    workflow_base: Mapped[str | None] = mapped_column(String(64), default=None)
     # Set at the first attempt to list them, since a later one would take the
     # study's own edits for leftovers.
     leftovers_checked: Mapped[bool] = mapped_column(default=False)

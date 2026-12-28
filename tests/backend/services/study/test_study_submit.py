@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import yaml
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import (
@@ -238,6 +238,31 @@ async def test_submit_dispatches_a_run_with_the_folded_config(
     assert folder
     assert git("log", "-1", "--format=%s", run.git_sha, cwd=repo) == f"Run {folder}"
     assert not (session_dir(project, session.id) / "runs").exists()
+
+
+async def test_submit_gates_the_bundle_off_the_event_loop(
+    db: Session, tmp_path: Path
+) -> None:
+    unread = bundle_doc(key="renewable.onwind.bogus")
+    user, project, session, _study_row = _study(db, tmp_path, unread)
+    backend = add_backend(db).name
+    threads = set()
+
+    def record(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        # Of a refused submission only the gate reads the prior runs.
+        if "FROM study_runs" in statement:
+            threads.add(threading.get_ident())
+
+    engine = db.get_bind()
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        with pytest.raises(UnprocessableError):
+            await _submit(db, project, user, session, backend=backend)
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+    assert threads
+    assert threading.get_ident() not in threads
 
 
 async def test_the_study_run_row_carries_the_snapshot_verify_and_trigger(

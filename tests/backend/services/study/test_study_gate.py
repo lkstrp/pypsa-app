@@ -166,6 +166,20 @@ def test_the_workflows_schema_decides_which_keys_exist(
     assert codes(CHANGE_KEY) == []
 
 
+def test_a_bundle_may_change_a_key_that_a_workflow_edit_reads(
+    db: Session, tmp_path: Path
+) -> None:
+    project, study = _study(db, tmp_path, bundle_doc(key="renewable.onwind.brand_new"))
+    script = Path(project.path) / "scripts" / "build_renewable_profiles.py"
+
+    before = fail_codes(gate(db, study, project).verdict)
+    with script.open("a") as file:
+        file.write("x = cfg['renewable']['onwind']['brand_new']\n")
+
+    assert "key-not-in-schema" in before
+    assert fail_codes(gate(db, study, project).verdict) == []
+
+
 def test_an_impossible_date_in_the_default_config_is_a_finding(
     db: Session, tmp_path: Path
 ) -> None:

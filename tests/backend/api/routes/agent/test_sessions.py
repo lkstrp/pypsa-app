@@ -1402,13 +1402,16 @@ def test_a_fork_mid_study_starts_on_the_study_step(agent_client, db: Session) ->
     assert step.received.fields["topic"] == "alpha"
 
 
-def test_a_fork_keeps_the_studys_leftover_edits(agent_client, db: Session) -> None:
+def test_a_fork_keeps_the_studys_leftovers_and_workflow_base(
+    agent_client, db: Session
+) -> None:
     sid = _add_button_session(agent_client, db)
     first = _seed_reply(db, sid, "user", "one", seconds=0)
     reply = _seed_reply(db, sid, "assistant", "a", prompt_id=first.id, seconds=1)
     study = study_for(db, db.get(AgentSession, uuid.UUID(str(sid))))
     study.leftover_edits = ["scripts/solve.py"]
     study.leftovers_checked = True
+    study.workflow_base = "a" * 40
     db.commit()
 
     body = _fork(agent_client, sid, reply.id).json()
@@ -1417,6 +1420,7 @@ def test_a_fork_keeps_the_studys_leftover_edits(agent_client, db: Session) -> No
     copy = db.scalars(select(Study).where(Study.session_id == fork_id)).one()
     assert copy.leftover_edits == ["scripts/solve.py"]
     assert copy.leftovers_checked
+    assert copy.workflow_base == "a" * 40
 
 
 def test_a_fork_labels_no_message_with_a_step_it_was_not_written_in(
