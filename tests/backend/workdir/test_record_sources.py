@@ -7,6 +7,7 @@ from pathlib import Path
 
 import h5py
 import netCDF4
+import openpyxl
 import pypsa
 import pytest
 import tables
@@ -108,3 +109,20 @@ def test_refused_file_that_is_no_network_is_no_source(
 def test_plain_network_still_opens(network_file: Path) -> None:
     assert is_network_source(network_file) is True
     assert len(load_source_network(network_file).buses) > 0
+
+
+def test_a_file_without_a_suffix_is_read_by_its_name(
+    network_file: Path, tmp_path: Path
+) -> None:
+    # A content store file is named by its hash alone.
+    blob = shutil.copy(network_file, tmp_path / "blob")
+    name = f"results/{network_file.name}"
+    assert is_network_source(blob, name) is True
+    assert len(load_source_network(blob, display_name=name).buses) > 0
+
+
+def test_a_workbook_without_a_suffix_is_sniffed_by_its_name(tmp_path: Path) -> None:
+    book = openpyxl.Workbook()
+    book.active.title = "network"
+    book.save(tmp_path / "blob")
+    assert is_network_source(tmp_path / "blob", "network.xlsx") is True

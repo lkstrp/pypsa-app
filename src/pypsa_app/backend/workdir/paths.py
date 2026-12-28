@@ -160,10 +160,18 @@ def not_ready_error(project: Project) -> WorkflowNotReadyError:
 
 UPLOADS_DIR = "networks"
 
+# Where the runs attached from the Katalog lie.
+KATALOG_DIR = "katalog"
 
-# `.pypsa-app/` and `*.record/` are directory-anchored, and `.script-*` hides the script
-# runner's temp files.
-EXCLUDE_LINES = (f"{APP_DIR}/", f"*{RECORD_SUFFIX}/", ".script-*")
+
+# `/katalog/` is anchored so a folder of that name further down stays tracked,
+# and `.script-*` hides the script runner's temp files.
+EXCLUDE_LINES = (
+    f"{APP_DIR}/",
+    f"*{RECORD_SUFFIX}/",
+    f"/{KATALOG_DIR}/",
+    ".script-*",
+)
 
 # One folder per run, committed with the config it reads and its record.
 RUNS_DIR = "runs"
@@ -223,7 +231,7 @@ def run_record_path(run_id: uuid.UUID) -> str:
 
 
 _NO_INPUTS_ANYWHERE = (APP_DIR, ".snakemake")
-_NO_INPUTS_AT_TOP = ("logs", "benchmarks")
+_NO_INPUTS_AT_TOP = ("logs", "benchmarks", KATALOG_DIR)
 
 
 def holds_no_inputs(folder: str) -> bool:

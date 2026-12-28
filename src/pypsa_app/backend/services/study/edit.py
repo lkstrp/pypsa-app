@@ -115,7 +115,7 @@ def check_study(db: Session, session: AgentSession) -> StudyCheck:
     bundle = (
         gate(db, study, session.project).verdict if study.bundle is not None else None
     )
-    passed = not specs.failed and (bundle is None or not bundle.failed)
+    passed = specs.passed and (bundle is None or bundle.passed)
     return StudyCheck(stage=stage, specs=specs, bundle=bundle, passed=passed)
 
 

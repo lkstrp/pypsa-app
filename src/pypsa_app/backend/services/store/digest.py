@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.cache import get_cache_service
-from pypsa_app.backend.workdir.tree import _tier_blob_digest
+from pypsa_app.backend.workdir.tree import tier_blob_digest
 from runner.contentstore import is_digest, stream_digest
 
 if TYPE_CHECKING:
@@ -25,7 +25,7 @@ def content_digest(local: Path) -> tuple[Stamp | None, str]:
     A tier blob is named by its digest, so a lazy link hashes without a fetch. A
     run may name any other file like one, so its bytes are read.
     """
-    if digest := _tier_blob_digest(local):
+    if digest := tier_blob_digest(local):
         return None, digest
     # Stat before reading, so a write during the read leaves the stamp stale.
     stamp = _of(local, local.stat())

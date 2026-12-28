@@ -6,7 +6,7 @@ never a script: dispatching runs (`run_config`), writing documents
 (`read_document`, `edit_report`, `save_document`), charts (`create_chart`, `adjust_chart`),
 tables (`create_table`) and refs.
 
-Files may live only on the cluster. `read_file` fetches one itself; for a directory call `fetch_files`. Fetch before a script reads the path. A registered run whose solved files are in the instance and not in the project is brought in with `attach_run` before anything reads it, never copied by a script.
+Files may live only on the cluster. `read_file` fetches one itself; for a directory call `fetch_files`. Fetch before a script reads the path.
 
 The app writes `runs/<run id>/` for each run: read it to see what a run assumed, and never edit it.
 

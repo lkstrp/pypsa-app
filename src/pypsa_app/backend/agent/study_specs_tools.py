@@ -90,7 +90,8 @@ async def check_study(ctx: RunContext[TurnDeps]) -> dict[str, Any]:
     The checks run at the study's current stage, which the result names. It
     returns the specs verdict, the bundle verdict once a bundle is written,
     `passed`, and a `fix` list of every '[FAIL] code: msg' line in both. Work
-    down that list before moving on.
+    down that list before moving on. An unchecked finding also keeps `passed`
+    false: what it names could not be read, so check again later.
     """
     try:
         checked = await calls.call(

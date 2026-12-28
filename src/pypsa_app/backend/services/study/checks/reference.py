@@ -1,133 +1,135 @@
-"""Reference checks: the registered run a bundle starts from.
+"""Reference checks: the Katalog run a bundle starts from.
 
-A bundle may name one registered run as its reference. The run's config is
-then folded under the bundle's changes, so the new run differs from the
-reference only by what the bundle states. Every failure lands on the returned
-Verdict, never raised past this module.
+A bundle may name one run as its reference. The run's config is then folded
+under the bundle's changes, so the new run differs from the reference only by
+what the bundle states. Every failure lands on the returned Verdict, never
+raised past this module.
 """
 
-from collections.abc import Callable
-from typing import Any, Protocol
+from dataclasses import dataclass
+from pathlib import Path
 
-from knowledge import KnowledgeError, anchor_matches
-from knowledge.runs import RunEntry
+from knowledge import anchor_matches
+from pypsa_app.backend.errors import UnavailableError
+from pypsa_app.backend.schemas.katalog import KatalogRun
 from pypsa_app.backend.schemas.study import Verdict
+from pypsa_app.backend.services.katalog.attached import (
+    Standing,
+    attached_run,
+    standing,
+)
+from pypsa_app.backend.services.katalog.index import read_index
 
 
-class RunResolver(Protocol):
-    """The loaded knowledge for one model: its registered runs and their configs."""
+@dataclass(frozen=True)
+class Reference:
+    """A bundle's reference run.
 
-    def run(self, name: str) -> RunEntry:
-        """One registered run, raising `KnowledgeError`."""
-        ...
-
-    def runs(self) -> list[RunEntry]:
-        """Every registered run of the model."""
-        ...
-
-    def config_mapping(self, slug: str) -> dict[str, Any]:
-        """Return the config file content of one registered config."""
-        ...
-
-
-def first_file(run: RunEntry) -> str | None:
-    """Return the run's solved file of its first horizon, or its first file."""
-    dated = [f for f in run.files if f.horizon is not None]
-    if dated:
-        return min(dated, key=lambda f: f.horizon or 0).path
-    return run.files[0].path if run.files else None
-
-
-def reference_config(
-    reference: str | None, runs: RunResolver | None
-) -> dict[str, Any] | None:
-    """Return the config mapping of the bundle's reference run.
-
-    The result is None when it has none or it does not resolve (`check_reference`
-    says why).
+    `run` is the entry beside the attached files, else the index's, and None when
+    neither has a run of the model by that name. `note` says why `run` is None or
+    the attached version is not current. `checked` is False when the attached
+    entry could not be fetched, or neither the project nor the index could be read.
     """
-    if reference is None or runs is None:
-        return None
-    try:
-        return runs.config_mapping(runs.run(reference).config)
-    except KnowledgeError:
-        return None
+
+    run: KatalogRun | None
+    attached: bool
+    standing: Standing
+    note: str | None
+    checked: bool
 
 
-def _check_named(
-    reference: str,
-    runs: RunResolver,
-    workflow_sha: str | None,
-    in_project: Callable[[str], bool],
-    verdict: Verdict,
-) -> None:
+def _unchecked(note: str | None) -> Reference:
+    return Reference(
+        run=None, attached=False, standing=Standing.UNKNOWN, note=note, checked=False
+    )
+
+
+def resolve_reference(name: str | None, model: str, workdir: Path) -> Reference | None:
+    """Return the reference `name` of a bundle of `model`, None without one."""
+    if name is None:
+        return None
+    view = read_index()
     try:
-        run = runs.run(reference)
-        runs.config_mapping(run.config)
-    except KnowledgeError as e:
-        verdict.fail("reference-unknown", f"reference '{reference}': {e}")
-        return
-    if run.status != "solved":
-        verdict.fail(
-            "reference-not-solved",
-            f"reference '{reference}' is {run.status}, not solved -- name a "
-            "solved registered run",
+        held = attached_run(workdir, name)
+    except UnavailableError as exc:
+        return _unchecked(exc.detail)
+    if held is not None:
+        run = held.run
+        state, note = standing(held, view)
+    elif view.index is None:
+        return _unchecked(view.note)
+    else:
+        run = view.index.run(name)
+        if run is None:
+            note = "the Katalog does not list it"
+            return Reference(
+                run=None,
+                attached=False,
+                standing=Standing.UNLISTED,
+                note=note,
+                checked=True,
+            )
+        state, note = Standing.CURRENT, None
+    if run.model != model:
+        note = f"it is a run of model '{run.model}', not '{model}'"
+        return Reference(
+            run=None, attached=False, standing=state, note=note, checked=True
         )
-        return
-    verdict.ok("reference-resolved", f"reference '{reference}' is a solved run")
-    path = first_file(run)
-    if path is not None and not in_project(path):
-        verdict.fail(
-            "reference-not-attached",
-            f"reference '{reference}': {path} is not in the project -- the "
-            "run's solved files have to be there first",
-        )
-    ref = run.workflow_ref
-    if ref and workflow_sha and not anchor_matches(ref, workflow_sha):
-        verdict.warn(
-            "reference-pin-mismatch",
-            f"reference '{reference}' was solved at {ref[:8]} but the project "
-            f"checkout is {workflow_sha[:8]} -- the two runs differ by more "
-            "than the bundle",
-        )
+    attached = held is not None and bool(held.files)
+    return Reference(
+        run=run, attached=attached, standing=state, note=note, checked=True
+    )
 
 
 def check_reference(
-    reference: str | None,
+    reference: Reference | None,
     *,
-    runs: RunResolver | None,
+    name: str | None,
     workflow_sha: str | None,
-    in_project: Callable[[str], bool],
     run_dir: str | None,
 ) -> Verdict:
     """Check the reference resolves and the new run has a folder of its own.
 
-    The reference resolves, its files are in the project, and the new run writes
-    to a folder of its own. `run_dir` is the folded config's run folder.
+    `run_dir` is the folded config's run folder.
     """
     verdict = Verdict(checker="reference")
-    if reference is not None and runs is None:
-        verdict.fail(
-            "reference-unknown",
-            f"reference '{reference}': no knowledge base covers this workflow",
-        )
+    if reference is None or name is None:
         return verdict
-    if runs is None:
-        return verdict
-    if reference is not None:
-        _check_named(reference, runs, workflow_sha, in_project, verdict)
-    folder = (run_dir or "").strip("/")
-    if not folder:
-        return verdict
-    try:
-        taken = {run.id for run in runs.runs()}
-    except KnowledgeError as e:
-        verdict.fail("run-registry-unreadable", f"registered runs: {e}")
-        return verdict
-    if folder in taken:
+    if (run_dir or "").strip("/") == name:
         verdict.fail(
             "run-name-taken",
-            f"the run would write to the folder of the registered run "
-            f"'{folder}' -- give it a run name of its own",
+            f"the run would write to a folder named like its reference '{name}' "
+            "-- give it a run name of its own",
+        )
+    if not reference.checked:
+        verdict.unchecked(
+            "reference-unchecked",
+            f"reference '{name}' could not be checked: {reference.note}",
+        )
+        return verdict
+    run = reference.run
+    if run is None:
+        verdict.fail("reference-unknown", f"reference '{name}': {reference.note}")
+        return verdict
+    verdict.ok("reference-resolved", f"reference '{name}' is a Katalog run")
+    if not reference.attached:
+        verdict.fail(
+            "reference-not-attached",
+            f"reference '{name}': its solved files are not in the project -- "
+            "attach it with attach_run",
+        )
+    if reference.standing not in (Standing.CURRENT, Standing.UNKNOWN):
+        verdict.warn(
+            f"reference-{reference.standing}",
+            f"reference '{name}': the attached version {run.version} is "
+            f"{reference.standing}: {reference.note}",
+        )
+    ref = run.source.commit
+    if workflow_sha and not anchor_matches(ref, workflow_sha):
+        verdict.warn(
+            "reference-pin-mismatch",
+            f"reference '{name}' was solved at {ref[:8]} but the project "
+            f"checkout is {workflow_sha[:8]} -- the two runs differ by more "
+            "than the bundle",
         )
     return verdict

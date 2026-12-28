@@ -16,8 +16,6 @@ A root holds the general cards every model shares and one directory per model:
     models/<id>/inputs/<slug>.yaml              InputFigures
     models/<id>/data_quality/countries/<ISO2>.yaml
                                                 DataQuality
-    models/<id>/configs/<config>.yaml           ConfigEntry, read by `knowledge.runs`
-    models/<id>/runs/<run name>.yaml            RunEntry, read by `knowledge.runs`
     general/quantities.yaml                     QuantityFile, by `knowledge.quantities`
     models/<id>/quantities.yaml                 RecipeFile, by `knowledge.quantities`
     models/<id>/context/*.md                    free notes, in file-name order
@@ -32,7 +30,6 @@ relative path. Cards are re-read on every call, with no cache.
 """
 
 import ast
-import copy
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
@@ -54,7 +51,6 @@ from knowledge.errors import KnowledgeError
 
 if TYPE_CHECKING:
     from knowledge.quantities import Quantity, Recipe, RecipeFile
-    from knowledge.runs import ConfigEntry, RunEntry
 
 CarrierBook = Literal["generation_conversion", "demand"]
 CARRIER_BOOKS: tuple[CarrierBook, ...] = get_args(CarrierBook)
@@ -723,77 +719,6 @@ class Knowledge:
             f"data_quality/{code}",
         )
 
-    def configs(self) -> "list[ConfigEntry]":
-        """Every config entry of the model as written, sorted by id."""
-        from knowledge.runs import ConfigEntry  # noqa: PLC0415
-
-        return [
-            self._entry(ConfigEntry, "configs", path)
-            for path in self._entries("configs")
-        ]
-
-    def config(self, slug: str) -> "ConfigEntry":
-        """One config, a variation with the fields it leaves None from its root."""
-        from knowledge.runs import ConfigEntry  # noqa: PLC0415
-
-        entry = self._entry(ConfigEntry, "configs", self._entry_path("configs", slug))
-        if entry.based_on is None:
-            return entry
-        parent = self._entry(
-            ConfigEntry, "configs", self._entry_path("configs", entry.based_on)
-        )
-        if parent.based_on is not None:
-            msg = (
-                f"The config '{slug}' is based on '{entry.based_on}', which is "
-                "itself a variation; base it on a root config"
-            )
-            raise KnowledgeError(msg)
-        return entry.resolved(parent)
-
-    def config_mapping(self, slug: str) -> dict[str, Any]:
-        """Return the config file content of one config.
-
-        That is its root's mapping with a variation's changes set on top.
-        """
-        from knowledge.runs import ConfigEntry  # noqa: PLC0415
-
-        entry = self._entry(ConfigEntry, "configs", self._entry_path("configs", slug))
-        if entry.based_on is None:
-            return copy.deepcopy(entry.config)
-        parent = self._entry(
-            ConfigEntry, "configs", self._entry_path("configs", entry.based_on)
-        )
-        if parent.based_on is not None:
-            msg = (
-                f"The config '{slug}' is based on '{entry.based_on}', which is "
-                "itself a variation; base it on a root config"
-            )
-            raise KnowledgeError(msg)
-        mapping = copy.deepcopy(parent.config)
-        for change in entry.changes:
-            node = mapping
-            *parents, leaf = change.key.split(".")
-            for part in parents:
-                key = _typed_key(node, part)
-                child = node.get(key)
-                if not isinstance(child, dict):
-                    child = node[key] = {}
-                node = child
-            node[_typed_key(node, leaf)] = copy.deepcopy(change.value)
-        return mapping
-
-    def runs(self) -> "list[RunEntry]":
-        """Every run entry of the model, sorted by name."""
-        from knowledge.runs import RunEntry  # noqa: PLC0415
-
-        return [self._entry(RunEntry, "runs", path) for path in self._entries("runs")]
-
-    def run(self, name: str) -> "RunEntry":
-        """One run entry by its name, the folder under the checkout's `results/`."""
-        from knowledge.runs import RunEntry  # noqa: PLC0415
-
-        return self._entry(RunEntry, "runs", self._entry_path("runs", name))
-
     def quantities(self) -> "list[Quantity]":
         """Return the general quantity vocabulary, in file order.
 
@@ -851,29 +776,6 @@ class Knowledge:
         return _parse(
             RecipeFile, _read(path, "models", f"{self.model}/quantities"), label
         )
-
-    def _entries(self, kind: str) -> list[Path]:
-        base = self._model_dir(kind)
-        return [] if base is None else sorted(base.glob("*.yaml"))
-
-    def _entry_path(self, kind: str, slug: str) -> Path:
-        base = self._model_dir(kind)
-        path = None if base is None else _first(base, base / f"{slug}.yaml")
-        if path is None:
-            noun = kind.removesuffix("s")
-            msg = f"No {noun} '{slug}' in {self.model or 'no model'}"
-            raise KnowledgeError(msg)
-        return path
-
-    def _entry[E: ConfigEntry | RunEntry](
-        self, cls: type[E], kind: str, path: Path
-    ) -> E:
-        label = f"{kind}/{path.stem}"
-        entry = _parse(cls, _read(path, kind, path.stem), label)
-        if entry.id != path.stem:
-            msg = f"The knowledge card '{label}' has id '{entry.id}', not '{path.stem}'"
-            raise KnowledgeError(msg)
-        return entry
 
     def context(self) -> list[str]:
         """Return the texts of the model's `context/*.md`, in file-name order."""
@@ -1264,10 +1166,3 @@ def _read(path: Path, kind: str, slug: str) -> dict[str, Any]:
         msg = f"The knowledge card '{kind}/{slug}' is malformed"
         raise KnowledgeError(msg)
     return doc
-
-
-def _typed_key(node: dict[Any, Any], part: str) -> Any:
-    """`part`, or the int key `node` already holds for it (a year like 2030)."""
-    if part not in node and part.isascii() and part.isdigit() and int(part) in node:
-        return int(part)
-    return part

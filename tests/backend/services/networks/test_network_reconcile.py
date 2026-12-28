@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import os
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import h5py
@@ -38,7 +40,7 @@ from pypsa_app.backend.services.networks.reconcile import (
 )
 from pypsa_app.backend.services.networks.scan import scan
 from pypsa_app.backend.services.networks.verdicts import read_verdicts, set_verdict
-from pypsa_app.backend.workdir.paths import project_dir
+from pypsa_app.backend.workdir.paths import project_dir, store_dir
 from pypsa_app.backend.workdir.record import read_stamp
 from pypsa_app.backend.workdir.uploads import (
     list_staged_uploads,
@@ -48,6 +50,8 @@ from pypsa_app.backend.workdir.uploads import (
 )
 from pypsa_app.worker.jobs import reconcile as worker_reconcile
 from pypsa_app.worker.jobs.reconcile import entry
+from runner.plugin.pypsa_app_snapshot._walk import tier_object
+from runner.sitetier import tier_root
 from tests.support.drip import header_drip_server
 from tests.support.git import mark_checkout
 from tests.support.linked_files import add_reference, write_marker
@@ -62,13 +66,12 @@ from tests.support.networks import (
     write_nc,
 )
 from tests.support.settings import settings_override
+from tests.support.site_tier import stock
 from tests.support.users import add_project
 from tests.support.waiting import wait_for
 from tests.support.workdir import add_live_run
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from sqlalchemy.orm import Session
 
 
@@ -250,6 +253,23 @@ def test_a_claim_left_after_the_record_was_published_is_not_listed(env) -> None:
     entries = scan(db, project, live=False).entries
 
     assert [(e.path, e.state) for e in entries] == [("study.record", "ready")]
+
+
+def test_a_record_built_from_a_linked_source_survives_a_new_store_mtime(env) -> None:
+    db, project, root = env
+    built = write_nc(root.parent / "built.nc").read_bytes()
+    tier = Path(tier_root(str(store_dir())))
+    stock(tier, built)
+    blob = tier_object(tier, hashlib.sha256(built).hexdigest())
+    (root / "study.nc").symlink_to(blob)
+    reconcile(project)
+
+    # A blob evicted and fetched again need not come back with the same mtime.
+    os.utime(blob, (1, 1))
+
+    listing = scan(db, project, live=False)
+    assert [(e.path, e.state) for e in listing.entries] == [("study.record", "ready")]
+    assert not listing.due_sources
 
 
 def test_an_orphan_past_grace_is_dropped_and_its_verdict_pruned(env) -> None:

@@ -14,6 +14,7 @@ import typing
 import urllib.error
 import urllib.request
 import webbrowser
+from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
@@ -24,6 +25,10 @@ import uvicorn
 from pypsa_app.ports import MAX_PORT, MIN_PORT
 
 if typing.TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from pypsa_app.backend.bucket.client import Bucket
+    from pypsa_app.backend.services.katalog.publish import Plan
     from pypsa_app.backend.services.runtime_settings import FieldView
 
 VERSION = version("pypsa-app")
@@ -471,6 +476,153 @@ def reindex_cmd() -> None:
         click.echo(f"unparseable: {key}")
     for key in report.incomplete:
         click.echo(f"incomplete (blobs missing): {key}")
+
+
+_KATALOG_ENV = (
+    "KATALOG_S3_ENDPOINT",
+    "KATALOG_S3_BUCKET",
+    "KATALOG_S3_REGION",
+    "KATALOG_S3_ACCESS_KEY_ID",
+    "KATALOG_S3_SECRET_ACCESS_KEY",
+)
+
+_DRY_RUN = click.option(
+    "--dry-run", is_flag=True, help="Print the changes without making them"
+)
+
+
+@main.group()
+def katalog() -> None:
+    """Publish runs to the Katalog's bucket (maintainers).
+
+    The bucket and its write key come from KATALOG_S3_ENDPOINT, KATALOG_S3_BUCKET,
+    KATALOG_S3_REGION, KATALOG_S3_ACCESS_KEY_ID and KATALOG_S3_SECRET_ACCESS_KEY.
+    """
+
+
+def _change_katalog(
+    change: "Callable[[Bucket], Plan]",
+    dry_run: bool,  # noqa: FBT001 passed through from a click flag
+) -> None:
+    """Run `change` against the Katalog bucket and print its plan."""
+    from pypsa_app.backend.bucket.client import BUCKET_ERRORS, Bucket  # noqa: PLC0415
+    from pypsa_app.backend.errors import DomainError  # noqa: PLC0415
+    from pypsa_app.backend.services.katalog import publish  # noqa: PLC0415
+
+    missing = [name for name in _KATALOG_ENV if not os.environ.get(name)]
+    if missing:
+        msg = f"set {', '.join(missing)}"
+        raise click.ClickException(msg)
+    endpoint, name, region, key, secret = (os.environ[n] for n in _KATALOG_ENV)
+    try:
+        bucket = Bucket(
+            endpoint=endpoint,
+            name=name,
+            access_key_id=key,
+            secret_access_key=secret,
+            region=region,
+            presign_seconds=0,
+        )
+    except ValueError as exc:
+        msg = f"invalid bucket settings: {exc}"
+        raise click.ClickException(msg) from exc
+    try:
+        # Listed first, since the change deletes some of them.
+        sizes = {o.key: o.size for o in bucket.list_objects(publish.OBJECTS)}
+        plan = change(bucket)
+    except DomainError as exc:
+        raise click.ClickException(exc.detail) from exc
+    except BUCKET_ERRORS as exc:
+        msg = f"the bucket failed: {exc}"
+        raise click.ClickException(msg) from exc
+    for upload in plan.uploads:
+        click.echo(f"upload {publish.OBJECTS}{upload.sha256} ({upload.size} bytes)")
+    for row in plan.retired:
+        click.echo(f"{row.state} {row.id} v{row.version}")
+    for object_key in plan.deletions:
+        click.echo(f"delete {object_key} ({sizes[object_key]} bytes)")
+    if dry_run:
+        click.echo("dry run, nothing changed")
+
+
+@katalog.command("publish")
+@click.argument(
+    "entries",
+    nargs=-1,
+    required=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+)
+@click.option(
+    "--files",
+    required=True,
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    help="Directory holding <run>/<file path> for each entry",
+)
+@click.option("--reason", help="Why a higher version supersedes the published one")
+@_DRY_RUN
+def katalog_publish(
+    entries: tuple[Path, ...],
+    files: Path,
+    reason: str | None,
+    dry_run: bool,  # noqa: FBT001 Click maps the flag to this callback param
+) -> None:
+    """Check, convert and upload the runs of ENTRIES."""
+    from pypsa_app.backend.services.katalog import publish  # noqa: PLC0415
+
+    _change_katalog(
+        lambda bucket: publish.publish_runs(
+            bucket,
+            list(entries),
+            files,
+            reason=reason,
+            now=datetime.now(UTC),
+            dry_run=dry_run,
+        ),
+        dry_run,
+    )
+
+
+@katalog.command("withdraw")
+@click.argument("run")
+@click.option("--reason", required=True, help="Why the run is withdrawn")
+@_DRY_RUN
+def katalog_withdraw(run: str, reason: str, dry_run: bool) -> None:  # noqa: FBT001
+    """Take RUN out of the Katalog."""
+    from pypsa_app.backend.services.katalog import publish  # noqa: PLC0415
+
+    _change_katalog(
+        lambda bucket: publish.withdraw_run(
+            bucket, run, reason=reason, now=datetime.now(UTC), dry_run=dry_run
+        ),
+        dry_run,
+    )
+
+
+@katalog.command("clean")
+@_DRY_RUN
+def katalog_clean(dry_run: bool) -> None:  # noqa: FBT001
+    """Delete the objects no run has named for 30 days."""
+    from pypsa_app.backend.services.katalog import publish  # noqa: PLC0415
+
+    _change_katalog(
+        lambda bucket: publish.clean(bucket, now=datetime.now(UTC), dry_run=dry_run),
+        dry_run,
+    )
+
+
+@katalog.command("files")
+@click.argument(
+    "directory", type=click.Path(exists=True, file_okay=False, path_type=Path)
+)
+def katalog_files(directory: Path) -> None:
+    """Print the files: block of the entry of the run in DIRECTORY."""
+    from pypsa_app.backend.errors import DomainError  # noqa: PLC0415
+    from pypsa_app.backend.services.katalog import publish  # noqa: PLC0415
+
+    try:
+        click.echo(publish.files_block(directory), nl=False)
+    except DomainError as exc:
+        raise click.ClickException(exc.detail) from exc
 
 
 if __name__ == "__main__":

@@ -39,7 +39,8 @@ class _Entry:
 
 def _stamp(path: Path) -> int | None:
     try:
-        return (path / "manifest.json").stat().st_mtime_ns
+        # A linked manifest points at a store file, all of which carry one mtime.
+        return (path / "manifest.json").lstat().st_mtime_ns
     except OSError:
         return None
 

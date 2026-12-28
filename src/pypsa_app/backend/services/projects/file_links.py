@@ -67,10 +67,10 @@ from pypsa_app.backend.services.store.snapshots import (
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import content_store, project_dir
 from pypsa_app.backend.workdir.tree import (
-    _tier_blob_digest,
     list_workdir,
     resolve_visible,
     resolve_workdir_file,
+    tier_blob_digest,
     walk_visible,
 )
 from runner.plugin.pypsa_app_snapshot import load_state
@@ -248,7 +248,7 @@ def _current_with_mtime(
         state = files.peek_on_disk(project, [path], current_run, walk.entries)[0]
         files.raise_unless_servable(project, state)
         target = resolve_visible(project, path, must_exist=True, fetch=False)
-        digest = _tier_blob_digest(target)
+        digest = tier_blob_digest(target)
         if digest is None:
             st = target.stat()
             ref = WorkdirRef(
@@ -564,7 +564,7 @@ def _disk_digest(project: Project, path: str, walk: _WalkState) -> str | None:
     """
     try:
         target = resolve_visible(project, path, must_exist=True, fetch=False)
-        return _tier_blob_digest(target) or walk.digest(path, target.stat())
+        return tier_blob_digest(target) or walk.digest(path, target.stat())
     except (DomainError, OSError):
         return None
 

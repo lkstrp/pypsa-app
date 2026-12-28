@@ -149,6 +149,13 @@ A file the hub cannot read yet leaves the figure pending, in one of these states
 
 The run's Inputs board holds these figures. A pending figure re-renders once its file arrives.
 
+## Katalog runs
+
+A [Katalog run](glossary.md#run-katalog) was solved outside the app and has no row among the runs
+here. The assistant lists those of the project's model (`find_runs`) and attaches them
+(`attach_run`). A study may name one as its reference: its config is folded under the bundle's
+changes, so submitting needs the attached entry or a readable index.
+
 ## Creating runs via API
 
 Runs are created via `POST /api/v1/runs/` with a JSON body. The `Accept: application/json` header

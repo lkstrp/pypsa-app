@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from pypsa_app.backend.errors import NotFoundError
+from pypsa_app.backend.errors import NotFoundError, UnavailableError
 from pypsa_app.backend.models import ProjectRole, Study
 from pypsa_app.backend.schemas.study import BundleReview
 from pypsa_app.backend.services.access.policy import require
+from pypsa_app.backend.services.katalog.attached import attached_entry
 from pypsa_app.backend.services.projects.publish import request_publish
 from pypsa_app.backend.services.study.gate import gate
 from pypsa_app.backend.services.study.lifecycle import open_study_of
@@ -26,22 +28,42 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.models import AgentSession
+    from pypsa_app.backend.models import AgentSession, Project
+    from pypsa_app.backend.schemas.katalog import KatalogRun
     from pypsa_app.backend.services.access.policy import Access
 
 
-def bundle_hash(bundle: Any) -> str:
-    """Return the sha256 of the bundle's canonical JSON."""
-    canonical = json.dumps(bundle, sort_keys=True, separators=(",", ":"))
+def bundle_hash(bundle: Any, reference: KatalogRun | None = None) -> str:
+    """Return the sha256 of the bundle and of the reference run it folds onto."""
+    covered = bundle
+    if reference is not None:
+        folded = reference.model_dump(mode="json", include={"version", "config"})
+        covered = [bundle, folded]
+    canonical = json.dumps(covered, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
-def review_refusal(study: Study) -> str | None:
-    """Why the study's bundle may not submit yet, or None when it may."""
+def reviewed_hash(study: Study, project: Project) -> str:
+    """Return the hash a review of the study's bundle covers now.
+
+    The bundle's alone when its reference is not attached or cannot be fetched.
+    """
+    name = (study.bundle or {}).get("reference")
+    entry = None
+    if name is not None:
+        with contextlib.suppress(UnavailableError):
+            entry = attached_entry(project_dir(project), name)
+    return bundle_hash(study.bundle, entry)
+
+
+def review_refusal(study: Study, reference: KatalogRun | None) -> str | None:
+    """Why the study's bundle may not submit onto `reference`, None when it may."""
     if study.review is None:
         return "no review of this bundle: call bundle_review"
-    if study.review_bundle_hash != bundle_hash(study.bundle):
-        return "the review is of an earlier bundle: call bundle_review again"
+    if study.review_bundle_hash != bundle_hash(study.bundle, reference):
+        return (
+            "the review is of an earlier bundle or reference: call bundle_review again"
+        )
     blocking = [
         finding.target
         for finding in BundleReview.model_validate(study.review).findings
@@ -56,7 +78,7 @@ def review_refusal(study: Study) -> str | None:
 def store_review(
     db: Session, study_id: UUID, review: dict[str, Any], reviewed_hash: str
 ) -> None:
-    """Store a complete `BundleReview` dump and the hash of the bundle it read.
+    """Store a complete `BundleReview` dump and the `reviewed_hash` of what it read.
 
     Does not commit: the caller owns the transaction.
     """
@@ -92,7 +114,7 @@ def fold_for_review(db: Session, access: Access, session: AgentSession) -> Revie
     if gated.bundle is None or gated.verdict.failed:
         return ReviewFold(fails=gated.verdict.fail_lines().splitlines())
     spec = build_run_spec(
-        project_dir(project), gated.profile, gated.bundle, gated.reference_config
+        project_dir(project), gated.profile, gated.bundle, gated.config_to_fold()
     )
     study_review_config_file(project, session.id).write_text(spec.config_text)
     # No run follows a review, so nothing else would publish the written file.
@@ -108,5 +130,6 @@ __all__ = [
     "bundle_hash",
     "fold_for_review",
     "review_refusal",
+    "reviewed_hash",
     "store_review",
 ]

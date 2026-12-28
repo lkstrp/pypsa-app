@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import boto3
+from boto3.exceptions import S3UploadFailedError
+from boto3.s3.transfer import TransferConfig
 from botocore.client import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
@@ -23,6 +25,8 @@ if TYPE_CHECKING:
 
 _READ_CHUNK = 1024 * 1024
 _DELETE_BATCH = 1000
+# The most S3 takes in one PUT.
+_SINGLE_PUT_LIMIT = 5 * 1024**3
 _NOT_FOUND = {"404", "NoSuchKey", "NotFound"}
 
 
@@ -38,8 +42,17 @@ def _chunks_key(digest: str) -> str:
     return f"chunks/{digest}"
 
 
+def _checksum(digest: str) -> str:
+    """Return the `x-amz-checksum-sha256` value of a hex digest."""
+    return base64.b64encode(bytes.fromhex(digest)).decode()
+
+
 class BucketUnavailableError(Exception):
     """The bucket could not be reached or refused a write."""
+
+
+# Everything a bucket call raises, as reads pass botocore's own errors through.
+BUCKET_ERRORS = (BucketUnavailableError, BotoCoreError, ClientError)
 
 
 @dataclass(frozen=True)
@@ -128,10 +141,40 @@ class Bucket:
         chunks = self.chunk_list(digest)
         return None if chunks is None else chunks.size
 
-    def put_bytes(self, key: str, data: bytes) -> None:
+    def put_bytes(
+        self, key: str, data: bytes, *, cache_control: str | None = None
+    ) -> None:
+        extra = {} if cache_control is None else {"CacheControl": cache_control}
         try:
-            self._client.put_object(Bucket=self.name, Key=key, Body=data)
+            self._client.put_object(Bucket=self.name, Key=key, Body=data, **extra)
         except (ClientError, BotoCoreError) as exc:
+            msg = f"the bucket refused a write to {key}"
+            raise BucketUnavailableError(msg) from exc
+
+    def upload_file(self, key: str, path: Path, sha256: str) -> None:
+        """Store the file at `key` with its SHA-256 as the checksum.
+
+        Above `_SINGLE_PUT_LIMIT` the upload is multipart, checksummed by part.
+        """
+        try:
+            if path.stat().st_size > _SINGLE_PUT_LIMIT:
+                self._client.upload_file(
+                    str(path),
+                    self.name,
+                    key,
+                    ExtraArgs={"ChecksumAlgorithm": "SHA256"},
+                    Config=TransferConfig(multipart_threshold=_SINGLE_PUT_LIMIT),
+                )
+                return
+            with path.open("rb") as body:
+                self._client.put_object(
+                    Bucket=self.name,
+                    Key=key,
+                    Body=body,
+                    ChecksumAlgorithm="SHA256",
+                    ChecksumSHA256=_checksum(sha256),
+                )
+        except (ClientError, BotoCoreError, S3UploadFailedError) as exc:
             msg = f"the bucket refused a write to {key}"
             raise BucketUnavailableError(msg) from exc
 
@@ -247,8 +290,7 @@ class Bucket:
         The checksum is signed, but not every provider enforces it (#1257), so a
         stored body may not hash to ``digest``.
         """
-        checksum = base64.b64encode(bytes.fromhex(digest)).decode()
-        return self._presign("put_object", digest, ChecksumSHA256=checksum)
+        return self._presign("put_object", digest, ChecksumSHA256=_checksum(digest))
 
     def download(self, digest: str, dest: Path) -> None:
         """Write the blob to `dest`, reassembling a chunked one."""

@@ -60,19 +60,6 @@ def test_an_uncited_method_names_the_method(tmp_path: Path) -> None:
 
 def test_reference_errors_name_each_broken_reference(tmp_path: Path) -> None:
     handle = _copy(tmp_path)
-    base = handle.root / "models" / "alpha"
-    config = base / "configs" / "alpha-base.yaml"
-    config.write_text(
-        config.read_text().replace(
-            "provides: [system-cost]", "provides: [system-cost, wind-share, nope]"
-        )
-    )
-    variant = base / "configs" / "alpha-variant.yaml"
-    variant.write_text(
-        variant.read_text().replace("based_on: alpha-base", "based_on: gone")
-    )
-    run = base / "runs" / "alpha-base.yaml"
-    run.write_text(run.read_text().replace("config: alpha-base", "config: gone"))
     topic = handle.root / "general" / "topics" / "beta.md"
     topic.write_text(
         topic.read_text().replace(
@@ -84,10 +71,6 @@ def test_reference_errors_name_each_broken_reference(tmp_path: Path) -> None:
     assert reference_errors(handle) == [
         "topics/beta: quantity nope is not a quantity",
         "topics/beta: analysis gone is not a method",
-        "configs/alpha-base/alpha: provides wind-share, which has no recipe",
-        "configs/alpha-base/alpha: provides nope, not a quantity",
-        "configs/alpha-variant/alpha: based_on gone is not a config",
-        "runs/alpha-base/alpha: config gone is not a config",
     ]
 
 

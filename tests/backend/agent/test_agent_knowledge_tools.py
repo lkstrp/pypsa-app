@@ -20,7 +20,6 @@ from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.models import Project, User
 from pypsa_app.backend.schemas.models import ModelSummary
 from pypsa_app.backend.schemas.questions import QuestionDraft
-from pypsa_app.backend.schemas.turn import ProjectDirInfo
 from pypsa_app.backend.services.study.asks import _check_draft
 from pypsa_app.backend.workdir.paths import project_dir
 from tests.support.agent import (
@@ -43,7 +42,6 @@ KNOWLEDGE_TOOLS = {
     "list_topics",
     "get_topic_card",
     "get_topic_approach",
-    "find_runs",
     "list_carriers",
     "get_carrier",
     "get_method",
@@ -403,136 +401,6 @@ async def test_topic_approach_of_an_uncovered_topic_is_a_note(deps: TurnDeps) ->
 
     assert found["card"] is None
     assert found["note"].startswith("alpha has no approach for this topic")
-
-
-# --- runs -------------------------------------------------------------------
-
-
-async def test_find_runs_lists_each_config_with_its_runs(deps: TurnDeps) -> None:
-    rows = await knowledge_tools.find_runs(run_context(deps))
-
-    assert [row["id"] for row in rows] == ["alpha-base", "alpha-variant"]
-    base, variant = rows
-    assert base["status"] == "solved"
-    assert base["missing"] == []
-    assert base["estimate"] == {"cpu_hours": 10.0, "wall_hours": 2.0}
-    assert base["runs"] == [
-        {
-            "name": "alpha-base",
-            "ref": "ee7c6d86",
-            "weather_year": 2013,
-            "status": "solved",
-            "horizons": [2030],
-            "files": ["results/alpha-base/networks/solved_2030.nc"],
-            "files_in": None,
-            "known_issues": ["One horizon only."],
-            "stale_ref": False,
-        }
-    ]
-    # a variation shows the fields it leaves out as its root has them
-    assert variant["status"] == "proposed"
-    assert variant["based_on"] == "alpha-base"
-    assert variant["regions"] == 5
-    assert variant["countries"] == 2
-    assert variant["provides"] == ["system-cost"]
-    assert variant["estimate"] == {"cpu_hours": 8.0, "wall_hours": 2.0}
-    assert variant["changes"][0]["key"] == "run.name"
-
-
-async def test_find_runs_ranks_by_the_quantities_a_topic_needs(
-    deps: TurnDeps, tmp_path: Path
-) -> None:
-    root = tree_copy(tmp_path)
-    topic = root / "general" / "topics" / "alpha.md"
-    topic.write_text(
-        topic.read_text().replace(
-            "- id: system-cost\n", "- id: system-cost\n- id: wind-share\n"
-        )
-    )
-    variant = root / "models" / "alpha" / "configs" / "alpha-variant.yaml"
-    variant.write_text(variant.read_text() + "provides: [system-cost, wind-share]\n")
-    open_tree(deps, root)
-
-    rows = await knowledge_tools.find_runs(run_context(deps), "alpha")
-
-    assert [(row["id"], row["missing"]) for row in rows] == [
-        ("alpha-variant", []),
-        ("alpha-base", ["wind-share"]),
-    ]
-
-
-async def test_find_runs_sees_the_files_a_project_holds_and_a_stale_ref(
-    deps: TurnDeps, tmp_path: Path
-) -> None:
-    root = tree_copy(tmp_path)
-    run = root / "models" / "alpha" / "runs" / "alpha-base.yaml"
-    run.write_text(
-        run.read_text().replace(
-            "workflow_ref: ee7c6d86e475ee17a6af6d49ebf5ba8118b16723",
-            "workflow_ref: 0123456789abcdef0123456789abcdef01234567",
-        )
-    )
-    open_tree(deps, root)
-    workdir = tmp_path / "project"
-    solved = workdir / "results" / "alpha-base" / "networks" / "solved_2030.nc"
-    solved.parent.mkdir(parents=True)
-    solved.write_bytes(b"abc")
-    deps.project = ProjectDirInfo(
-        project_id=deps.project.project_id, workdir=str(workdir)
-    )
-
-    rows = await knowledge_tools.find_runs(run_context(deps))
-
-    assert rows[0]["runs"][0]["files_in"] == "project"
-    assert rows[0]["runs"][0]["stale_ref"] is True
-
-    solved.write_bytes(b"ab")
-    rows = await knowledge_tools.find_runs(run_context(deps))
-
-    assert rows[0]["runs"][0]["files_in"] is None
-
-
-def _registered(data_dir: Path, content: bytes) -> Path:
-    """The fixture run's one solved file in the instance's folder of registered runs."""
-    settings_override(mode="local", app={"data_dir": str(data_dir)})
-    root = data_dir / "registered-runs" / "alpha"
-    solved = root / "results" / "alpha-base" / "networks" / "solved_2030.nc"
-    solved.parent.mkdir(parents=True)
-    solved.write_bytes(content)
-    return root
-
-
-@pytest.mark.parametrize(
-    ("shared", "held", "mode", "files_in"),
-    [
-        pytest.param(b"abc", None, "local", "instance", id="shared-folder"),
-        pytest.param(b"abc", b"abc", "local", "project", id="project-wins"),
-        pytest.param(b"ab", None, "local", None, id="shared-file-of-another-size"),
-        pytest.param(b"abc", None, "server", None, id="server-mode-never-sees-it"),
-    ],
-)
-async def test_find_runs_says_where_the_solved_files_are(
-    deps: TurnDeps,
-    tmp_path: Path,
-    shared: bytes,
-    held: bytes | None,
-    mode: str,
-    files_in: str | None,
-) -> None:
-    _registered(tmp_path / "data", shared)
-    settings_override(mode=mode, app={"data_dir": str(tmp_path / "data")})
-    if held is not None:
-        workdir = tmp_path / "project"
-        solved = workdir / "results" / "alpha-base" / "networks" / "solved_2030.nc"
-        solved.parent.mkdir(parents=True)
-        solved.write_bytes(held)
-        deps.project = ProjectDirInfo(
-            project_id=deps.project.project_id, workdir=str(workdir)
-        )
-
-    rows = await knowledge_tools.find_runs(run_context(deps))
-
-    assert rows[0]["runs"][0]["files_in"] == files_in
 
 
 # --- carriers ---------------------------------------------------------------
@@ -1020,7 +888,6 @@ async def test_index_drops_with_a_warning_on_a_malformed_card(
     [
         ("get_data_quality", ("DE",)),
         ("get_input_figures", ("alpha-base",)),
-        ("find_runs", ()),
     ],
 )
 async def test_per_model_tools_error_without_a_model(

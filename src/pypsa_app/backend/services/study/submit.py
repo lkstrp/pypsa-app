@@ -8,6 +8,7 @@ own transaction.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -66,15 +67,16 @@ async def submit_bundle(
     await ensure_workdir(db, project)
 
     study = open_study(db, session)
-    gated = gate(db, study, project)
+    # A reference reads the Katalog over HTTP.
+    gated = await asyncio.to_thread(gate, db, study, project)
     if gated.bundle is None or gated.verdict.failed:
         raise UnprocessableError(gated.verdict.fail_lines())
-    if require_review and (refusal := review_refusal(study)) is not None:
+    config = gated.config_to_fold()
+    reference = gated.reference.run if gated.reference is not None else None
+    if require_review and (refusal := review_refusal(study, reference)) is not None:
         raise UnprocessableError(refusal)
     bundle = gated.bundle
-    spec = build_run_spec(
-        project_dir(project), gated.profile, bundle, gated.reference_config
-    )
+    spec = build_run_spec(project_dir(project), gated.profile, bundle, config)
 
     run_id = uuid.uuid4()
     study_run = StudyRun(

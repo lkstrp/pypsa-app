@@ -169,7 +169,7 @@ demand_dimensions:
 
 Electricity demand is measured hourly national load (ENTSO-E, OPSD, NESO for GB, 2010 to 2025), gap-filled and spread over the regions: by the EU27 energy-atlas raster, by local statistics in GB, by NUTS3 GDP and population elsewhere. attach_load (inside compose_network) multiplies it by load.scaling_factor and adds one Load per bus, carrier electricity. In nwe-power-50 the load is the 2013 weather year's, unscaled.
 
-It is one total per country: households, services and industry are not apart in a power-only run, and there is no future projection beyond the scaling factor. One country's growth or a new consumer at one place is a two-line edit in attach_load (entries above), run from a registered run.
+It is one total per country: households, services and industry are not apart in a power-only run, and there is no future projection beyond the scaling factor. One country's growth or a new consumer at one place is a two-line edit in attach_load (entries above), run from a Katalog run.
 
 ## Mechanism
 

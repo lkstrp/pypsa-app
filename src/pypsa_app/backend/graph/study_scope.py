@@ -21,6 +21,7 @@ node = Interactive(
     tools=(
         "study_specs",
         "knowledge",
+        "katalog",
         "policy",
         "documents",
         "networks",

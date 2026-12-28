@@ -630,14 +630,14 @@ def test_a_file_vanishing_before_its_stat_is_404(
 ) -> None:
     _db, project, app = local
     put_file(project, "out/gone.csv", b"abc")
-    real = file_links._tier_blob_digest
+    real = file_links.tier_blob_digest
 
     def vanish(target: Path) -> str | None:
         if target.name == "gone.csv":
             target.unlink()
         return real(target)
 
-    monkeypatch.setattr(file_links, "_tier_blob_digest", vanish)
+    monkeypatch.setattr(file_links, "tier_blob_digest", vanish)
 
     assert one(app, project, path="out/gone.csv")["status"] == 404
 

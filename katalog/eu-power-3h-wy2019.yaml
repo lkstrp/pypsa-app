@@ -1,0 +1,105 @@
+id: eu-power-3h-wy2019
+version: 1
+model: pypsa-eur
+title: Europe, power only, myopic pathway 2025-2040, weather year 2019
+description: The electricity system alone (34 countries, 120 regions) solved as a myopic pathway 2025 to 2040 at 3-hourly resolution under a carbon price set in the config.
+contributor: PyPSA-App maintainers
+countries: 34
+regions: 120
+resolution: 3-hourly
+sectors:
+- power
+foresight: myopic
+horizons:
+- 2025
+- 2030
+- 2035
+- 2040
+weather_year: 2019
+carbon: 'Carbon price set in the config: 70, 120, 487 and 700 EUR/t for 2025 to 2040 (2035 and 2040 copied from the sector-coupled run); no emissions cap.'
+provides:
+- optimal-capacity
+- system-cost
+- energy-balance
+- electricity-price
+- site-electricity-price
+- carbon-price
+limitations:
+- 'The carbon path is borrowed: 2035 and 2040 take the sector-coupled run''s shadow prices.'
+- Prices in 2035 and 2040 sit on two levels, with little in between.
+- Germany builds little and imports over a quarter of its electricity (2030).
+- 'There is no gas price: a power-only model has no gas bus; fuel costs come from the cost tables.'
+known_issues:
+- Solved before the pin moved to d99241aa. That commit and the one before it change no solved network (one drops a list from a file Snakemake does not read, one repairs a crash of the availability raster rule), so a stale_ref on this run is no difference in the model.
+- 'Each weather year is its own pathway: the fleet built in earlier horizons follows that year''s weather, so a difference to the 2013 run mixes weather and investment.'
+- Regions are the 2013 run's 120, read from its busmap.
+- Nobody recorded the demand year (load.fixed_year) with this run.
+source:
+  repository: https://github.com/LukasFrankenQ/pypsa-eur
+  commit: b52ce08886476a9a7fc67ac137e8c435b770c598
+solved: 2026-12-01
+estimate:
+  cpu_hours: 30
+config:
+  run:
+    name: eu-power-3h-wy2019
+    disable_progressbar: true
+  foresight: myopic
+  planning_horizons:
+  - 2025
+  - 2030
+  - 2035
+  - 2040
+  sector:
+    enabled: false
+  clustering:
+    cluster_network:
+      n_clusters: 120
+    temporal:
+      averaging: 3h
+  costs:
+    emission_prices:
+      enable: true
+      co2:
+        2025: 70
+        2030: 120
+        2035: 487
+        2040: 700
+  co2_budget:
+    relative: false
+    upper:
+    lower:
+  electricity:
+    transmission_limit:
+      2025: v1.0
+      2030: v1.25
+      2035: vopt
+      2040: vopt
+  solving:
+    solver_options:
+      gurobi-default:
+        threads: 16
+    mem_mb: 120000
+    runtime: 24h
+  snapshots:
+    start: 2019-01-01 00:00
+    end: 2019-12-31 23:00
+  atlite:
+    default_cutout: europe-2019-sarah3-era5
+files:
+- path: networks/solved_2025.nc
+  horizon: 2025
+  size: 135233674
+  sha256: c68f6579133af286f95ed6c03b3c46b1eee667bd0c952c70ee94ca65fb13a176
+- path: networks/solved_2030.nc
+  horizon: 2030
+  size: 144111181
+  sha256: 94e79cf746787356f44cbcf57c47f8eba1bc099aca5966c187f7299dcbb8b4b9
+- path: networks/solved_2035.nc
+  horizon: 2035
+  size: 145230487
+  sha256: 827994ce64bc8d1d8a008d150d62f3afcf1d51fde666663176546b0b6f35c3d4
+- path: networks/solved_2040.nc
+  horizon: 2040
+  size: 150559879
+  sha256: f6b4ca83847957019d28f9bd1591873bdf1834248377b755ced73e2a3499ec39

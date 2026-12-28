@@ -82,6 +82,12 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 | `PYPSA_APP_NETWORKS_IMPORT_TIMEOUT` | Seconds a network import from a URL may take in total before it is abandoned | `1800` | server | live |
 | `PYPSA_APP_NETWORKS_RECORD_CACHE_SIZE` | Open network records kept per process; eviction drops the least recently opened one, closing it once idle. | `8` | both | boot |
 
+## Katalog
+
+| Variable | Description | Default | Mode | Editable |
+|----------|-------------|---------|------|----------|
+| `PYPSA_APP_KATALOG_URL` | Public address of the Katalog, the catalog of solved runs, empty turns it off | `` | both | live |
+
 ## Worker
 
 | Variable | Description | Default | Mode | Editable |

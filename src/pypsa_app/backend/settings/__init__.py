@@ -34,6 +34,7 @@ from pypsa_app.backend.settings.common import (
     env_var,
 )
 from pypsa_app.backend.settings.infra import InfraSettings
+from pypsa_app.backend.settings.katalog import KatalogSettings
 from pypsa_app.backend.settings.layers import (
     REGISTRATION_VERIFICATION_FIELDS,
     boot_base,
@@ -117,6 +118,7 @@ __all__ = [
     "FileHostKey",
     "InfraSettings",
     "JobKind",
+    "KatalogSettings",
     "LlmPrice",
     "NetworksSettings",
     "RunsSettings",

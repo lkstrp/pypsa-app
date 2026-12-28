@@ -27,6 +27,7 @@ from pypsa_app.backend.services.networks.scan import (
 )
 from pypsa_app.backend.services.networks.verdicts import set_verdict
 from pypsa_app.backend.workdir import uploads as workdir_uploads
+from pypsa_app.backend.workdir.networks import scan_networks
 from pypsa_app.backend.workdir.paths import project_dir, store_dir
 from pypsa_app.backend.workdir.uploads import (
     finish_staged_upload,
@@ -377,3 +378,25 @@ def test_a_record_whose_lazy_source_is_ahead_of_its_walk_row_is_no_orphan(
 
     assert listing.orphans == []
     assert record in {e.path for e in listing.entries}
+
+
+@pytest.mark.parametrize("fetched", [True, False], ids=["fetched", "dangling"])
+def test_a_source_linked_into_the_store_is_scanned_with_its_digest(
+    env, *, fetched: bool
+) -> None:
+    _db, project, root = env
+    digest = "a" * 64
+    blob = Path(tier_root(str(store_dir()))) / "objects" / digest[:2] / digest
+    if fetched:
+        blob.parent.mkdir(parents=True, exist_ok=True)
+        blob.write_bytes(b"network")
+    (root / "linked.nc").symlink_to(blob)
+    save_state(root, 1, {"linked.nc": [1, 7, 7, digest]})
+    (root / "plain.nc").write_bytes(b"network")
+
+    sources = scan_networks(project).sources
+
+    assert {s.path: s.digest for s in sources} == {
+        "linked.nc": digest,
+        "plain.nc": None,
+    }

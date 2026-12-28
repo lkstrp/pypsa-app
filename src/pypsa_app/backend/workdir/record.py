@@ -46,7 +46,7 @@ ACCEPTED_SOURCE_SUFFIXES = ", ".join(sorted(SUPPORTED_SOURCE_SUFFIXES))
 # A record sits next to its source with the source's suffix swapped for this one.
 RECORD_SUFFIX = ".record"
 
-_MANIFEST = "manifest.json"
+MANIFEST_FILE = "manifest.json"
 _STAMP_KEY = "pypsa_app"
 
 # Publishing swaps directories by rename, and two conversions of one source can
@@ -181,6 +181,7 @@ class ConversionStamp(BaseModel):
     source_path: str | None = None
     source_size: int | None = None
     source_mtime_ns: int | None = None
+    source_sha256: str | None = None
     run_id: str | None = None
     currency: str | None = None
 
@@ -188,7 +189,7 @@ class ConversionStamp(BaseModel):
 def _read_manifest(record_dir: Path) -> dict[str, Any] | None:
     """Return the raw manifest JSON, `None` when absent or unreadable."""
     try:
-        data = json.loads((record_dir / _MANIFEST).read_text())
+        data = json.loads((record_dir / MANIFEST_FILE).read_text())
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
@@ -228,7 +229,8 @@ def read_stamp(record_dir: Path) -> ConversionStamp | None:
 
 def record_version(record_dir: Path) -> str:
     """Return an opaque token that changes whenever the record is rewritten."""
-    return str((record_dir / _MANIFEST).stat().st_mtime_ns)
+    # A linked manifest points at a store file, all of which carry one mtime.
+    return str((record_dir / MANIFEST_FILE).lstat().st_mtime_ns)
 
 
 def convert_to_record(  # noqa: PLR0913
@@ -242,6 +244,7 @@ def convert_to_record(  # noqa: PLR0913
     display_name: str,
     replace: bool,
     currency: str | None,
+    source_sha256: str | None = None,
 ) -> ConversionStamp:
     """Convert the network file `source` into a stamped record at `dest`.
 
@@ -261,6 +264,7 @@ def convert_to_record(  # noqa: PLR0913
         source_path=source_path,
         source_size=stat.st_size,
         source_mtime_ns=stat.st_mtime_ns,
+        source_sha256=source_sha256,
         run_id=str(run_id) if run_id else None,
         currency=currency,
     )
@@ -317,11 +321,13 @@ def _has_network_node(path: Path) -> bool:
 
 
 def _has_network_sheet(path: Path) -> bool:
-    book = openpyxl.load_workbook(path, read_only=True)
-    try:
-        return "network" in book.sheetnames
-    finally:
-        book.close()
+    # openpyxl refuses a path without the suffix, as a store file is, not a stream.
+    with path.open("rb") as stream:
+        book = openpyxl.load_workbook(stream, read_only=True)
+        try:
+            return "network" in book.sheetnames
+        finally:
+            book.close()
 
 
 _SNIFFERS = {
@@ -331,13 +337,14 @@ _SNIFFERS = {
 }
 
 
-def is_network_source(path: Path) -> bool:
+def is_network_source(path: Path, name: str = "") -> bool:
     """Return whether `path` looks like a PyPSA network, from its header alone.
 
     Never raises, and opens no other file that `path` names. A network that does name
-    one is still a source, as its conversion then says why it is refused.
+    one is still a source, as its conversion then says why it is refused. `name` gives
+    the suffix of a content store file, which has none.
     """
-    sniff = _SNIFFERS.get(path.suffix.lower())
+    sniff = _SNIFFERS.get((path.suffix or Path(name).suffix).lower())
     if sniff is None:
         return False
     try:

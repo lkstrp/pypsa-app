@@ -30,7 +30,9 @@ from pypsa_app.backend.settings import (
     settings,
 )
 from pypsa_app.cli import SOURCE_ROOT, _redact_url, main
+from tests.support import s3
 from tests.support.git import mark_checkout
+from tests.support.katalog import write_run
 from tests.support.settings import BUCKET_ENV, settings_override
 
 
@@ -634,3 +636,100 @@ def test_occupied_port_exits_nonzero(tmp_path: Path):
 
     assert proc.returncode != 0, proc.stdout + proc.stderr
     assert "address already in use" in (proc.stdout + proc.stderr).lower()
+
+
+KATALOG_ENV = (
+    "KATALOG_S3_ENDPOINT",
+    "KATALOG_S3_BUCKET",
+    "KATALOG_S3_REGION",
+    "KATALOG_S3_ACCESS_KEY_ID",
+    "KATALOG_S3_SECRET_ACCESS_KEY",
+)
+
+
+@pytest.fixture
+def katalog_bucket(monkeypatch: pytest.MonkeyPatch):
+    """The bucket the `katalog` commands reach through their environment."""
+    with s3.store_bucket("katalog") as bucket:
+        store = s3.settings_for(bucket)["store"]
+        values = (
+            # moto answers on AWS's own address.
+            store["bucket_endpoint"] or "https://s3.amazonaws.com",
+            bucket.name,
+            store["bucket_region"],
+            store["bucket_access_key_id"],
+            store["bucket_secret_access_key"],
+        )
+        for name, value in zip(KATALOG_ENV, values, strict=True):
+            monkeypatch.setenv(name, value)
+        yield bucket
+
+
+def _katalog(*args: object, exit_code: int = 0) -> str:
+    result = CliRunner().invoke(main, ["katalog", *map(str, args)])
+    assert result.exit_code == exit_code, result.output
+    return result.output
+
+
+@pytest.mark.parametrize("command", [["clean"], ["withdraw", "a", "--reason", "r"]])
+def test_katalog_names_every_missing_variable(
+    command: list[str], monkeypatch: pytest.MonkeyPatch
+):
+    for name in KATALOG_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("KATALOG_S3_BUCKET", "b")
+
+    output = _katalog(*command, exit_code=1)
+
+    assert all(name in output for name in KATALOG_ENV if name != "KATALOG_S3_BUCKET")
+    assert "KATALOG_S3_BUCKET" not in output
+
+
+def test_katalog_publishes_withdraws_and_cleans(katalog_bucket, tmp_path: Path):
+    entry = write_run(tmp_path, "alpha")
+    network = tmp_path / "alpha" / "networks" / "solved_2030.nc"
+    size = network.stat().st_size
+
+    output = _katalog("publish", entry, "--files", tmp_path, "--dry-run")
+    assert f"({size} bytes)" in output
+    assert "nothing changed" in output
+    assert katalog_bucket.list_objects("") == []
+
+    _katalog("publish", entry, "--files", tmp_path)
+    assert katalog_bucket.get_bytes("index.json")
+
+    assert "needs a higher version" in _katalog(
+        "publish",
+        write_run(tmp_path, "alpha", title="New"),
+        "--files",
+        tmp_path,
+        exit_code=1,
+    )
+    assert "withdrawn alpha v1" in _katalog("withdraw", "alpha", "--reason", "bad")
+    katalog_bucket.put_bytes("objects/" + "f" * 64, b"orphan")
+    _katalog("clean")
+    assert katalog_bucket.get_bytes("objects/" + "f" * 64), "not yet 30 days old"
+
+
+def test_katalog_reports_a_bucket_that_refuses(
+    katalog_bucket, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("KATALOG_S3_BUCKET", "nowhere")
+
+    assert "bucket" in _katalog("clean", exit_code=1)
+
+
+def test_katalog_reports_invalid_bucket_settings(
+    katalog_bucket, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("KATALOG_S3_ENDPOINT", "not a url")
+
+    assert "invalid bucket settings" in _katalog("clean", exit_code=1)
+
+
+def test_katalog_files_prints_the_entry_block(tmp_path: Path):
+    write_run(tmp_path, "alpha")
+
+    output = _katalog("files", tmp_path / "alpha")
+
+    assert "path: networks/solved_2030.nc" in output

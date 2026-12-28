@@ -20,3 +20,4 @@ prune backend
 prune data
 prune .venv
 prune dist
+prune katalog
