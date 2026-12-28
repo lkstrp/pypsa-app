@@ -635,6 +635,11 @@ def test_a_launch_with_execution_on_but_no_backend_says_how_to_add_one(
 def test_a_launch_by_a_member_without_a_backend_says_to_ask_an_admin(
     app: FastAPI, db: Session, tmp_path: Path
 ) -> None:
+    settings_override(
+        mode="server",
+        runs={**EXEC_HOST_SETTINGS["runs"], "exec_runtime": "microvm"},
+    )
+    assert settings.runs_enabled is True
     add_allowlist_row(db, _add_hpc_backend(db), add_user(db))
 
     _, res = _launch(app, db, tmp_path, add_user(db))
