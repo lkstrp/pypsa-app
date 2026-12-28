@@ -40,7 +40,6 @@ def _isolate_env():
     saved = dict(os.environ)
     for key in (
         "PYPSA_APP_MODE",
-        "PYPSA_APP_APP_DATA_DIR",
         "PYPSA_APP_APP_BIND_HOST",
         "PYPSA_APP_APP_PORT",
         *(env_var(f) for f in out_of_scope_fields("local")),

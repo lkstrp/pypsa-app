@@ -7,7 +7,20 @@ the fixtures that touch app state import it inside their body, only once some
 test module already did.
 """
 
+# ruff: noqa: E402 the environment is set up between the imports
+
 import os
+
+from tests.support.data_folder import (
+    _data_folder_untouched,  # noqa: F401
+    _data_folder_untouched_at_end,  # noqa: F401
+    install_guard,
+    isolate,
+)
+
+# Before any import can build the settings, like the variable below.
+isolate()
+install_guard()
 
 # No test fetches map tiles: set before any import can build the settings, so
 # every Settings() the suite builds draws the chart maps without their

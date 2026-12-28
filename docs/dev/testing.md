@@ -13,6 +13,8 @@ daemon, a KVM host or the compose stack. Markers and their defaults are in `pypr
   `add_project`, `add_member`) for users and projects, and the session helpers in `tests/support`.
 - A status-only or existence-only test is redundant when another test already covers its path.
 - There is no line-count or file-size rule.
+- The session's data folder is temporary (`tests/support/data_folder.py`), and touching the real one
+  fails the test.
 
 ## Costly setup
 
