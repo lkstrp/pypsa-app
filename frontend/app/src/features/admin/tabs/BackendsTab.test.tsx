@@ -19,6 +19,7 @@ const backend = (id: string, allowlist: string[] = [], isActive = true): Backend
   name: `backend-${id}`,
   is_active: isActive,
   allowlist_user_ids: allowlist,
+  open_to_members: true,
   created_at: "2026-01-01T00:00:00Z",
 })
 
@@ -34,6 +35,19 @@ describe("BackendsTab", () => {
     expect(screen.getByText("2 users")).toBeInTheDocument()
     expect(screen.getByRole("columnheader", { name: "Created" })).toBeInTheDocument()
     expect(screen.getByRole("columnheader", { name: "Name" })).toBeInTheDocument()
+  })
+
+  it("counts a single allowlisted user in the singular", async () => {
+    http.route("/api/v1/admin/backends", [backend("b1", ["u1"])])
+    renderApp(<BackendsTab />, { stub: http })
+    expect(await screen.findByText("1 user")).toBeInTheDocument()
+  })
+
+  it("reads Admins only for an empty allowlist that is closed to members", async () => {
+    http.route("/api/v1/admin/backends", [{ ...backend("b1"), open_to_members: false }])
+    renderApp(<BackendsTab />, { stub: http })
+    expect(await screen.findByText("Admins only")).toBeInTheDocument()
+    expect(screen.queryByText("All members")).not.toBeInTheDocument()
   })
 
   it("renders skeleton rows while the list is pending", () => {

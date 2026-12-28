@@ -1,12 +1,16 @@
-"""Check a rendered compose model: the service set and the exec-host isolation.
+"""Check a rendered compose model: the service set, exec-host isolation and runtime.
 
 The exec host is the only service with KVM, VM settings, the guest image and the
 `runner` volume. It shares the `exec` network with the api and the worker alone, who
 alone share the `data` network with Postgres and Redis. Redis requires a password.
-Usage: `python3 -I tools/check_compose.py [rendered.json]`.
+With `--runtime`, the exec host runs it and the api and worker expect it.
+Usage: `python3 -I tools/check_compose.py [rendered.json] [--runtime name]`.
 Stdlib only, so it runs under `python -I`.
 """
 
+from __future__ import annotations
+
+import argparse
 import json
 import re
 import shlex
@@ -32,14 +36,20 @@ NETWORK_MEMBERS = {
 SEALED = frozenset({"postgres", "redis", EXEC_HOST})
 REDIS = "redis"
 REDIS_PASSWORD_FLAG = "--requirepass"  # noqa: S105 a flag name
-MAX_ARGV = 2
+# The variable each service reads the runtime from.
+RUNTIME_ENV = {
+    EXEC_HOST: "EXEC_RUNTIME",
+    "api": "PYPSA_APP_RUNS_EXEC_RUNTIME",
+    "worker": "PYPSA_APP_RUNS_EXEC_RUNTIME",
+}
 
 
-def _env_keys(service: dict[str, Any]) -> list[str]:
+def _env(service: dict[str, Any]) -> dict[str, Any]:
     env = service.get("environment") or {}
     if isinstance(env, dict):
-        return list(env)
-    return [str(item).split("=", 1)[0] for item in env]
+        return env
+    pairs = (str(item).partition("=") for item in env)
+    return {key: value for key, _, value in pairs}
 
 
 def _device_paths(service: dict[str, Any]) -> list[str]:
@@ -108,8 +118,16 @@ def _requires_password(service: dict[str, Any]) -> bool:
     return bool(after and after[0].strip()) and not after[0].startswith("--")
 
 
-def check(render: dict[str, Any]) -> list[str]:
-    """Return one line per isolation violation in a rendered compose model."""
+def _runtime_violations(services: dict[str, Any], runtime: str) -> list[str]:
+    return [
+        f"{name}: env {key} is not {runtime}"
+        for name, key in RUNTIME_ENV.items()
+        if name in services and _env(services[name]).get(key) != runtime
+    ]
+
+
+def check(render: dict[str, Any], runtime: str | None = None) -> list[str]:
+    """Return one line per violation in a rendered compose model."""
     violations = []
     protected = _exec_only_sources(render)
     services = render.get("services", {})
@@ -120,6 +138,8 @@ def check(render: dict[str, Any]) -> list[str]:
         f"services: unexpected {name}"
         for name in sorted(services.keys() - CORE_SERVICES - TEST_SERVICES)
     )
+    if runtime is not None:
+        violations.extend(_runtime_violations(services, runtime))
     for name, service in services.items():
         violations.extend(_network_violations(name, service))
         # The value stays out of the message.
@@ -132,7 +152,7 @@ def check(render: dict[str, Any]) -> list[str]:
                 violations.append(f"{name}: /dev/kvm device outside {EXEC_HOST}")
             violations.extend(
                 f"{name}: env {key} outside {EXEC_HOST}"
-                for key in _env_keys(service)
+                for key in _env(service)
                 if EXEC_ONLY_ENV.match(key)
             )
             for source, _ in _volumes(service):
@@ -152,7 +172,7 @@ def check(render: dict[str, Any]) -> list[str]:
             continue
         violations.extend(
             f"{name}: env {key} must not be set"
-            for key in _env_keys(service)
+            for key in _env(service)
             if EXEC_HOST_FORBIDDEN_ENV.match(key)
         )
         violations.extend(
@@ -164,15 +184,16 @@ def check(render: dict[str, Any]) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    """Check the render in `argv[1]` (or stdin) and return the exit code."""
-    if len(argv) > MAX_ARGV:
-        sys.stderr.write("usage: tools/check_compose.py [rendered.json]\n")
-        return 2
-    if len(argv) == MAX_ARGV:
-        render = json.loads(Path(argv[1]).read_text())
+    """Check the render file named in `argv` (or stdin) and return the exit code."""
+    parser = argparse.ArgumentParser(prog="tools/check_compose.py")
+    parser.add_argument("render", nargs="?", type=Path)
+    parser.add_argument("--runtime")
+    args = parser.parse_args(argv[1:])
+    if args.render:
+        render = json.loads(args.render.read_text())
     else:
         render = json.load(sys.stdin)
-    violations = check(render)
+    violations = check(render, args.runtime)
     for line in violations:
         sys.stderr.write(line + "\n")
     return 1 if violations else 0

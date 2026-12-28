@@ -119,7 +119,7 @@ def test_put_api_key_persists_and_survives_new_session(
     assert body["has_api_key"] is True
     assert body["configured"] is True
     with new_session() as db:
-        stored = runtime_settings.load_overrides(db).get("agent.llm_api_key")
+        stored = runtime_settings.load_overrides(db).values.get("agent.llm_api_key")
         assert stored == "sk-secret"
 
 
@@ -168,7 +168,9 @@ def test_put_null_clears_override_back_to_env(
     assert body["has_api_key"] is False
     assert body["configured"] is False
     with new_session() as db:
-        assert runtime_settings.load_overrides(db).get("agent.llm_api_key") is None
+        assert (
+            runtime_settings.load_overrides(db).values.get("agent.llm_api_key") is None
+        )
 
 
 def test_put_blank_base_url_is_cleared_like_null(
@@ -181,7 +183,9 @@ def test_put_blank_base_url_is_cleared_like_null(
     assert res.status_code == 200, res.text
     assert res.json()["base_url"] == "https://openrouter.ai/api/v1"
     with new_session() as db:
-        assert runtime_settings.load_overrides(db).get("agent.llm_base_url") is None
+        assert (
+            runtime_settings.load_overrides(db).values.get("agent.llm_base_url") is None
+        )
 
 
 def test_put_to_a_pinned_base_url_is_422_naming_the_field(

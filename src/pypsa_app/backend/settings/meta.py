@@ -29,6 +29,7 @@ __all__ = [
     "DOMAINS",
     "FIELDS",
     "FIELD_EDITABLE",
+    "FIELD_RESTRICTS",
     "FIELD_SCOPES",
     "FIELD_SECRETS",
     "Control",
@@ -83,6 +84,7 @@ class FieldSpec:
     editable: Editable
     category: str
     secret: bool
+    restricts: bool
     env_var: str
 
 
@@ -105,6 +107,7 @@ def _spec(name: str, domain: str | None, field: str, info: FieldInfo) -> FieldSp
         editable=editable,
         category=str(marker.get("category", "")),
         secret=marker.get("secret") is True,
+        restricts=marker.get("restricts") is True,
         env_var=env_var(name),
     )
 
@@ -140,6 +143,13 @@ FIELD_EDITABLE: Mapping[str, Editable] = MappingProxyType(
     {n: s.editable for n, s in _FIELDS.items()}
 )
 FIELD_SECRETS: frozenset[str] = frozenset(n for n, s in _FIELDS.items() if s.secret)
+
+# Who gets in, what they see, how often they may ask, whether they pay, which
+# hosts a served page may reach, which paths stay out of the store and how long
+# a finished run's token, a file link or a presigned bucket URL stays valid.
+FIELD_RESTRICTS: frozenset[str] = frozenset(
+    n for n, s in _FIELDS.items() if s.restricts
+)
 
 _ACRONYMS = {
     "llm": "LLM",

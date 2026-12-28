@@ -1764,6 +1764,10 @@
       "title": "Name",
       "type": "string"
      },
+     "open_to_members": {
+      "title": "Open To Members",
+      "type": "boolean"
+     },
      "updated_at": {
       "anyOf": [
        {
@@ -1782,7 +1786,8 @@
      "name",
      "is_active",
      "created_at",
-     "allowlist_user_ids"
+     "allowlist_user_ids",
+     "open_to_members"
     ],
     "title": "BackendResponse",
     "type": "object"
@@ -15902,6 +15907,10 @@
       "title": "Currency",
       "type": "string"
      },
+     "exec_enabled": {
+      "title": "Exec Enabled",
+      "type": "boolean"
+     },
      "feedback_enabled": {
       "title": "Feedback Enabled",
       "type": "boolean"
@@ -15990,6 +15999,7 @@
      "currency",
      "auth_enabled",
      "runs_enabled",
+     "exec_enabled",
      "agent",
      "node_models",
      "agent_models",

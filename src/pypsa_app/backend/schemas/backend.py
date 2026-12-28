@@ -22,6 +22,8 @@ class BackendResponse(BackendPublicResponse):
     created_at: datetime
     updated_at: datetime | None = None
     allowlist_user_ids: list[uuid.UUID]
+    # Whether an empty user list opens it to every member.
+    open_to_members: bool
 
 
 class BackendAllowlistUpdate(BaseModel):

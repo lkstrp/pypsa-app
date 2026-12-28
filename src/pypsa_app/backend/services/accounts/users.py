@@ -318,8 +318,8 @@ def set_backend_allowlist(
     """Replace ``backend``'s whole allowlist atomically.
 
     An unknown id 404s before anything is written. An empty list clears the
-    allowlist, reopening the backend to every member. The audit event fires
-    only when the set actually changed.
+    allowlist, which leaves the backend as open as one that never had a list.
+    The audit event fires only when the set actually changed.
     """
     unique_ids = list(dict.fromkeys(user_ids))
     users = [get_user_or_raise(db, user_id) for user_id in unique_ids]

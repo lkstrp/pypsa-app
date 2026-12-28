@@ -14,6 +14,7 @@ class AuthSettings(BaseModel):
         le=10**9,
         description="Session time-to-live in seconds (default: 7 days)",
         json_schema_extra={
+            "restricts": True,
             "scope": "server",
             "editable": "live",
             "category": "Authentication",
@@ -24,6 +25,7 @@ class AuthSettings(BaseModel):
         default=False,
         description="Allow self-service account registration in server mode.",
         json_schema_extra={
+            "restricts": True,
             "scope": "server",
             "editable": "live",
             "category": "Authentication",
@@ -37,6 +39,7 @@ class AuthSettings(BaseModel):
             "in. Off activates new accounts immediately."
         ),
         json_schema_extra={
+            "restricts": True,
             "scope": "server",
             "editable": "live",
             "category": "Authentication",
@@ -51,6 +54,7 @@ class AuthSettings(BaseModel):
             "before the account is created. Needs SMTP (PYPSA_APP_AUTH_SMTP_HOST)."
         ),
         json_schema_extra={
+            "restricts": True,
             "scope": "server",
             "editable": "live",
             "category": "Authentication",
@@ -112,6 +116,7 @@ class AuthSettings(BaseModel):
             "a matching federated identity to already exist."
         ),
         json_schema_extra={
+            "restricts": True,
             "scope": "server",
             "editable": "live",
             "category": "Authentication",
@@ -123,6 +128,7 @@ class AuthSettings(BaseModel):
         default=False,
         description=("Disable password login."),
         json_schema_extra={
+            "restricts": True,
             "scope": "server",
             "editable": "live",
             "category": "Authentication",
@@ -214,6 +220,7 @@ class AuthSettings(BaseModel):
             "responses report it false even where the row still carries it."
         ),
         json_schema_extra={
+            "restricts": True,
             "scope": "server",
             "editable": "live",
             "category": "Sharing",
@@ -228,6 +235,7 @@ class AuthSettings(BaseModel):
             "email match."
         ),
         json_schema_extra={
+            "restricts": True,
             "scope": "server",
             "editable": "live",
             "category": "Sharing",

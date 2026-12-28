@@ -80,11 +80,13 @@ def _compliant() -> dict[str, Any]:
     }
 
 
-def _run(tmp_path: Path, render: dict[str, Any]) -> subprocess.CompletedProcess[str]:
+def _run(
+    tmp_path: Path, render: dict[str, Any], *args: str
+) -> subprocess.CompletedProcess[str]:
     path = tmp_path / "render.json"
     path.write_text(json.dumps(render))
     return subprocess.run(
-        [sys.executable, "-I", str(SCRIPT), str(path)],
+        [sys.executable, "-I", str(SCRIPT), str(path), *args],
         capture_output=True,
         text=True,
         check=False,
@@ -96,6 +98,41 @@ def test_compliant_render_passes(tmp_path: Path) -> None:
     assert result.returncode == 0
     assert result.stdout == ""
     assert result.stderr == ""
+
+
+def test_a_matching_runtime_passes(tmp_path: Path) -> None:
+    result = _run(tmp_path, _compliant(), "--runtime", "microvm")
+
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    ("service", "variable"),
+    [
+        ("exec-host", "EXEC_RUNTIME"),
+        ("api", "PYPSA_APP_RUNS_EXEC_RUNTIME"),
+        ("worker", "PYPSA_APP_RUNS_EXEC_RUNTIME"),
+    ],
+)
+def test_a_runtime_mismatch_is_reported_per_service(
+    tmp_path: Path, service: str, variable: str
+) -> None:
+    render = _compliant()
+    render["services"][service]["environment"][variable] = "unsafe-process"
+
+    result = _run(tmp_path, render, "--runtime", "microvm")
+
+    assert result.returncode == 1
+    assert _output(result).splitlines() == [f"{service}: env {variable} is not microvm"]
+
+
+def test_without_a_runtime_argument_the_runtime_is_not_checked(tmp_path: Path) -> None:
+    render = _compliant()
+    render["services"]["api"]["environment"]["PYPSA_APP_RUNS_EXEC_RUNTIME"] = "x"
+
+    result = _run(tmp_path, render)
+
+    assert result.returncode == 0, result.stderr
 
 
 def test_crafted_render_reports_each_violation_class(tmp_path: Path) -> None:

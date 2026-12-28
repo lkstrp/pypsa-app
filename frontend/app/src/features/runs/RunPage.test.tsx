@@ -58,8 +58,17 @@ describe("RunPage", () => {
   it("says so when the server has runs switched off", async () => {
     setup({ runsEnabled: false })
     expect(await screen.findByText(/runs are not enabled/i)).toBeInTheDocument()
+    expect(screen.getByText("Runs unavailable")).toBeInTheDocument()
     // And asks for nothing about the run it will not show.
     expect(http.requests.some((r) => r.path.includes(RUN_ID))).toBe(false)
+  })
+
+  it("says that code execution is off, and who can turn it on", async () => {
+    setup({ runsEnabled: false, execEnabled: false })
+    expect(await screen.findByText("Code execution is off")).toBeInTheDocument()
+    expect(screen.getByText("An operator can turn it on.")).toBeInTheDocument()
+    expect(screen.queryByText("Runs unavailable")).not.toBeInTheDocument()
+    expect(screen.queryByText(/runs are not enabled/i)).not.toBeInTheDocument()
   })
 
   it("renders the boundary's error with the server's detail when the run read fails, and retry refetches", async () => {

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from dataclasses import replace
@@ -17,6 +18,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
 from pypsa_app.backend.database import new_session
+from pypsa_app.backend.jobs.nudge import MemoryJobNudge
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.models import (
     AgentMonitor,
@@ -32,14 +34,21 @@ from pypsa_app.backend.services.assistant import monitors as monitors_module
 from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
 from pypsa_app.backend.services.metering import update_wallet
 from pypsa_app.backend.services.runs.backend_sync import LOCAL_BACKEND_NAME
+from pypsa_app.backend.settings import settings
 from pypsa_app.worker import tick
+from pypsa_app.worker.host import build_worker
+from pypsa_app.worker.jobs import Runtime
+from pypsa_app.worker.loop import Worker
 from tests.support.agent import capture_opened_turns
 from tests.support.jobs import drain_jobs
 from tests.support.settings import settings_override
 from tests.support.users import add_project, add_user
+from tests.support.waiting import async_wait_for
 from tests.support.worker import IdleWorker
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from sqlalchemy.orm import Session
 
 
@@ -47,7 +56,6 @@ async def _ticks(
     n: int = 1,
     *,
     health: tick.TickHealth | None = None,
-    reconcile: bool = True,
     phases: tick.TickPhases = tick.REAL_PHASES,
 ) -> None:
     """Run ``n`` ticks."""
@@ -56,7 +64,6 @@ async def _ticks(
         await tick.tick_once(
             health,
             log=MemorySessionLog(),
-            reconcile=reconcile,
             phases=phases,
         )
 
@@ -117,12 +124,48 @@ async def test_a_tick_runs_every_phase_in_order_and_counts_a_failure_once(
     assert health.passes == (not failing)
 
 
-async def test_a_tick_without_runs_skips_only_the_sweep() -> None:
-    calls: list[str] = []
+async def test_a_worker_sweeps_stuck_runs_with_runs_off(
+    db: Session, tmp_path: Path
+) -> None:
+    """A run left on a backend that was removed from the file still settles."""
+    backends = tmp_path / "backends.yaml"
+    backends.write_text("backends: []\n")
+    settings_override(
+        mode="server",
+        runs={"exec_runtime": "disabled", "backends_file": str(backends)},
+    )
+    assert settings.runs_enabled is False
+    run = Run(
+        id=uuid.uuid4(),
+        project_id=add_project(db, add_user(db)).id,
+        workflow="pypsa-eur",
+        status=RunStatus.RUNNING,
+        started_at=utcnow() - timedelta(seconds=settings.runs.max_duration + 60),
+    )
+    db.add(run)
+    db.commit()
+    run_id = run.id
 
-    await _ticks(reconcile=False, phases=_recording(calls))
+    def fast(**kwargs: object) -> Worker:
+        # Claims nothing, so the stop job of the settled run spawns no child.
+        return Worker(**{**kwargs, "kinds": frozenset(), "tick_interval": 0.05})
 
-    assert calls == ["reap", "evaluate", "top_up"]
+    worker = build_worker(
+        Runtime(log=MemorySessionLog(), exec=None),
+        nudge=MemoryJobNudge(),
+        factory=fast,
+    )
+    task = asyncio.create_task(worker.run())
+
+    def _status() -> RunStatus | None:
+        with new_session() as session:
+            return session.scalar(select(Run.status).where(Run.id == run_id))
+
+    try:
+        await async_wait_for(lambda: _status() is RunStatus.FAILED or None, timeout=10)
+    finally:
+        worker.request_stop()
+        await task
 
 
 @pytest.mark.parametrize("failing", [(), ("store_gc",)], ids=["none", "store_gc"])
@@ -275,6 +318,7 @@ class TestLifespanInLocalMode:
             "exec_host",
             "local_executor",
             "reconcile",
+            "settings",
         ]
 
         with new_session() as fresh:
@@ -346,7 +390,6 @@ async def test_the_tick_passes_the_log_to_the_evaluate_phase(db: Session) -> Non
     await tick.tick_once(
         tick.TickHealth(),
         log=log,
-        reconcile=False,
         phases=phases,
     )
 

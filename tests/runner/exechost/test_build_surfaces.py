@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 from typing import TYPE_CHECKING
 
 import httpx
@@ -14,6 +15,8 @@ from runner.calls._envstore import DisabledEnvs
 from runner.calls._runtime import ProcessRuntime
 from runner.exechost._app import build_surfaces, create_app
 from runner.exechost._settings import ExecHostSettings
+from tests.runner.exechost.helpers import project_with_lock
+from tests.runner.helpers import prepend_path, write_executable
 from tests.support.fakes.sdk import install_fake_sdk
 
 if TYPE_CHECKING:
@@ -78,6 +81,24 @@ def test_unsafe_process_builds_a_process_backend_and_runtime(
     assert isinstance(shell._transport, ProcessTransport)
     assert isinstance(runtime, ProcessRuntime)
     assert host is None
+
+
+async def test_an_unsafe_process_install_sees_no_secret_of_the_exec_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("EXEC_HOST_SECRET", SECRET)
+    seen = tmp_path / "install.env"
+    tools = tmp_path / "tools"
+    write_executable(tools, "pixi", f"#!/bin/bash\nenv > {shlex.quote(str(seen))}\n")
+    prepend_path(monkeypatch, tools)
+    project = project_with_lock(tmp_path)
+    _, runtime, _ = build_surfaces(_settings("unsafe-process", tmp_path, monkeypatch))
+
+    await runtime.surface().envs.ensure_env(str(project))
+
+    names = {line.split("=", 1)[0] for line in seen.read_text().splitlines()}
+    assert "PATH" in names
+    assert "EXEC_HOST_SECRET" not in names
 
 
 def test_disabled_builds_a_job_surface_and_no_runtime(

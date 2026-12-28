@@ -48,6 +48,7 @@ PROBE_NAMES = [
     "exec_host",
     "local_executor",
     "reconcile",
+    "settings",
 ]
 
 
@@ -190,6 +191,24 @@ def test_health_route_answers_503_on_unhealthy_database_200_degraded_otherwise(
         assert body["checks"]["database"]["status"] == "unhealthy"
 
 
+def test_health_names_a_dropped_setting_without_its_value() -> None:
+    app = build()
+    settings_module.install_layered({"app.default_model": "stored-nope"}, at_boot=True)
+    app.state.health_probes = [
+        p for p in app.state.health_probes if p.name == "settings"
+    ]
+
+    response = TestClient(app, base_url=LOCAL_BASE_URL).get("/health")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "degraded"
+    assert response.json()["checks"]["settings"] == {
+        "status": "unhealthy",
+        "detail": "app.default_model",
+    }
+    assert "stored-nope" not in response.text
+
+
 # --- install_health_probes ------------------------------------------------------
 
 
@@ -291,6 +310,7 @@ class TestLocalSmoke:
             "detail": "no sandbox",
         }
         assert checks["reconcile"]["status"] == "healthy"
+        assert checks["settings"] == {"status": "healthy", "detail": ""}
         assert body["status"] == "healthy"
 
 

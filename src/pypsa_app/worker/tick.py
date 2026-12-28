@@ -1,13 +1,14 @@
 """The periodic tick: reap and prune, sweep stuck runs, evaluate monitors.
 
-Each ``Worker`` (``worker/loop.py``) runs one tick per interval, runs enabled or not.
+Each ``Worker`` (``worker/loop.py``) runs one tick per interval, runs enabled or not:
+a run left on a backend that was removed still has to settle.
 Four phases run in order, each isolated in its own try/except so one failure never
-skips the next. Phase 0 runs the reaper. Phase 1 runs ``sweep_stuck_runs``, skipped
-when runs are disabled. Phase 2 runs ``evaluate_armed``, which also enqueues the
-``delivery`` jobs the worker serves. Phase 3 tops up wallets whose
-month is behind, when billing is on. ``TickHealth``'s counter moves at most once per
-tick however many of the four tries raised. ``store_gc`` and ``site_sweep`` run in
-``run_paced`` in a task of their own, outside the tick and ``TickHealth``.
+skips the next. Phase 0 runs the reaper. Phase 1 runs ``sweep_stuck_runs``. Phase 2
+runs ``evaluate_armed``, which also enqueues the ``delivery`` jobs the worker serves.
+Phase 3 tops up wallets whose month is behind, when billing is on. ``TickHealth``'s
+counter moves at most once per tick however many of the four tries raised. ``store_gc``
+and ``site_sweep`` run in ``run_paced`` in a task of their own, outside the tick and
+``TickHealth``.
 
 This module, not ``services/runs/reconcile.py``, imports the agent services, which keeps
 ``sweep_stuck_runs`` off the agent import graph and breaks the reconcile-imports-agent
@@ -207,12 +208,11 @@ async def tick_once(
     health: TickHealth,
     *,
     log: SessionLog,
-    reconcile: bool = True,
     phases: TickPhases = REAL_PHASES,
 ) -> None:
     """One full pass of the phases, folded into ``health`` as one tick."""
     reap_exc = await _reap_phase(phases)
-    reconcile_exc = await _reconcile_phase(phases) if reconcile else None
+    reconcile_exc = await _reconcile_phase(phases)
     evaluate_exc = await _evaluate_phase(phases, log)
     top_up_exc = await _top_up_phase(phases)
 

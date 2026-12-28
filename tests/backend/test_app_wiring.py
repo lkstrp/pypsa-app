@@ -10,6 +10,7 @@ import logging
 import os
 import subprocess
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,7 +19,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import pypsa_app.backend.settings as settings_module
-from pypsa_app.backend import boot, spa
+from pypsa_app.backend import boot, infrastructure, spa
 from pypsa_app.backend import cache as cache_module
 from pypsa_app.backend.api.no_store import NO_STORE
 from pypsa_app.backend.database import new_session
@@ -43,7 +44,13 @@ from tests.support.app import (
 )
 from tests.support.fakes.fakellm_endpoint import FakeEndpoint
 from tests.support.schema import install_schema
-from tests.support.settings import BUCKET_ENV, merged, settings_override
+from tests.support.settings import (
+    BUCKET_ENV,
+    EXEC_HOST_SETTINGS,
+    ONE_BACKEND,
+    merged,
+    settings_override,
+)
 from tests.support.waiting import wait_for
 from tests.support.worker import IdleWorker
 
@@ -147,28 +154,17 @@ def test_a_local_app_serves_one_user_on_their_own_files() -> None:
     )
 
 
-def test_a_server_app_mounts_oidc_and_runs_once_they_are_configured(
+def test_a_server_app_mounts_oidc_once_it_is_configured(
     tmp_path: Path,
 ) -> None:
     plain = paths(build_authenticated(app={"data_dir": str(tmp_path)}))
 
     assert plain >= COMMON | {STORE_PATH}
     assert not {REGISTER_PATH, BROWSE_PATH, OPEN_FILE_PATH} & plain
-    assert _groups(plain) == {"auth", "admin", "store"}
+    # Runs are off here, and their routes are still there to say so.
+    assert _groups(plain) == {"auth", "admin", "runs", "store"}
 
-    backends_path = tmp_path / "remote.yaml"
-    backends_path.write_text(
-        "backends:\n"
-        "  - name: cluster\n"
-        "    type: slurm-ssh\n"
-        "    host: cluster.invalid\n"
-        "    user: runner\n"
-        "    key_path: /keys/id_ed25519\n"
-        "    known_hosts: /keys/known_hosts\n"
-        "    remote_root: /scratch/pypsa-app\n"
-    )
     full = build_authenticated(
-        runs={"backends_file": str(backends_path)},
         auth={
             "oidc_issuer_url": "https://idp.example.com",
             "oidc_client_id": "client",
@@ -275,6 +271,7 @@ def test_local_lifespan_runs_the_worker_loop_and_stops_it(engine_db) -> None:
         checks = client.get("/health").json()["checks"]
         assert checks["worker"]["status"] == "healthy"
         assert checks["reconcile"]["status"] == "healthy"
+        assert checks["settings"]["status"] == "healthy"
         assert "prefect" not in checks
 
         job_nudge = app.state.job_nudge
@@ -456,42 +453,81 @@ def test_the_lifespan_builds_its_worker_through_the_app_worker_factory(
     assert len(built) == 1
 
 
-def _runs_agree(app: FastAPI) -> tuple[bool, bool]:
-    """`/version`'s runs_enabled and whether a runs route is mounted."""
-    reported = TestClient(app).get(VERSION_PATH).json()["runs_enabled"]
-    mounted = any(p.startswith(f"{API_V1_PREFIX}/runs") for p in paths(app))
-    return reported, mounted
+def _runs_reported(app: FastAPI) -> bool:
+    return TestClient(app).get(VERSION_PATH).json()["runs_enabled"]
 
 
 def test_runs_stay_off_when_a_backends_file_appears_and_settings_reload(
     db, tmp_path: Path
 ) -> None:
     app = build_authenticated(app={"data_dir": str(tmp_path)})
-    (tmp_path / "backends.yaml").write_text("backends: []\n")
+    (tmp_path / "backends.yaml").write_text(ONE_BACKEND)
 
     runtime_settings.reload(db)
 
-    assert _runs_agree(app) == (False, False)
+    assert _runs_reported(app) is False
 
 
 def test_runs_stay_off_after_a_live_backends_file_write(db, tmp_path: Path) -> None:
     app = build_authenticated(app={"data_dir": str(tmp_path)})
     backends = tmp_path / "elsewhere.yaml"
-    backends.write_text("backends: []\n")
+    backends.write_text(ONE_BACKEND)
 
     runtime_settings.write(db, {"runs.backends_file": str(backends)}, actor="admin")
 
-    assert _runs_agree(app) == (False, False)
+    assert _runs_reported(app) is False
 
 
 def test_runs_stay_on_when_the_backends_file_goes_and_settings_reload(
     db, tmp_path: Path
 ) -> None:
     backends = tmp_path / "backends.yaml"
-    backends.write_text("backends: []\n")
+    backends.write_text(ONE_BACKEND)
     app = build_authenticated(app={"data_dir": str(tmp_path)})
     backends.unlink()
 
     runtime_settings.reload(db)
 
-    assert _runs_agree(app) == (True, True)
+    assert _runs_reported(app) is True
+
+
+@pytest.mark.parametrize(
+    ("mode", "runtime", "warnings"),
+    [
+        ("server", "unsafe-process", 1),
+        ("server", "microvm", 0),
+        ("server", "disabled", 0),
+        # Local mode pins unsafe-process itself.
+        ("local", None, 0),
+    ],
+)
+def test_the_lifespan_warns_once_that_a_server_runs_code_unconfined(
+    engine_db,
+    caplog: pytest.LogCaptureFixture,
+    mode: str,
+    runtime: str | None,
+    warnings: int,
+) -> None:
+    if runtime is not None:
+        settings_override(
+            mode=mode,
+            runs={**EXEC_HOST_SETTINGS["runs"], "exec_runtime": runtime},
+            infra={"ratelimit_enabled": False},
+        )
+    # The server rows stop at the infrastructure check: the database here is sqlite.
+    boots = (
+        pytest.raises(RuntimeError, match="postgresql")
+        if mode == "server"
+        else nullcontext()
+    )
+
+    with (
+        caplog.at_level(logging.WARNING, logger=infrastructure.__name__),
+        boots,
+        TestClient(create_app(worker_factory=IdleWorker)),
+    ):
+        pass
+
+    said = [r for r in caplog.records if "without isolation" in r.getMessage()]
+    assert len(said) == warnings
+    assert all(r.levelno == logging.WARNING for r in said)

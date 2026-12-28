@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from pypsa_app.backend.settings.common import (
     DERIVED_DATABASE_URL,
+    SettingsConflict,
     env_var,
 )
 
@@ -190,6 +191,7 @@ class InfraSettings(BaseModel):
         default=True,
         description="Enable per route rate limiting.",
         json_schema_extra={
+            "restricts": True,
             "scope": "server",
             "editable": "restart",
             "category": "Rate limiting",
@@ -200,6 +202,7 @@ class InfraSettings(BaseModel):
         default="120/minute",
         description="Default per key rate limit applied to all routes",
         json_schema_extra={
+            "restricts": True,
             "scope": "server",
             "editable": "restart",
             "category": "Rate limiting",
@@ -210,6 +213,7 @@ class InfraSettings(BaseModel):
         default="5/minute;20/hour",
         description="Rate limit for the auth routes (setup, register, login).",
         json_schema_extra={
+            "restricts": True,
             "scope": "server",
             "editable": "restart",
             "category": "Rate limiting",
@@ -223,6 +227,7 @@ class InfraSettings(BaseModel):
             "(network export, statistics and chart renders)."
         ),
         json_schema_extra={
+            "restricts": True,
             "scope": "server",
             "editable": "restart",
             "category": "Rate limiting",
@@ -252,5 +257,5 @@ class InfraSettings(BaseModel):
                 f"{env_var('infra.telemetry_level')} other than off requires "
                 f"{env_var('infra.telemetry_salt')} to be set"
             )
-            raise ValueError(msg)
+            raise SettingsConflict(msg, "infra.telemetry_level", "infra.telemetry_salt")
         return self
