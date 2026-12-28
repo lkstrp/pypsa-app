@@ -587,6 +587,7 @@ def test_a_dangling_lazy_link_without_a_bucket_is_gone(
     assert (out["status"], out["code"]) == (404, ErrorCode.BLOB_GONE)
 
 
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_an_evicted_katalog_file_without_a_bucket_is_fetched_again(
     local, katalog: FakeKatalog, tmp_path: Path
 ) -> None:
