@@ -166,6 +166,18 @@ def test_the_workflows_schema_decides_which_keys_exist(
     assert codes(CHANGE_KEY) == []
 
 
+def test_an_impossible_date_in_the_default_config_is_a_finding(
+    db: Session, tmp_path: Path
+) -> None:
+    project, study = _study(db, tmp_path, bundle_doc())
+    default = Path(project.path) / "config" / "config.default.yaml"
+    default.write_text(default.read_text() + "day: 2013-02-30\n")
+
+    verdict = gate(db, study, project).verdict
+
+    assert "config-default-unparseable" in fail_codes(verdict)
+
+
 def test_a_bundle_model_differing_from_the_bound_model_fails(
     db: Session, tmp_path: Path
 ) -> None:

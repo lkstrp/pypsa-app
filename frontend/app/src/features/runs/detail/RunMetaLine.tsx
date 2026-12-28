@@ -50,7 +50,7 @@ export function RunMetaLine({
       )}
       {run.study_id != null && (
         <Badge variant="outline" className="shrink-0 whitespace-nowrap">
-          Bundle
+          Study
         </Badge>
       )}
       {run.published === false && (

@@ -153,8 +153,8 @@ def _include_routers(app: FastAPI, settings: Settings) -> None:
         prefix=f"{API_V1_PREFIX}/settings",
         tags=["settings"],
     )
-    if settings.runs_enabled:
-        api.include_router(runs.router, prefix=f"{API_V1_PREFIX}/runs", tags=["runs"])
+    # Mounted with runs off too, so that a launch can say why it is refused.
+    api.include_router(runs.router, prefix=f"{API_V1_PREFIX}/runs", tags=["runs"])
     if settings.store_bucket_enabled:
         api.include_router(
             store.router, prefix=f"{API_V1_PREFIX}/store", tags=["store"]

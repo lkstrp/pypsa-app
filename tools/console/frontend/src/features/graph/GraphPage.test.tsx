@@ -11,14 +11,14 @@ import { GRAPH_DEFINITION, stubFetch, testQueryClient, wrapper, type FetchStub }
 
 type Version = components["schemas"]["GraphVersion"]
 
-const NEWEST_HASH = "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c"
+const NEWEST_HASH = "0bd5a122c827889c1fd0f3dc6fb064241523d2f3d05ad5723d46ab3507f493f0"
 const OLDER_HASH = "0ld0ld0ld0ld"
 const NEWEST: Version = {
   hash: NEWEST_HASH,
   first_seen: "2026-02-01T09:00:00Z",
   last_seen: "2026-02-03T10:00:00Z",
-  nodes: 7,
-  edges: 15,
+  nodes: 8,
+  edges: 21,
 }
 const OLDER: Version = {
   hash: OLDER_HASH,
@@ -64,10 +64,10 @@ describe("GraphPage", () => {
     mount()
     expect(await screen.findByRole("button", { name: /^chat,/ })).toHaveAttribute("aria-pressed", "true")
     expect(panel().getByRole("heading", { name: "chat" })).toBeInTheDocument()
-    expect(screen.getByText("7 nodes")).toBeInTheDocument()
-    expect(screen.getByText("15 edges")).toBeInTheDocument()
+    expect(screen.getByText("8 nodes")).toBeInTheDocument()
+    expect(screen.getByText("21 edges")).toBeInTheDocument()
     expect(screen.getByRole("combobox", { name: "Version" })).toHaveTextContent(
-      "5a9e69d · 2026-02-03 10:00:00 · newest",
+      "0bd5a12 · 2026-02-03 10:00:00 · newest",
     )
     expect(screen.getByRole("navigation", { name: "Main" })).toHaveTextContent("SessionsGraphInbox")
   })
@@ -84,7 +84,7 @@ describe("GraphPage", () => {
     expect(panel().getByText("gpt-test")).toBeInTheDocument()
     expect(panel().getByText("StudyStart: watches, topic, settled")).toBeInTheDocument()
     expect(panel().getByText("specs_ready")).toBeInTheDocument()
-    expect(panel().getByText("next to study_bundle, if specs_ready")).toBeInTheDocument()
+    expect(panel().getByText("next to study_bundle, if bundle_ready")).toBeInTheDocument()
     expect(panel().getByText("spawn to watch, non-blocking")).toBeInTheDocument()
     expect(panel().getByText("next from chat")).toBeInTheDocument()
     expect(panel().getByRole("heading", { name: "Scope" })).toBeInTheDocument()

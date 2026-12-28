@@ -159,7 +159,7 @@ export const PERSONA: components["schemas"]["Persona"] = {
 
 /** The deployed graph of `tests/fixtures/graph_definition.json`, its long texts cut down. */
 export const GRAPH_DEFINITION: components["schemas"]["GraphDefinition"] = {
-  hash: "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+  hash: "0bd5a122c827889c1fd0f3dc6fb064241523d2f3d05ad5723d46ab3507f493f0",
   nodes: [
     {
       id: "bundle_review",
@@ -222,6 +222,21 @@ export const GRAPH_DEFINITION: components["schemas"]["GraphDefinition"] = {
       prose: "# Bundle\n\nThe **study_bundle** prose.",
     },
     {
+      id: "study_change",
+      kind: "interactive",
+      entry: false,
+      title: "Change",
+      description: "Makes the study's changes in the project's checkout, tests them and starts the run on the user's Go, once its specs pass.",
+      tier: "standard",
+      model: "gpt-test",
+      accepts: { fields: ["watches"], name: "Watching" },
+      report: null,
+      facts: ["run_settled"],
+      writes: [],
+      tools: ["study_specs", "study_change", "knowledge", "policy", "documents", "charts", "networks", "exec", "runs", "backends", "stage", "feedback"],
+      prose: "# Change\n\nThe **study_change** prose.",
+    },
+    {
       id: "study_results",
       kind: "interactive",
       entry: false,
@@ -231,9 +246,9 @@ export const GRAPH_DEFINITION: components["schemas"]["GraphDefinition"] = {
       model: "gpt-test",
       accepts: { fields: ["watches", "run_id"], name: "SettledRun" },
       report: null,
-      facts: [],
+      facts: ["study_path"],
       writes: [],
-      tools: ["study_specs", "study_bundle", "study_close", "knowledge", "policy", "documents", "charts", "networks", "exec", "runs", "backends", "stage", "feedback"],
+      tools: ["study_specs", "study_close", "knowledge", "policy", "documents", "charts", "networks", "exec", "runs", "backends", "stage", "feedback"],
       prose: "# Results\n\nThe **study_results** prose.",
     },
     {
@@ -246,7 +261,7 @@ export const GRAPH_DEFINITION: components["schemas"]["GraphDefinition"] = {
       model: "gpt-test",
       accepts: { fields: ["watches", "topic", "settled"], name: "StudyStart" },
       report: null,
-      facts: ["specs_ready"],
+      facts: ["specs_ready", "study_controls", "exec_available"],
       writes: [],
       tools: ["study_specs", "knowledge", "policy", "documents", "networks", "stage", "feedback"],
       prose: "# Scope\n\nThe **study_scope** prose.",
@@ -276,11 +291,17 @@ export const GRAPH_DEFINITION: components["schemas"]["GraphDefinition"] = {
     { source: "study_bundle", target: "chat", type: "next", condition: null, blocking: null },
     { source: "study_bundle", target: "bundle_review", type: "spawn", condition: null, blocking: true },
     { source: "study_bundle", target: "watch", type: "spawn", condition: null, blocking: false },
+    { source: "study_change", target: "study_results", type: "next", condition: "run_settled", blocking: null },
+    { source: "study_change", target: "chat", type: "next", condition: null, blocking: null },
+    { source: "study_change", target: "diagnosis", type: "spawn", condition: null, blocking: true },
+    { source: "study_change", target: "watch", type: "spawn", condition: null, blocking: false },
+    { source: "study_results", target: "study_change", type: "next", condition: "came_by_change", blocking: null },
+    { source: "study_results", target: "study_bundle", type: "next", condition: "came_by_bundle", blocking: null },
     { source: "study_results", target: "chat", type: "next", condition: null, blocking: null },
-    { source: "study_results", target: "bundle_review", type: "spawn", condition: null, blocking: true },
     { source: "study_results", target: "diagnosis", type: "spawn", condition: null, blocking: true },
     { source: "study_results", target: "watch", type: "spawn", condition: null, blocking: false },
-    { source: "study_scope", target: "study_bundle", type: "next", condition: "specs_ready", blocking: null },
+    { source: "study_scope", target: "study_change", type: "next", condition: "change_ready", blocking: null },
+    { source: "study_scope", target: "study_bundle", type: "next", condition: "bundle_ready", blocking: null },
     { source: "study_scope", target: "chat", type: "next", condition: null, blocking: null },
     { source: "study_scope", target: "watch", type: "spawn", condition: null, blocking: false },
   ],
@@ -353,7 +374,9 @@ export const SESSION_WALK: Walk = {
     }),
     walkStep(2, "diagnosis", "b1", "spawn", ["s1", "chat"], [1, 2], { outcome: "done" }),
     walkStep(3, "watch", "b2", "spawn", ["s1", "chat"], [3, 11], { outcome: "done" }),
-    walkStep(4, "study_scope", "main", "next", ["s1", "chat"], [7, 13], { facts: { specs_ready: true } }),
+    walkStep(4, "study_scope", "main", "next", ["s1", "chat"], [7, 13], {
+      facts: { exec_available: true, specs_ready: true, study_controls: true },
+    }),
     walkStep(5, "study_bundle", "main", "next", ["s4", "study_scope"], [13, 19], {
       facts: { run_settled: false },
       edges: [
@@ -367,9 +390,10 @@ export const SESSION_WALK: Walk = {
     walkStep(7, "watch", "b4", "spawn", ["s5", "study_bundle"], [17, null], { status: "waiting" }),
     walkStep(8, "chat", "main", "next", ["s5", "study_bundle"], [19, 21]),
     walkStep(9, "study_scope", "main", "next", ["s8", "chat"], [21, null], {
-      facts: { specs_ready: false },
+      facts: { exec_available: true, specs_ready: false, study_controls: true },
       edges: [
-        walkEdge("study_bundle", "next", "closed", { condition: "specs_ready", fact: "specs_ready", value: false }),
+        walkEdge("study_change", "next", "unknown", { condition: "change_ready" }),
+        walkEdge("study_bundle", "next", "unknown", { condition: "bundle_ready" }),
         walkEdge("chat", "next", "open"),
         walkEdge("watch", "spawn", "open"),
       ],

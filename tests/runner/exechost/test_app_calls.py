@@ -16,6 +16,7 @@ from runner.exechost._wire import STREAM_NO_RESULT
 from runner.pixi import ENV_READY_FILE
 from tests.runner.exechost.helpers import (
     AUTH,
+    SECRET,
     backend,
     backend_with_envs,
     env_store,
@@ -56,6 +57,21 @@ async def test_stream_yields_lines_then_one_result(
     assert "result" in items[-1]
     assert sum("result" in i for i in items) == 1
     assert items[-1]["result"]["exit_code"] == 0
+
+
+async def test_a_call_sees_no_secret_of_the_exec_host(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("EXEC_HOST_SECRET", SECRET)
+    async with exec_host_http(projects_root=tmp_path) as http:
+        response = await http.post(
+            "/calls/stream", json=_body(project, ["/usr/bin/env"])
+        )
+
+    items = [json.loads(line) for line in response.text.splitlines()]
+    names = {i["line"].split("=", 1)[0] for i in items if "line" in i}
+    assert "PATH" in names
+    assert "EXEC_HOST_SECRET" not in names
 
 
 async def test_readonly_stream_is_403_workdir_readonly(

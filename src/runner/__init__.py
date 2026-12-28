@@ -50,6 +50,7 @@ from runner._protocols import JobSurface
 from runner.plugin.pypsa_app_snapshot import GIT_ENV_NAMES, hardened_env
 
 if TYPE_CHECKING:
+    from runner._env import subprocess_env
     from runner._events import (
         SCHEMA_VERSION,
         Benchmark,
@@ -71,7 +72,7 @@ if TYPE_CHECKING:
         build_job_surface,
         open_slurm_site,
     )
-    from runner._local import LocalExec, subprocess_env
+    from runner._local import LocalExec
     from runner._sitesweep import (
         control_dirs,
         live_digests,
@@ -109,7 +110,8 @@ _LAZY: dict[str, str] = {
         ),
         "runner._events",
     ),
-    **dict.fromkeys(("LocalExec", "subprocess_env"), "runner._local"),
+    "LocalExec": "runner._local",
+    "subprocess_env": "runner._env",
     **dict.fromkeys(
         ("LocalSpec", "SlurmSpec", "build_job_surface", "open_slurm_site"),
         "runner._factory",

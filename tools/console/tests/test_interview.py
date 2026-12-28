@@ -138,7 +138,7 @@ async def _with_a_pass_verdict[T](
         session_id,
         FakeTurn(
             text="The run passed - here are your results.",
-            event="Bundle verdict: pass",
+            event="Study verdict: pass",
             run_ids=[run_id],
         ),
     )
@@ -220,6 +220,32 @@ async def test_until_bundle_completes_at_the_submitting_turn() -> None:
     assert outcome.turns_used == 1
 
 
+@pytest.mark.parametrize("of_study", [True, False], ids=["study", "no-study"])
+async def test_a_run_config_dispatch_counts_only_for_a_studys_run(
+    *, of_study: bool
+) -> None:
+    fake = FakeApp()
+    session_id, run_id = uuid4(), uuid4()
+    fake.queue_session_id(session_id)
+    fake.runs[run_id] = "running"
+    if of_study:
+        fake.study_runs.add(run_id)
+    turn = FakeTurn(
+        text="Started.",
+        tool_calls=["run_config"],
+        tool_summaries={"run_config": f'{{"run_id": "{run_id}", "status": "QUEUED"}}'},
+    )
+    fake.script(session_id, [turn])
+
+    outcome = await _interview(
+        _cand(), fake, ["Go."], _config(max_turns=1), until="bundle"
+    ).run()
+
+    assert outcome.status == ("complete" if of_study else "max-turns")
+    assert outcome.bundle_produced is of_study
+    assert outcome.run_dispatched is of_study
+
+
 async def test_rejected_submit_bundle_call_does_not_block_on_a_resume() -> None:
     """A submit_bundle call the referee rejected must not send the interview into
     wait_for_resume: no run was ever dispatched, so blocking there would just
@@ -275,7 +301,7 @@ async def test_infra_error_verdict_gives_infra() -> None:
         session_id,
         FakeTurn(
             text="Something broke.",
-            event="Bundle verdict: infra-error",
+            event="Study verdict: infra-error",
             run_ids=[run_id],
         ),
     )
@@ -425,7 +451,7 @@ async def test_resume_over_budget_still_records_its_run_and_post_oracle_check() 
         session_id,
         FakeTurn(
             text="Passed, here are the results.",
-            event="Bundle verdict: pass",
+            event="Study verdict: pass",
             tokens=TokenTotals(input=80, output=80),
             run_ids=[run_id],
         ),
@@ -467,7 +493,7 @@ async def test_three_fail_verdicts_with_resubmits_give_stalled() -> None:
         session_id,
         FakeTurn(
             text="Fail 1, resubmitting.",
-            event="Bundle verdict: fail",
+            event="Study verdict: fail",
             tool_calls=["submit_bundle"],
             run_ids=[run_ids[0]],
         ),
@@ -477,7 +503,7 @@ async def test_three_fail_verdicts_with_resubmits_give_stalled() -> None:
         session_id,
         FakeTurn(
             text="Fail 2, resubmitting.",
-            event="Bundle verdict: fail",
+            event="Study verdict: fail",
             tool_calls=["submit_bundle"],
             run_ids=[run_ids[1]],
         ),
@@ -487,7 +513,7 @@ async def test_three_fail_verdicts_with_resubmits_give_stalled() -> None:
         session_id,
         FakeTurn(
             text="Fail 3, resubmitting.",
-            event="Bundle verdict: fail",
+            event="Study verdict: fail",
             tool_calls=["submit_bundle"],
             run_ids=[run_ids[2]],
         ),
@@ -759,7 +785,7 @@ async def test_interview_records_the_assistant_and_run_cost_from_the_app() -> No
         session_id,
         FakeTurn(
             text="The run passed - here are your results.",
-            event="Bundle verdict: pass",
+            event="Study verdict: pass",
             run_ids=[run_id],
         ),
     )

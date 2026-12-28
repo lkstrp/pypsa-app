@@ -13,6 +13,8 @@ daemon, a KVM host or the compose stack. Markers and their defaults are in `pypr
   `add_project`, `add_member`) for users and projects, and the session helpers in `tests/support`.
 - A status-only or existence-only test is redundant when another test already covers its path.
 - There is no line-count or file-size rule.
+- The session's data folder is temporary (`tests/support/data_folder.py`), and touching the real one
+  fails the test.
 
 ## Costly setup
 
@@ -115,7 +117,8 @@ so `make test-stack-down` afterwards. A visual check runs this exact command.
 
 The integration suite runs in two shapes:
 
-- **unsafe-process**, on a host without `/dev/kvm`: tool calls and workflow runs execute directly
+- **unsafe-process**, on a host without `/dev/kvm`, selected by `compose/dev.env` (the committed
+  `compose/.env` has execution off): tool calls and workflow runs execute directly
   in the containers, and the tests taking the `sandboxed_stack` fixture skip.
 - **sandboxed**, on a KVM host: the stack comes up under `microvm` and the `sandboxed_stack` tests
   run for real. `PYPSA_APP_TEST_REQUIRE_SANDBOX=1` fails those tests instead of skipping them when

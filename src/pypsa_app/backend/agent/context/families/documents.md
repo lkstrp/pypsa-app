@@ -21,7 +21,7 @@ says yes.
 A finding is `### <headline>`, a gist of at most two sentences, then one chart
 directive: the `::chart{...}` directive `create_chart` returned, pasted as is,
 or one citing an existing chart's address; change a report's chart with
-`adjust_chart`, not by editing its line; never inline chart data or a table of numbers posed as a chart. A figure no
+`adjust_chart`, not by editing its line; never inline chart data or a table of numbers posed as a chart. Where a topic card's answer names a table, the finding carries that markdown table in place of the chart. A figure no
 chart can draw is a project PNG, `![caption](figures/<name>.png)`, never SVG.
 `:::row` ... `:::` puts two or three charts side by side, each with
 width="1/3", "1/2" or "2/3"; a row of charts counts as its finding's one chart

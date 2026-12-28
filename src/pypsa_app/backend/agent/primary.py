@@ -26,6 +26,7 @@ from pypsa_app.backend.agent import (
     runs_tools,
     stage_tools,
     study_bundle_tools,
+    study_change_tools,
     study_close_tools,
     study_specs_tools,
 )
@@ -51,6 +52,7 @@ FAMILIES: tuple[ModuleType, ...] = (
     backends_tools,
     study_specs_tools,
     study_bundle_tools,
+    study_change_tools,
     study_close_tools,
     feedback_tools,
     diagnosis_tools,

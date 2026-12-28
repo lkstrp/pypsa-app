@@ -53,6 +53,8 @@ _TILE = re.compile(
 )
 _NAME_CHARS = 60
 _REPHRASE_RATIO = 0.6
+# The calls that hand over to another stage, named after it.
+_GRAPH_STAGES = ("chat", "study_scope", "study_change", "study_bundle", "study_results")
 _REPORT_TOOLS = ("save_document", "edit_report", "create_report")
 
 
@@ -153,14 +155,19 @@ def _stage(conversation: Conversation) -> Stage | None:
     if not conversation.turns:
         return None
     stage: Stage = "scoping"
-    run_seen = False
+    run_seen = changing = False
     for turn in conversation.turns:
         for call in calls(turn.items):
             if call.failed:
                 continue
             if call.name == "write_bundle" and stage == "scoping":
                 stage = "bundle"
-            elif call.name == "submit_bundle":
+            elif call.name in _GRAPH_STAGES:
+                changing = call.name == "study_change"
+            # Outside the change stage `run_config` starts a run of no study.
+            elif call.name == "submit_bundle" or (
+                call.name == "run_config" and changing
+            ):
                 run_seen = True
                 if stage in ("scoping", "bundle"):
                     stage = "run"

@@ -132,15 +132,20 @@ _FAMILY_DEPS = {
 }
 
 
-# The study families live on the widest study node, which holds all three.
+# The study families live on a study node holding them, results the widest.
 _FAMILY_NODE = {
     "study_specs": "study_results",
-    "study_bundle": "study_results",
+    "study_bundle": "study_bundle",
+    "study_change": "study_change",
     "study_close": "study_results",
 }
 
-# charts names `get_input_figures` only when the knowledge tools are shown.
-_HEDGED = {"charts": {"get_input_figures"}}
+# charts names `get_input_figures` only when the knowledge tools are shown, knowledge
+# names the Katalog's tools for a bound model.
+_HEDGED = {
+    "charts": {"get_input_figures"},
+    "knowledge": {"find_runs", "attach_run"},
+}
 
 
 @pytest.mark.parametrize("family", FAMILIES, ids=lambda f: f.toolset.id)

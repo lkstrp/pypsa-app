@@ -21,6 +21,7 @@ NODE_IDS = [
     "chat",
     "diagnosis",
     "study_bundle",
+    "study_change",
     "study_results",
     "study_scope",
     "watch",
@@ -42,7 +43,8 @@ def test_nodes_carry_their_declarations_and_prose() -> None:
     assert scope.accepts is not None
     assert scope.accepts.name == "StudyStart"
     assert "topic" in scope.accepts.fields
-    assert scope.facts == ["specs_ready"]
+    assert scope.facts == ["specs_ready", "study_controls", "exec_available"]
+    assert nodes["study_change"].title == "Change"
     assert "study_specs" in scope.tools
     assert scope.prose
     assert nodes["chat"].entry
@@ -58,7 +60,8 @@ def test_edges_carry_their_condition_and_blocking_flag() -> None:
     definition = describe_graph(load_graph(GRAPH_DIR))
 
     edges = {(e.source, e.target): e for e in definition.edges}
-    assert edges["study_scope", "study_bundle"].condition == "specs_ready"
+    assert edges["study_scope", "study_bundle"].condition == "bundle_ready"
+    assert edges["study_scope", "study_change"].condition == "change_ready"
     assert edges["study_scope", "study_bundle"].blocking is None
     assert edges["study_scope", "chat"].condition is None
     assert edges["chat", "diagnosis"].type == "spawn"

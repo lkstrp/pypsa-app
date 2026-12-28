@@ -105,7 +105,6 @@ async def test_a_raising_nudge_ends_the_loop_and_still_stops_the_children(
         kinds=frozenset({"run"}),
         caps={"run": 1},
         tick_interval=1000.0,
-        reconcile=False,
         log=MemorySessionLog(),
         spawner=spawner,
         nudge=_BrokenNudge(),

@@ -3110,6 +3110,8 @@ export interface components {
             is_active: boolean;
             /** Name */
             name: string;
+            /** Open To Members */
+            open_to_members: boolean;
             /** Updated At */
             updated_at?: string | null;
         };
@@ -8554,6 +8556,8 @@ export interface components {
             billing: boolean;
             /** Currency */
             currency: string;
+            /** Exec Enabled */
+            exec_enabled: boolean;
             /** Feedback Enabled */
             feedback_enabled: boolean;
             /** Instance Settings */

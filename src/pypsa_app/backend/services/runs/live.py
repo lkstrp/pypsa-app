@@ -7,13 +7,11 @@ from typing import TYPE_CHECKING, Any
 import sqlalchemy as sa
 
 from pypsa_app.backend.errors import ConflictError, ErrorCode, PublishPendingError
-from pypsa_app.backend.models import Run, RunStatus
+from pypsa_app.backend.models import Project, Run, RunStatus
 from pypsa_app.backend.settings import settings
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
-
-    from pypsa_app.backend.models import Project
 
 
 def run_label(run: Run) -> str:
@@ -93,3 +91,14 @@ def require_workdir_writable(db: Session, project: Project) -> None:
     if pending is not None:
         msg = "an earlier run's changes are not published yet, try again shortly"
         raise PublishPendingError(msg, pending)
+
+
+def hold_off_runs(db: Session, project: Project) -> None:
+    """Refuse a live run and keep a new one out until the transaction ends."""
+    # A run is inserted under this row lock.
+    db.scalar(sa.select(Project.id).where(Project.id == project.id).with_for_update())
+    try:
+        require_workdir_writable(db, project)
+    except ConflictError:
+        db.rollback()
+        raise

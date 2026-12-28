@@ -98,7 +98,7 @@ async def test_wait_for_resume_ignores_known_ids_and_returns_new_one() -> None:
             [
                 FakeTurn(
                     text="assistant reply to the old run",
-                    event="Bundle verdict: pass (submission 1)",
+                    event="Study verdict: pass (submission 1)",
                     run_ids=[old_run],
                 )
             ],
@@ -112,7 +112,7 @@ async def test_wait_for_resume_ignores_known_ids_and_returns_new_one() -> None:
             [
                 FakeTurn(
                     text="assistant reply to the new run",
-                    event="Bundle verdict: pass (submission 2)",
+                    event="Study verdict: pass (submission 2)",
                     run_ids=[new_run],
                 )
             ],
@@ -120,7 +120,7 @@ async def test_wait_for_resume_ignores_known_ids_and_returns_new_one() -> None:
         text, run_ids, turn = await client.wait_for_resume(session_id, known)
 
     # Event text and assistant reply text must not be confused.
-    assert text == "Bundle verdict: pass (submission 2)"
+    assert text == "Study verdict: pass (submission 2)"
     assert turn.text == "assistant reply to the new run"
     assert run_ids == [new_run]
 
@@ -139,7 +139,7 @@ async def test_wait_for_resume_calls_on_poll_and_skips_the_wake() -> None:
             session_id,
             FakeTurn(
                 text="results",
-                event="Bundle verdict: pass (submission 1)",
+                event="Study verdict: pass (submission 1)",
                 run_ids=[run_id],
             ),
         )
@@ -157,7 +157,7 @@ async def test_wait_for_resume_calls_on_poll_and_skips_the_wake() -> None:
             session_id, known, on_poll=on_poll
         )
 
-    assert text.startswith("Bundle verdict: pass")
+    assert text.startswith("Study verdict: pass")
     assert turn.text == "results"
     assert run_ids == [run_id]
     assert polls == 1
@@ -521,7 +521,7 @@ async def test_resume_is_found_only_once_its_paired_reply_is_terminal() -> None:
         "status": "complete",
         "parts": {
             "version": 1,
-            "parts": [{"type": "text", "text": "Bundle verdict: pass (submission 1)"}],
+            "parts": [{"type": "text", "text": "Study verdict: pass (submission 1)"}],
         },
     }
 
@@ -770,7 +770,7 @@ async def _drive_fork_session(seed: AppClient, fake: FakeApp, _tmp: Path) -> _Ca
 async def _drive_wait_for_resume(seed: AppClient, fake: FakeApp, _tmp: Path) -> _Call:
     session_id = UUID((await seed.create_session(uuid4(), "s"))["id"])
     fake.release_resume(
-        session_id, FakeTurn(text="r", event="Bundle verdict: pass (submission 1)")
+        session_id, FakeTurn(text="r", event="Study verdict: pass (submission 1)")
     )
     return lambda c: c.wait_for_resume(session_id, set())
 

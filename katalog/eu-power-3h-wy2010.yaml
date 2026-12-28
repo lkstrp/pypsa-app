@@ -53,6 +53,7 @@ config:
   sector:
     enabled: false
   clustering:
+    mode: custom_busmap
     cluster_network:
       n_clusters: 120
     temporal:

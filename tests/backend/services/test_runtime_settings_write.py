@@ -147,7 +147,7 @@ def test_list_dict_and_int_round_trip(db: Session) -> None:
         actor=ACTOR,
     )
 
-    loaded = runtime_settings.load_overrides(db)
+    loaded = runtime_settings.load_overrides(db).values
     assert loaded == {
         "billing.backend_core_hour_rates": rates,
         "store.lazy_min_bytes": 123,
@@ -220,10 +220,12 @@ def test_load_overrides_skips_bad_rows(
     db.commit()
 
     with caplog.at_level(logging.WARNING):
-        assert runtime_settings.load_overrides(db) == {"store.lazy_min_bytes": 42}
+        loaded = runtime_settings.load_overrides(db)
 
     assert "store_lazy_min_bytes: unknown setting" in caplog.text
     assert "agent.subagent_models: unknown setting" in caplog.text
+    assert loaded.values == {"store.lazy_min_bytes": 42}
+    assert loaded.rejected == {"runs.worker_runs": "not JSON"}
 
 
 def test_describe_reports_every_field(db: Session) -> None:
@@ -331,3 +333,52 @@ def test_an_out_of_range_row_does_not_block_other_edits(db: Session) -> None:
     runtime_settings.write(db, {"store.lazy_min_bytes": 99}, actor=ACTOR)
 
     assert settings.store.lazy_min_bytes == 99
+
+
+_OPEN_SIGN_UP = {
+    "auth.registration_enabled": True,
+    "auth.registration_approval": False,
+    "auth.registration_verify_email": False,
+}
+
+
+def test_an_old_bad_row_does_not_block_an_unrelated_edit(db: Session) -> None:
+    db.add(RuntimeSetting(key="app.default_model", value='"nope"'))
+    db.commit()
+
+    runtime_settings.write(db, {"store.lazy_min_bytes": 99}, actor=ACTOR)
+
+    assert settings.store.lazy_min_bytes == 99
+    assert "app.default_model" in _rows(db)
+
+
+def test_open_sign_up_is_refused_from_the_approval_side(db: Session) -> None:
+    settings_override(runs={"exec_runtime": "unsafe-process"})
+
+    with pytest.raises(UnprocessableError, match="PYPSA_APP_RUNS_EXEC_RUNTIME"):
+        runtime_settings.write(db, _OPEN_SIGN_UP, actor=ACTOR)
+
+    assert _rows(db) == {}
+
+
+def test_open_sign_up_is_refused_from_the_runtime_side(db: Session) -> None:
+    runtime_settings.write(db, _OPEN_SIGN_UP, actor=ACTOR)
+
+    with pytest.raises(UnprocessableError, match="PYPSA_APP_RUNS_EXEC_RUNTIME"):
+        runtime_settings.write(db, {"runs.exec_runtime": "unsafe-process"}, actor=ACTOR)
+
+    assert "runs.exec_runtime" not in _rows(db)
+
+
+def test_open_sign_up_waits_for_a_pending_runtime_restart(db: Session) -> None:
+    db.add(RuntimeSetting(key="runs.exec_runtime", value='"unsafe-process"'))
+    db.commit()
+    runtime_settings.reload(db, at_boot=True)
+    runtime_settings.write(db, {"runs.exec_runtime": "microvm"}, actor=ACTOR)
+
+    with pytest.raises(
+        UnprocessableError, match="takes effect after a restart, restart first"
+    ):
+        runtime_settings.write(db, _OPEN_SIGN_UP, actor=ACTOR)
+
+    assert set(_rows(db)) == {"runs.exec_runtime"}

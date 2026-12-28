@@ -4,7 +4,7 @@ Both get the same filtered subprocess env. Tool calls also share one set of
 workdir locks and the per-turn budget. The sandbox phase adds confinement here.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Literal
 
@@ -21,25 +21,7 @@ from runner.calls import (
 )
 from runner.pixi import PixiLayout
 
-DENIED_SUFFIXES = ("_KEY", "_SECRET", "_TOKEN", "_PASSWORD")
-
 Confinement = Literal["none"]
-
-
-def subprocess_env(
-    parent: Mapping[str, str], *, denied_prefixes: Iterable[str] = ()
-) -> dict[str, str]:
-    """`parent` minus `denied_prefixes` matches and any `DENIED_SUFFIXES` ending.
-
-    Names match case-insensitively.
-    """
-    prefixes = tuple(prefix.upper() for prefix in denied_prefixes)
-    return {
-        name: value
-        for name, value in parent.items()
-        if not name.upper().startswith(prefixes)
-        and not name.upper().endswith(DENIED_SUFFIXES)
-    }
 
 
 class LocalExec:

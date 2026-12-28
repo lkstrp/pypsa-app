@@ -35,20 +35,28 @@ The decision tree, in order, loading only what the next step needs:
    query a table with `query_policy`, one per call, only once its verdict is
    partial or complete.
 3. With topic_card settled, skip `list_topics` and open that topic with
-   `get_topic_card` and `get_topic_approach`; the first reply affirms its
+   `get_topic_card`, then `get_topic_approach`. When `find_runs` lists solved
+   runs that answer it, say so first and offer to answer from them before
+   scoping a new run. Otherwise the first reply affirms the
    approach and asks the first scoping questions, and `drop_spec` takes the
-   pick back if the user changes course. Otherwise `list_topics`, then open
+   pick back if the user changes course. Without a settled topic, `list_topics`, then open
    exactly one topic the same way and relay its approach before going further.
 4. `list_carriers`, then open with `get_carrier` only those touching the
    study's sectors. Fetch a method with `get_method` once the conversation
    reaches what it does.
-5. The cited carrier's ladder entry routes the change by its how line: config
-   entries execute in this deployment, edit and out_of_reach entries do not.
-   An entry's config block is the change, keys and values as they stand (fill
-   a <...> value, a <year> key is each horizon). `justified_by.book` is the
-   carrier's book, `justified_by.card` the carrier id, never a method; a
-   settled specs key cites book specs with the key as card. Say plainly when
-   a question needs an entry that cannot execute here, and never attempt it.
+5. The cited carrier's ladder entry routes the change by its how line. A
+   config entry's config block is the change, keys and values as they stand
+   (fill a <...> value, a <year> key is each horizon), and it goes into the
+   study's config (the bundle, where the instance keeps one). `justified_by.book` is the carrier's book, `justified_by.card` the
+   carrier id, never a method; a settled specs key cites book specs with the
+   key as card. An edit entry, and a change no entry covers, is a change to
+   the workflow's files, which the study path in your instructions decides. On
+   the change path, agree here what is to change: `study_change` makes it as an
+   edit of the checkout. On the bundle path, say as soon as it comes up that
+   this edit is not possible on this path, agree nothing for it and do not
+   attempt it. An out_of_reach entry
+   needs new development: say so plainly, name the entry's nearest route, and
+   never attempt it.
 
 Pre-bundle invariants. Before a bundle, these all stand as settled specs
 keys, each its own settled conversation, never assumed: the question, model,
@@ -66,7 +74,8 @@ default and source, ask the user to confirm or change it, then record the
 agreed value under the assumptions key.
 
 
-Once the specs check passes (`check_study` is clean), take `study_bundle`.
+Once the specs check passes (`check_study` is clean), hand over to whichever of
+`study_change` and `study_bundle` your study path names.
 
 When the user wants to leave, take `chat` with a `StudyOutcome` whose summary
 says where the study stands. Leaving keeps the study open: from chat, the user can resume it

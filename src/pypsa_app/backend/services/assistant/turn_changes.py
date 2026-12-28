@@ -51,6 +51,8 @@ class TurnChanges:
     ``paths`` are the workflow paths that changed while the turn's own tool
     calls ran, each with when that was last noted, so Undo leaves what other
     writers changed between or after them.
+    ``leftovers`` are the leftover workflow edits the turn reverted, which Undo
+    lists again.
     ``untracked`` is set once a snapshot around a tool call failed, after
     which ``paths`` may miss some of the turn's edits.
     ``writing`` is set while a tool call that may write files is running.
@@ -67,6 +69,7 @@ class TurnChanges:
     rows: list[RowChange] = field(default_factory=list)
     study_steps: list[str] = field(default_factory=list)
     paths: dict[str, datetime] = field(default_factory=dict)
+    leftovers: set[str] = field(default_factory=set)
     untracked: bool = False
     writing: bool = False
     committed: bool = False
@@ -115,6 +118,11 @@ class TurnChanges:
         noted = dict.fromkeys(paths, utcnow())
         if noted:
             self.paths |= noted
+            self._dirty = True
+
+    def note_leftovers(self, paths: set[str]) -> None:
+        if paths:
+            self.leftovers |= paths
             self._dirty = True
 
     def note_untracked(self) -> None:
@@ -234,6 +242,7 @@ class TurnChanges:
             "rows": [r.model_dump(mode="json") for r in self.rows],
             "study_steps": list(self.study_steps),
             "paths": {p: at.isoformat() for p, at in sorted(self.paths.items())},
+            "leftovers": sorted(self.leftovers),
             "untracked": self.untracked,
             "writing": self.writing,
             "committed": self.committed,
@@ -249,6 +258,7 @@ class TurnChanges:
             rows=[RowChange.model_validate(r) for r in record["rows"]],
             study_steps=list(record["study_steps"]),
             paths={p: datetime.fromisoformat(at) for p, at in record["paths"].items()},
+            leftovers=set(record["leftovers"]),
             untracked=record["untracked"],
             writing=record["writing"],
             committed=record["committed"],

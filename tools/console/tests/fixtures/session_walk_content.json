@@ -3,7 +3,7 @@
   "attributes": {
    "pypsa_app.answers": "[]",
    "pypsa_app.branch_id": "main",
-   "pypsa_app.graph_hash": "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+   "pypsa_app.graph_hash": "dc039721efa113091f83026875237befd676178ef23a1592309118c8599dbfe8",
    "pypsa_app.message_id": "3e550000-0000-4000-8000-000000000010",
    "pypsa_app.node_id": "chat",
    "pypsa_app.own_words": "",
@@ -42,7 +42,7 @@
   "attributes": {
    "pypsa_app.blocking": true,
    "pypsa_app.branch_id": "b1",
-   "pypsa_app.graph_hash": "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+   "pypsa_app.graph_hash": "dc039721efa113091f83026875237befd676178ef23a1592309118c8599dbfe8",
    "pypsa_app.node_id": "diagnosis",
    "pypsa_app.outcome": "done",
    "pypsa_app.received": "{\"run_id\":\"run-1\"}",
@@ -79,7 +79,7 @@
   "attributes": {
    "pypsa_app.blocking": false,
    "pypsa_app.branch_id": "b2",
-   "pypsa_app.graph_hash": "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+   "pypsa_app.graph_hash": "dc039721efa113091f83026875237befd676178ef23a1592309118c8599dbfe8",
    "pypsa_app.node_id": "watch",
    "pypsa_app.received": "{\"monitor_id\":\"monitor-1\"}",
    "pypsa_app.role": "node:watch",
@@ -114,7 +114,7 @@
   "attributes": {
    "pypsa_app.answers": "[]",
    "pypsa_app.branch_id": "main",
-   "pypsa_app.graph_hash": "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+   "pypsa_app.graph_hash": "dc039721efa113091f83026875237befd676178ef23a1592309118c8599dbfe8",
    "pypsa_app.message_id": "3e550000-0000-4000-8000-000000000011",
    "pypsa_app.node_id": "chat",
    "pypsa_app.own_words": "",
@@ -153,8 +153,10 @@
   "attributes": {
    "pypsa_app.answers": "[]",
    "pypsa_app.branch_id": "main",
+   "pypsa_app.fact.exec_available": true,
    "pypsa_app.fact.specs_ready": true,
-   "pypsa_app.graph_hash": "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+   "pypsa_app.fact.study_controls": true,
+   "pypsa_app.graph_hash": "dc039721efa113091f83026875237befd676178ef23a1592309118c8599dbfe8",
    "pypsa_app.message_id": "3e550000-0000-4000-8000-000000000012",
    "pypsa_app.node_id": "study_scope",
    "pypsa_app.own_words": "",
@@ -194,7 +196,7 @@
   "attributes": {
    "pypsa_app.blocking": false,
    "pypsa_app.branch_id": "b2",
-   "pypsa_app.graph_hash": "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+   "pypsa_app.graph_hash": "dc039721efa113091f83026875237befd676178ef23a1592309118c8599dbfe8",
    "pypsa_app.node_id": "watch",
    "pypsa_app.outcome": "done",
    "pypsa_app.received": "{\"monitor_id\":\"monitor-1\"}",
@@ -231,8 +233,10 @@
   "attributes": {
    "pypsa_app.answers": "[]",
    "pypsa_app.branch_id": "main",
+   "pypsa_app.fact.exec_available": true,
    "pypsa_app.fact.specs_ready": true,
-   "pypsa_app.graph_hash": "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+   "pypsa_app.fact.study_controls": true,
+   "pypsa_app.graph_hash": "dc039721efa113091f83026875237befd676178ef23a1592309118c8599dbfe8",
    "pypsa_app.message_id": "3e550000-0000-4000-8000-000000000013",
    "pypsa_app.node_id": "study_scope",
    "pypsa_app.own_words": "",
@@ -273,7 +277,7 @@
    "pypsa_app.answers": "[]",
    "pypsa_app.branch_id": "main",
    "pypsa_app.fact.run_settled": false,
-   "pypsa_app.graph_hash": "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+   "pypsa_app.graph_hash": "dc039721efa113091f83026875237befd676178ef23a1592309118c8599dbfe8",
    "pypsa_app.message_id": "3e550000-0000-4000-8000-000000000014",
    "pypsa_app.node_id": "study_bundle",
    "pypsa_app.own_words": "",
@@ -313,7 +317,7 @@
   "attributes": {
    "pypsa_app.blocking": true,
    "pypsa_app.branch_id": "b3",
-   "pypsa_app.graph_hash": "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+   "pypsa_app.graph_hash": "dc039721efa113091f83026875237befd676178ef23a1592309118c8599dbfe8",
    "pypsa_app.node_id": "bundle_review",
    "pypsa_app.outcome": "done",
    "pypsa_app.received": "{}",
@@ -350,7 +354,7 @@
   "attributes": {
    "pypsa_app.blocking": false,
    "pypsa_app.branch_id": "b4",
-   "pypsa_app.graph_hash": "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+   "pypsa_app.graph_hash": "dc039721efa113091f83026875237befd676178ef23a1592309118c8599dbfe8",
    "pypsa_app.node_id": "watch",
    "pypsa_app.received": "{\"monitor_id\":\"monitor-2\"}",
    "pypsa_app.role": "node:watch",
@@ -385,7 +389,7 @@
   "attributes": {
    "pypsa_app.answers": "[]",
    "pypsa_app.branch_id": "main",
-   "pypsa_app.graph_hash": "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+   "pypsa_app.graph_hash": "dc039721efa113091f83026875237befd676178ef23a1592309118c8599dbfe8",
    "pypsa_app.message_id": "3e550000-0000-4000-8000-000000000015",
    "pypsa_app.node_id": "chat",
    "pypsa_app.own_words": "",
@@ -425,8 +429,10 @@
   "attributes": {
    "pypsa_app.answers": "[]",
    "pypsa_app.branch_id": "main",
+   "pypsa_app.fact.exec_available": true,
    "pypsa_app.fact.specs_ready": false,
-   "pypsa_app.graph_hash": "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+   "pypsa_app.fact.study_controls": true,
+   "pypsa_app.graph_hash": "dc039721efa113091f83026875237befd676178ef23a1592309118c8599dbfe8",
    "pypsa_app.message_id": "3e550000-0000-4000-8000-000000000016",
    "pypsa_app.node_id": "study_scope",
    "pypsa_app.own_words": "",

@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from pypsa_app.backend.boot import check_server_infrastructure
 from pypsa_app.backend.settings import (
+    FIELD_RESTRICTS,
     FIELD_SCOPES,
     Settings,
     explicit,
@@ -16,7 +17,7 @@ from pypsa_app.backend.settings import (
 )
 from pypsa_app.backend.settings.common import FILE_HOST_DEFAULT_PORT
 from tests.support.knowledge import FIXTURE_TREE, broken_manifest_tree
-from tests.support.settings import BUCKET_SETTINGS, merged
+from tests.support.settings import BUCKET_SETTINGS, ONE_BACKEND, merged
 
 POSTGRES_URL = "postgresql+psycopg2://u:p@localhost:5432/db"
 REDIS_URL = "redis://:pw@localhost:6379/0"
@@ -242,7 +243,7 @@ def test_default_model_takes_a_known_registry_id() -> None:
 
 
 def test_default_model_refuses_an_unknown_id_listing_the_known_ones() -> None:
-    with pytest.raises(ValueError, match="nonsense") as exc_info:
+    with pytest.raises(ValueError, match="PYPSA_APP_APP_DEFAULT_MODEL") as exc_info:
         Settings(app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "nonsense"})
     assert "alpha" in str(exc_info.value)
 
@@ -311,61 +312,69 @@ RUNTIMES = ("disabled", "unsafe-process", "microvm")
 
 @pytest.mark.parametrize("is_local", [False, True])
 @pytest.mark.parametrize("local_backend", [False, True])
-@pytest.mark.parametrize("file_present", [False, True])
+@pytest.mark.parametrize("declared", [False, True])
 def test_runs_enabled_for_table(
-    *, is_local: bool, local_backend: bool, file_present: bool
+    *, is_local: bool, local_backend: bool, declared: bool
 ) -> None:
-    expected = is_local or local_backend or file_present
+    expected = is_local or local_backend or declared
     assert (
         runs_enabled_for(
             is_local=is_local,
             local_backend_enabled=local_backend,
-            backends_file_present=file_present,
+            backends_declared=declared,
         )
         is expected
     )
 
 
+BACKENDS_FILES = [
+    pytest.param(None, False, id="missing"),
+    pytest.param("backends: []\n", False, id="empty-list"),
+    pytest.param(ONE_BACKEND, True, id="one-entry"),
+    pytest.param("backends: [\n", True, id="broken-yaml"),
+    pytest.param("- {name: 2024-13-45}\n", True, id="impossible-date"),
+    pytest.param("", True, id="empty-file"),
+    pytest.param("- hpc\n", True, id="not-a-mapping"),
+    pytest.param("backend: []\n", True, id="no-backends-key"),
+    pytest.param("backends:\n", True, id="backends-not-a-list"),
+]
+
+
 @pytest.mark.parametrize("exec_runtime", RUNTIMES)
-@pytest.mark.parametrize("file_present", [False, True])
+@pytest.mark.parametrize(("content", "declared"), BACKENDS_FILES)
 def test_runs_enabled_follows_the_rule_at_construction(
-    tmp_path: Path, exec_runtime: str, *, file_present: bool
+    tmp_path: Path, exec_runtime: str, content: str | None, *, declared: bool
 ) -> None:
-    if file_present:
-        (tmp_path / "backends.yaml").write_text("backends: []\n")
+    if content is not None:
+        (tmp_path / "backends.yaml").write_text(content)
     host = EXEC_HOST if exec_runtime != "disabled" else {}
     s = _server(
         app={"data_dir": str(tmp_path)}, runs={"exec_runtime": exec_runtime, **host}
     )
-    assert s.runs_enabled is runs_enabled_for(
-        is_local=False,
-        local_backend_enabled=exec_runtime != "disabled",
-        backends_file_present=file_present,
-    )
-    assert s.runs_enabled is (exec_runtime != "disabled" or file_present)
+    assert s.runs_enabled is (exec_runtime != "disabled" or declared)
 
 
 def test_runs_enabled_local_is_true() -> None:
     assert Settings(mode="local").runs_enabled is True
 
 
-@pytest.mark.parametrize("file_present", [False, True])
+@pytest.mark.parametrize(("content", "declared"), BACKENDS_FILES)
 def test_runs_enabled_server_with_local_off_follows_the_backends_file(
-    tmp_path: Path, *, file_present: bool
+    tmp_path: Path, content: str | None, *, declared: bool
 ) -> None:
-    if file_present:
-        (tmp_path / "backends.yaml").write_text("backends: []\n")
+    if content is not None:
+        (tmp_path / "backends.yaml").write_text(content)
     s = _server(
         app={"data_dir": str(tmp_path)},
         runs={"exec_runtime": "unsafe-process", "local_enabled": False, **EXEC_HOST},
     )
-    assert s.runs_enabled is file_present
+    assert s.runs_enabled is declared
 
 
 def test_runs_enabled_is_fixed_at_construction(tmp_path: Path) -> None:
     s = _server(app={"data_dir": str(tmp_path)})
     assert s.runs_enabled is False
-    (tmp_path / "backends.yaml").write_text("backends: []\n")
+    (tmp_path / "backends.yaml").write_text(ONE_BACKEND)
     assert s.runs_enabled is False
 
 
@@ -467,7 +476,7 @@ def test_the_store_url_is_server_only_and_https_unless_loopback() -> None:
     ):
         Settings(mode="local", store={"app_url": "http://localhost:8000"})
     with pytest.raises(
-        ValueError, match=r"PYPSA_APP_STORE_APP_URL .* must be an https://"
+        ValueError, match=r"PYPSA_APP_STORE_APP_URL must be an https://"
     ):
         Settings(**server_kwargs(store={"app_url": "http://api:8000"}))
 
@@ -598,7 +607,7 @@ def test_file_host_on_another_site_passes(base_url: str, file_host_url: str) -> 
 )
 def test_server_file_host_needs_https_unless_loopback(file_host_url: str) -> None:
     with pytest.raises(
-        ValueError, match=r"PYPSA_APP_STORE_FILE_HOST_URL .* must be an https://"
+        ValueError, match=r"PYPSA_APP_STORE_FILE_HOST_URL must be an https://"
     ):
         Settings(**server_kwargs(store={"file_host_url": file_host_url}))
 
@@ -763,3 +772,33 @@ def test_a_public_base_url_refuses_a_loopback_file_host() -> None:
                 store={"file_host_url": "http://localhost:8001"},
             )
         )
+
+
+def test_the_restrictions_are_the_pinned_set() -> None:
+    """A bad stored value in one of these must stop the boot, not fall back."""
+    assert FIELD_RESTRICTS == {
+        "auth.session_ttl",
+        "auth.registration_enabled",
+        "auth.registration_approval",
+        "auth.registration_verify_email",
+        "auth.oidc_jit_enabled",
+        "auth.oidc_only",
+        "auth.sharing_instance_visible_enabled",
+        "auth.sharing_member_lookup_enabled",
+        "infra.ratelimit_enabled",
+        "infra.ratelimit_default",
+        "infra.ratelimit_login",
+        "infra.ratelimit_expensive",
+        "app.cors_origins",
+        "store.file_host_code_hosts",
+        "store.file_host_data_hosts",
+        "store.exclude_patterns",
+        "store.file_link_inline_ttl",
+        "store.file_link_download_ttl",
+        "store.presign_seconds",
+        "runs.token_grace",
+        "billing.enabled",
+        "billing.llm_prices",
+        "billing.exec_cpu_hour_rate",
+        "billing.backend_core_hour_rates",
+    }

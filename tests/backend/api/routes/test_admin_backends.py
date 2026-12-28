@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.api.routes.admin import router as admin_router
 from pypsa_app.backend.models import ComputeBackendRow
 from pypsa_app.backend.services.access.audit import AUDIT_LOGGER
+from tests.support.settings import override_sign_up
 from tests.support.users import add_user
 
 
@@ -56,6 +57,29 @@ def test_unknown_backend_is_404(app: FastAPI, db: Session) -> None:
     res = TestClient(app).get(f"/admin/backends/{uuid.uuid4()}")
 
     assert res.status_code == 404
+
+
+@pytest.mark.parametrize("open_signup", [True, False])
+def test_access_is_reported_as_open_or_closed_to_members(
+    app: FastAPI, db: Session, *, open_signup: bool
+) -> None:
+    override_sign_up(open_signup=open_signup)
+    add_backend(db, "cluster")
+    db.add(ComputeBackendRow(name="gone", type="no-such-kind"))
+    db.add(ComputeBackendRow(name="local", type="local"))
+    listed = add_backend(db, "listed")
+    user = add_user(db)
+    listed.allowlist_users.append(user)
+    db.commit()
+
+    rows = TestClient(app).get("/admin/backends").json()
+
+    assert {row["name"]: row["open_to_members"] for row in rows} == {
+        "cluster": not open_signup,
+        "gone": not open_signup,
+        "listed": not open_signup,
+        "local": True,
+    }
 
 
 # --- allowlist --------------------------------------------------------------

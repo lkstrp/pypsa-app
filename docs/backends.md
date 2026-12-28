@@ -41,11 +41,14 @@ the exec host, but every run goes to a backends-file backend. It applies at the 
 where the `local` row goes inactive (old runs keep its name, and turning the setting back on
 reactivates it) and any run still queued or running on it is failed with a reason naming both
 settings. There is no drain, so let local runs finish before flipping it. With the setting off and
-no backends file, runs are disabled. Local mode ignores the setting.
+no backend declared (no backends file, or an empty `backends` list), runs are disabled: the
+interface hides them and a launch is refused with the reason. Runs left on a removed backend are
+still failed once they pass their time limit. Local mode ignores the setting.
 
 `unsafe-process` runs workflow code directly inside the `exec-host` container, with that
-container's own network position (it holds no database or Redis credentials), so it is for
-dev/test/CI with trusted workflows only. `microvm` is the production runtime: the workflow
+container's own network position (it holds no database or Redis credentials). It has no
+isolation, so it is only for people you trust (see
+[Choose a runtime](runs.md#choose-a-runtime)). `microvm` is the production runtime: the workflow
 runs in an ephemeral guest with no access to the exec host's environment or network.
 
 The run-files store is the named compose volume `store`, mounted at `/data/store` in the api, worker

@@ -201,18 +201,26 @@ querying backends directly:
 
 - An admin gets every active backend, allowlist or not — the instance capability
   bypasses the allowlist the same way it bypasses project membership.
-- A non-admin gets every active backend with an *empty* allowlist (open to
-  everyone) plus every active backend whose allowlist names them; a backend with at
+- A non-admin gets every active backend whose allowlist names them, plus every active
+  backend with an *empty* allowlist that is open without one; a backend with at
   least one allowlist row is restricted to those named users (plus admins).
+- An empty allowlist opens a backend to every member, except under open sign-up
+  (server mode with registration on and approval off). Anyone can become a member
+  then, so only the built-in `local` backend stays open and every other one is for
+  admins until users are listed. `local` can stay open because open sign-up is
+  refused unless its runtime is `microvm` or `disabled`. A change to the sign-up
+  settings applies to the next launch; runs already queued or running go on.
 - Picking a backend (a `backend_id` on the human route, a name on the assistant's
   backend and run tools) that the caller's list doesn't contain 403s
   with `"You don't have access to the requested backend"`, whether that's because the
-  backend is inactive, doesn't exist, or has a non-empty allowlist that excludes them.
+  backend is inactive, doesn't exist, has a non-empty allowlist that excludes them, or
+  has an empty one and is closed under open sign-up. A caller with no backend at all
+  gets a 503 that says so instead.
 
 An admin manages the allowlist wholesale through
 `PUT /api/v1/admin/backends/{backend_id}/allowlist` (body field `user_ids`), which replaces the set atomically —
 an unknown id 404s before anything is written, and an empty list clears the
-allowlist, reopening the backend to every member.
+allowlist, which leaves the backend as open as one that never had a list.
 
 ## Audit events
 

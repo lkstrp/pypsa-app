@@ -28,6 +28,9 @@ BUCKET_SETTINGS: dict[str, Any] = {
     },
 }
 
+# A backends file that declares a backend, which turns runs on.
+ONE_BACKEND = "backends:\n- {name: cluster, type: slurm-ssh, host: cluster.invalid}\n"
+
 # Kept out of `BUCKET_SETTINGS`, tests of the missing exec host rely on its absence.
 EXEC_HOST_SETTINGS: dict[str, Any] = {
     "runs": {
@@ -60,6 +63,15 @@ def settings_override(**overrides: object) -> Settings:
     """Install a Settings keeping the installed one's explicit fields plus the
     overrides, given as `mode=` and `<domain>={field: value}`."""
     return install_overrides(**with_bucket(overrides))
+
+
+def override_sign_up(*, open_signup: bool) -> None:
+    """Install server settings with registration on, open or behind approval."""
+    settings_override(
+        mode="server",
+        auth={"registration_enabled": True, "registration_approval": not open_signup},
+        runs={**EXEC_HOST_SETTINGS["runs"], "exec_runtime": "microvm"},
+    )
 
 
 def _env_value(value: object) -> str:

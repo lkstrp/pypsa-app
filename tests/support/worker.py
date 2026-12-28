@@ -65,7 +65,6 @@ async def serving_worker(
         kinds=kinds,
         caps=caps or dict.fromkeys(kinds, 2),
         tick_interval=1000.0,
-        reconcile=False,
         log=log,
         runners=inloop_runners(log=log, exec=exec),
         claim_interval=claim_interval,
@@ -88,4 +87,14 @@ async def worker_idle(timeout: float = 5.0) -> None:  # noqa: ASYNC109 poll dead
         timeout=timeout,
         interval=0.01,
         message="the worker never parked on the nudge",
+    )
+
+
+async def worker_draining(worker: Worker, timeout: float = 5.0) -> None:  # noqa: ASYNC109 poll deadline
+    """Wait until a requested stop reached every in-loop job the worker holds."""
+    await async_wait_for(
+        lambda: all(h.signals.stop.is_set() for h in worker._tasks()) or None,
+        timeout=timeout,
+        interval=0.01,
+        message="the stop never reached the in-loop jobs",
     )

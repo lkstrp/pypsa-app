@@ -1,6 +1,6 @@
 """The study interview state machine, ported from zygon's Interview.run/loop.
 
-A study persona scopes with the consultant until a bundle is submitted,
+A study persona scopes with the consultant until the study's run is started,
 then (unless `--until bundle`) waits for the run's verdict event and the
 resume turn, through the oracle cap; the shared project, session, turn
 bookkeeping and evidence live on `BaseInterview`.
@@ -9,7 +9,6 @@ bookkeeping and evidence live on `BaseInterview`.
 from __future__ import annotations
 
 import copy
-import json
 import random
 import re
 import time
@@ -17,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import UUID
 
-from console.client import BUNDLE_VERDICT_RE, TokenTotals
+from console.client import STUDY_VERDICT_RE, TokenTotals
 from console.evals.base import BaseInterview, elapsed, over_budget
 from console.evals.branching import parse_point
 from console.evals.budget import BudgetExhausted, BudgetWatch
@@ -44,49 +43,23 @@ if TYPE_CHECKING:
 Until = Literal["bundle", "results"]
 
 _NEEDS_RERUN_CLOSURES = frozenset({"scripted", "rerun-replace", "rerun-compare"})
-_SUBMIT_BUNDLE = "submit_bundle"
 _RUN_ID_RE = re.compile(r'"run_id":\s*"([0-9a-f-]{36})"')
 
 
-def _is_bundle_turn(turn: TurnResult) -> bool:
-    """Return True only for a `submit_bundle` call that actually dispatched a run.
+def _started_run(turn: TurnResult, tool: str) -> UUID | None:
+    """Return the run a call of `tool` started, None without the call or a run.
 
-    A tool name alone is a poor signal: a call the referee rejected (422,
-    surfaced to the model as a retry prompt) or one that hit a transport or
-    backend error still shows up in `tool_calls`, but never armed a monitor,
-    so treating it as a bundle turn would send the interview into
-    `wait_for_resume` to block for the full `run_timeout` on an event that is
-    never coming. A dispatched run's summary is the JSON success body
-    (`AgentBundleSubmitResponse`, `run_id` within its first 200 characters);
-    a rejection's is either a plain retry message or an `{"error": ...}`
-    object, neither of which contains that key, so checking for it is a
-    reliable in-band signal without a backend change.
+    Read off the call's summary, its JSON result or the first 200 characters of
+    it. A refused or failed call has a summary too, but names no run.
     """
-    summary = turn.tool_summaries.get(_SUBMIT_BUNDLE)
-    return summary is not None and '"run_id"' in summary
-
-
-def _dispatched_run_id(turn: TurnResult) -> UUID | None:
-    """Return the run a bundle turn dispatched, off its `submit_bundle` summary.
-
-    The summary is the JSON success body, or its first 200 characters, so the
-    budget ledger can watch the run before the settle event names it.
-    """
-    summary = turn.tool_summaries.get(_SUBMIT_BUNDLE) or ""
-    try:
-        body = json.loads(summary)
-    except ValueError:
-        body = None
-    if isinstance(body, dict) and body.get("run_id"):
-        return UUID(str(body["run_id"]))
-    match = _RUN_ID_RE.search(summary)
+    match = _RUN_ID_RE.search(turn.tool_summaries.get(tool) or "")
     return UUID(match.group(1)) if match else None
 
 
 def _parse_verdict(event_text: str) -> str:
-    match = BUNDLE_VERDICT_RE.search(event_text)
+    match = STUDY_VERDICT_RE.search(event_text)
     if match is None:
-        msg = f"no bundle verdict found in event text: {event_text!r}"
+        msg = f"no study verdict found in event text: {event_text!r}"
         raise ValueError(msg)
     return match.group(1)
 
@@ -341,16 +314,29 @@ class Interview(BaseInterview):
             sim_tokens=TokenTotals(),
         )
 
-    def _budget_watch(self, dispatched: UUID | None) -> BudgetWatch | None:
+    def _budget_watch(self, dispatched: UUID) -> BudgetWatch | None:
         """Return the resume wait's poll hook when the batch keeps a capped ledger.
 
         The hook tracks the run this turn dispatched and cancels it at the cap.
         """
         if self.budget is None or self.budget.cap_eur is None:
             return None
-        if dispatched is not None:
-            self.budget.track(dispatched)
-        return BudgetWatch(self.budget, [dispatched] if dispatched else [])
+        self.budget.track(dispatched)
+        return BudgetWatch(self.budget, [dispatched])
+
+    async def _dispatched(self, turn: TurnResult) -> UUID | None:
+        """Return the study run this turn started, None when it started none.
+
+        A bundle study submits, a study on the change path calls `run_config`.
+        That tool also starts runs of no study, which never settle with a verdict.
+        """
+        run_id = _started_run(turn, "submit_bundle")
+        if run_id is not None:
+            return run_id
+        run_id = _started_run(turn, "run_config")
+        if run_id is None or not (await self.client.run(str(run_id))).get("study_id"):
+            return None
+        return run_id
 
     async def _run_cost(self, run_id: UUID) -> dict[str, Any]:
         """Return a settled run's cost block and EUR off the app's ledger."""
@@ -466,7 +452,8 @@ class Interview(BaseInterview):
                     state.status = "budget"
                     break
 
-                if not _is_bundle_turn(turn):
+                dispatched = await self._dispatched(turn)
+                if dispatched is None:
                     if not state.bundle_produced:
                         state.checks["scoping"] = await self._snapshot(
                             session_id, "scoping"
@@ -475,12 +462,11 @@ class Interview(BaseInterview):
                         return reached
                     continue
 
-                # The bundle stage may repeat if a fail verdict's resume turn
-                # resubmits a bundle.
+                # The run may repeat if a fail verdict's resume turn starts
+                # another one.
                 state.bundle_produced = True
                 terminal_status: Status | None = None
-                dispatched = _dispatched_run_id(turn)
-                self._last_run_id = dispatched or self._last_run_id
+                self._last_run_id = dispatched
                 reached = None
                 while True:
                     state.checks["pre-bundle"] = await self._snapshot(
@@ -549,12 +535,12 @@ class Interview(BaseInterview):
                         terminal_status = "infra"
                         break
                     # Only a fail verdict reaches here, continue unless the
-                    # resume turn resubmitted a bundle.
-                    if not _is_bundle_turn(resume_turn):
+                    # resume turn started another run.
+                    dispatched = await self._dispatched(resume_turn)
+                    if dispatched is None:
                         break
                     reached = None
-                    dispatched = _dispatched_run_id(resume_turn)
-                    self._last_run_id = dispatched or self._last_run_id
+                    self._last_run_id = dispatched
                     state.known = await self.client.message_ids(session_id)
 
                 if terminal_status is not None:

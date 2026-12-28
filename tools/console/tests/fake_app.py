@@ -322,6 +322,8 @@ class FakeApp:
         self._noise: dict[UUID, tuple[list[dict[str, Any]], list[dict[str, Any]]]] = {}
         self._fail_stream: set[UUID] = set()
         self.runs: dict[UUID, str] = {}
+        # The runs of these that belong to a study.
+        self.study_runs: set[UUID] = set()
         # A run's config snapshot; a bundle run keeps none, so absent is a 404.
         self.run_configs: dict[UUID, str] = {}
         # Phase-0 additions: the routes a persona driver and the evidence
@@ -801,7 +803,13 @@ class FakeApp:
             return httpx.Response(404, json={"detail": "Run not found"})
         cost = self.run_costs.get(run_id) or self._cost_block(0, None)
         return httpx.Response(
-            200, json={"id": str(run_id), "status": status, "cost": cost}
+            200,
+            json={
+                "id": str(run_id),
+                "status": status,
+                "study_id": str(UUID(int=1)) if run_id in self.study_runs else None,
+                "cost": cost,
+            },
         )
 
     def _live_message_id(self, session_id: UUID) -> str | None:

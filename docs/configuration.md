@@ -150,6 +150,7 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 | `PYPSA_APP_AGENT_EXEC_PYTHON` | Interpreter used for the run_python tool. | `python3` | both | live |
 | `PYPSA_APP_AGENT_DRYRUN_TIMEOUT` | Wall clock limit in seconds for one snakemake dry-run call. | `300` | both | live |
 | `PYPSA_APP_AGENT_TOOL_CALL_BUDGET` | Max tool calls in one agent turn. | `60` (local), `25` (server) | both | live |
+| `PYPSA_APP_AGENT_STUDY_CONTROLS` | Keep the bundle, its gate and the reviewer in a study. Off, a study makes its changes in the checkout and asks once before the run. | `false` | both | live |
 | `PYPSA_APP_AGENT_MODEL_TIERS` | Model id per tier (fast, standard, frontier), as JSON. Each node runs on the model its tier maps to; an unmapped tier uses the first model in the catalogue. Each id must be in the model catalogue, checked at boot. | - | both | live |
 
 ## Redis

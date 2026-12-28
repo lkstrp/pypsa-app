@@ -14,22 +14,22 @@ analysis and runs.
 **Local mode** needs no Docker, see [Local mode](#local-mode).
 
 **Self-host** runs the published image with Postgres, Redis, a worker and the exec host. Edit
-`compose/.env` (secrets, `EXEC_HOST_SECRET`, the runtime) and set `REDIS_PASSWORD` there, which
+`compose/.env` (secrets, `EXEC_HOST_SECRET`) and set `REDIS_PASSWORD` there, which
 ships empty and is required (`openssl rand -hex 32`). Then start it unchanged:
 
 ```bash
 docker compose -f compose/compose.yaml up -d
 ```
 
-On a KVM host add `-f compose/compose.microvm.yaml` to run workflows in microVMs. Pin a release
-with `PYPSA_APP_TAG`. The API listens on `127.0.0.1:8000` (`APP_BIND`, `APP_PORT`); Postgres and
+Code execution ships off: [choose a runtime](docs/runs.md#choose-a-runtime) before you run
+workflows. Pin a release with `PYPSA_APP_TAG`. The API listens on `127.0.0.1:8000` (`APP_BIND`, `APP_PORT`); Postgres and
 Redis publish no ports, so reach the database with
 `docker compose -f compose/compose.yaml exec postgres psql -U pypsa_app pypsa_app`.
 
 ### Compute backends
 
 `PYPSA_APP_RUNS_BACKENDS_FILE` points at a YAML file declaring the extra clusters a deployment can run workflows
-on, alongside the `local` entry every stack gets for free. See [docs/backends.md](docs/backends.md)
+on, alongside the built-in `local` entry that exists while code execution is on. See [docs/backends.md](docs/backends.md)
 for the field reference and a compose example.
 
 ### Local mode

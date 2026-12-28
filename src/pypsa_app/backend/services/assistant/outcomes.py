@@ -1,7 +1,7 @@
 """Model-facing prose for a settled monitor, read from the database only.
 
 ``outcome_text`` renders one monitor's outcome for the assistant: a run's status,
-networks, bundle verdict and failed jobs.
+networks, study verdict and failed jobs.
 ``early_wake_text`` renders a live run's first failed job. Nothing here writes.
 """
 
@@ -39,13 +39,13 @@ _FAILURE_STATUSES = frozenset({RunStatus.FAILED, RunStatus.CRASHED})
 
 
 def verdict_block(row: StudyRun | None) -> str:
-    """Return the bundle verdict block rendered from its settled row.
+    """Return the study verdict block rendered from its settled row.
 
     A missing row renders as an infra-error, since settlement never recorded one.
     """
     if row is None:
-        return "Bundle verdict: infra-error\nCause: no settlement recorded"
-    lines = [f"Bundle verdict: {row.verdict}"]
+        return "Study verdict: infra-error\nCause: no settlement recorded"
+    lines = [f"Study verdict: {row.verdict}"]
     if row.cause is not None:
         msg = next(
             (f["msg"] for f in row.findings or [] if f["code"] == row.cause.value),
@@ -92,10 +92,9 @@ def _records_block(
 ) -> list[str]:
     """Return the verify records, one line each.
 
-    The last line is the close pointer when the solved record is ready and otherwise
-    why the result cannot close. Only study_bundle and study_results get the
-    pointer: a session already on study_results is not told to take it, and any
-    other node has neither edge.
+    The last lines point on when the solved record is ready and otherwise say why
+    the result cannot close. Only the stages leading to study_results and that
+    stage itself get the pointer, since no other node can reach close_study.
     """
     lines = ["Verify records:"]
     for r in records:
@@ -105,11 +104,14 @@ def _records_block(
     if solved is None:
         return lines
     if solved["state"] == "ready":
-        close = f"close_study({run.id})"
         if node_id == "study_results":
-            lines += ["", f"Call {close}"]
-        elif node_id == "study_bundle":
-            lines += ["", f"Take study_results with run {run.id}, then call {close}"]
+            close = f"close_study({run.id})"
+            lines += [
+                "",
+                f"Read and report the run, call {close} once the user is done",
+            ]
+        elif node_id in ("study_change", "study_bundle"):
+            lines += ["", f"Take study_results with run {run.id} to read and report it"]
     elif solved["state"] == "failed":
         lines += [
             "",
@@ -130,7 +132,7 @@ def _run_fired_text(
     records: list[dict[str, Any]] | None = None,
     node_id: str | None = None,
 ) -> str:
-    """Return the status line, imported networks, and any bundle verdict.
+    """Return the status line, imported networks, and any study verdict.
 
     A failed run adds its failed jobs, closing on a pointer to the status tool.
 
@@ -246,7 +248,7 @@ def _run_outcome_text(db: Session, monitor: AgentMonitor) -> str:
     text = _run_fired_text(db, run, records, node_id)
     if outcome.get("corrected"):
         text = (
-            f"The bundle verdict of run {run.id} changed since its last wake, "
+            f"The study verdict of run {run.id} changed since its last wake, "
             f"it replaces the earlier one.\n\n{text}"
         )
     return text

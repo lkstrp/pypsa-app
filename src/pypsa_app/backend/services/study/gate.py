@@ -31,7 +31,7 @@ from pypsa_app.backend.services.study.lifecycle import prior_run_ids
 from pypsa_app.backend.services.study.run_spec import fold_config, run_folder
 from pypsa_app.backend.services.study.specs import check_specs
 from pypsa_app.backend.workdir.paths import has_source, no_source_detail, project_dir
-from pypsa_app.backend.workflows.config import first_present
+from pypsa_app.backend.workflows.config import first_present, load_yaml
 from pypsa_app.backend.workflows.profile import knowledge_for, profile_for_project
 
 if TYPE_CHECKING:
@@ -71,7 +71,7 @@ class Gated:
         return self.reference.run.config
 
 
-def _load_default_config(
+def load_default_config(
     model_root: Path, layout: ConfigLayout, *, profiled: bool, verdict: Verdict
 ) -> dict[str, Any] | None:
     """Return the workflow's key-existence source: the first present default config.
@@ -83,9 +83,13 @@ def _load_default_config(
     rel = first_present(model_root, candidates)
     if rel is not None:
         try:
-            doc = yaml.safe_load((model_root / rel).read_text())
-        except yaml.YAMLError as e:
-            verdict.fail("config-default-unparseable", f"{rel}: {e}")
+            doc = load_yaml((model_root / rel).read_text())
+        except (ValueError, yaml.YAMLError) as e:
+            # The text of `e` can hold a line of a linked file.
+            verdict.fail(
+                "config-default-unparseable",
+                f"{rel} could not be read as YAML ({type(e).__name__})",
+            )
             return None
         if not isinstance(doc, dict):
             verdict.warn(
@@ -107,7 +111,7 @@ def _load_default_config(
     return None
 
 
-def _load_default_schema(
+def load_default_schema(
     model_root: Path, layout: ConfigLayout, verdict: Verdict
 ) -> dict[str, Any] | None:
     """Return the workflow's config JSON schema, None when none is declared.
@@ -177,10 +181,10 @@ def gate(db: Session, study: Study, project: Project) -> Gated:
         db.refresh(project)
     model_root = project_dir(project)
     layout = profile.config if profile is not None else GENERIC_CONFIG
-    default_cfg = _load_default_config(
+    default_cfg = load_default_config(
         model_root, layout, profiled=profile is not None, verdict=verdict
     )
-    schema = _load_default_schema(model_root, layout, verdict)
+    schema = load_default_schema(model_root, layout, verdict)
     consumers = partial(grep_consumers, model_root) if model_root.is_dir() else None
     cards = knowledge_for(project.model_id) if project.model_id is not None else None
 
@@ -189,7 +193,7 @@ def gate(db: Session, study: Study, project: Project) -> Gated:
     run_dir = None
     if model_root.is_dir():
         # An unparseable config already failed above; the folder check then skips.
-        with contextlib.suppress(yaml.YAMLError):
+        with contextlib.suppress(ValueError, yaml.YAMLError):
             run_dir = run_folder(
                 model_root, profile, fold_config(profile, bundle, config)
             )

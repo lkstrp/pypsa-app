@@ -12,14 +12,16 @@ from pypsa_app.backend.schemas.run import ConfigDeviation, ConfigDeviationsRespo
 from pypsa_app.backend.services.runs.config_snapshot import read_config_snapshot
 from pypsa_app.backend.workdir.git import show_file
 from pypsa_app.backend.workdir.paths import has_workflow, project_dir
-from pypsa_app.backend.workflows.config import deep_merge, first_present
+from pypsa_app.backend.workflows.config import (
+    MISSING,
+    changed_leaves,
+    deep_merge,
+    first_present,
+)
 from pypsa_app.backend.workflows.profile import profile_for_project
 
 if TYPE_CHECKING:
     from pypsa_app.backend.models import Run
-
-# Distinguishes a key absent from the default from one explicitly set to None.
-_ABSENT = object()
 
 
 def compute_deviations(default_yaml: str, user_yaml: str) -> list[ConfigDeviation]:
@@ -27,9 +29,14 @@ def compute_deviations(default_yaml: str, user_yaml: str) -> list[ConfigDeviatio
     default = _parse_mapping(default_yaml)
     user = _parse_mapping(user_yaml)
     merged = deep_merge(default, user)
-    deviations: list[ConfigDeviation] = []
-    _walk(merged, default, [], deviations)
-    return deviations
+    return [
+        ConfigDeviation(
+            path=".".join(map(str, path)),
+            default=None if before is MISSING else before,
+            current=value,
+        )
+        for path, before, value in changed_leaves(merged, default)
+    ]
 
 
 def _parse_mapping(text: str) -> dict[str, Any]:
@@ -45,28 +52,6 @@ def _parse_mapping(text: str) -> dict[str, Any]:
         msg = "config must be a YAML mapping"
         raise UnprocessableError(msg)
     return parsed
-
-
-def _walk(
-    merged: dict[Any, Any],
-    default: object,
-    prefix: list[Any],
-    out: list[ConfigDeviation],
-) -> None:
-    """Collect deviating leaves of merged against default under prefix."""
-    default_map = default if isinstance(default, dict) else {}
-    for key, value in merged.items():
-        path = [*prefix, key]
-        default_value = default_map.get(key, _ABSENT)
-        dotted = ".".join(map(str, path))
-        if isinstance(value, dict):
-            _walk(value, default_value, path, out)
-        elif default_value is _ABSENT:
-            out.append(ConfigDeviation(path=dotted, default=None, current=value))
-        elif value != default_value:
-            out.append(
-                ConfigDeviation(path=dotted, default=default_value, current=value)
-            )
 
 
 def run_config_deviations(run: Run) -> ConfigDeviationsResponse:

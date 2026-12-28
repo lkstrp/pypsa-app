@@ -67,6 +67,7 @@ from pypsa_app.backend.services.documents import store
 from pypsa_app.backend.services.pointers import resolve_chart
 from pypsa_app.backend.services.projects.history import commit_pending
 from pypsa_app.backend.services.projects.workdir import upload_workdir_file
+from pypsa_app.backend.services.study.leftovers import revert_leftovers
 from pypsa_app.backend.workdir.paths import rebuild_marker
 from tests.support.agent import deps_for, run_context
 from tests.support.agent_monitors import add_run, add_session
@@ -74,6 +75,7 @@ from tests.support.documents import table_body
 from tests.support.git import clone_seeded, git
 from tests.support.networks import add_example_project
 from tests.support.settings import settings_override
+from tests.support.study import study_for
 from tests.support.turns import add_prompt, add_reply, own_paths
 from tests.support.users import add_project, admin_user, editor_access
 
@@ -1288,6 +1290,35 @@ def test_undo_commits_a_restored_file_that_an_ignore_rule_covers(
 
     assert git("show", "HEAD:notes.md", cwd=wd) == "mine"
     assert (wd / "notes.md").read_text() == "mine\n"
+
+
+@pytest.mark.parametrize("regenerated", [False, True], ids=["once", "regenerated"])
+def test_undo_brings_back_a_reverted_leftover_edit_and_lists_it_again(
+    chat: _Chat, tmp_path: Path, *, regenerated: bool
+) -> None:
+    wd = _cloned(chat, tmp_path)
+    chat.project.workflow_sha = git("rev-parse", "HEAD", cwd=wd)
+    study = study_for(chat.db, chat.session)
+    study.leftover_edits = ["config.yaml"]
+    chat.db.commit()
+    (wd / "config.yaml").write_text("scenario: leftover\n")
+    changes = TurnChanges()
+    changes.note_leftovers({"config.yaml"})
+    row = _streaming(chat, changes)
+    revert_leftovers(
+        chat.db, chat.access, chat.session, ["config.yaml"], turn_id=row.id
+    )
+    assert (wd / "config.yaml").read_text() == "scenario: base\n"
+
+    card = _finish(chat, row)
+    if regenerated:
+        row = _regenerate(chat, wd, row)
+    undo_turn(chat.db, chat.access, chat.session.id, row.id)
+
+    assert [f.path for f in card.files] == ["config.yaml"]
+    assert (wd / "config.yaml").read_text() == "scenario: leftover\n"
+    chat.db.refresh(study)
+    assert study.leftover_edits == ["config.yaml"]
 
 
 def test_a_file_another_writer_changed_during_the_turn_is_not_the_turns(

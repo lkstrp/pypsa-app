@@ -25,7 +25,12 @@ class BillingSettings(BaseModel):
             'tokens: {"model-id": {"input": 3, "output": 15, "cache_read": 0.3, '
             '"cache_write": 3.75}}. A model without an entry is metered at zero.'
         ),
-        json_schema_extra={"scope": "both", "category": "Billing", "editable": "live"},
+        json_schema_extra={
+            "restricts": True,
+            "scope": "both",
+            "category": "Billing",
+            "editable": "live",
+        },
     )
 
     exec_cpu_hour_rate: float = Field(
@@ -36,7 +41,12 @@ class BillingSettings(BaseModel):
             "tool calls and dry runs alike. Run VMs are billed on their CPU count "
             "times the wall-clock span from launch to the exit the worker sees."
         ),
-        json_schema_extra={"scope": "both", "category": "Billing", "editable": "live"},
+        json_schema_extra={
+            "restricts": True,
+            "scope": "both",
+            "category": "Billing",
+            "editable": "live",
+        },
     )
 
     backend_core_hour_rates: dict[str, float] = Field(
@@ -45,7 +55,12 @@ class BillingSettings(BaseModel):
             "Price of one core-hour per compute backend name, as JSON, in the "
             "billing currency. A backend without an entry is metered at zero."
         ),
-        json_schema_extra={"scope": "both", "category": "Billing", "editable": "live"},
+        json_schema_extra={
+            "restricts": True,
+            "scope": "both",
+            "category": "Billing",
+            "editable": "live",
+        },
     )
 
     enabled: bool = Field(
@@ -55,6 +70,7 @@ class BillingSettings(BaseModel):
             "wallets up monthly. Off leaves usage metered but never refused."
         ),
         json_schema_extra={
+            "restricts": True,
             "scope": "server",
             "category": "Billing",
             "editable": "live",

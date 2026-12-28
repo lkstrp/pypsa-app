@@ -228,6 +228,7 @@ async def test_run_config_posts_the_route_kwargs_and_yields_a_tool_result(
         "targets": None,
         "snakemake_args": None,
         "backend": None,
+        "reference": None,
     }
     assert of(events, ToolResult)
     assert len(of(events, MonitorsChanged)) == 1

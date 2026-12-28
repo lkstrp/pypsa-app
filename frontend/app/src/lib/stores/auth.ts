@@ -40,8 +40,10 @@ export interface AuthState {
   pixiAvailable: boolean
   user: UserResponse | null
   version: VersionResponse | null
-  /** Code execution (assistant tool calls, report cells) is on. */
+  /** Runs are on, here or on a remote backend. */
   runsEnabled: boolean
+  /** Code can be executed at all. Runs on a remote backend do not need it. */
+  execEnabled: boolean
   agent: AgentState
   /** No admin account exists yet, so every route funnels to the setup screen. */
   setupRequired: boolean
@@ -73,6 +75,7 @@ export const AuthContext = createContext<AuthState>({
   user: null,
   version: null,
   runsEnabled: false,
+  execEnabled: false,
   agent: "unconfigured",
   setupRequired: false,
   registrationEnabled: false,

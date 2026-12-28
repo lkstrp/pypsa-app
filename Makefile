@@ -154,13 +154,19 @@ compose-config:
 	PYPSA_APP_STORE_BUCKET_ACCESS_KEY_ID=key PYPSA_APP_STORE_BUCKET_SECRET_ACCESS_KEY=secret REDIS_PASSWORD=password )\
 	$(COMPOSE_SHAPE) config --format json
 
-# Runs every shape, with and without the microvm overlay, through the checker.
+# Runs every shape, with and without the microvm overlay, through the checker, which
+# also pins the runtime each one selects.
 check-compose:
 	@set -e; tmp=$$(mktemp); trap 'rm -f "$$tmp"' EXIT; \
 	for shape in "SHAPE=prod" "SHAPE=dev" "SHAPE=test STACK=test" "SHAPE=test STACK=slurm"; do \
 	  for kvm in 0 ""; do \
 	    $(MAKE) --no-print-directory compose-config $$shape KVM_GID=$$kvm > "$$tmp"; \
-	    python3 -I tools/check_compose.py "$$tmp"; \
+	    case "$$shape KVM_GID=$$kvm" in \
+	      *KVM_GID=0) runtime=microvm ;; \
+	      SHAPE=prod*) runtime=disabled ;; \
+	      *) runtime=unsafe-process ;; \
+	    esac; \
+	    python3 -I tools/check_compose.py "$$tmp" --runtime $$runtime; \
 	    echo "OK: $$shape KVM_GID=$$kvm"; \
 	  done; \
 	done

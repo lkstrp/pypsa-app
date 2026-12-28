@@ -143,6 +143,7 @@ async def run_config(
     backend: str | None = None,
     targets: list[str] | None = None,
     extra_args: list[str] | None = None,
+    reference: str | None = None,
 ) -> dict[str, Any]:
     """Dispatch a one-off run of a chosen workflow config through the app.
 
@@ -158,6 +159,10 @@ async def run_config(
     --cleanup-*, --touch, --dry-run/-n, --directory) are refused.
     --profile, --workflow-profile, --executor, --configfile and --logger are
     set by the app and refused too; pass a config file through configfile.
+    reference is only for a study's run from the change stage, where it names
+    the Katalog run the study starts from: the config keys that differ from
+    that run's are checked before the run starts. From that stage extra_args
+    takes no --config.
     Returns a run reference immediately while the run executes in the
     background. Never poll it, the session resumes on its own once the run
     settles.
@@ -178,6 +183,7 @@ async def run_config(
                 targets=targets,
                 snakemake_args=extra_args,
                 backend=backend,
+                reference=reference,
             ),
             action="run",
         )

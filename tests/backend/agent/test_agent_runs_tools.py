@@ -122,6 +122,7 @@ async def test_run_config_dispatches_and_returns_reference(
         configfile="config.yaml",
         targets=["all"],
         extra_args=["-p"],
+        reference="alpha-base",
         **backend,
     )
 
@@ -131,6 +132,7 @@ async def test_run_config_dispatches_and_returns_reference(
         "targets": ["all"],
         "snakemake_args": ["-p"],
         "backend": None if exec_on else "zecm",
+        "reference": "alpha-base",
     }
     assert {k: v for k, v in result.items() if k != "ref"} == {
         "run_id": run_id,

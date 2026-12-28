@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import exists, or_, select
+from sqlalchemy import exists, select
 from sqlalchemy.orm import selectinload
 
 from pypsa_app.backend.errors import (
@@ -20,6 +20,7 @@ from pypsa_app.backend.models import ComputeBackendRow, User, backend_allowlist
 from pypsa_app.backend.schemas.backend import BackendPublicResponse, BackendResponse
 from pypsa_app.backend.services.access.policy import is_admin
 from pypsa_app.backend.services.runs.compute.kinds.registry import kind_for
+from pypsa_app.backend.settings import env_var, settings
 
 if TYPE_CHECKING:
     import uuid
@@ -30,7 +31,24 @@ if TYPE_CHECKING:
 
 def backend_response(row: ComputeBackendRow) -> BackendResponse:
     """Return a backend row as the admin API reports it."""
-    return BackendResponse.model_validate(row)
+    public = BackendPublicResponse.model_validate(row)
+    return BackendResponse.model_validate(
+        {
+            **public.model_dump(),
+            "created_at": row.created_at,
+            "updated_at": row.updated_at,
+            "allowlist_user_ids": row.allowlist_user_ids,
+            "open_to_members": _open_without_list(row.type),
+        }
+    )
+
+
+def _open_without_list(kind_name: str) -> bool:
+    """Whether a backend of this kind with no user list is open to every member."""
+    if not settings.open_signup:
+        return True
+    kind = kind_for(kind_name)
+    return kind is not None and kind.caps.open_to_signups
 
 
 def admin_backends(db: Session) -> list[BackendResponse]:
@@ -53,10 +71,8 @@ def user_backends(db: Session, user: User) -> list[BackendPublicResponse]:
 def get_user_backends(user: User, db: Session) -> Sequence[ComputeBackendRow]:
     """Return active backends available to the user.
 
-    An admin gets every active backend. A member gets every active backend
-    with no allowlist rows at all (open to everyone) plus every active
-    backend with a row naming them: a backend is restricted exactly when it
-    has at least one allowlist row.
+    An admin gets all of them, a member those that name them or are open without
+    a list (``_open_without_list``).
     """
     if is_admin(user):
         return db.scalars(
@@ -76,14 +92,16 @@ def get_user_backends(user: User, db: Session) -> Sequence[ComputeBackendRow]:
             backend_allowlist.c.user_id == user.id,
         )
     )
-    return db.scalars(
-        select(ComputeBackendRow)
-        .where(
-            ComputeBackendRow.is_active.is_(True),
-            or_(~is_restricted, is_allowlisted_for_user),
-        )
+    rows = db.execute(
+        select(ComputeBackendRow, is_restricted, is_allowlisted_for_user)
+        .where(ComputeBackendRow.is_active.is_(True))
         .order_by(ComputeBackendRow.name)
-    ).all()
+    )
+    return [
+        row
+        for row, restricted, listed in rows
+        if listed or (not restricted and _open_without_list(row.type))
+    ]
 
 
 def default_backend(
@@ -108,6 +126,23 @@ def _implicit_default(row: ComputeBackendRow) -> bool:
     return kind is not None and kind.caps.implicit_default
 
 
+def _no_backend_reason() -> str:
+    """Tell apart a user without access, no run backend and no execution at all."""
+    if settings.runs_enabled:
+        return "No execution backend is available to you. Ask an admin for access"
+    if settings.exec_active:
+        return (
+            "No run backend is configured on this server. An operator turns on "
+            f"{env_var('runs.local_enabled')} or declares one in the backends file, "
+            "see docs/backends.md"
+        )
+    return (
+        "Code execution is off on this server. An operator turns it on by choosing "
+        "a runtime with EXEC_RUNTIME in the compose environment "
+        f"({env_var('runs.exec_runtime')}), see docs/runs.md"
+    )
+
+
 def select_backend(
     available: Sequence[ComputeBackendRow],
     *,
@@ -124,8 +159,7 @@ def select_backend(
         msg = "pass backend_id or name, not both"
         raise ValueError(msg)
     if not available:
-        msg = "No execution backends available"
-        raise UnavailableError(msg)
+        raise UnavailableError(_no_backend_reason())
 
     if backend_id is not None or name is not None:
         backend = next(

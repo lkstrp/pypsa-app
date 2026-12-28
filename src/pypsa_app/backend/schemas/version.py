@@ -45,6 +45,8 @@ class VersionResponse(BaseModel):
     currency: str
     auth_enabled: bool
     runs_enabled: bool
+    # Code can be executed, in runs, tool calls and report cells.
+    exec_enabled: bool
     agent: AgentState
     # The model each graph node runs on by the instance's tiers, no overrides.
     node_models: dict[str, str]

@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 import yaml
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Iterator, Mapping, Sequence
     from pathlib import Path
 
     from knowledge import ConfigLayout
@@ -43,6 +43,36 @@ def load_yaml(text: str) -> Any:
     return yaml.load(text, Loader=_ConfigLoader)  # noqa: S506 - a SafeLoader subclass
 
 
+# Far above a real workflow config, low enough to merge and compare at once.
+MAX_CONFIG_NODES = 100_000
+
+
+def is_oversized(config: Any, limit: int = MAX_CONFIG_NODES) -> bool:
+    """Whether a config with every YAML alias written out holds `limit` nodes or more.
+
+    Nested aliases double it at each level, which `deep_merge` and
+    `changed_leaves` would walk. Each shared node is counted once here. Every ten
+    characters or digits of a scalar count as a node more, as a dump repeats them.
+    """
+    sizes: dict[int, int] = {}
+
+    def size(node: Any) -> int:
+        if isinstance(node, str | bytes):
+            return 1 + len(node) // 10
+        if isinstance(node, int):
+            return 1 + node.bit_length() // 33
+        if not isinstance(node, dict | list | tuple):
+            return 1
+        if id(node) not in sizes:
+            # Until it is counted, so that a node holding itself ends at the limit.
+            sizes[id(node)] = limit
+            children = (*node, *node.values()) if isinstance(node, dict) else node
+            sizes[id(node)] = min(limit, 1 + sum(map(size, children)))
+        return sizes[id(node)]
+
+    return size(config) >= limit
+
+
 def deep_merge(base: Mapping[str, Any], overlay: Mapping[str, Any]) -> dict[str, Any]:
     """Merge `overlay` over `base` the way snakemake's `update_config` does.
 
@@ -56,6 +86,30 @@ def deep_merge(base: Mapping[str, Any], overlay: Mapping[str, Any]) -> dict[str,
         else:
             out[key] = copy.deepcopy(value)
     return out
+
+
+def changed_leaves(
+    merged: Mapping[Any, Any], base: object, prefix: tuple[Any, ...] = ()
+) -> Iterator[tuple[tuple[Any, ...], Any, Any]]:
+    """Yield the path, base value and value of each leaf of `merged` that differs.
+
+    Keys stay as parsed, since YAML allows non-string ones. The base value is
+    `MISSING` for a key `base` lacks.
+    """
+    base_map = base if isinstance(base, dict) else {}
+    for key, value in merged.items():
+        path = (*prefix, key)
+        base_value = base_map.get(key, MISSING)
+        # An empty block has no leaves, so it counts itself unless it replaces a block
+        if isinstance(value, dict) and (value or isinstance(base_value, dict)):
+            yield from changed_leaves(value, base_value, path)
+        elif (
+            base_value is MISSING
+            or value != base_value
+            # Python holds True == 1, YAML and the type check do not.
+            or isinstance(value, bool) != isinstance(base_value, bool)
+        ):
+            yield path, base_value, value
 
 
 def _dict_key(node: dict[Any, Any], part: str) -> Any:

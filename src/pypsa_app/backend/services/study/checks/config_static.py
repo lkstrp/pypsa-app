@@ -4,7 +4,7 @@ Does a bundle's config surface exist, type-check, and get read by the model?
 
 Pure over what the caller loaded: the workflow's config schema, its default
 config and a consumer index. Each change's dotted key must exist, the new value's
-type must match the default's, and the key's leaf must have a live consumer
+type must match the default's, and the key's name must have a live consumer
 (grepped, never invented, so a dead key cannot let the run quietly ignore the
 change). `grep_consumers` is the pure
 file scan the caller builds the index from.
@@ -12,14 +12,14 @@ file scan the caller builds the index from.
 
 import re
 from collections.abc import Callable, Sequence
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from pypsa_app.backend.schemas.study import ConfigChange, Verdict
 from pypsa_app.backend.workflows.config import MISSING, deep_get
 
-# A token to the model-relative files reading it.
-ConsumerIndex = Callable[[str], list[str]]
+# A token or pattern to the model-relative files reading it.
+ConsumerIndex = Callable[[str | re.Pattern[str]], list[str]]
 
 _GREP_CAP = 25
 
@@ -140,6 +140,11 @@ def schema_nodes(
     return frontier
 
 
+def declares_key(schema: dict[str, Any], dotted: str) -> bool:
+    """Whether the schema itself describes a dotted key, not just an open block."""
+    return any(node is not _OPEN for node in schema_nodes(schema, dotted))
+
+
 def _branch_allows(branch: dict[str, Any], value: Any) -> bool:
     """Whether one resolved anyOf/oneOf branch accepts `value`."""
     if "const" in branch:
@@ -176,22 +181,103 @@ def _schema_allows(
     return False
 
 
-def grep_consumers(model_root: Path, token: str, cap: int = _GREP_CAP) -> list[str]:
-    """Model-relative paths of files that read `token` (word-boundary)."""
-    pattern = re.compile(r"\b" + re.escape(token) + r"\b")
+def token_pattern(token: str) -> re.Pattern[str]:
+    """Match `token` as a whole word, also one ending in a symbol (`heat500+`)."""
+    return re.compile(r"(?<!\w)" + re.escape(token) + r"(?!\w)")
+
+
+def consumer_name(key: str) -> str:
+    """Return the name a script reads a dotted key by.
+
+    A year (`co2.2030`) is looked up by the script, so the name above it counts.
+    """
+    parts = key.split(".")
+    return next((p for p in reversed(parts) if not p.lstrip("-").isdigit()), parts[-1])
+
+
+def _map_block(
+    schema: dict[str, Any], key: str, default_cfg: dict[str, Any] | None
+) -> str | None:
+    """Return the dotted path of the named key above the map entry `key` addresses.
+
+    An entry the schema admits without naming it can be data, such as a row of the
+    cost table, which a script applies without spelling it out. None when only the
+    default config admits the key.
+    """
+    nodes = schema_nodes(schema, key, default_cfg)
+    if not nodes or any(node is _GATED for node in nodes):
+        return None
+    parts = key.split(".")
+    parents = [schema]
+    block = None
+    for i, part in enumerate(parts, start=1):
+        for parent in parents:
+            for branch in _branches(schema, parent):
+                if part in (branch.get("properties") or {}):
+                    block = ".".join(parts[:i])
+        parents = schema_nodes(schema, ".".join(parts[:i]), default_cfg)
+    return block
+
+
+def _holds_options(
+    block: str, key: str, default_cfg: dict[str, Any] | None, consumers: ConsumerIndex
+) -> bool:
+    """Whether scripts read the entries next to `key` by name, so it needs a reader too.
+
+    Looks at the innermost block the default config holds, from the parent of `key`
+    up to `block`. Its entries are options when one is read directly beneath the
+    block's name, or when it has several and each is looked up by name: a rule can
+    hand the block to a script under another name. A single such entry proves little,
+    since it can be the one row of a map.
+    """
+    if block == key:
+        return False
+    path = key.rpartition(".")[0]
+    while not isinstance(entries := deep_get(default_cfg, path), dict):
+        if path == block:
+            return False
+        path = path.rpartition(".")[0]
+    if not entries:
+        return False
+    name = re.escape(path.rpartition(".")[2])
+    names = [re.escape(str(entry)) for entry in entries]
+    either = "|".join(names)
+    beneath = (
+        rf"(?<!\w){name}(?:['\"]?\s*+\]?+\s*+(?:\[|,|\.get\()\s*+['\"](?:{either})['\"]"
+        rf"|\.(?:{either})(?!\w))"
+    )
+    if consumers(re.compile(beneath)):
+        return True
+    return len(names) > 1 and all(
+        consumers(re.compile(rf"(?:\[|\.get\()\s*+['\"]{entry}['\"]"))
+        for entry in names
+    )
+
+
+def is_workflow_code(path: str) -> bool:
+    """Whether a model-relative path is workflow code, which may read a config key."""
+    file = PurePosixPath(path)
+    return path == "Snakefile" or (
+        file.parts[0] in ("scripts", "rules")
+        and (file.suffix in (".py", ".smk") or file.name == "Snakefile")
+    )
+
+
+def grep_consumers(
+    model_root: Path, token: str | re.Pattern[str], cap: int = _GREP_CAP
+) -> list[str]:
+    """Model-relative paths of files that read `token` (word-boundary) or match it."""
+    pattern = token_pattern(token) if isinstance(token, str) else token
     files: list[Path] = []
     snakefile = model_root / "Snakefile"
     if snakefile.is_file():
         files.append(snakefile)
     for sub in ("scripts", "rules"):
-        sub_root = model_root / sub
-        if sub_root.is_dir():
-            files.extend(
-                p
-                for p in sub_root.rglob("*")
-                if p.is_file()
-                and (p.suffix in (".py", ".smk") or p.name == "Snakefile")
-            )
+        files.extend(
+            p
+            for p in (model_root / sub).rglob("*")
+            if p.is_file() and is_workflow_code(p.relative_to(model_root).as_posix())
+        )
 
     hits: list[str] = []
     for f in files:
@@ -206,7 +292,7 @@ def grep_consumers(model_root: Path, token: str, cap: int = _GREP_CAP) -> list[s
     return hits
 
 
-def _check_key(
+def _check_declared(
     addr: str,
     key: str,
     value: Any,
@@ -269,25 +355,54 @@ def check_config_static(
     verdict = Verdict(checker="config-static")
     for index, change in enumerate(changes):
         addr = f"changes/{index}"
-        key = change.key
-        _check_key(addr, key, change.value, default_cfg, schema, verdict)
-        if consumers is None:
-            verdict.warn(
-                "no-model-checkout",
-                f"{addr}: model checkout absent -- consumer check skipped",
-            )
-            continue
-        leaf = key.split(".")[-1]
-        hits = consumers(leaf)
-        if not hits:
-            verdict.fail(
-                "dead-key",
-                f"{addr}: no script/rule reads '{leaf}' -- the run would "
-                "succeed while silently ignoring this change",
-            )
-        else:
-            verdict.ok(
-                "live-consumer",
-                f"{addr}: '{leaf}' read by {len(hits)} file(s), e.g. {hits[0]}",
-            )
+        check_key(
+            addr,
+            change.key,
+            change.value,
+            default_cfg=default_cfg,
+            schema=schema,
+            consumers=consumers,
+            verdict=verdict,
+        )
     return verdict
+
+
+def check_key(
+    addr: str,
+    key: str,
+    value: Any,
+    *,
+    default_cfg: dict[str, Any] | None,
+    schema: dict[str, Any] | None,
+    consumers: ConsumerIndex | None,
+    verdict: Verdict,
+) -> None:
+    """Check that one dotted key exists, takes the value and is read."""
+    _check_declared(addr, key, value, default_cfg, schema, verdict)
+    if consumers is None:
+        verdict.warn(
+            "no-model-checkout",
+            f"{addr}: model checkout absent -- consumer check skipped",
+        )
+        return
+    name = consumer_name(key)
+    hits = consumers(name)
+    if (
+        not hits
+        and schema is not None
+        and (block := _map_block(schema, key, default_cfg))
+        and not _holds_options(block, key, default_cfg, consumers)
+    ):
+        name = block.rpartition(".")[2]
+        hits = consumers(name)
+    if not hits:
+        verdict.fail(
+            "dead-key",
+            f"{addr}: no script/rule reads '{name}' -- the run would "
+            "succeed while silently ignoring this change",
+        )
+    else:
+        verdict.ok(
+            "live-consumer",
+            f"{addr}: '{name}' read by {len(hits)} file(s), e.g. {hits[0]}",
+        )

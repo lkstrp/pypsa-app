@@ -86,6 +86,17 @@ def check_redis_password(url: str) -> None:
         raise RuntimeError(msg)
 
 
+def warn_unsafe_process(settings: Settings) -> None:
+    """Warn that a server runs code with nothing between it and the projects."""
+    if settings.is_local or settings.runs.exec_runtime != "unsafe-process":
+        return
+    logger.warning(
+        "%s=unsafe-process: code runs without isolation, so users and the "
+        "assistant can read and change every project's files",
+        env_var("runs.exec_runtime"),
+    )
+
+
 # Remove one release after the OTLP bearer fallback was dropped.
 def warn_dropped_feedback_bearer_fallback(settings: Settings) -> None:
     """Warn when an explicit sink without a token used to get the OTLP bearer."""

@@ -46,6 +46,15 @@ HistoryEntry = Annotated[
 ]
 
 
+class Leftovers(BaseModel):
+    """The workflow edits the open study found when it took the change stage."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # None when the check was not possible.
+    paths: list[str] | None
+
+
 class ProjectDirInfo(ExecProject):
     workflow_url: str | None = None
     # The registry model the project is bound to, `None` for an unbound project.
@@ -58,6 +67,10 @@ class ProjectDirInfo(ExecProject):
     no_source: str | None = None
     # The open study's key vocabulary and settled specs, None without one.
     specs_block: str | None = None
+    # Whether the study takes the change path, set on `study_scope` only.
+    change_path: bool | None = None
+    # Set on `study_change` only.
+    leftovers: Leftovers | None = None
 
 
 class BackendInfo(BaseModel):

@@ -12,7 +12,7 @@ from pypsa_app.backend.services.assistant.graph_store import (
     DbSessionStore,
     MessageThreads,
 )
-from pypsa_app.backend.services.study.facts import study_facts
+from pypsa_app.backend.services.study.facts import change_path, study_facts
 
 if TYPE_CHECKING:
     import uuid
@@ -88,6 +88,12 @@ def _graph_node(node_id: str) -> GraphNode:
 
 def _next_node(node_id: str) -> GraphNode | None:
     """Return the first titled target of the titled node's conditional edges."""
+    # Two exclusive edges leave scoping, so their order does not name the next.
+    if node_id == "study_scope":
+        return _graph_node("study_change" if change_path() else "study_bundle")
+    # Its edges lead back the way the study came, so it waits for no stage.
+    if node_id == "study_results":
+        return None
     node = chat_graph().node(node_id)
     if node.title is None:
         return None

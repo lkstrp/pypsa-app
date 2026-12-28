@@ -468,7 +468,12 @@ class _Walk:
 
     def __init__(self, session_id: str) -> None:
         self.session_id = session_id
-        self.facts = {"specs_ready": False, "run_settled": False}
+        self.facts = {
+            "specs_ready": False,
+            "run_settled": False,
+            "study_controls": True,
+            "exec_available": True,
+        }
         self.graph = graph.chat_graph()
         engine = Engine(
             self.graph, InMemoryStore(), facts=lambda _, name: self.facts[name]

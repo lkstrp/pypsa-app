@@ -25,6 +25,7 @@ import {
   Table,
   Terminal,
   Trash2,
+  Undo2,
   Wrench,
   Zap,
 } from "lucide-react"
@@ -79,6 +80,7 @@ const TOOL_WORDS: Record<string, ToolWords> = {
   read_chart: words("Read a chart", ChartColumn),
   read_document: words("Read", FileText),
   read_file: words("Read", FileText),
+  revert_workflow_edits: words("Settled leftover edits", Undo2),
   run_config: words("Started a run", Play),
   run_python: words("Ran", FileCode2),
   run_shell: words("Ran", Terminal),

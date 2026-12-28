@@ -27,7 +27,6 @@ def build_worker(
         kinds=frozenset(settings.worker_kind_set),
         caps=settings.worker_caps,
         tick_interval=settings.runs.sync_interval,
-        reconcile=settings.runs_enabled,
         log=runtime.log,
         runners=runners(runtime),
         nudge=nudge,

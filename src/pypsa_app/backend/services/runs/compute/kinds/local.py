@@ -37,7 +37,10 @@ class LocalBackendSpec(BaseModel):
 class LocalKind(BackendKind):
     name: ClassVar[str] = "local"
     spec: ClassVar[type[BaseModel]] = LocalBackendSpec
-    caps: ClassVar[Caps] = Caps(file_configured=False, implicit_default=True)
+    # Open sign-up is refused unless this runtime confines the code it runs.
+    caps: ClassVar[Caps] = Caps(
+        file_configured=False, implicit_default=True, open_to_signups=True
+    )
 
     def build(self, row: ComputeBackendRow, spec: LocalBackendSpec) -> ComputeBackend:
         from pypsa_app.backend.services.runs.compute.adapter import (  # noqa: PLC0415 cycle

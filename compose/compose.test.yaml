@@ -26,6 +26,8 @@ services:
       # The worker makes the turn's model calls, the api reads the same settings.
       PYPSA_APP_AGENT_LLM_BASE_URL: http://fakellm:8080/v1
       PYPSA_APP_AGENT_LLM_API_KEY: fake
+      # The fixture study walks the bundle stage, which the instance default switches off.
+      PYPSA_APP_AGENT_STUDY_CONTROLS: "true"
       # Registers `fixture-workflow` with a packed template, see build_fixture_template.sh.
       PYPSA_APP_APP_KNOWLEDGE_DIR: /fixtures/knowledge
       PYPSA_APP_APP_TEMPLATES_DIR: /fixtures/templates
@@ -43,6 +45,7 @@ services:
     environment:
       PYPSA_APP_AGENT_LLM_BASE_URL: http://fakellm:8080/v1
       PYPSA_APP_AGENT_LLM_API_KEY: fake
+      PYPSA_APP_AGENT_STUDY_CONTROLS: "true"
       PYPSA_APP_APP_KNOWLEDGE_DIR: /fixtures/knowledge
       PYPSA_APP_APP_TEMPLATES_DIR: /fixtures/templates
       PYPSA_APP_APP_DEFAULT_MODEL: fixture-workflow

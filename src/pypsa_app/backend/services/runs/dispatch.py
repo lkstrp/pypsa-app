@@ -356,7 +356,10 @@ async def dispatch_run(
         name=name,
         args=params.snakemake_args or [],
         with_config=config_text is not None,
-        config_source=None if params.study_run else params.configfile,
+        # A bundle run's config is composed from no file, a change run's has one.
+        config_source=None
+        if params.study_run and params.study_run.bundle
+        else params.configfile,
         image=await guest_image(backend),
         inputs=inputs,
     )

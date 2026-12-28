@@ -115,16 +115,22 @@ class FieldView:
     secret: bool
 
 
-def load_overrides(db: Session) -> dict[str, Any]:
+@dataclass(frozen=True)
+class StoredOverrides:
+    """The stored rows: usable values, and why the others can not be used."""
+
+    values: dict[str, Any]
+    rejected: dict[str, str]
+
+
+def load_overrides(db: Session) -> StoredOverrides:
     """Return the stored overrides by field name, leniently.
 
-    A missing table gives `{}`, since `create_app` reads before migrating. Unknown
-    keys, `boot` keys, values that are not JSON and values the field alone
-    refuses (wrong type, out of range) are skipped with a warning.
+    A missing table gives none, since `create_app` reads before migrating.
     """
+    stored = StoredOverrides({}, {})
     if not inspect(db.get_bind()).has_table(RuntimeSetting.__tablename__):
-        return {}
-    overrides: dict[str, Any] = {}
+        return stored
     for row in db.query(RuntimeSetting).all():
         if row.key not in FIELD_EDITABLE:
             logger.warning("Skipping stored setting %s: unknown setting", row.key)
@@ -134,19 +140,22 @@ def load_overrides(db: Session) -> dict[str, Any]:
             try:
                 value = json.loads(row.value)
             except ValueError:
-                logger.warning("Skipping stored setting %s: not JSON", row.key)
+                stored.rejected[row.key] = "not JSON"
                 continue
             problem = settings_module.field_value_problem(row.key, value)
             if problem is not None:
-                logger.warning("Skipping stored setting %s: %s", row.key, problem)
+                stored.rejected[row.key] = problem
                 continue
-            overrides[row.key] = value
-    return overrides
+            stored.values[row.key] = value
+    return stored
 
 
-def reload(db: Session, *, at_boot: bool = False) -> Settings:
+def reload(db: Session, *, at_boot: bool = False, repair: bool = False) -> Settings:
     """Rebuild the layered settings from the stored overrides and install them."""
-    return settings_module.install_layered(load_overrides(db), at_boot=at_boot)
+    stored = load_overrides(db)
+    return settings_module.install_layered(
+        stored.values, at_boot=at_boot, rejected=stored.rejected, repair=repair
+    )
 
 
 def _refuse_edits(edits: Mapping[str, Any]) -> None:
@@ -177,9 +186,12 @@ def _candidate(merged: Mapping[str, Any], edits: Mapping[str, Any]) -> Settings:
     Refused when they break registration.
     """
     try:
-        candidate = settings_module.build_candidate(merged)
+        candidate = settings_module.build_candidate(merged, edited=edits)
     except ValidationError as exc:
         raise _validation_refusal(exc, edits) from exc
+    except settings_module.PendingRestartError as exc:
+        field = next((f for f in exc.fields if f in edits), next(iter(edits)))
+        raise _refusal(field, str(exc)) from exc
     problem = settings_module.registration_verification_problem(candidate)
     touched = settings_module.REGISTRATION_VERIFICATION_FIELDS.intersection(edits)
     if problem is not None and touched:
@@ -194,7 +206,7 @@ def write(db: Session, edits: Mapping[str, Any], *, actor: str) -> WriteReport:
     `UnprocessableError`.
     """
     _refuse_edits(edits)
-    merged = load_overrides(db)
+    merged = load_overrides(db).values
     for name, value in edits.items():
         if value is None:
             merged.pop(name, None)

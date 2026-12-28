@@ -95,6 +95,8 @@ from pypsa_app.backend.services.runs import control, dispatch
 from pypsa_app.backend.services.runs.dispatch import RunCreateParams
 from pypsa_app.backend.services.runs.queries import load_run, run_response, run_summary
 from pypsa_app.backend.services.study import edit as study_edit
+from pypsa_app.backend.services.study import leftovers
+from pypsa_app.backend.services.study.change_run import prepare_change_run
 from pypsa_app.backend.services.study.close import close_study_for_run
 from pypsa_app.backend.services.study.review import fold_for_review
 from pypsa_app.backend.services.study.submit import submit_bundle
@@ -360,6 +362,18 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
         lambda s, a: close_study_for_run(s.db, a, s.session, _id()),
         EDITOR,
     ),
+    "leftovers.record_leftovers": (
+        lambda s, a: leftovers.record_leftovers(s.db, a, s.session),
+        EDITOR,
+    ),
+    "leftovers.revert_leftovers": (
+        lambda s, a: leftovers.revert_leftovers(s.db, a, s.session, [], turn_id=_id()),
+        EDITOR,
+    ),
+    "leftovers.relist_leftovers": (
+        lambda s, a: leftovers.relist_leftovers(s.db, a, s.session, set()),
+        EDITOR,
+    ),
     "edit.settle_spec": (
         lambda s, a: study_edit.settle_spec(s.db, a, s.session, "question", "x", "y"),
         EDITOR,
@@ -380,6 +394,17 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
     ),
     "backends.add_backend": (
         lambda s, a: add_backend(s.db, a, alias="z3"),
+        EDITOR,
+    ),
+    "change_run.prepare_change_run": (
+        lambda s, a: prepare_change_run(
+            s.db,
+            a,
+            s.session,
+            configfile="config.yaml",
+            reference=None,
+            targets=None,
+        ),
         EDITOR,
     ),
     "submit.submit_bundle": (

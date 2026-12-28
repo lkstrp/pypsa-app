@@ -70,7 +70,7 @@ def test_a_blank_value_clears_the_override(db: Session) -> None:
     save_connection(db, {"api_key": ""}, actor="test")
 
     assert resolve_connection(db) is None
-    assert runtime_settings.load_overrides(db).get("agent.llm_api_key") is None
+    assert runtime_settings.load_overrides(db).values.get("agent.llm_api_key") is None
 
 
 def test_save_and_test_reports_ok(db: Session, fakellm_endpoint: FakeEndpoint) -> None:

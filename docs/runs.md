@@ -3,6 +3,65 @@
 How workflow runs and assistant tool calls execute, the microVM runtime, and how to start a run
 through the API.
 
+## Choose a runtime
+
+The self-host stack ships with code execution off, so nothing runs until you choose a runtime. Set
+it in `compose/.env`, then start or recreate the stack with the command shown.
+
+**`disabled`** (shipped). No code runs in the stack. Runs on a backend declared in the
+[backends file](backends.md) still work. With none declared, launching a run answers that code
+execution is off.
+
+```bash
+EXEC_RUNTIME=disabled
+```
+
+```bash
+docker compose -f compose/compose.yaml up -d
+```
+
+**`microvm`**. Confines each run and each tool call to its own microVM. Needs `/dev/kvm` on the host,
+in a group other than root's (see [KVM overlay](#kvm-overlay)).
+
+```bash
+EXEC_RUNTIME=microvm
+```
+
+The overlay also needs `KVM_GID`, the group of `/dev/kvm`. Pass it on the command line, not in
+`compose/.env`: the `api` and `worker` load that file, and only the `exec-host` may see the variable.
+
+```bash
+KVM_GID=$(stat -c %g /dev/kvm) docker compose -f compose/compose.yaml -f compose/compose.microvm.yaml up -d
+```
+
+**`unsafe-process`**. No isolation: users and the assistant can read and change every project's
+files. Use it only for people you trust. The `api` logs a warning at start to say so.
+
+```bash
+EXEC_RUNTIME=unsafe-process
+```
+
+```bash
+docker compose -f compose/compose.yaml up -d
+```
+
+## Stored settings
+
+Settings changed in the app or with `pypsa-app manage settings set` are stored in the database. A
+stored value that is invalid, alone or together with other settings, is left out by itself and the
+default applies. Each one is logged as an error, and `/health` answers `degraded` with the setting's
+name under `checks.settings`.
+
+The app refuses to start when the value restricts who gets in, what they see, how often they may
+ask, whether they pay, which hosts a served page may reach, which paths stay out of the store or how
+long a finished run's token, a file link or a presigned bucket URL stays valid, since the default
+could allow more than you meant. A change to a running app that would need the same keeps the
+settings in force. Two ways fix it:
+
+- set the environment variable named in the error, which overrides the stored value, or
+- run `pypsa-app manage settings unset <name>`. The `manage settings` commands start even while the
+  app refuses to.
+
 ## Runtimes
 
 `EXEC_RUNTIME` (`compose/.env`) is one compose variable, and `compose/compose.yaml` passes it to
@@ -11,12 +70,42 @@ three containers under two names: the `exec-host` reads it as `EXEC_RUNTIME`, th
 runtime the exec host reports. The exec host is the one process that executes workflow runs and
 assistant tool calls; the `api` and `worker` reach it over HTTP with
 `PYPSA_APP_RUNS_EXEC_HOST_SECRET`, which compose fills from the same `EXEC_HOST_SECRET` the
-exec host reads. The setting defaults to `disabled` (fail-safe); `compose/.env` sets it to
-`unsafe-process` for the self-host, dev and test stacks. Local mode pins
-`unsafe-process` in process, with no exec host.
+exec host reads. The setting defaults to `disabled` (fail-safe), which `compose/.env` also selects
+for the self-host stack. The dev and test stacks load `compose/dev.env` after it, which selects
+`unsafe-process`. Local mode pins `unsafe-process` in process, with no exec host.
 
 Under `microvm`, a project's records are mounted read-only into tool calls; under `unsafe-process`,
 a live run makes every call refuse.
+
+## Command environment
+
+Runs, tool calls and environment installs do not inherit every variable of the process that starts
+them. Names starting with `PYPSA_APP_` or `EXEC_HOST_` and names ending in `_KEY`, `_SECRET`,
+`_TOKEN` or `_PASSWORD` are dropped, in any letter case. A licence key named like that therefore
+never reaches a command.
+
+For a solver licence under `unsafe-process`, mount the licence file into the `exec-host` and point a
+variable such as `GRB_LICENSE_FILE` at it, in a compose override passed with a further `-f`:
+
+```yaml
+services:
+  exec-host:
+    volumes:
+    - /opt/gurobi/gurobi.lic:/opt/gurobi/gurobi.lic:ro
+    environment:
+      GRB_LICENSE_FILE: /opt/gurobi/gurobi.lic
+```
+
+A microVM does not see the `exec-host`'s variables or files. Under `microvm`, give run VMs their
+variables through `VM_RUN_ENV`, a JSON object, in the same kind of override. Run VMs reach public
+addresses only, so a licence server on a private network does not work there:
+
+```yaml
+services:
+  exec-host:
+    environment:
+      VM_RUN_ENV: '{"MOSEKLM_LICENSE_FILE": "27000@licence.example.org"}'
+```
 
 ## KVM overlay
 

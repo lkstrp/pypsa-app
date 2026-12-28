@@ -42,7 +42,6 @@ def _isolate_env():
     saved = dict(os.environ)
     for key in (
         "PYPSA_APP_MODE",
-        "PYPSA_APP_APP_DATA_DIR",
         "PYPSA_APP_APP_BIND_HOST",
         "PYPSA_APP_APP_PORT",
         *(env_var(f) for f in out_of_scope_fields("local")),
@@ -512,6 +511,26 @@ def test_settings_unset_drops_a_row_under_an_old_flat_key(db_url: str) -> None:
 
     assert result.exit_code == 0, result.output
     assert "run_sync_interval: unset" in result.output
+    with Session(engine) as db:
+        assert db.query(RuntimeSetting).count() == 0
+    engine.dispose()
+
+
+def test_settings_unset_repairs_a_row_that_refuses_boot(db_url: str) -> None:
+    assert _invoke("settings", "list").exit_code == 0  # migrates the database
+    engine = create_engine(db_url)
+    with Session(engine) as db:
+        db.add(RuntimeSetting(key="auth.registration_approval", value="{not json"))
+        db.commit()
+    settings_override(store={"file_host_url": "https://files.example.org"})
+
+    refused = _invoke("reindex")
+    assert refused.exit_code != 0
+    assert "manage settings unset auth.registration_approval" in refused.output
+
+    result = _invoke("settings", "unset", "auth.registration_approval")
+
+    assert result.exit_code == 0, result.output
     with Session(engine) as db:
         assert db.query(RuntimeSetting).count() == 0
     engine.dispose()

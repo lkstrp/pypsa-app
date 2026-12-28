@@ -37,8 +37,8 @@ function overlaps(layout: GraphLayout): string[] {
 
 describe("layoutGraph", () => {
   it.each([
-    ["the deployed definition", GRAPH_DEFINITION, ["chat", "study_scope", "study_bundle", "study_results"]],
-    ["one with extra nodes", EXTRA, ["chat", "study_scope", "study_bundle", "study_results", "attic"]],
+    ["the deployed definition", GRAPH_DEFINITION, ["chat", "study_scope", "study_bundle", "study_change", "study_results"]],
+    ["one with extra nodes", EXTRA, ["chat", "study_scope", "study_bundle", "study_change", "study_results", "attic"]],
   ])("orders the row by distance from the entry and overlaps nothing for %s", (_, definition, order) => {
     const layout = layoutGraph(definition)
     expect(row(layout)).toEqual(order)
@@ -60,16 +60,31 @@ describe("layoutGraph", () => {
       layout.edges.find((e) => e.key === edgeKey(source, target, "next"))!.path
 
     expect(path("chat", "study_scope")).toMatch(/^M[\d.]+,[\d.]+ L[\d.]+,[\d.]+$/)
-    const heights = ["study_scope", "study_bundle", "study_results"].map((source) => {
-      const [, control] = /C[\d.-]+,([\d.-]+)/.exec(path(source, "chat"))!
+    const arcs = [
+      ["study_scope", "chat"],
+      ["study_bundle", "chat"],
+      ["study_change", "chat"],
+      ["study_results", "chat"],
+      ["study_results", "study_bundle"],
+      ["study_results", "study_change"],
+    ]
+    const heights = arcs.map(([source, target]) => {
+      const [, control] = /C[\d.-]+,([\d.-]+)/.exec(path(source, target))!
       return Number(control)
     })
-    expect(new Set(heights).size).toBe(3)
+    expect(new Set(heights).size).toBe(arcs.length)
     for (const h of heights) expect(h).toBeGreaterThanOrEqual(0)
   })
 
   it("labels a conditional edge and no other", () => {
     const labels = layoutGraph(GRAPH_DEFINITION).edges.flatMap((e) => (e.label ? [e.label.text] : []))
-    expect(labels.sort()).toEqual(["if run_settled", "if specs_ready"])
+    expect(labels.sort()).toEqual([
+      "if bundle_ready",
+      "if came_by_bundle",
+      "if came_by_change",
+      "if change_ready",
+      "if run_settled",
+      "if run_settled",
+    ])
   })
 })

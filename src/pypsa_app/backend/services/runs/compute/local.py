@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import os
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.observability.health import Check, unconfined
-from pypsa_app.backend.settings import ENV_PREFIX
 from pypsa_app.backend.workdir.paths import pixi_store_dir
 from runner import LocalExec, subprocess_env
 from runner.calls import TurnBudget
@@ -17,19 +15,13 @@ if TYPE_CHECKING:
 
     from pypsa_app.backend.settings import Settings
 
-APP_ENV_PREFIXES = (ENV_PREFIX,)
-
 
 def build_local_exec(
     settings: Settings, environ: Mapping[str, str] | None = None
 ) -> LocalExec:
-    """Return a `LocalExec` over `environ` minus `PYPSA_APP_*` and secret suffixes.
-
-    `environ` defaults to `os.environ`.
-    """
-    parent = os.environ if environ is None else environ
+    """Return a `LocalExec` over `environ` filtered by `subprocess_env`."""
     return LocalExec(
-        env=subprocess_env(parent, denied_prefixes=APP_ENV_PREFIXES),
+        env=subprocess_env(environ),
         budget=TurnBudget(
             settings.agent.tool_call_budget,
             settings.agent.exec_timeout,

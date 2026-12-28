@@ -61,6 +61,7 @@ def test_the_hot_path_runs_off_rows_with_http_forbidden(
             "chat",
             "diagnosis",
             "study_bundle",
+            "study_change",
             "study_results",
             "study_scope",
         ),

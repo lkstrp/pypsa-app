@@ -45,6 +45,7 @@ def test_each_note_lands_in_the_record() -> None:
         "rows": [],
         "study_steps": ["study_specs"],
         "paths": {},
+        "leftovers": [],
         "untracked": False,
         "writing": False,
         "committed": False,

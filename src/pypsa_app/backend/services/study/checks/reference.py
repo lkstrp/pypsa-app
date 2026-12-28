@@ -81,6 +81,16 @@ def resolve_reference(name: str | None, model: str, workdir: Path) -> Reference 
     )
 
 
+def folder_taken(name: str | None, run_dir: str | None) -> str | None:
+    """Return the problem of a run folder named like the reference `name`, or None."""
+    if name is None or (run_dir or "").strip("/") != name:
+        return None
+    return (
+        f"the run would write to a folder named like its reference '{name}' "
+        "-- give it a run name of its own"
+    )
+
+
 def check_reference(
     reference: Reference | None,
     *,
@@ -95,12 +105,8 @@ def check_reference(
     verdict = Verdict(checker="reference")
     if reference is None or name is None:
         return verdict
-    if (run_dir or "").strip("/") == name:
-        verdict.fail(
-            "run-name-taken",
-            f"the run would write to a folder named like its reference '{name}' "
-            "-- give it a run name of its own",
-        )
+    if problem := folder_taken(name, run_dir):
+        verdict.fail("run-name-taken", problem)
     if not reference.checked:
         verdict.unchecked(
             "reference-unchecked",

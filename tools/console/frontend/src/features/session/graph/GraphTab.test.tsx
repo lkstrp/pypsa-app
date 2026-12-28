@@ -23,7 +23,7 @@ import { SessionPage } from "../SessionPage"
 /** The lane labels' width, which the arrows are drawn past. */
 const LABEL_WIDTH = 176
 /** `GRAPH_DEFINITION.hash` as a literal, which the route stub's schema check needs. */
-const HASH = "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c"
+const HASH = "0bd5a122c827889c1fd0f3dc6fb064241523d2f3d05ad5723d46ab3507f493f0"
 
 const ONE_STEP_ON: SessionWalk = {
   ...SESSION_WALK,

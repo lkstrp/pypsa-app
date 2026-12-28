@@ -14,7 +14,8 @@ node = Interactive(
     next=(Next("study_results", when=run_settled), Next("chat")),
     description=(
         "Writes, checks, reviews and submits the study's bundle once its specs "
-        "pass. Take it from study_scope, never from another node."
+        "pass. Take it from "
+        "study_scope, or back from study_results."
     ),
     spawn=(
         Spawn("bundle_review", blocking=True, report=BundleReviewReport),

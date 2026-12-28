@@ -65,6 +65,7 @@ config:
   - 2045
   - 2050
   clustering:
+    mode: custom_busmap
     temporal:
       averaging: 3h
   atlite:

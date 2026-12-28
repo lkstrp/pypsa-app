@@ -131,7 +131,7 @@ def test_the_fixture_model_runs_a_study_to_a_passing_verdict(
         last[:] = [f"{m['role']}:{m['status']}" for m in messages]
         for index, message in enumerate(messages):
             text = _message_text(message)
-            if "Bundle verdict:" not in text:
+            if "Study verdict:" not in text:
                 continue
             reply = next(
                 (m for m in messages[index + 1 :] if m["role"] == "assistant"), None
@@ -146,11 +146,11 @@ def test_the_fixture_model_runs_a_study_to_a_passing_verdict(
         timeout=RUN_TIMEOUT,
         interval=POLL_INTERVAL,
         message=lambda: (
-            f"no settled assistant message followed the bundle verdict in session "
+            f"no settled assistant message followed the study verdict in session "
             f"{session_id}, last statuses {last}"
         ),
     )
-    assert "Bundle verdict: pass" in verdict, verdict
+    assert "Study verdict: pass" in verdict, verdict
 
     # The verdict is in, so the bundle step hands over to the results step.
     _move(api, session_id, "study_results", json.dumps({"run_id": run_id}))

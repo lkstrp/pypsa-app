@@ -696,7 +696,7 @@ async def test_a_settled_bundle_run_wakes_each_watching_session_exactly_once(
             "assistant",
             "queued",
         )
-        assert _event_text(event).startswith("Bundle verdict:")
+        assert _event_text(event).startswith("Study verdict:")
         db.refresh(monitor)
         assert monitor.state == MonitorState.FIRED
         assert monitor.delivered_message_id == event.id
@@ -744,7 +744,7 @@ async def test_a_bundle_monitor_settled_under_a_queued_prompt_is_folded(
     assert [m.role for m in session_rows(db, session)] == ["user", "assistant"]
     assert queue.open_job(db, "delivery", session.id) is None
     opened = opened_turn(db, reply_id)
-    assert opened.monitors["notes"][0].startswith("Bundle verdict:")
+    assert opened.monitors["notes"][0].startswith("Study verdict:")
     db.refresh(monitor)
     assert monitor.delivered_message_id is not None
 
@@ -772,7 +772,7 @@ async def test_a_bundle_run_swept_failed_gets_a_status_row_and_one_delivery(
 
     (event, _reply) = session_rows(db, sessions[0])
     assert "finished with status FAILED" in _event_text(event)
-    assert _event_text(event).startswith("Bundle verdict: fail")
+    assert _event_text(event).startswith("Study verdict: fail")
 
 
 # --- run_delivery: the log ----------------------------------------------------

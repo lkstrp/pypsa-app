@@ -23,6 +23,7 @@ from pypsa_app.backend.models import (
     User,
 )
 from pypsa_app.backend.services.metering import update_wallet
+from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import project_dir
 from runner._models import JobStatusResponse
 from tests.backend.api.routes.runs.helpers import (
@@ -34,7 +35,11 @@ from tests.backend.api.routes.runs.helpers import (
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.git import mark_checkout
 from tests.support.jobs import drain_jobs
-from tests.support.settings import EXEC_HOST_SETTINGS, settings_override
+from tests.support.settings import (
+    EXEC_HOST_SETTINGS,
+    override_sign_up,
+    settings_override,
+)
 from tests.support.users import (
     add_member,
     add_project,
@@ -149,6 +154,58 @@ def test_admin_uses_a_restricted_backend_without_being_allowlisted(
         json={"project_id": str(project.id), "backend_id": str(backend.id)},
     )
     assert res.status_code == 201, res.text
+
+
+@pytest.mark.parametrize("open_signup", [True, False])
+@pytest.mark.parametrize(
+    ("who", "has_list"),
+    [
+        ("member", False),
+        ("member", True),
+        ("listed", True),
+        ("admin", False),
+        ("admin", True),
+    ],
+)
+def test_open_signup_closes_a_slurm_backend_without_a_user_list(
+    app: FastAPI, db: Session, *, open_signup: bool, who: str, has_list: bool
+) -> None:
+    override_sign_up(open_signup=open_signup)
+    local = add_local_backend(app, db)
+    slurm = _add_hpc_backend(db)
+    user = admin_user(db) if who == "admin" else add_user(db)
+    if has_list:
+        add_allowlist_row(db, slurm, user if who == "listed" else add_user(db))
+    authenticate_as(app, user)
+
+    listing = TestClient(app).get("/runs/backends")
+
+    sees_slurm = who in ("admin", "listed") or (not has_list and not open_signup)
+    expected = {str(local.id)} | ({str(slurm.id)} if sees_slurm else set())
+    assert {b["id"] for b in listing.json()} == expected
+
+
+def test_open_signup_refuses_a_launch_on_the_closed_backend(
+    app: FastAPI, db: Session, tmp_path: Path
+) -> None:
+    add_local_backend(app, db)
+    slurm = _add_hpc_backend(db)
+    owner = add_user(db)
+    project = add_pinned_project(db, owner, str(tmp_path / "no-such-origin"))
+    member = add_user(db)
+    add_member(db, project, member, ProjectRole.EDITOR)
+    authenticate_as(app, member)
+    # Turned on after the app was built, as a live change would be.
+    override_sign_up(open_signup=True)
+
+    res = TestClient(app).post(
+        "/runs/",
+        headers=JSON,
+        json={"project_id": str(project.id), "backend_id": str(slurm.id)},
+    )
+
+    assert res.status_code == 403
+    assert res.json()["detail"] == "You don't have access to the requested backend"
 
 
 def test_create_with_two_non_local_backends_and_no_pick_is_422(
@@ -512,6 +569,85 @@ def test_create_on_a_backend_it_cannot_build_is_503(
     with new_session() as session:
         row = session.scalar(select(Run).where(Run.backend_id == backend.id))
         assert row is None
+
+
+# --- no backend to run on ---------------------------------------------------
+
+
+def _launch(app: FastAPI, db: Session, tmp_path: Path, user: User):
+    project = add_pinned_project(db, user, str(tmp_path / "no-such-origin"))
+    add_member(db, project, user, ProjectRole.EDITOR)
+    authenticate_as(app, user)
+    client = TestClient(app)
+    res = client.post("/runs/", headers=JSON, json={"project_id": str(project.id)})
+    return client, res
+
+
+def test_a_launch_with_execution_off_says_how_to_turn_it_on(
+    app: FastAPI, db: Session, tmp_path: Path
+) -> None:
+    backends = tmp_path / "backends.yaml"
+    backends.write_text("backends: []\n")
+    settings_override(
+        mode="server",
+        runs={"exec_runtime": "disabled", "backends_file": str(backends)},
+    )
+    assert settings.runs_enabled is False
+
+    client, res = _launch(app, db, tmp_path, admin_user(db))
+
+    assert res.status_code == 503, res.text
+    assert res.json()["detail"] == (
+        "Code execution is off on this server. An operator turns it on by choosing "
+        "a runtime with EXEC_RUNTIME in the compose environment "
+        "(PYPSA_APP_RUNS_EXEC_RUNTIME), see docs/runs.md"
+    )
+    assert client.get("/runs/", headers=JSON).status_code == 200
+
+
+def test_a_launch_with_execution_on_but_no_backend_says_how_to_add_one(
+    app: FastAPI, db: Session, tmp_path: Path
+) -> None:
+    backends = tmp_path / "backends.yaml"
+    backends.write_text("backends: []\n")
+    settings_override(
+        mode="server",
+        runs={
+            **EXEC_HOST_SETTINGS["runs"],
+            "exec_runtime": "microvm",
+            "local_enabled": False,
+            "backends_file": str(backends),
+        },
+    )
+    assert settings.exec_active is True
+    assert settings.runs_enabled is False
+
+    _, res = _launch(app, db, tmp_path, admin_user(db))
+
+    assert res.status_code == 503, res.text
+    assert res.json()["detail"] == (
+        "No run backend is configured on this server. An operator turns on "
+        "PYPSA_APP_RUNS_LOCAL_ENABLED or declares one in the backends file, "
+        "see docs/backends.md"
+    )
+
+
+def test_a_launch_by_a_member_without_a_backend_says_to_ask_an_admin(
+    app: FastAPI, db: Session, tmp_path: Path
+) -> None:
+    settings_override(
+        mode="server",
+        runs={**EXEC_HOST_SETTINGS["runs"], "exec_runtime": "microvm"},
+    )
+    assert settings.runs_enabled is True
+    add_allowlist_row(db, _add_hpc_backend(db), add_user(db))
+
+    _, res = _launch(app, db, tmp_path, add_user(db))
+
+    assert res.status_code == 503, res.text
+    assert res.json()["detail"] == (
+        "No execution backend is available to you. Ask an admin for access"
+    )
 
 
 # --- the budget gate -------------------------------------------------------

@@ -2,19 +2,14 @@
 
 from __future__ import annotations
 
-import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
-    ModelResponse,
     RetryPromptPart,
-    TextPart,
-    ToolCallPart,
 )
-from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from sqlalchemy import select
 
 from contextgraph import Interactive, StepStatus
@@ -22,7 +17,6 @@ from pypsa_app.backend.agent.runner import FAMILIES
 from pypsa_app.backend.models import AgentMessage, Study, StudyRun, utcnow
 from pypsa_app.backend.schemas.turn import ProjectDirInfo
 from pypsa_app.backend.services.assistant.graph import (
-    chat_engine,
     chat_graph,
     current_step,
     is_study_node,
@@ -35,28 +29,22 @@ from tests.support.agent import (
     make_turn,
     tool_names,
 )
-from tests.support.agent_llm import patch_build_model, seed_agent_models
 from tests.support.knowledge import fixture_knowledge, fixture_policy
 from tests.support.networks import stamp_example_record
 from tests.support.study import (
     GOOD_SPECS,
-    local_git_repo,
-    registered_project,
-    settle_all,
     stage_of,
-    study_for,
     study_run,
 )
+from tests.support.study_chat import StudyChat
 from tests.support.study_env import study_settings
-from tests.support.users import admin_user
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
     from pathlib import Path
 
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.models import AgentSession, Project, Run
+    from pypsa_app.backend.models import Run
 
 TABLE: dict[str, tuple[str, ...]] = {
     "chat": (
@@ -96,9 +84,23 @@ TABLE: dict[str, tuple[str, ...]] = {
         "stage",
         "feedback",
     ),
+    "study_change": (
+        "study_specs",
+        "study_change",
+        "knowledge",
+        "katalog",
+        "policy",
+        "documents",
+        "charts",
+        "networks",
+        "exec",
+        "runs",
+        "backends",
+        "stage",
+        "feedback",
+    ),
     "study_results": (
         "study_specs",
-        "study_bundle",
         "study_close",
         "knowledge",
         "katalog",
@@ -115,55 +117,6 @@ TABLE: dict[str, tuple[str, ...]] = {
 }
 
 
-class Probe:
-    """What the scripted model does, and what its requests offered."""
-
-    def __init__(self) -> None:
-        self.plan: list[tuple[str, dict[str, Any]]] = []
-        self.requests: list[list[ModelMessage]] = []
-        self.tools: list[set[str]] = []
-
-
-PROBE = Probe()
-
-
-@pytest.fixture(autouse=True)
-def probe() -> Probe:
-    global PROBE
-    PROBE = Probe()
-    return PROBE
-
-
-def _script(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-    PROBE.requests.append(list(messages))
-    PROBE.tools.append({t.name for t in info.function_tools})
-    step = len(PROBE.requests) - 1
-    if step < len(PROBE.plan):
-        name, args = PROBE.plan[step]
-        return ModelResponse(parts=[ToolCallPart(name, args)])
-    return ModelResponse(parts=[TextPart("done")])
-
-
-def _model(config: Any) -> FunctionModel:
-    del config
-
-    async def stream(
-        messages: list[ModelMessage], info: AgentInfo
-    ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
-        response = _script(messages, info)
-        for index, part in enumerate(response.parts):
-            if isinstance(part, TextPart):
-                yield part.content
-            elif isinstance(part, ToolCallPart):
-                yield {
-                    index: DeltaToolCall(
-                        name=part.tool_name, json_args=json.dumps(part.args)
-                    )
-                }
-
-    return FunctionModel(stream_function=stream)
-
-
 @pytest.fixture
 def settings_overrides() -> dict[str, object]:
     return {
@@ -172,51 +125,8 @@ def settings_overrides() -> dict[str, object]:
     }
 
 
-class World:
-    """A session on the real chat graph, started at `chat`, over a project."""
-
-    def __init__(
-        self, db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from pypsa_app.backend.models import AgentSession
-
-        seed_agent_models(db, "test")
-        patch_build_model(monkeypatch, _model)
-        self.db = db
-        self.user = admin_user(db)
-        self.project: Project = registered_project(
-            db, self.user, local_git_repo(tmp_path)
-        )
-        self.row: AgentSession = AgentSession(
-            user_id=self.user.id, project_id=self.project.id
-        )
-        db.add(self.row)
-        # The test flush hook starts the document at `chat`, as creation does.
-        db.commit()
-        assert self.holder() == "s1"
-
-    def engine_session(self) -> Any:
-        self.db.expire_all()
-        return chat_engine(self.db).open(str(self.row.id))
-
-    def holder(self) -> str:
-        return self.engine_session().holder()
-
-    def node(self) -> str:
-        session = self.engine_session()
-        return session.step(session.holder()).node_id
-
-    def move(self, step_id: str, target: str, fields: dict[str, Any] | None = None):
-        """Take an edge through the engine, as a turn's tool would, and commit."""
-        self.engine_session().take_next(step_id, target, fields or {}, None)
-        self.db.commit()
-        return self.holder()
-
-    def specs_ready(self) -> Study:
-        study = open_study_of(self.db, self.row.id) or study_for(self.db, self.row)
-        settle_all(self.db, study, GOOD_SPECS)
-        assert stage_of(self.db, self.row) == "pre-bundle"
-        return study
+class World(StudyChat):
+    """A study session whose turns carry the step and node a test names."""
 
     def settled_run(self, study: Study, verdict: str = "pass") -> Run:
         network = "networks/solved.record"
@@ -296,7 +206,7 @@ def test_a_node_holds_exactly_the_tools_of_its_table(node_id: str) -> None:
 async def test_chat_takes_study_scope_and_the_handover_reaches_the_new_step(
     world: World,
 ) -> None:
-    PROBE.plan = [
+    world.model.plan = [
         ("study_scope", {"topic": "alpha", "settled": "wants heat in DE", "note": "go"})
     ]
 
@@ -312,7 +222,7 @@ async def test_chat_takes_study_scope_and_the_handover_reaches_the_new_step(
         "watches": [],
     }
 
-    PROBE.plan = []
+    world.model.plan = []
     await world.run(
         step.id,
         "study_scope",
@@ -320,57 +230,57 @@ async def test_chat_takes_study_scope_and_the_handover_reaches_the_new_step(
         received_note=step.received.note,
     )
 
-    text = _instructions(PROBE.requests[-1])
+    text = _instructions(world.model.requests[-1])
     assert '"topic": "alpha"' in text
     assert "wants heat in DE" in text
 
 
 async def test_a_topic_without_a_card_is_refused(world: World) -> None:
-    PROBE.plan = [("study_scope", {"topic": "no-such-topic"})]
+    world.model.plan = [("study_scope", {"topic": "no-such-topic"})]
 
     await world.run("s1", "chat")
 
     assert world.holder() == "s1"
-    assert len(_retries(PROBE.requests[1])) == 1
+    assert len(_retries(world.model.requests[1])) == 1
 
 
 async def test_study_bundle_is_refused_while_the_specs_fail_then_taken(
     world: World,
 ) -> None:
     scope = world.move("s1", "study_scope")
-    PROBE.plan = [("study_bundle", {})]
+    world.model.plan = [("study_bundle", {})]
 
     await world.run(scope, "study_scope")
 
     assert world.holder() == scope
-    (retry,) = _retries(PROBE.requests[1])
+    (retry,) = _retries(world.model.requests[1])
     assert "condition of the edge to study_bundle is false" in retry
 
     world.specs_ready()
-    PROBE.plan = [("study_bundle", {})]
-    PROBE.requests.clear()
+    world.model.plan = [("study_bundle", {})]
+    world.model.requests.clear()
 
     await world.run(scope, "study_scope")
 
     assert world.node() == "study_bundle"
-    assert len(PROBE.requests) == 1
+    assert len(world.model.requests) == 1
 
 
 async def test_study_results_is_refused_before_a_settled_run(world: World) -> None:
     scope = world.move("s1", "study_scope")
     study = world.specs_ready()
     bundle = world.move(scope, "study_bundle")
-    PROBE.plan = [("study_results", {"run_id": "r1"})]
+    world.model.plan = [("study_results", {"run_id": "r1"})]
 
     await world.run(bundle, "study_bundle")
 
     assert world.holder() == bundle
-    (retry,) = _retries(PROBE.requests[1])
+    (retry,) = _retries(world.model.requests[1])
     assert "condition of the edge to study_results is false" in retry
 
     run = world.settled_run(study)
-    PROBE.plan = [("study_results", {"run_id": str(run.id)})]
-    PROBE.requests.clear()
+    world.model.plan = [("study_results", {"run_id": str(run.id)})]
+    world.model.requests.clear()
 
     await world.run(bundle, "study_bundle")
 
@@ -394,7 +304,7 @@ async def test_walking_to_study_results_and_closing_hands_the_outcome_to_chat(
         "verdict": "pass",
         "summary": "closed",
     }
-    PROBE.plan = [("close_study", {"run_id": str(run.id)}), ("chat", outcome)]
+    world.model.plan = [("close_study", {"run_id": str(run.id)}), ("chat", outcome)]
 
     await world.run(results, "study_results", received={"run_id": str(run.id)})
 
@@ -413,7 +323,7 @@ async def test_leaving_keeps_the_study_open_and_scope_resumes_its_specs(
 ) -> None:
     scope = world.move("s1", "study_scope")
     study = world.specs_ready()
-    PROBE.plan = [("chat", {"summary": "back later"})]
+    world.model.plan = [("chat", {"summary": "back later"})]
 
     await world.run(scope, "study_scope")
 
@@ -466,9 +376,14 @@ async def test_a_node_offers_only_its_tables_tools(node_id: str) -> None:
     taken = {edge.target for edge in graph.next_edges(node_id)}
     assert offered == held | spawned | taken | {"ask"}
     study_tools = {
-        "settle_spec": {"study_scope", "study_bundle", "study_results"},
-        "write_bundle": {"study_bundle", "study_results"},
-        "submit_bundle": {"study_bundle", "study_results"},
+        "settle_spec": {
+            "study_scope",
+            "study_bundle",
+            "study_change",
+            "study_results",
+        },
+        "write_bundle": {"study_bundle"},
+        "submit_bundle": {"study_bundle"},
         "close_study": {"study_results"},
     }
     assert {t: t in offered for t in study_tools} == {

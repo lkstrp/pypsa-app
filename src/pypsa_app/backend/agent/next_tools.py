@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
 
 from pydantic_ai import ModelRetry, RunContext
@@ -17,6 +18,7 @@ from pypsa_app.backend.observability import telemetry
 from pypsa_app.backend.schemas.agent import CallTarget, GraphNode
 from pypsa_app.backend.services.assistant import side_branch, walk
 from pypsa_app.backend.services.assistant.graph import chat_engine
+from pypsa_app.backend.services.study.leftovers import record_leftovers
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -27,6 +29,8 @@ if TYPE_CHECKING:
     from pypsa_app.backend.observability.telemetry import StepWalk
 
 MAX_RETRIES = 5
+
+logger = logging.getLogger(__name__)
 
 
 def next_tools(graph: Graph, node_id: str) -> FunctionToolset[TurnDeps]:
@@ -85,6 +89,21 @@ def _held_handles(
     return fields
 
 
+async def _record_leftovers(deps: TurnDeps) -> None:
+    """List the edits already in the checkout, before the change stage makes its own.
+
+    The hand-over is committed, so no failure here may turn it into a retry.
+    """
+    try:
+        await calls.acall(
+            deps,
+            lambda db, access: record_leftovers(db, access, calls.session_of(db, deps)),
+            action="record_leftovers",
+        )
+    except calls.CallError:
+        logger.warning("Listing leftover edits at the hand-over failed", exc_info=True)
+
+
 def _tool(graph: Graph, node_id: str, target: str) -> Tool[TurnDeps]:
     node = graph.node(target)
 
@@ -122,6 +141,8 @@ def _tool(graph: Graph, node_id: str, target: str) -> Tool[TurnDeps]:
             raise ModelRetry(refusal)
         deps.moved = target
         deps.walk = taken
+        if target == "study_change":
+            await _record_leftovers(deps)
         return {"handed_over_to": target}
 
     tool = Tool[TurnDeps].from_schema(

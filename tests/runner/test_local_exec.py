@@ -6,8 +6,10 @@ from pathlib import Path
 
 import pytest
 
+from runner._env import subprocess_env
 from runner._errors import ExecBudgetError, WorkdirReadonlyError
-from runner._local import LocalExec, subprocess_env
+from runner._local import LocalExec
+from runner._transports.process import ProcessTransport
 from runner.calls._budget import TurnBudget
 from runner.calls._call import Call, collect
 from runner.calls._policy import MountPolicy
@@ -24,17 +26,17 @@ PARENT = {
     "X_SECRET": "s",
     "GH_TOKEN": "t",
     "DB_PASSWORD": "p",
-    "APP_DATA_DIR": "/data",
+    "PYPSA_APP_DATA_DIR": "/data",
+    "EXEC_HOST_SECRET": "s",
     "lower_key": "k",
-    "app_data_dir": "/data",
+    "pypsa_app_data_dir": "/data",
+    "exec_host_max_vms": "3",
 }
 BUDGET = TurnBudget(calls_per_turn=2, call_seconds=1, turn_seconds=60, output_cap=64)
 
 
 def _seam(budget: TurnBudget = BUDGET) -> LocalExec:
-    return LocalExec(
-        env=subprocess_env(PARENT, denied_prefixes=["APP_"]), budget=budget
-    )
+    return LocalExec(env=subprocess_env(PARENT), budget=budget)
 
 
 def _call(argv: list[str], cwd: Path, **kw: object) -> Call:
@@ -47,9 +49,11 @@ def _assert_filtered(lines: dict[str, str]) -> None:
         "X_SECRET",
         "GH_TOKEN",
         "DB_PASSWORD",
-        "APP_DATA_DIR",
+        "PYPSA_APP_DATA_DIR",
+        "EXEC_HOST_SECRET",
         "lower_key",
-        "app_data_dir",
+        "pypsa_app_data_dir",
+        "exec_host_max_vms",
     ):
         assert gone not in lines
     assert lines["PATH"] == PARENT["PATH"]
@@ -63,11 +67,21 @@ def _parse_env(text: str) -> dict[str, str]:
 
 
 def test_denied_prefixes_and_suffixes_ignore_case() -> None:
-    env = subprocess_env(PARENT, denied_prefixes=["APP_"])
-    assert "lower_key" not in env
-    assert "app_data_dir" not in env
-    assert "APP_DATA_DIR" not in env
-    assert "FOO_KEY" not in env
+    env = subprocess_env(PARENT)
+    assert set(env) == {"PATH", "HOME", "HTTPS_PROXY", "GRB_LICENSE_FILE"}
+
+
+async def test_a_transport_without_an_env_filters_the_process_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("lower_token", "t")
+    monkeypatch.setenv("GRB_LICENSE_FILE", "/lic/gurobi.lic")
+
+    result = await ProcessTransport(launch_timeout=10).run("env")
+
+    env = _parse_env(result.stdout)
+    assert "lower_token" not in env
+    assert env["GRB_LICENSE_FILE"] == "/lic/gurobi.lic"
 
 
 def test_env_is_a_read_only_copy() -> None:
@@ -87,7 +101,7 @@ class TestToolCall:
     async def test_env_is_filtered(self, tmp_path: Path) -> None:
         # Absolute env so the PATH under test is the seam's own.
         seam = LocalExec(
-            env={**subprocess_env(PARENT, denied_prefixes=["APP_"])},
+            env=subprocess_env(PARENT),
             budget=TurnBudget(10, 10, 60, 100_000),
         )
         result = await collect(

@@ -153,6 +153,26 @@ def test_cards_follow_their_calls(content: Conversation) -> None:
     assert _of(content.turns[6], RunRef)[0].run_id.startswith("7a11")
 
 
+def test_a_run_config_call_references_its_run() -> None:
+    # The fixture's submission, renamed, since both results name the run.
+    spans = [
+        replace(
+            row,
+            attributes={
+                k: v.replace('"submit_bundle"', '"run_config"')
+                if isinstance(v, str)
+                else v
+                for k, v in row.attributes.items()
+            },
+        )
+        for row in load_fixture("content")
+    ]
+    turn = build_conversation("s", spans).turns[6]
+
+    assert "run_config" in [c.name for c in _of(turn, ToolCall)]
+    assert _of(turn, RunRef)[0].run_id.startswith("7a11")
+
+
 def test_an_adjusted_chart_shows_the_card_of_a_drawn_one(
     content: Conversation,
 ) -> None:
