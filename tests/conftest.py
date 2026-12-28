@@ -227,20 +227,10 @@ def _vm_store_dir(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True, scope="session")
 def _no_developer_dotenv() -> Iterator[None]:
-    """Settings() built inside tests must not read a developer .env.
-
-    The env_file is disabled on the class, so every construction resolves
-    from explicit kwargs and the env vars a test sets, nothing else.
-    """
-    if not _app_loaded():
+    """Settings() built inside tests must not read a developer's named env file."""
+    with pytest.MonkeyPatch.context() as patcher:
+        patcher.delenv("PYPSA_APP_ENV_FILE", raising=False)
         yield
-        return
-    import pypsa_app.backend.settings as settings_module
-
-    previous = settings_module.Settings.model_config.get("env_file")
-    settings_module.Settings.model_config["env_file"] = None
-    yield
-    settings_module.Settings.model_config["env_file"] = previous
 
 
 @pytest.fixture(autouse=True)

@@ -169,6 +169,14 @@ describe("grid layer type", () => {
     expect(gridType.params.safeParse({ query: { band: 2 } }).success).toBe(true)
   })
 
+  it("accepts 13 band edges and refuses 14", () => {
+    const edges = (count: number) => ({
+      query: { bands: Array.from({ length: count }, (_, i) => i) },
+    })
+    expect(gridType.params.safeParse(edges(13)).success).toBe(true)
+    expect(gridType.params.safeParse(edges(14)).success).toBe(false)
+  })
+
   it("refuses classes with a range or bands, as the backend does", () => {
     const classes = [{ codes: [1], label: "Forest" }]
     expect(gridType.params.safeParse({ query: { classes } }).success).toBe(true)

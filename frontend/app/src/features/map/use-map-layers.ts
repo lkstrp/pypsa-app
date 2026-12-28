@@ -61,13 +61,14 @@ export function useMapLayers(
     hasNetwork ? projectId : undefined,
     { throwOnError: false, refetchInterval: hasNetwork ? READY_REFETCH_INTERVAL : undefined },
   )
+  const networks = useMemo(() => new Map(listing?.data.map((n) => [n.path, n])), [listing])
   const versions = useMemo(() => {
     const out: Record<string, string | null> = {}
     for (const i of byVersion) {
-      out[i.source.path] = listing?.data.find((n) => n.path === i.source.path)?.version ?? null
+      out[i.source.path] = networks.get(i.source.path)?.version ?? null
     }
     return out
-  }, [byVersion, listing])
+  }, [byVersion, networks])
   const preloaded = useMemo(
     () =>
       hasNetwork && listingPending

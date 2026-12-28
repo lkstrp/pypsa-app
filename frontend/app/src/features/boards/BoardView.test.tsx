@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { refKey } from "@/workspace/layout/model"
 import { fixture, networkDefinition } from "@/test/fixtures/charts/test-fixtures"
 import { versionInfo } from "@/test/fixtures/documents"
+import { stubIntersection, stylePanes } from "@/test/intersection"
 import type { Board, BoardFigure } from "@/lib/api/types"
 import {
   PROJECT,
@@ -165,7 +166,7 @@ describe("BoardView", () => {
     http.route(BOARD_PATH, board({ figures: [figure({ entry_id: "a", title: "First" })] }))
     const { unmount } = mount()
     const heading = await screen.findByRole("heading", { name: "First" })
-    expect(heading.closest(".h-full.overflow-y-auto")).not.toBeNull()
+    expect(heading.closest(".flex-1.overflow-y-auto")).not.toBeNull()
     unmount()
 
     http.route(BOARD_PATH, board())
@@ -371,7 +372,7 @@ describe("BoardView", () => {
       expect(scrollIntoView).toHaveBeenLastCalledWith({ behavior: "auto", block: "start" })
       // A press on the scrollbar hands the scroll back to the user.
       disconnected.mockClear()
-      fireEvent.pointerDown(document.querySelector(".h-full.overflow-y-auto")!)
+      fireEvent.pointerDown(document.querySelector(".flex-1.overflow-y-auto")!)
       expect(disconnected).toHaveBeenCalled()
     } finally {
       vi.unstubAllGlobals()
@@ -637,5 +638,46 @@ describe("BoardView on an inputs board", () => {
       "A run is live; inputs/lines.geojson is not settled",
     )
     expect(screen.queryByRole("progressbar")).toBeNull()
+  })
+})
+
+describe("BoardView viewport gate", () => {
+  it("renders a figure's chart only once it nears the board's pane, or for printing", async () => {
+    const io = stubIntersection()
+    const unstyle = stylePanes()
+    try {
+      setup()
+      const renders = () => apiRequests(http).filter((r) => r.path === "/api/v1/charts/render")
+      const of = (entry_id: string) =>
+        figure({
+          entry_id,
+          title: `Figure ${entry_id}`,
+          definition: networkDefinition("statistics.bar", [`${entry_id}.record`]),
+        })
+      http.route(
+        BOARD_PATH,
+        board({
+          figures: [of("a"), of("b"), of("c")],
+        }),
+      )
+      mount()
+      await screen.findByRole("heading", { name: "Figure c" })
+      expect(renders()).toHaveLength(0)
+      const pane = document.querySelector(".flex-1.overflow-y-auto")
+      expect([...io.observers].map((o) => o.options.root)).toEqual([pane, pane, pane])
+
+      const first = document.getElementById("board-a")!
+      io.enter(first)
+      await waitFor(() => expect(renders()).toHaveLength(1))
+      io.leave()
+      expect(first.querySelector("[data-slot='skeleton']")).toBeNull()
+
+      act(() => void window.dispatchEvent(new Event("beforeprint")))
+      await waitFor(() => expect(renders()).toHaveLength(3))
+      expect(io.observers.size).toBe(0)
+    } finally {
+      unstyle()
+      vi.unstubAllGlobals()
+    }
   })
 })

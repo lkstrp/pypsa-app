@@ -236,7 +236,7 @@ def test_run_outcome_text_leads_with_the_plugins_paired_exception(
         db, project=monitor_world.project, status=RunStatus.FAILED, exit_code=1
     )
     console.append(run.id, "WARNING: harmless pypsa warning\n")
-    apply_events(db, run, parse_events(events_path.read_text()))
+    apply_events(db, run, parse_events(events_path.read_text()).events)
     db.commit()
 
     text = outcomes_module.outcome_text(

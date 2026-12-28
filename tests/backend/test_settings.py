@@ -1,6 +1,9 @@
 """Settings validation: auth, workers, execution, OIDC, telemetry and feedback."""
 
 import logging
+import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -126,6 +129,36 @@ def test_an_old_bare_name_is_refused_naming_its_new_variable(
         Settings()
 
 
+@pytest.mark.parametrize("cwd", [".", "child"], ids=["cwd", "parent"])
+def test_importing_the_app_does_not_copy_a_dotenv_into_the_environment(
+    tmp_path: Path, cwd: str
+) -> None:
+    (tmp_path / ".env").write_text("PYPSA_APP_MODE=server\nPYPSA_APP_APP_PORT=8111\n")
+    (tmp_path / cwd).mkdir(exist_ok=True)
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith("PYPSA_APP_") and name != "PYTHON_DOTENV_DISABLED"
+    }
+    env["PYPSA_APP_APP_DATA_DIR"] = str(tmp_path / "data")
+    script = (
+        "import pypsa_app.backend.main, pypsa\n"
+        "from pypsa_app.backend.settings import current\n"
+        "print(current().mode, current().app.port)"
+    )
+
+    result = subprocess.run(
+        [sys.executable, "-P", "-c", script],
+        cwd=tmp_path / cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert result.stdout.split() == ["local", str(Settings().app.port)]
+
+
 def test_an_old_name_in_the_dotenv_file_is_refused(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -135,6 +168,43 @@ def test_an_old_name_in_the_dotenv_file_is_refused(
         ValidationError, match="RUN_SYNC_INTERVAL -> PYPSA_APP_RUNS_SYNC_INTERVAL"
     ):
         Settings(_env_file=".env")
+
+
+@pytest.mark.parametrize("name", ["missing.env", ".", "a-pipe"])
+def test_a_named_env_file_that_is_no_file_fails_the_build(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    os.mkfifo("a-pipe")
+    monkeypatch.setenv("PYPSA_APP_ENV_FILE", name)
+    with pytest.raises(ValueError, match="PYPSA_APP_ENV_FILE"):
+        Settings()
+
+
+def test_an_old_name_in_the_named_env_file_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    env_file = tmp_path / "named.env"
+    env_file.write_text("RUN_SYNC_INTERVAL=5\n")
+    monkeypatch.setenv("PYPSA_APP_ENV_FILE", str(env_file))
+    with pytest.raises(ValidationError, match="RUN_SYNC_INTERVAL"):
+        Settings()
+
+
+def test_the_environment_outranks_the_named_env_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    env_file = tmp_path / "named.env"
+    env_file.write_text(
+        "PYPSA_APP_APP_PORT=8111\nPYPSA_APP_AGENT_EXEC_TIMEOUT=77\n"
+        "PYPSA_APP_INFRA_FEEDBACK_SINK=\n"
+    )
+    monkeypatch.setenv("PYPSA_APP_ENV_FILE", str(env_file))
+    monkeypatch.setenv("PYPSA_APP_APP_PORT", "8222")
+    built = Settings()
+    assert built.app.port == 8222
+    assert built.agent.exec_timeout == 77
+    assert built.infra.feedback_sink == ""
 
 
 def test_the_retired_store_upstream_is_refused_naming_upstream_url(

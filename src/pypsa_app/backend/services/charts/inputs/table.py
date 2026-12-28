@@ -31,7 +31,11 @@ from pypsa_app.backend.services.charts.inputs.readers import (
     read_frame,
     reduce_dim,
 )
-from pypsa_app.backend.services.charts.limits import require_within_row_limit
+from pypsa_app.backend.services.charts.limits import (
+    MAX_PANELS,
+    require_drawable,
+    require_within_row_limit,
+)
 from pypsa_app.backend.services.charts.lint import table_lint
 from pypsa_app.backend.services.charts.titles import default_title
 
@@ -197,6 +201,17 @@ def _facet_axes(frame: pd.DataFrame, facet: str) -> Literal["shared", "own"]:
     return "own"
 
 
+def _check_cardinality(
+    grouped: pd.DataFrame, series: str | None, facet: str | None
+) -> None:
+    if series is not None:
+        require_drawable(grouped[series].nunique(), "series", series, MAX_SERIES)
+    if facet is not None:
+        # An empty cell draws its own panel.
+        panels = grouped[facet].nunique(dropna=False)
+        require_drawable(panels, "panels", facet, MAX_PANELS)
+
+
 class TableSource:
     """A file's table columns as bars, lines, areas or a heatmap."""
 
@@ -247,14 +262,7 @@ class TableSource:
         if query.scale is not None:
             grouped[VALUE] *= query.scale
         require_within_row_limit(len(grouped))
-        if query.series is not None:
-            count = grouped[query.series].nunique()
-            if count > MAX_SERIES:
-                msg = (
-                    f"{count} series on {query.series!r} exceed the {MAX_SERIES} a "
-                    f"chart draws; filter {query.series} to fewer values"
-                )
-                raise UnprocessableError(msg)
+        _check_cardinality(grouped, query.series, facet)
         enc = Encoding(
             x=query.x,
             series=query.series,

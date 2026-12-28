@@ -22,3 +22,13 @@ def require_within_row_limit(rows: int) -> None:
             "group or filter it further"
         )
         raise UnprocessableError(msg)
+
+
+def require_drawable(count: int, noun: str, column: str, limit: int) -> None:
+    """Raise `UnprocessableError` when `column` holds more than `limit` values."""
+    if count > limit:
+        msg = (
+            f"{count} {noun} on {column!r} exceed the {limit} a chart "
+            f"draws; filter {column} to fewer values"
+        )
+        raise UnprocessableError(msg)

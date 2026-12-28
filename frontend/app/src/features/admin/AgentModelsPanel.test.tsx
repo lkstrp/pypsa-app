@@ -17,6 +17,7 @@ const LIST_PATH = "/api/v1/settings/instance"
 const BASE_PATH = `${LIST_PATH}/agent.llm_base_url`
 const KEY_PATH = `${LIST_PATH}/agent.llm_api_key`
 const MODELS_PATH = "/api/v1/settings/agent-models"
+const REFRESH_PATH = `${MODELS_PATH}/refresh`
 
 const field = (name: string, patch: Partial<SettingField> = {}): SettingField => ({
   name,
@@ -110,6 +111,7 @@ function setup(
 ) {
   http.route(LIST_PATH, listing(fields))
   http.route(MODELS_PATH, models)
+  http.route(REFRESH_PATH, models)
   const { client } = renderApp(<AgentModelsPanel />, { stub: http })
   return { client }
 }
@@ -210,8 +212,7 @@ const TEST_OK: AgentConnectionTestResult = {
 }
 
 describe("AgentModelsPanel catalogue refresh", () => {
-  const refreshes = () =>
-    apiRequests(http).filter((r) => r.path === MODELS_PATH && r.url.includes("refresh=true"))
+  const refreshes = () => apiRequests(http).filter((r) => r.path === REFRESH_PATH)
   const lastIndex = (path: string) => apiRequests(http).findLastIndex((r) => r.path === path)
 
   it("writes the base URL before the key, tests the saved values and refreshes once after both", async () => {
@@ -220,24 +221,21 @@ describe("AgentModelsPanel catalogue refresh", () => {
     http.route(KEY_PATH, KEY_FIELD)
     http.route(TEST_PATH, TEST_OK)
     await screen.findByDisplayValue("https://api.openai.com/v1")
-    await waitFor(() => expect(refreshes()).toHaveLength(1))
     const base = screen.getByLabelText("Base URL")
     await userEvent.clear(base)
     await userEvent.type(base, "https://x.test/v1")
     await userEvent.type(screen.getByLabelText("API key"), "sk-new")
     await userEvent.click(screen.getByRole("button", { name: "Save" }))
-    await waitFor(() => expect(refreshes()).toHaveLength(2))
+    await waitFor(() => expect(refreshes()).toHaveLength(1))
     expect(await screen.findByRole("status")).toHaveTextContent("Reachable")
-    expect(refreshes()).toHaveLength(2)
+    expect(refreshes()).toHaveLength(1)
     expect(puts().map((r) => r.path)).toEqual([BASE_PATH, KEY_PATH])
     // The test runs with the values just saved.
     expect(apiRequests(http).find((r) => r.path === TEST_PATH)?.body).toEqual({
       base_url: "https://x.test/v1",
       api_key: "sk-new",
     })
-    const firstRefreshAfter = apiRequests(http).findLastIndex(
-      (r) => r.path === MODELS_PATH && r.url.includes("refresh=true"),
-    )
+    const firstRefreshAfter = lastIndex(REFRESH_PATH)
     expect(firstRefreshAfter).toBeGreaterThan(lastIndex(KEY_PATH))
     expect(firstRefreshAfter).toBeGreaterThan(lastIndex(BASE_PATH))
   })
@@ -247,13 +245,12 @@ describe("AgentModelsPanel catalogue refresh", () => {
     http.route(BASE_PATH, { ...BASE_FIELD, value: "https://x.test/v1" })
     http.route(KEY_PATH, { detail: "agent.llm_api_key: invalid" }, 422)
     await screen.findByDisplayValue("https://api.openai.com/v1")
-    await waitFor(() => expect(refreshes()).toHaveLength(1))
     const base = screen.getByLabelText("Base URL")
     await userEvent.clear(base)
     await userEvent.type(base, "https://x.test/v1")
     await userEvent.type(screen.getByLabelText("API key"), "sk-bad")
     await userEvent.click(screen.getByRole("button", { name: "Save" }))
-    await waitFor(() => expect(refreshes()).toHaveLength(2))
+    await waitFor(() => expect(refreshes()).toHaveLength(1))
     expect(apiRequests(http).some((r) => r.path === TEST_PATH)).toBe(false)
   })
 
@@ -265,8 +262,92 @@ describe("AgentModelsPanel catalogue refresh", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save" }))
     await waitFor(() => expect(puts()).toHaveLength(1))
     expect(puts()[0]?.body).toEqual({ value: null })
-    await waitFor(() => expect(refreshes()).toHaveLength(2))
+    await waitFor(() => expect(refreshes()).toHaveLength(1))
     expect(apiRequests(http).some((r) => r.path === TEST_PATH)).toBe(false)
+  })
+})
+
+describe("AgentModelsPanel model list", () => {
+  const sent = (method: string, path: string) =>
+    apiRequests(http).filter((r) => r.method === method && r.path === path)
+  const EMPTY: AgentModelsResponse = { models: [], error: null, bootstrap_refusal: null }
+  const refreshButton = () => screen.getByRole("button", { name: "Refresh" })
+
+  it("probes nothing when the stored list has models", async () => {
+    setup()
+    await screen.findByRole("button", { name: "Refresh" })
+    await waitFor(() => expect(refreshButton()).toBeEnabled())
+    expect(sent("GET", MODELS_PATH)).toHaveLength(1)
+    expect(sent("POST", REFRESH_PATH)).toHaveLength(0)
+  })
+
+  it("probes once on open when the stored list is empty and shows the answer", async () => {
+    setup(EMPTY)
+    http.route(REFRESH_PATH, MODELS)
+    expect(await screen.findByRole("button", { name: /^openai/ })).toBeInTheDocument()
+    expect(sent("POST", REFRESH_PATH)).toHaveLength(1)
+  })
+
+  it("probes once when that first probe fails and shows why", async () => {
+    setup(EMPTY)
+    http.route(REFRESH_PATH, { detail: "probe exploded" }, 500)
+    expect(await screen.findByText("probe exploded")).toBeInTheDocument()
+    expect(sent("POST", REFRESH_PATH)).toHaveLength(1)
+    expect(refreshButton()).toBeEnabled()
+  })
+
+  it("probes once per press of Refresh and shows the new listing", async () => {
+    setup()
+    await screen.findByRole("button", { name: "Refresh" })
+    http.route(REFRESH_PATH, {
+      ...MODELS,
+      models: [{ ...MODELS.models[0]!, id: "google/gemini" }],
+    })
+    await userEvent.click(refreshButton())
+    expect(await screen.findByRole("button", { name: /^google/ })).toBeInTheDocument()
+    expect(sent("POST", REFRESH_PATH)).toHaveLength(1)
+  })
+
+  it("toasts a failed Refresh and keeps the list", async () => {
+    setup()
+    await screen.findByRole("button", { name: "Refresh" })
+    http.route(REFRESH_PATH, { detail: "boom" }, 500)
+    await userEvent.click(refreshButton())
+    await waitFor(() => expect(toasts()).toHaveLength(1))
+    expect(screen.getByRole("button", { name: /^openai/ })).toBeInTheDocument()
+  })
+
+  /** A PATCH answers with the stored rows only, and no context length. */
+  const storedRows = (...ids: string[]): AgentModelsResponse => ({
+    ...EMPTY,
+    models: ids.map((id) => ({
+      id,
+      context_length: null,
+      enabled: true,
+      available: true,
+      ...PROBE_NONE,
+    })),
+  })
+
+  it.each([
+    [
+      "Enable openai/gpt-4o-mini",
+      storedRows("openai/gpt-4o", "openai/gpt-4o-mini", "mistral-large"),
+      "Disable openai/gpt-4o-mini",
+    ],
+    ["Disable openai/gpt-4o", storedRows("mistral-large"), "Enable openai/gpt-4o"],
+  ])("keeps the other listed models after %s", async (press, answer, flipped) => {
+    setup()
+    await screen.findByText("openai/gpt-4o-mini")
+    http.route(MODELS_PATH, answer)
+    await userEvent.click(screen.getByRole("switch", { name: press }))
+
+    expect(await screen.findByRole("switch", { name: flipped })).toBeInTheDocument()
+    expect(screen.getByText("openai/gpt-4o-mini")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /^anthropic/ })).toBeInTheDocument()
+    // The cached context length survives an answer that carries none.
+    expect(screen.getAllByText("128k")).toHaveLength(2)
+    expect(sent("GET", MODELS_PATH)).toHaveLength(1)
   })
 })
 
@@ -407,7 +488,7 @@ describe("AgentModelsPanel test connection", () => {
       return KEY_FIELD
     })
     http.route(TEST_PATH, TEST_OK)
-    http.route(MODELS_PATH, () =>
+    http.route(REFRESH_PATH, () =>
       saved
         ? withRow("openai/gpt-4o", { probe_status: "ok", probe_checked_at: minutesAgo(0) })
         : MODELS,
@@ -552,7 +633,7 @@ describe("AgentModelsPanel model table", () => {
     expect(screen.getByText("openai/gpt-4o")).toBeInTheDocument()
   })
 
-  it("keeps a group open after the invalidation refetch reports its last enabled model disabled", async () => {
+  it("keeps a group open after the PATCH answer reports its last enabled model disabled", async () => {
     setup()
     await screen.findByText("mistral-large")
 
@@ -563,8 +644,7 @@ describe("AgentModelsPanel model table", () => {
         .find((b) => b.textContent === text)
     expect(headerFor("Other1 enabled")).toHaveAttribute("aria-expanded", "true")
 
-    // The PATCH's invalidation triggers a refetch, which this stubbed route
-    // answers with the unlabelled group's only enabled model disabled.
+    // The PATCH shares the list's path, so this stub answers it with the unlabelled group's only enabled model disabled.
     http.route(MODELS_PATH, {
       ...MODELS,
       models: MODELS.models.map((m) => (m.id === "mistral-large" ? { ...m, enabled: false } : m)),

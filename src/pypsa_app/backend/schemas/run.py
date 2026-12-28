@@ -218,6 +218,9 @@ class RunResponse(RunSummary):
     keep: list[str] = []
     # The workflow-level failure message, null unless the run's `error` event fired.
     error: str | None = None
+    # Event lines skipped, fields cut and events refused at the job row cap, so above 0
+    # the job list may be incomplete.
+    telemetry_dropped: int = 0
     # The run's earliest failed job, null for a run with no FAILED job row.
     failed_job: RunJobFailure | None = None
     # Paths the merge of this run's publication had to settle: where the run and the

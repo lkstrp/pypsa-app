@@ -141,8 +141,12 @@ class CapacityMapQuery(BaseModel):
         default="optimal_capacity",
         description="optimal_capacity needs a solved network.",
     )
-    carrier: list[str] | None = Field(
-        default=None, description="Keep only these carriers; unset keeps all."
+    carrier: (
+        Annotated[list[Annotated[str, Field(max_length=255)]], Field(max_length=200)]
+        | None
+    ) = Field(
+        default=None,
+        description="Keep only these carriers, at most 200; unset keeps all.",
     )
     bus_carrier: str | None = Field(
         default=None,

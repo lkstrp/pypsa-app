@@ -41,6 +41,7 @@ export function CapacityMapControls({
     setBus(committed)
   }
   const chosen = params.query.carrier ?? []
+  const ticked = new Set(chosen)
   const labels = new Map(
     Object.entries(data?.carriers ?? {}).map(([name, c]) => [name, c.nice_name || name]),
   )
@@ -107,7 +108,7 @@ export function CapacityMapControls({
                 <label className="flex items-center gap-2 text-xs">
                   <Checkbox
                     disabled={disabled}
-                    checked={chosen.includes(name)}
+                    checked={ticked.has(name)}
                     onCheckedChange={(on) => toggle(name, on)}
                   />
                   {labels.get(name) ?? name}

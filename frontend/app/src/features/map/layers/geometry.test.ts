@@ -78,6 +78,28 @@ describe("geometry layer", () => {
     expect(layer.bounds).toEqual({ west: 7, south: 48.2, east: 11.2, north: 52.2 })
   })
 
+  it("colours 100,000 points in 24 categories within budget", () => {
+    const base = payloadOfKind("geometry.points", "geometry")
+    const colours = Array.from({ length: 24 }, (_, i) => `rgb(${i}, 20, 30`.padEnd(63) + ")")
+    const features = Array.from({ length: 100_000 }, (_, i) => ({
+      ...base.data.features[0]!,
+      properties: { kind: `c${i % 24}`, mw: 1 },
+    }))
+    const payload: GeometryPayload = {
+      ...base,
+      definition: {
+        ...base.definition,
+        style: { colors: Object.fromEntries(colours.map((c, i) => [`c${i}`, c])) },
+      },
+      data: { ...base.data, features },
+    }
+    const start = performance.now()
+    const layer = build(payload)
+    expect(performance.now() - start).toBeLessThan(1500)
+    expect(layer.scene.shapes).toHaveLength(features.length)
+    expect(layer.scene.shapes.every((shape, i) => shape.fill![0] === i % 24)).toBe(true)
+  })
+
   it("widths lines by value", () => {
     const { payload, layer } = geometry("geometry.lines")
     const caps = payload.data.features.map((f) => (f.properties as { capacity: number }).capacity)
@@ -139,6 +161,14 @@ describe("geometry layer type", () => {
   it("keeps the default form when no form draws the source", async () => {
     const params = await geometryType.initialParams!(async () => false)
     expect(params).toEqual(geometryType.params.parse({}))
+  })
+
+  it("accepts 13 band edges and refuses 14", () => {
+    const edges = (count: number) => ({
+      query: { bands: Array.from({ length: count }, (_, i) => i) },
+    })
+    expect(geometryType.params.safeParse(edges(13)).success).toBe(true)
+    expect(geometryType.params.safeParse(edges(14)).success).toBe(false)
   })
 
   it("refuses a payload of another kind", () => {

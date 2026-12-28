@@ -36,8 +36,11 @@ export const chartKeys = {
 
 const isPinned = (address: string) => address.startsWith("chart:") && /@\d+$/.test(address)
 
-/** The chart `address` shows. A refusal is returned as `error`, never thrown. */
-export function useResolvedChart(projectId: string, address: string) {
+/**
+ * The chart `address` shows. A refusal is returned as `error`, never thrown.
+ * Without `enabled` it answers from the cache only.
+ */
+export function useResolvedChart(projectId: string, address: string, enabled = true) {
   const freshness = isPinned(address)
     ? { queryKey: chartKeys.pinned(projectId, address), staleTime: "static" as const }
     : { queryKey: chartKeys.byAddress(projectId, address) }
@@ -50,15 +53,15 @@ export function useResolvedChart(projectId: string, address: string) {
           params: { path: { project_id: projectId }, query: { address } },
         }),
       ),
-    enabled: !!projectId && !!address,
+    enabled: enabled && !!projectId && !!address,
     throwOnError: false,
   })
 }
 
 /** The newest version of the chart `address` shows, which the static read of a pin misses. */
-export function useNewestVersion(projectId: string, address: string) {
+export function useNewestVersion(projectId: string, address: string, enabled = true) {
   const unpinned = isPinned(address) ? address.replace(/@\d+$/, "") : address
-  return useResolvedChart(projectId, unpinned).data?.newest
+  return useResolvedChart(projectId, unpinned, enabled).data?.newest
 }
 
 /** Note in every cached read that a chart document is now listed, ahead of any reread. */

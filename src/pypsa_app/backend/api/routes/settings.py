@@ -67,11 +67,18 @@ def test_agent_llm_connection(
 def get_agent_models(
     db: Annotated[Session, Depends(get_db)],
     admin: Annotated[User, Depends(require_admin)],  # noqa: ARG001 auth dependency gates the route
-    *,
-    refresh: bool = False,
 ) -> AgentModelsResponse:
-    """Return the endpoint's catalogue merged with the curated rows."""
-    return llm.agent_models(db, refresh=refresh)
+    """Return the stored curated models, without calling the endpoint."""
+    return llm.agent_models(db)
+
+
+@router.post("/agent-models/refresh")
+def refresh_agent_models(
+    db: Annotated[Session, Depends(get_db)],
+    admin: Annotated[User, Depends(require_admin)],  # noqa: ARG001 auth dependency gates the route
+) -> AgentModelsResponse:
+    """Fetch and probe the endpoint's models and return them with the curated rows."""
+    return llm.refresh_agent_models(db)
 
 
 @router.patch("/agent-models")

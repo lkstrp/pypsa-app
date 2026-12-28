@@ -12,12 +12,12 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty"
-import { MissingFigure, type AdjustTarget } from "@/features/charts"
+import { MissingFigure, PrintButton, type AdjustTarget } from "@/features/charts"
 import { isNotFound } from "@/lib/api/errors"
 import { useBoard, useProject, useRemoveBoardEntry, useRestoreBoardEntry } from "@/lib/api/queries"
 import type { Board, ScopeKind } from "@/lib/api/types"
 import { canEdit } from "@/lib/roles"
-import { PaneSkeleton, tabHref, useItemFocus } from "@/workspace"
+import { PaneSkeleton, tabHref, Toolbar, useItemFocus } from "@/workspace"
 import { BoardFigure } from "./BoardFigure"
 import { HiddenLine } from "./HiddenLine"
 
@@ -274,44 +274,47 @@ export function BoardView({
   }
 
   return (
-    <div ref={scroller} className="h-full overflow-y-auto">
-      <div className="flex flex-col gap-6 px-3 py-4">
-        {board.figures.map((figure) => (
-          <BoardFigure
-            key={figure.entry_id}
-            projectId={projectId}
-            version={board.version}
-            figure={figure}
-            ringed={ringed === figure.entry_id}
-            adjust={editable ? adjust(figure) : undefined}
-            extra={renderExtra?.(figure.document?.address ?? placeOf(figure))}
-            onFullscreen={() => setItem(figure.entry_id)}
-            onRemove={
-              editable
-                ? () => {
-                    if (item === figure.entry_id) setItem(null)
-                    remove.mutate(figure.entry_id)
-                  }
-                : undefined
-            }
-          />
-        ))}
-        {/* Inset like the figures it is listed with. */}
-        {board.missing.map((id) => (
-          <div key={id} className="p-2">
-            <MissingFigure
-              reason="The chart shown here was deleted."
-              onRemove={editable ? () => remove.mutate(id) : undefined}
+    <div className="flex h-full flex-col print:h-auto">
+      <Toolbar end={<PrintButton />} />
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
+        <div className="flex flex-col gap-6 px-3 py-4">
+          {board.figures.map((figure) => (
+            <BoardFigure
+              key={figure.entry_id}
+              projectId={projectId}
+              version={board.version}
+              figure={figure}
+              ringed={ringed === figure.entry_id}
+              adjust={editable ? adjust(figure) : undefined}
+              extra={renderExtra?.(figure.document?.address ?? placeOf(figure))}
+              onFullscreen={() => setItem(figure.entry_id)}
+              onRemove={
+                editable
+                  ? () => {
+                      if (item === figure.entry_id) setItem(null)
+                      remove.mutate(figure.entry_id)
+                    }
+                  : undefined
+              }
             />
-          </div>
-        ))}
-        {kind === "inputs" && board.skipped.length > 0 && (
-          <p className="px-2 text-xs text-muted-foreground">
-            Not drawn, as their files are not in the project:{" "}
-            {board.skipped.map((s) => s.title).join(", ")}.
-          </p>
-        )}
-        {hidden}
+          ))}
+          {/* Inset like the figures it is listed with. */}
+          {board.missing.map((id) => (
+            <div key={id} className="p-2">
+              <MissingFigure
+                reason="The chart shown here was deleted."
+                onRemove={editable ? () => remove.mutate(id) : undefined}
+              />
+            </div>
+          ))}
+          {kind === "inputs" && board.skipped.length > 0 && (
+            <p className="px-2 text-xs text-muted-foreground">
+              Not drawn, as their files are not in the project:{" "}
+              {board.skipped.map((s) => s.title).join(", ")}.
+            </p>
+          )}
+          {hidden}
+        </div>
       </div>
     </div>
   )

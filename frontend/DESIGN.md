@@ -505,7 +505,7 @@ ECharts theme is registered, the compilers still set options by hand.
 - CTAs are verb + noun with one concrete verb per action app-wide: Create (project, user, report, map,
   account), Import (network), Open (folder, project, run, report, chat), Start (chat), Delete, Save,
   Rename, Cancel run, Copy, Download, Edit, Stop, Send, Browse, Reload, Retry, Confirm, Sign in, Log out,
-  Change password, Reset password, Approve, Reject, Enable, Disable, Unregister. The issue that adds
+  Change password, Reset password, Approve, Reject, Enable, Disable, Unregister, Print (report, board). The issue that adds
   a run-start CTA adds its verb here.
   Never "New X" (bar "New password", "New project" and the history popover's "New conversation", allowed in
   `.oxlintrc.json`), never "Add" as a creation verb ("Add to X" and "Add member" append and are allowed),

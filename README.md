@@ -50,9 +50,10 @@ uv run pypsa-app --info          # version, interpreter, and the data/database e
 A registered directory is used in place, never copied (a run on a remote backend writes its
 results back into it, never overwriting a newer local file); a registered network file is read where
 it lies and converted into the app's own record, leaving the original untouched. Local mode
-reads env vars or a `.env` file (`--data-dir` overrides `PYPSA_APP_APP_DATA_DIR`); the Mode column of
-[docs/configuration.md](docs/configuration.md) lists which settings apply, and a server-only one is
-refused. The data directory and database are private to your user (0700 and 0600).
+reads env vars (`--data-dir` overrides `PYPSA_APP_APP_DATA_DIR`). No env file is read, not even a
+`.env` in the working directory, unless `--env-file` or `PYPSA_APP_ENV_FILE` names one. The Mode
+column of [docs/configuration.md](docs/configuration.md) lists which settings apply, and a
+server-only one is refused. The data directory and database are private to your user (0700 and 0600).
 
 Contributors working on the assistant or project context run `make local` instead: the same local
 mode with reload and the vite dev server, no Docker. See

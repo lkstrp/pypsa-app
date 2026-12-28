@@ -41,6 +41,7 @@ def _isolate_env():
     """Fully restore os.environ, since the command writes to it directly."""
     saved = dict(os.environ)
     for key in (
+        "PYPSA_APP_ENV_FILE",
         "PYPSA_APP_MODE",
         "PYPSA_APP_APP_BIND_HOST",
         "PYPSA_APP_APP_PORT",
@@ -137,13 +138,13 @@ def test_no_browser_flag_suppresses_the_browser(cli):
 
 
 @pytest.mark.parametrize(
-    ("args", "expected"), [((), "127.0.0.1"), (("--host", "192.0.2.10"), "192.0.2.10")]
+    ("args", "expected"),
+    [((), "127.0.0.1"), (("--host", "192.0.2.10", "--unsafe-network"), "192.0.2.10")],
 )
 def test_local_mode_hands_the_bind_host_to_the_app(cli, args, expected):
     calls = cli(*args, "--no-browser")
     assert os.environ["PYPSA_APP_APP_BIND_HOST"] == expected
     assert calls.uvicorn.call_args.kwargs["host"] == expected
-    assert "accepts only localhost" not in calls.result.stderr
 
 
 def test_serve_exports_the_port_as_app_port(cli):
@@ -158,13 +159,56 @@ def test_explicit_host_wins_over_server_mode_and_is_not_handed_to_the_app(cli):
     assert "PYPSA_APP_APP_BIND_HOST" not in os.environ
 
 
+NON_LOOPBACK = ["0.0.0.0", "::", "192.0.2.10"]
+
+
+@pytest.mark.parametrize("host", NON_LOOPBACK)
+def test_local_non_loopback_bind_is_refused_without_the_flag(cli, host, tmp_path):
+    workdir = tmp_path / "checkout"
+    mark_checkout(workdir)
+    calls = cli(workdir, "--host", host, exit_code=2)
+    assert "--unsafe-network" in calls.result.stderr
+    assert "server mode" in calls.result.stderr
+    assert not calls.project.called
+    assert not calls.migrations.called
+    assert not calls.uvicorn.called
+
+
+@pytest.mark.parametrize("host", NON_LOOPBACK)
+def test_local_non_loopback_bind_with_the_flag_serves_and_warns(cli, host):
+    calls = cli("--host", host, "--unsafe-network")
+    assert "administrator's access" in calls.result.stderr
+    assert "Host check does not stop them" in calls.result.stderr
+    assert calls.uvicorn.call_args.kwargs["host"] == host
+
+
 @pytest.mark.parametrize("wildcard", ["0.0.0.0", "::"])
-def test_local_wildcard_bind_warns_and_opens_localhost(cli, wildcard):
-    calls = cli("--host", wildcard)
-    assert "accepts only localhost" in calls.result.stderr
+def test_local_wildcard_bind_opens_localhost(cli, wildcard):
+    calls = cli("--host", wildcard, "--unsafe-network")
     assert browser_url(calls) == "http://localhost:8000/"
     assert "App: http://localhost:8000/" in calls.result.stdout
-    assert calls.uvicorn.call_args.kwargs["host"] == wildcard
+
+
+@pytest.mark.parametrize(
+    "host", ["localhost", "LocalHost", "127.0.0.1", "127.0.0.2", "::1", "[::1]"]
+)
+def test_local_loopback_bind_needs_no_flag(cli, host):
+    calls = cli("--host", host, "--no-browser")
+    assert calls.uvicorn.call_args.kwargs["host"] == host
+    assert "administrator" not in calls.result.stderr
+
+
+@pytest.mark.parametrize("host", ["", "0", "example.test"], ids=["empty", "0", "name"])
+def test_local_unrecognised_host_counts_as_non_loopback(cli, host):
+    calls = cli("--host", host, exit_code=2)
+    assert not calls.uvicorn.called
+
+
+def test_server_mode_binds_a_wildcard_without_the_flag(cli):
+    os.environ.update(PYPSA_APP_MODE="server", **BUCKET_ENV)
+    calls = cli("--host", "0.0.0.0")
+    assert calls.uvicorn.call_args.kwargs["host"] == "0.0.0.0"
+    assert "administrator" not in calls.result.stderr
 
 
 def test_port_and_reload_reach_uvicorn(cli):
@@ -374,7 +418,7 @@ def test_nonexistent_nc_target_reports_the_services_refusal(cli, tmp_path: Path)
 
 @pytest.fixture
 def server_mode(request, cli):
-    """Server mode from the environment or from a `.env` file, per `request.param`."""
+    """Server mode from the environment or from an env file, per `request.param`."""
     if request.param == "env":
         os.environ.update(PYPSA_APP_MODE="server", **BUCKET_ENV)
     else:
@@ -391,22 +435,68 @@ def test_target_in_server_mode_is_a_usage_error(cli, server_mode, tmp_path: Path
     assert not calls.uvicorn.called
 
 
+def _server_env_file(path: Path) -> Path:
+    path.write_text(
+        "PYPSA_APP_MODE=server\n" + "".join(f"{k}={v}\n" for k, v in BUCKET_ENV.items())
+    )
+    return path
+
+
 @pytest.fixture
-def dotenv_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """A cwd whose `.env` sets PYPSA_APP_MODE=server, read the way the app reads it."""
-    monkeypatch.setitem(Settings.model_config, "env_file", ".env")
-    with CliRunner().isolated_filesystem(temp_dir=tmp_path) as cwd:
-        Path(cwd, ".env").write_text(
-            "PYPSA_APP_MODE=server\n"
-            + "".join(f"{k}={v}\n" for k, v in BUCKET_ENV.items())
-        )
-        yield Path(cwd)
+def cwd(tmp_path: Path):
+    with CliRunner().isolated_filesystem(temp_dir=tmp_path) as path:
+        yield Path(path)
 
 
-def test_mode_from_dotenv_binds_all_interfaces_and_opens_no_browser(cli, dotenv_server):
+@pytest.fixture
+def dotenv_server(cwd: Path):
+    """A named env file in the cwd that sets server mode."""
+    os.environ["PYPSA_APP_ENV_FILE"] = str(_server_env_file(cwd / "server.env"))
+
+
+def test_mode_from_an_env_file_binds_all_interfaces_and_opens_no_browser(
+    cli, dotenv_server
+):
     calls = cli()
     assert calls.uvicorn.call_args.kwargs["host"] == "0.0.0.0"
     assert not calls.thread.called
+
+
+def test_a_dotenv_in_the_working_directory_is_not_read(cli, cwd: Path):
+    _server_env_file(cwd / ".env")
+    calls = cli()
+    assert calls.uvicorn.call_args.kwargs["host"] == "127.0.0.1"
+    assert calls.thread.called
+
+
+@pytest.mark.parametrize("via", ["flag", "variable"])
+def test_a_named_env_file_is_read_and_exported_as_absolute(cli, cwd: Path, via):
+    _server_env_file(cwd / "server.env")
+    args = ["--env-file", "server.env"] if via == "flag" else []
+    if via == "variable":
+        os.environ["PYPSA_APP_ENV_FILE"] = "server.env"
+    calls = cli(*args)
+    assert calls.uvicorn.call_args.kwargs["host"] == "0.0.0.0"
+    assert os.environ["PYPSA_APP_ENV_FILE"] == str(cwd / "server.env")
+
+
+@pytest.mark.parametrize("command", [(), ("manage", "settings", "list")])
+@pytest.mark.parametrize("via", ["flag", "variable"])
+@pytest.mark.parametrize("name", ["missing.env", "a-directory", "a-pipe"])
+def test_an_unreadable_env_file_is_a_usage_error(cli, cwd: Path, command, via, name):
+    (cwd / "a-directory").mkdir()
+    os.mkfifo(cwd / "a-pipe")
+    if via == "variable":
+        os.environ["PYPSA_APP_ENV_FILE"] = name
+        args = command
+    elif command:
+        args = ("manage", "--env-file", name, *command[1:])
+    else:
+        args = ("--env-file", name)
+    calls = cli(*args, exit_code=2)
+    assert name in calls.result.output
+    assert not calls.migrations.called
+    assert not calls.uvicorn.called
 
 
 def test_invalid_setting_fails_before_serving(cli):
@@ -460,6 +550,27 @@ def test_manage_migrates_then_verifies(cli, db_url: str):
     cli("manage", "settings", "list")
 
     assert [name for name, *_ in order.mock_calls] == ["migrate", "verify"]
+
+
+def test_manage_settings_get_shows_a_value_from_the_env_file(tmp_path: Path) -> None:
+    """A subprocess, as this process's settings are built before the CLI runs."""
+    env_file = tmp_path / "named.env"
+    env_file.write_text("PYPSA_APP_AGENT_EXEC_TIMEOUT=77\n")
+    argv = ["manage", "--env-file", str(env_file), "settings", "get"]
+    proc = subprocess.run(
+        [sys.executable, "-m", "pypsa_app.cli", *argv, "agent.exec_timeout"],
+        env={
+            **os.environ,
+            "PYPSA_APP_MODE": "local",
+            "PYPSA_APP_APP_DATA_DIR": str(tmp_path / "data"),
+        },
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "value: 77" in proc.stdout
 
 
 def test_manage_creates_a_missing_data_dir(tmp_path: Path) -> None:

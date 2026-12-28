@@ -6,6 +6,7 @@ holding it (a network file) before the server starts. `pypsa-app manage` holds
 operator maintenance commands that never serve.
 """
 
+import ipaddress
 import json
 import os
 import sys
@@ -40,9 +41,9 @@ SOURCE_ROOT = Path(__file__).resolve().parent.parent
 BROWSER_POLL_SECONDS = 0.25
 BROWSER_READY_TIMEOUT = 30.0
 WILDCARD_BINDS = frozenset({"0.0.0.0", "::"})  # noqa: S104 names, not a bind
-WILDCARD_WARNING = (
-    "Local mode accepts only localhost, 127.0.0.1 and [::1] as hostnames; "
-    "LAN clients get a 400. Use server mode for network access."
+UNSAFE_NETWORK_WARNING = (
+    "WARNING: local mode has no authentication. Every client that reaches this port "
+    "gets the administrator's access, and the Host check does not stop them."
 )
 
 _INFO_ENV_KEYS = (
@@ -81,6 +82,38 @@ def _show_info(ctx: click.Context, _param: click.Parameter, value: bool) -> None
     ctx.exit()
 
 
+def _is_loopback(host: str) -> bool:
+    """Whether a bind host is known to stay on loopback."""
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
+def _export_env_file(
+    _ctx: click.Context, _param: click.Parameter, value: Path | None
+) -> None:
+    """Export the named file for every later settings build, reload and job child."""
+    if value is not None:
+        # `click.Path` lets a pipe through, which only the first build could read.
+        if not value.is_file():
+            msg = f"{str(value)!r} is not a regular file"
+            raise click.BadParameter(msg)
+        os.environ["PYPSA_APP_ENV_FILE"] = str(value.absolute())
+
+
+_env_file_option = click.option(
+    "--env-file",
+    envvar="PYPSA_APP_ENV_FILE",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    expose_value=False,
+    callback=_export_env_file,
+    help="Read settings from this env file. No file is read unless named.",
+)
+
+
 class _DefaultGroup(click.Group):
     """A group that runs `serve` unless the first argument names a command."""
 
@@ -116,6 +149,14 @@ def main() -> None:
     help="Host to bind to (default: 0.0.0.0 in server mode, 127.0.0.1 otherwise)",
 )
 @click.option(
+    "--unsafe-network",
+    is_flag=True,
+    help=(
+        "Let local mode bind beyond loopback. Every client that reaches the port "
+        "gets the administrator's access."
+    ),
+)
+@click.option(
     "--port",
     default=8000,
     type=click.IntRange(MIN_PORT, MAX_PORT),
@@ -127,6 +168,7 @@ def main() -> None:
     type=click.Path(path_type=Path),
     help="Override the directory for application data and network files",
 )
+@_env_file_option
 @click.option("--reload", is_flag=True, help="Enable auto-reload on code changes")
 @click.option(
     "--no-browser", is_flag=True, help="Do not open a browser window on startup"
@@ -142,6 +184,7 @@ def main() -> None:
 def serve(
     target: Path | None,
     host: str | None,
+    unsafe_network: bool,  # noqa: FBT001 Click maps the flag to this callback param
     port: int,
     data_dir: Path | None,
     reload: bool,  # noqa: FBT001 Click maps the --reload flag to this callback param
@@ -164,12 +207,24 @@ def serve(
     from pypsa_app.backend.settings import Settings  # noqa: PLC0415
 
     # A fresh instance, not installed, so the app factory still builds its own.
-    # It reads `.env` the way the app does, so the two agree on the mode.
+    # It reads the env file the way the app does, so the two agree on the mode.
     try:
         app_settings = Settings()
     except ValidationError as exc:
         raise click.ClickException(str(exc)) from exc
     public = app_settings.serves_publicly
+    if host is None:
+        host = "0.0.0.0" if public else "127.0.0.1"  # noqa: S104
+
+    exposed = not public and not _is_loopback(host)
+    # Before TARGET is registered, so a refused start writes nothing.
+    if exposed and not unsafe_network:
+        msg = (
+            f"--host {host!r} is not a loopback address and local mode has no "
+            "authentication. Pass --unsafe-network to bind it anyway, or use server "
+            "mode to share the app."
+        )
+        raise click.UsageError(msg)
 
     if target is not None:
         if public:
@@ -177,15 +232,13 @@ def serve(
             raise click.UsageError(msg)
         _register(target.expanduser().resolve())
 
-    if host is None:
-        host = "0.0.0.0" if public else "127.0.0.1"  # noqa: S104
-
     url = f"http://{host}:{port}/"
     if not public:
         # LocalHostMiddleware also accepts requests addressed to this bind.
         os.environ["PYPSA_APP_APP_BIND_HOST"] = host
+        if exposed:
+            click.echo(UNSAFE_NETWORK_WARNING, err=True)
         if host in WILDCARD_BINDS:
-            click.echo(WILDCARD_WARNING, err=True)
             url = f"http://localhost:{port}/"
     click.echo(f"   App: {url}")
     click.echo(f"   API docs: {url}docs")
@@ -268,6 +321,7 @@ def _register(target: Path) -> None:
 
 
 @main.group()
+@_env_file_option
 def manage() -> None:
     """Operator commands for a pypsa-app server-mode deployment.
 

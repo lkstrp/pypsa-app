@@ -31,6 +31,7 @@ PARENT = {
     "lower_key": "k",
     "pypsa_app_data_dir": "/data",
     "exec_host_max_vms": "3",
+    "PYTHON_DOTENV_DISABLED": "1",
 }
 BUDGET = TurnBudget(calls_per_turn=2, call_seconds=1, turn_seconds=60, output_cap=64)
 
@@ -54,6 +55,7 @@ def _assert_filtered(lines: dict[str, str]) -> None:
         "lower_key",
         "pypsa_app_data_dir",
         "exec_host_max_vms",
+        "PYTHON_DOTENV_DISABLED",
     ):
         assert gone not in lines
     assert lines["PATH"] == PARENT["PATH"]

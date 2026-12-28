@@ -8,7 +8,13 @@ import { describe, expect, it } from "vitest"
 import type { SettingField } from "@/lib/api/types"
 import { recordInvalidations, renderAppHook } from "@/test/query-harness"
 import { authKeys } from "./auth"
-import { settingsKeys, useResetSetting, useWriteSetting } from "./settings"
+import {
+  settingsKeys,
+  useAgentModels,
+  useResetSetting,
+  useSyncAgentLLM,
+  useWriteSetting,
+} from "./settings"
 
 const field = (name: string): SettingField => ({
   name,
@@ -30,6 +36,7 @@ const field = (name: string): SettingField => ({
 })
 
 const MODELS_PATH = "/api/v1/settings/agent-models"
+const REFRESH_PATH = `${MODELS_PATH}/refresh`
 const VERSION_PATH = "/api/v1/version/"
 const BASE_PATH = "/api/v1/settings/instance/agent.llm_base_url"
 
@@ -56,7 +63,7 @@ describe("settings write hooks", () => {
     async (_label, hook, run) => {
       const { result, client, stub } = renderAppHook(hook as never)
       stub.route(BASE_PATH, field("agent.llm_base_url"))
-      stub.route(MODELS_PATH, { models: [], error: null, bootstrap_refusal: null })
+      stub.route(REFRESH_PATH, { models: [], error: null, bootstrap_refusal: null })
       await waitFor(() => expect(stub.requests.some((r) => r.path === VERSION_PATH)).toBe(true))
       expect(client.getQueryData(settingsKeys.agentModels())).toBeUndefined()
       const from = stub.requests.length
@@ -64,23 +71,23 @@ describe("settings write hooks", () => {
       await act(() => (run as (h: unknown) => Promise<unknown>)(result.current))
       await waitFor(() => expect(requestsSince(stub, from)).toContain(VERSION_PATH))
       const paths = requestsSince(stub, from)
-      expect(paths.indexOf(MODELS_PATH)).toBeGreaterThan(-1)
-      expect(paths.indexOf(MODELS_PATH)).toBeLessThan(paths.indexOf(VERSION_PATH))
-      expect(stub.requests.find((r) => r.path === MODELS_PATH)?.url).toContain("refresh=true")
+      expect(paths.indexOf(REFRESH_PATH)).toBeGreaterThan(-1)
+      expect(paths.indexOf(REFRESH_PATH)).toBeLessThan(paths.indexOf(VERSION_PATH))
+      expect(stub.requests.find((r) => r.path === REFRESH_PATH)?.method).toBe("POST")
     },
   )
 
   it("still refetches the version when the models refresh fails", async () => {
     const { result, stub } = renderAppHook(() => useWriteSetting())
     stub.route(BASE_PATH, field("agent.llm_base_url"))
-    stub.route(MODELS_PATH, { detail: "boom" }, 500)
+    stub.route(REFRESH_PATH, { detail: "boom" }, 500)
     await waitFor(() => expect(stub.requests.some((r) => r.path === VERSION_PATH)).toBe(true))
     const from = stub.requests.length
     await act(() =>
       result.current.mutateAsync({ name: "agent.llm_base_url", value: "https://x.test/v1" }),
     )
     await waitFor(() => expect(requestsSince(stub, from)).toContain(VERSION_PATH))
-    expect(requestsSince(stub, from).indexOf(MODELS_PATH)).toBeLessThan(
+    expect(requestsSince(stub, from).indexOf(REFRESH_PATH)).toBeLessThan(
       requestsSince(stub, from).indexOf(VERSION_PATH),
     )
   })
@@ -95,7 +102,7 @@ describe("settings write hooks", () => {
         deferSync: true,
       }),
     )
-    expect(stub.requests.some((r) => r.path === MODELS_PATH)).toBe(false)
+    expect(stub.requests.some((r) => r.path.startsWith(MODELS_PATH))).toBe(false)
   })
 
   it("invalidates the version at once for a non-assistant setting", async () => {
@@ -104,6 +111,59 @@ describe("settings write hooks", () => {
     const seen = recordInvalidations(client)
     await act(() => result.current.mutateAsync({ name: "other", value: "y" }))
     expect(seen).toEqual([authKeys.version()])
-    expect(stub.requests.some((r) => r.path === MODELS_PATH)).toBe(false)
+    expect(stub.requests.some((r) => r.path.startsWith(MODELS_PATH))).toBe(false)
+  })
+})
+
+describe("agent models first load", () => {
+  const empty = { models: [], error: null, bootstrap_refusal: null }
+
+  it("rethrows an abort of the automatic probe instead of caching it as an answer", async () => {
+    const { result, client, stub } = renderAppHook(() => useAgentModels({ enabled: false }))
+    stub.route(MODELS_PATH, empty)
+    let release = () => {}
+    stub.route(REFRESH_PATH, () => new Promise((resolve) => (release = () => resolve(empty))), 200)
+    const loading = result.current.refetch()
+    await waitFor(() => expect(stub.requests.some((r) => r.path === REFRESH_PATH)).toBe(true))
+    await act(() => client.cancelQueries({ queryKey: settingsKeys.agentModels() }))
+    release()
+    await act(() => loading)
+    expect(client.getQueryData(settingsKeys.agentModels())).toBeUndefined()
+  })
+
+  it("loads the list again when a sync fails while the first load is running", async () => {
+    const { result, client, stub } = renderAppHook(() => ({
+      models: useAgentModels(),
+      sync: useSyncAgentLLM(),
+    }))
+    let release = () => {}
+    let reads = 0
+    stub.route(
+      MODELS_PATH,
+      () => (++reads === 1 ? new Promise((resolve) => (release = () => resolve(empty))) : empty),
+      200,
+    )
+    stub.route(REFRESH_PATH, { detail: "boom" }, 500)
+    await waitFor(() => expect(reads).toBe(1))
+    await act(() => result.current.sync())
+    release()
+    await waitFor(() =>
+      expect(client.getQueryData(settingsKeys.agentModels())).toMatchObject({ error: "boom" }),
+    )
+  })
+
+  it("drops the old provider's models when a sync fails", async () => {
+    const { result, client, stub } = renderAppHook(() => ({
+      models: useAgentModels(),
+      sync: useSyncAgentLLM(),
+    }))
+    stub.route(MODELS_PATH, empty)
+    stub.route(REFRESH_PATH, { detail: "boom" }, 500)
+    await waitFor(() => expect(result.current.models.isSuccess).toBe(true))
+    client.setQueryData(settingsKeys.agentModels(), { ...empty, models: [{ id: "old/model" }] })
+    await act(() => result.current.sync())
+    await waitFor(() =>
+      expect(client.getQueryData(settingsKeys.agentModels())).toEqual({ ...empty, error: "boom" }),
+    )
   })
 })

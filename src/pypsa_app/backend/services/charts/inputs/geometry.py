@@ -13,7 +13,12 @@ import shapely
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.chart_inputs import GeometryData
-from pypsa_app.backend.schemas.charts import ChartLint, ChartPayload, GeometryChart
+from pypsa_app.backend.schemas.charts import (
+    MAX_SERIES,
+    ChartLint,
+    ChartPayload,
+    GeometryChart,
+)
 from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.inputs.readers import (
     apply_filters,
@@ -23,6 +28,7 @@ from pypsa_app.backend.services.charts.inputs.readers import (
     read_vector,
 )
 from pypsa_app.backend.services.charts.inputs.window import resolve_window
+from pypsa_app.backend.services.charts.limits import require_drawable
 from pypsa_app.backend.services.charts.lint import geometry_lint
 from pypsa_app.backend.services.charts.titles import default_title
 
@@ -219,6 +225,16 @@ def _cap_points(
     return _geo(features.iloc[:MAX_VERTICES])
 
 
+def _check_categories(features: gpd.GeoDataFrame, category: str | None) -> None:
+    if category is None:
+        return
+    # As text, since a GeoJSON property can hold an unhashable object. An empty cell
+    # draws its own series.
+    cells = features[category].map(str, na_action="ignore")
+    count = cells.nunique(dropna=False)
+    require_drawable(count, "categories", category, MAX_SERIES)
+
+
 def _scalar(value: Any) -> Any:
     if value is None or (isinstance(value, float) and np.isnan(value)):
         return None
@@ -312,6 +328,7 @@ class GeometrySource:
             raise UnprocessableError(msg)
 
         features = _cap_points(features, kind, value, notes)
+        _check_categories(features, query.category)
         features, tolerance = _simplify(features, pixel)
         if tolerance is not None:
             notes.append(f"simplified with tolerance {tolerance:g}°")

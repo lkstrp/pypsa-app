@@ -77,25 +77,6 @@ describe("compileGeometry", () => {
     }
   })
 
-  it("compiles many points with unique categories in linear time", () => {
-    const payload = fixture("geometry.points")
-    if (payload.data.kind !== "geometry") throw new Error("not geometry")
-    const base = payload.data.features[0].properties as object
-    const N = 20000
-    const features = Array.from({ length: N }, (_, i) => ({
-      type: "Feature" as const,
-      properties: { ...base, cat: `c${i}` },
-      geometry: { type: "Point" as const, coordinates: [i % 180, (i % 80) - 40] },
-    }))
-    const big = { ...payload, data: { ...payload.data, category: "cat", features } }
-    const start = performance.now()
-    const { option } = compileChart(big, compileOptions(big, false))
-    expect(performance.now() - start).toBeLessThan(1500)
-    const series = seriesOf(option)
-    expect(series).toHaveLength(N)
-    expect(series[N - 1]?.name).toBe(`c${N - 1}`)
-  })
-
   it("draws lines as polylines 1 to 6 px wide by value", () => {
     const { option } = compiled("geometry.lines")
     const [series] = seriesOf(option)

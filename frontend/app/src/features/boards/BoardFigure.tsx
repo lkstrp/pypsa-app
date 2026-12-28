@@ -2,7 +2,7 @@
 import { Info } from "lucide-react"
 import { useState, type ReactNode } from "react"
 import type { ECharts } from "@/components/chart"
-import { CHART_PILL_HOVER_REVEAL_CLASSES, ChartPill, ChartView } from "@/features/charts"
+import { CHART_PILL_HOVER_REVEAL_CLASSES, ChartGate, ChartPill, ChartView } from "@/features/charts"
 import type { BoardFigure as Figure, ChartRenderResponse } from "@/lib/api/types"
 import { IconButton } from "@/components/icon-button"
 import { Surface } from "@/components/ui/surface"
@@ -99,15 +99,17 @@ export function BoardFigure({
           }}
           className={CHART_PILL_HOVER_REVEAL_CLASSES}
         />
-        <ChartView
-          projectId={projectId}
-          definition={figure.definition}
-          version={version}
-          onChart={(c, res) => {
-            setChart(c)
-            setPayload(res)
-          }}
-        />
+        <ChartGate>
+          <ChartView
+            projectId={projectId}
+            definition={figure.definition}
+            version={version}
+            onChart={(c, res) => {
+              setChart(c)
+              setPayload(res)
+            }}
+          />
+        </ChartGate>
       </div>
       {doc && (
         <Dialog open={about} onOpenChange={setAbout}>

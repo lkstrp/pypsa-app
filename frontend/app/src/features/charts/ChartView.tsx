@@ -12,13 +12,14 @@ import { ensureBasemap } from "@/components/map"
 import { ChartNotes } from "./ChartNotes"
 import { compileChart, type Compiled } from "./compilers"
 import { drawnUnit } from "./compilers/axes"
+import { useKeptHeight } from "./kept-height"
 import { useBoxSize, useSlotWidth } from "./slot-size"
 import { MIN_HEIGHT } from "./compilers/axes"
 import { fileStateText } from "@/lib/chart-style"
 import { chartPalette } from "@/lib/chart-style"
 
 /** The slot's height while nothing has been compiled yet. */
-const PENDING_HEIGHT = 360
+export const PENDING_HEIGHT = 360
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
@@ -196,10 +197,17 @@ export function ChartView({
   }, [chart, payload, held, axisUnit])
 
   const height = (shown?.compiled ?? compiled)?.height ?? PENDING_HEIGHT
+  /** Read by `print.ts`, which waits until no chart on the page is drawing. */
+  const drawing = !failure && !state && (!shown || held || !chart)
+  useKeptHeight(ref, !!(shown || state || failure))
   const loading = !failure && !state && !shown && (isPending || isPlaceholderData || !ready)
 
   return (
-    <div ref={ref} className={cn("w-full", fill && "flex h-full min-h-0 flex-col")}>
+    <div
+      ref={ref}
+      data-drawing={drawing || undefined}
+      className={cn("w-full", fill && "flex h-full min-h-0 flex-col")}
+    >
       <div ref={boxRef} className={fill ? "min-h-0 flex-1 overflow-y-auto" : "contents"}>
         {loading && <div className="animate-pulse rounded-md bg-muted" style={{ height }} />}
         {state && <FileState state={state} height={height} />}

@@ -25,6 +25,7 @@ import {
 } from "@/lib/chart-style"
 import type { MapGeoResponse } from "@/lib/api/types"
 import { parseColor } from "@/lib/registry/colour"
+import { oncePerKey } from "../geo-parts"
 import type { Channel, ChannelResolution } from "./model"
 import { glyphSize, type MapGlyphs, type Wedge } from "./glyphs"
 
@@ -93,14 +94,14 @@ function rgbOf(css: string, map: MapStyle): Rgb {
 function branchColor(
   component: string,
   carrier: string | null,
-  colorFor: (c: string) => string,
+  carrierRgb: (c: string) => Rgb,
   map: MapStyle,
 ): Rgb {
   if (component === "Line") return rgbOf(map.branch.line, map)
   if (component === "Transformer") return rgbOf(map.branch.transformer, map)
   if (component === "Link" && (carrier === null || carrier === "" || carrier === "DC"))
     return rgbOf(map.branch.link, map)
-  return rgbOf(colorFor(carrier ?? ""), map)
+  return carrierRgb(carrier ?? "")
 }
 
 /** The largest magnitude in a signed-or-null column, 0 when every entry is null. */
@@ -163,6 +164,7 @@ export function buildScene(input: SceneInput): Scene {
   const { scale, splitActive, mono } = encoding
   const map = chartStyle(theme === "dark").map
   const foreground = themeForeground(theme)
+  const carrierRgb = oncePerKey((carrier) => rgbOf(colorFor(carrier), map))
   const dimOthers = selection.size > 0
   const { maxTotal, maxBranch } = sizeDomain(glyphs, viewBounds)
   const scales = colorScales(glyphs, encoding)
@@ -179,7 +181,7 @@ export function buildScene(input: SceneInput): Scene {
     const fill = busRgb ? (busRgb[g.index] ?? map.neutral) : foreground
     const toWedge = (w: Wedge): SceneWedge => ({
       value: w.value,
-      color: mono ? fill : rgbOf(colorFor(w.carrier), map),
+      color: mono ? fill : carrierRgb(w.carrier),
     })
     if (glyphSize(g) <= 0) {
       return {
@@ -228,7 +230,9 @@ export function buildScene(input: SceneInput): Scene {
       layer: layerKeyOf(component, carrier),
       path: shape ? shape.map(([x, y]) => [x, y]) : endpoints,
       widthPx: branchWidth(value === null ? null : Math.abs(value), maxBranch, maxWidthPx),
-      color: edgeRgb ? (edgeRgb[i] ?? map.neutral) : branchColor(component, carrier, colorFor, map),
+      color: edgeRgb
+        ? (edgeRgb[i] ?? map.neutral)
+        : branchColor(component, carrier, carrierRgb, map),
       alpha: dimOthers && !touches && !ring ? map.dimAlpha : 1,
       ring,
     }

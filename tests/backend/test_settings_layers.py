@@ -375,6 +375,21 @@ def test_build_candidate_includes_restart_and_installs_nothing() -> None:
     assert current() is before
 
 
+def test_a_rebuild_does_not_need_the_named_env_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    env_file = tmp_path / "named.env"
+    env_file.write_text("PYPSA_APP_AGENT_EXEC_TIMEOUT=77\n")
+    monkeypatch.setenv("PYPSA_APP_ENV_FILE", str(env_file))
+    boot_base()
+    env_file.unlink()
+
+    install_layered({"store.lazy_min_bytes": 4}, at_boot=False)
+
+    assert current().agent.exec_timeout == 77
+    assert current().store.lazy_min_bytes == 4
+
+
 def test_build_candidate_propagates_validation_errors() -> None:
     with pytest.raises(ValueError, match="PYPSA_APP_AUTH_OIDC_ONLY"):
         build_candidate({"auth.oidc_only": True}, edited=["auth.oidc_only"])

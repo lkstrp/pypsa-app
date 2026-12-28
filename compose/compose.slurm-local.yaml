@@ -4,9 +4,10 @@
 
 services:
   # Local mode refuses the server-only settings the base, dev and test files set,
-  # so each is removed here. A local api binds loopback unless told otherwise.
+  # so each is removed here. A local api binds loopback unless told otherwise,
+  # and any other bind needs --unsafe-network.
   api:
-    command: ["pypsa-app", "--host", "0.0.0.0", "--no-browser"]
+    command: ["pypsa-app", "--host", "0.0.0.0", "--unsafe-network", "--no-browser"]
     # .env carries the exec host's runtime and secret, server-only settings.
     env_file: !reset []
     environment: !override

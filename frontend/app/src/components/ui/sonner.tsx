@@ -15,7 +15,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
 
   // Sonner spreads no unknown props, so the capture marker sits on a wrapper of our own.
   return (
-    <div className="contents" data-capture-exclude="">
+    <div className="contents print:hidden" data-capture-exclude="">
       <Sonner
         theme={isDark ? "dark" : "light"}
         className="toaster group"

@@ -86,13 +86,13 @@ dev: $(GUEST_IMAGE_DEP)
 
 # The no-Docker loop for assistant and context work: the app with reload on
 # SQLite in LOCAL_DATA_DIR, plus the vite dev server proxying /api to it.
-# Ctrl-C stops both. PYPSA_APP_MODE=local wins over a server-mode .env.
+# Ctrl-C stops both. PYPSA_APP_MODE=local wins over a server-mode root .env.
 LOCAL_DATA_DIR ?= .local-data
 
 local: sync
 	cd frontend/app && [ -d node_modules ] || npm ci
 	trap 'kill 0' EXIT INT TERM; \
-	PYPSA_APP_MODE=local uv run --no-sync pypsa-app --reload --no-browser --data-dir $(LOCAL_DATA_DIR) & \
+	PYPSA_APP_MODE=local uv run --no-sync pypsa-app --reload --no-browser --data-dir $(LOCAL_DATA_DIR) $(if $(wildcard .env),--env-file .env) & \
 	cd frontend/app && npx vite --open
 
 PYTEST_ARGS ?=

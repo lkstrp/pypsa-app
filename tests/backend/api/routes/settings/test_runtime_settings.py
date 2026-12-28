@@ -33,6 +33,7 @@ SETTINGS_ROUTES = [
     ("POST", "/settings/agent-llm/test"),
     ("GET", "/settings/agent-models"),
     ("PATCH", "/settings/agent-models"),
+    ("POST", "/settings/agent-models/refresh"),
 ]
 
 
@@ -225,7 +226,7 @@ def test_save_connection_ignores_a_decision_model_key(local_app: TestClient) -> 
     assert not any("decision" in key for key in stored)
 
 
-# --- catalogue GET (env-only connection, bootstrap, refresh) ----------------
+# --- catalogue (env-only connection, stored read, bootstrap, refresh) --------
 
 
 def test_env_only_connection_lists_fetched_models(
@@ -233,11 +234,61 @@ def test_env_only_connection_lists_fetched_models(
 ) -> None:
     endpoint.models = [{"id": "llama3"}, {"id": "mistral"}]
 
-    res = env_app.get(f"{API}/settings/agent-models", params={"refresh": "true"})
+    res = env_app.post(f"{API}/settings/agent-models/refresh")
 
     assert res.status_code == 200, res.text
     ids = [m["id"] for m in res.json()["models"]]
     assert ids == ["llama3", "mistral"]
+
+
+@pytest.mark.parametrize("query", ["", "?refresh=true"])
+def test_reading_the_stored_list_calls_no_endpoint_and_writes_nothing(
+    env_app: TestClient, endpoint: FakeEndpoint, query: str
+) -> None:
+    endpoint.models = [{"id": "llama3"}, {"id": "mistral"}]
+
+    empty = env_app.get(f"{API}/settings/agent-models{query}")
+
+    assert empty.status_code == 200, empty.text
+    assert empty.json()["models"] == []
+    with new_session() as db:
+        assert db.query(AgentModel).count() == 0
+
+        seed_agent_models(db, "stored")
+
+    res = env_app.get(f"{API}/settings/agent-models{query}")
+
+    assert list(_by_id(res.json())) == ["stored"]
+    assert endpoint.calls["n"] == 0
+    with new_session() as db:
+        assert [row.id for row in db.query(AgentModel)] == ["stored"]
+
+
+def test_refresh_reports_a_refused_listing(
+    env_app: TestClient, endpoint: FakeEndpoint
+) -> None:
+    endpoint.models_status = 401
+    with new_session() as db:
+        seed_agent_models(db, "stored")
+
+    res = env_app.post(f"{API}/settings/agent-models/refresh")
+
+    assert res.status_code == 200, res.text
+    assert "401" in res.json()["error"]
+    assert list(_by_id(res.json())) == ["stored"]
+
+
+def test_refresh_without_a_connection_returns_the_stored_list(
+    local_app: TestClient, endpoint: FakeEndpoint
+) -> None:
+    with new_session() as db:
+        seed_agent_models(db, "stored")
+
+    res = local_app.post(f"{API}/settings/agent-models/refresh")
+
+    assert res.status_code == 200, res.text
+    assert list(_by_id(res.json())) == ["stored"]
+    assert endpoint.calls["n"] == 0
 
 
 def test_the_probe_carries_the_saved_key_as_a_bearer_header(
@@ -250,7 +301,7 @@ def test_the_probe_carries_the_saved_key_as_a_bearer_header(
     )
     endpoint.calls.update(n=0, probes=[], auth=[])
 
-    local_app.get(f"{API}/settings/agent-models", params={"refresh": "true"})
+    local_app.post(f"{API}/settings/agent-models/refresh")
 
     # one models fetch plus one probe of the bootstrap candidate
     assert endpoint.calls["probes"] == ["llama3"]
@@ -263,7 +314,7 @@ def test_bootstrap_with_a_succeeding_probe_enables_the_candidate(
     endpoint.models = [{"id": "llama3"}, {"id": "mistral"}]
     calls = endpoint.calls
 
-    res = env_app.get(f"{API}/settings/agent-models", params={"refresh": "true"})
+    res = env_app.post(f"{API}/settings/agent-models/refresh")
 
     models = _by_id(res.json())
     assert models["llama3"]["enabled"] is True
@@ -281,7 +332,7 @@ def test_bootstrap_also_enables_the_tier_mapped_models_the_endpoint_lists(
     endpoint.models = [{"id": "llama3"}, {"id": "mistral"}, {"id": "qwen"}]
     settings_override(agent={"model_tiers": {"standard": "mistral", "fast": "gone"}})
 
-    res = env_app.get(f"{API}/settings/agent-models", params={"refresh": "true"})
+    res = env_app.post(f"{API}/settings/agent-models/refresh")
 
     models = _by_id(res.json())
     assert models["llama3"]["enabled"] is True
@@ -304,7 +355,7 @@ def test_bootstrap_probes_every_model_before_its_first_write(
 
     event.listen(Session, "after_flush", record)
     try:
-        env_app.get(f"{API}/settings/agent-models", params={"refresh": "true"})
+        env_app.post(f"{API}/settings/agent-models/refresh")
     finally:
         event.remove(Session, "after_flush", record)
 
@@ -320,7 +371,7 @@ def test_bootstrap_with_a_refused_probe_enables_nothing_and_shows_the_refusal(
     endpoint.probes = {"llama3": "model llama3 is not available to this key"}
     calls = endpoint.calls
 
-    res = env_app.get(f"{API}/settings/agent-models", params={"refresh": "true"})
+    res = env_app.post(f"{API}/settings/agent-models/refresh")
 
     body = res.json()
     models = _by_id(body)
@@ -336,7 +387,7 @@ def test_bootstrap_with_a_refused_probe_enables_nothing_and_shows_the_refusal(
     assert plain["bootstrap_refusal"]["message"] == body["bootstrap_refusal"]["message"]
     assert calls["probes"] == ["llama3"]
     # ...and the next refresh retries the bootstrap probe.
-    env_app.get(f"{API}/settings/agent-models", params={"refresh": "true"})
+    env_app.post(f"{API}/settings/agent-models/refresh")
     assert calls["probes"] == ["llama3", "llama3"]
 
 
@@ -348,9 +399,7 @@ def test_bootstrap_refusal_shows_the_providers_sentence_from_a_json_body(
         "llama3": '{"error": {"message": "no access to llama3", "code": 1}}'
     }
 
-    body = env_app.get(
-        f"{API}/settings/agent-models", params={"refresh": "true"}
-    ).json()
+    body = env_app.post(f"{API}/settings/agent-models/refresh").json()
 
     assert body["bootstrap_refusal"]["message"] == "no access to llama3"
 
@@ -360,9 +409,7 @@ def test_enabling_into_a_non_empty_table_does_not_probe(
 ) -> None:
     endpoint.models = [{"id": "llama3"}, {"id": "mistral"}]
     calls = endpoint.calls
-    env_app.get(
-        f"{API}/settings/agent-models", params={"refresh": "true"}
-    )  # bootstraps llama3
+    env_app.post(f"{API}/settings/agent-models/refresh")  # bootstraps llama3
     assert calls["probes"] == ["llama3"]
 
     res = env_app.patch(
@@ -380,8 +427,8 @@ def test_enabling_into_an_empty_table_probes_the_row(
     endpoint.models = [{"id": "llama3"}, {"id": "mistral"}]
     endpoint.probes = {"llama3": "refused"}
     calls = endpoint.calls
-    env_app.get(
-        f"{API}/settings/agent-models", params={"refresh": "true"}
+    env_app.post(
+        f"{API}/settings/agent-models/refresh"
     )  # bootstrap refused, table empty
     calls["probes"].clear()
 
@@ -403,9 +450,7 @@ def test_an_unlisted_id_can_be_added_and_is_marked_unlisted(
     is no authority on what it serves) and shown as unavailable."""
     endpoint.models = [{"id": "llama3"}]
     calls = endpoint.calls
-    env_app.get(
-        f"{API}/settings/agent-models", params={"refresh": "true"}
-    )  # bootstraps llama3
+    env_app.post(f"{API}/settings/agent-models/refresh")  # bootstraps llama3
     calls["probes"].clear()
 
     add_res = env_app.patch(
@@ -414,9 +459,7 @@ def test_an_unlisted_id_can_be_added_and_is_marked_unlisted(
     assert add_res.status_code == 200, add_res.text
     added = _by_id(add_res.json())["hidden-model"]
     assert added["enabled"] is True
-    listed = _by_id(
-        env_app.get(f"{API}/settings/agent-models", params={"refresh": "true"}).json()
-    )
+    listed = _by_id(env_app.post(f"{API}/settings/agent-models/refresh").json())
     assert listed["hidden-model"]["available"] is False
 
 
@@ -438,7 +481,7 @@ def test_bootstrap_losing_a_race_to_a_competing_insert_is_ignored(
 
     monkeypatch.setattr(catalogue, "probe_model", probe_then_lose_race)
 
-    res = env_app.get(f"{API}/settings/agent-models", params={"refresh": "true"})
+    res = env_app.post(f"{API}/settings/agent-models/refresh")
 
     assert res.status_code == 200, res.text
     with new_session() as db:
@@ -449,9 +492,7 @@ def test_refresh_reprobes_the_fallback_model_only(
     env_app: TestClient, endpoint: FakeEndpoint
 ) -> None:
     endpoint.models = [{"id": "llama3"}, {"id": "mistral"}]
-    env_app.get(
-        f"{API}/settings/agent-models", params={"refresh": "true"}
-    )  # bootstraps llama3
+    env_app.post(f"{API}/settings/agent-models/refresh")  # bootstraps llama3
     env_app.patch(
         f"{API}/settings/agent-models", json={"id": "mistral", "enabled": True}
     )
@@ -460,7 +501,7 @@ def test_refresh_reprobes_the_fallback_model_only(
     endpoint.models = [{"id": "llama3"}, {"id": "mistral"}]
     endpoint.probes = {"llama3": "key revoked"}
     calls = endpoint.calls
-    res = env_app.get(f"{API}/settings/agent-models", params={"refresh": "true"})
+    res = env_app.post(f"{API}/settings/agent-models/refresh")
 
     assert calls["probes"] == ["llama3"]
     models = _by_id(res.json())
@@ -475,9 +516,7 @@ def test_base_url_change_wipe_clears_a_stored_refusal_so_the_probe_reruns(
     endpoint.models = [{"id": "llama3"}]
     endpoint.probes = {"llama3": "no access"}
     local_app.put(f"{API}/settings/agent-llm", json={"base_url": endpoint.url})
-    refused = local_app.get(
-        f"{API}/settings/agent-models", params={"refresh": "true"}
-    ).json()
+    refused = local_app.post(f"{API}/settings/agent-models/refresh").json()
     assert refused["bootstrap_refusal"]["message"] == "no access"
 
     endpoint.calls.update(n=0, probes=[], auth=[])
@@ -498,7 +537,7 @@ def test_base_url_change_wipe_clears_a_stored_refusal_so_the_probe_reruns(
 
 
 def test_no_connection_lists_no_models(local_app: TestClient) -> None:
-    res = local_app.get(f"{API}/settings/agent-models", params={"refresh": "true"})
+    res = local_app.post(f"{API}/settings/agent-models/refresh")
 
     assert res.status_code == 200, res.text
     body = res.json()
@@ -533,7 +572,7 @@ def test_only_a_save_and_a_refresh_fetch_and_probe(
     assert calls["n"] == 1
     assert calls["probes"] == ["llama3"]
 
-    env_app.get(f"{API}/settings/agent-models", params={"refresh": "true"})
+    env_app.post(f"{API}/settings/agent-models/refresh")
     assert calls["n"] == 2
     assert calls["probes"] == ["llama3", "llama3"]
 
@@ -564,7 +603,7 @@ def test_a_plain_read_reports_the_refusal_while_the_table_is_empty(
 ) -> None:
     endpoint.models = [{"id": "llama3"}]
     endpoint.probes = {"llama3": "no access"}
-    env_app.get(f"{API}/settings/agent-models", params={"refresh": "true"})
+    env_app.post(f"{API}/settings/agent-models/refresh")
 
     body = env_app.get(f"{API}/settings/agent-models").json()
 
@@ -599,9 +638,7 @@ def test_refresh_without_a_connection_is_the_empty_view(
     endpoint.models = [{"id": "llama3"}]
     calls = endpoint.calls
 
-    body = local_app.get(
-        f"{API}/settings/agent-models", params={"refresh": "true"}
-    ).json()
+    body = local_app.post(f"{API}/settings/agent-models/refresh").json()
 
     assert body == {"models": [], "bootstrap_refusal": None, "error": None}
     assert calls["n"] == 0
@@ -614,9 +651,7 @@ def test_enable_and_disable_via_patch(
     env_app: TestClient, endpoint: FakeEndpoint
 ) -> None:
     endpoint.models = [{"id": "llama3"}, {"id": "mistral"}]
-    env_app.get(
-        f"{API}/settings/agent-models", params={"refresh": "true"}
-    )  # bootstraps llama3
+    env_app.post(f"{API}/settings/agent-models/refresh")  # bootstraps llama3
 
     enable_res = env_app.patch(
         f"{API}/settings/agent-models", json={"id": "mistral", "enabled": True}
@@ -634,9 +669,7 @@ def test_disabling_a_tier_mapped_model_is_422(
     env_app: TestClient, endpoint: FakeEndpoint
 ) -> None:
     endpoint.models = [{"id": "llama3"}]
-    env_app.get(
-        f"{API}/settings/agent-models", params={"refresh": "true"}
-    )  # bootstraps llama3
+    env_app.post(f"{API}/settings/agent-models/refresh")  # bootstraps llama3
     with new_session() as db:
         runtime_settings.write(
             db, {"agent.model_tiers": {"fast": "llama3"}}, actor="test"
@@ -658,9 +691,7 @@ def test_base_url_change_clears_models_then_rebootstraps(
 ) -> None:
     endpoint.models = [{"id": "llama3"}]
     local_app.put(f"{API}/settings/agent-llm", json={"base_url": endpoint.url})
-    local_app.get(
-        f"{API}/settings/agent-models", params={"refresh": "true"}
-    )  # bootstraps llama3
+    local_app.post(f"{API}/settings/agent-models/refresh")  # bootstraps llama3
 
     endpoint.calls.update(n=0, probes=[], auth=[])
     endpoint.models = [{"id": "gpt-x"}, {"id": "gpt-y"}]
@@ -674,7 +705,7 @@ def test_base_url_change_clears_models_then_rebootstraps(
     # The save's sync re-bootstraps the wiped table with the one probe.
     assert calls["probes"] == ["gpt-x"]
 
-    res = local_app.get(f"{API}/settings/agent-models", params={"refresh": "true"})
+    res = local_app.post(f"{API}/settings/agent-models/refresh")
     models = _by_id(res.json())
     assert "llama3" not in models
     assert models["gpt-x"]["enabled"] is True
@@ -690,9 +721,7 @@ def test_base_url_change_is_a_single_commit(
     URL while leaving the old provider's rows in place."""
     endpoint.models = [{"id": "llama3"}]
     local_app.put(f"{API}/settings/agent-llm", json={"base_url": endpoint.url})
-    local_app.get(
-        f"{API}/settings/agent-models", params={"refresh": "true"}
-    )  # bootstraps llama3
+    local_app.post(f"{API}/settings/agent-models/refresh")  # bootstraps llama3
 
     from sqlalchemy.orm import Session as OrmSession
 
@@ -714,9 +743,7 @@ def test_refresh_marks_a_vanished_enabled_model_unavailable(
     env_app: TestClient, endpoint: FakeEndpoint
 ) -> None:
     endpoint.models = [{"id": "llama3"}, {"id": "mistral"}]
-    env_app.get(
-        f"{API}/settings/agent-models", params={"refresh": "true"}
-    )  # bootstraps llama3
+    env_app.post(f"{API}/settings/agent-models/refresh")  # bootstraps llama3
     env_app.patch(
         f"{API}/settings/agent-models", json={"id": "mistral", "enabled": True}
     )
@@ -724,7 +751,7 @@ def test_refresh_marks_a_vanished_enabled_model_unavailable(
     endpoint.calls.update(n=0, probes=[], auth=[])
     endpoint.models = [{"id": "llama3"}]
     endpoint.probes = {}
-    res = env_app.get(f"{API}/settings/agent-models", params={"refresh": "true"})
+    res = env_app.post(f"{API}/settings/agent-models/refresh")
 
     models = _by_id(res.json())
     assert models["mistral"]["available"] is False
@@ -741,12 +768,10 @@ def test_failed_fetch_reports_error_and_keeps_enabled_models_available(
     env_app: TestClient, endpoint: FakeEndpoint
 ) -> None:
     endpoint.models = [{"id": "llama3"}]
-    env_app.get(
-        f"{API}/settings/agent-models", params={"refresh": "true"}
-    )  # bootstraps llama3
+    env_app.post(f"{API}/settings/agent-models/refresh")  # bootstraps llama3
 
     endpoint.models_status = 500
-    res = env_app.get(f"{API}/settings/agent-models", params={"refresh": "true"})
+    res = env_app.post(f"{API}/settings/agent-models/refresh")
 
     assert res.status_code == 200, res.text
     body = res.json()

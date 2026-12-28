@@ -372,6 +372,8 @@ class Run(Base):
     error: Mapped[str | None] = mapped_column(Text)
     # True when a job-reported terminal run parsed no events, null until decided.
     telemetry_missing: Mapped[bool | None] = mapped_column(Boolean)
+    # Event lines skipped, fields cut and events refused at the job row cap.
+    telemetry_dropped: Mapped[int] = mapped_column(BigInteger, default=0)
     jobs: Mapped[list["RunJob"]] = relationship(
         cascade="all, delete-orphan",
         passive_deletes=True,

@@ -67,7 +67,7 @@ def _handler(path, cache_root: Path | None = None) -> LogHandler:
 
 
 def _lines(path):
-    return parse_events(path.read_text())
+    return parse_events(path.read_text()).events
 
 
 class TestExceptionLine:
@@ -318,7 +318,9 @@ class TestEmit:
             handler.emit(record)
         handler.close()
         text = path.read_text()
-        assert len(parse_events(text)) == len(text.splitlines())
+        parsed = parse_events(text)
+        assert len(parsed.events) == len(text.splitlines())
+        assert parsed.dropped == 0
         assert _lines(path)[-1] == expected
 
     def test_job_error_joins_rule_msg_when_set(self, tmp_path):

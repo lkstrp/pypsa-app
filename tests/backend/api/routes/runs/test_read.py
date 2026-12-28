@@ -376,6 +376,8 @@ def test_the_detail_carries_what_the_run_stored(app: FastAPI, db: Session) -> No
         ({"log_state": RunLogState.LIVE}, {"log_state": "live"}),
         ({"status": RunStatus.FAILED}, {"work": idle}),
         ({"telemetry_missing": True}, {"work": idle}),
+        ({}, {"telemetry_dropped": 0}),
+        ({"telemetry_dropped": 3}, {"telemetry_dropped": 3}),
     ]:
         run = add_run(db, project)
         for name, value in stored.items():

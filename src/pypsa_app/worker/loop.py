@@ -85,10 +85,18 @@ LeaseState = Literal["ok", "cancel", "done", "lost"]
 async def spawn_child(job: Job) -> ChildProcess:
     """Return the default spawner.
 
-    ``python -m pypsa_app.worker.child <kind> <ref_id>``.
+    ``python -P -m pypsa_app.worker.child <kind> <ref_id>``. ``-P`` keeps the working
+    directory off the module path, so no file there shadows an import.
     """
     return await spawn_service(
-        [sys.executable, "-m", "pypsa_app.worker.child", job.kind, str(job.ref_id)],
+        [
+            sys.executable,
+            "-P",
+            "-m",
+            "pypsa_app.worker.child",
+            job.kind,
+            str(job.ref_id),
+        ],
         env={},
     )
 

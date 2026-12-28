@@ -34,6 +34,7 @@ from pypsa_app.backend.services.runs.evidence import (
     write_failure,
 )
 from runner import (
+    MAX_JOB_ROWS,
     SCHEMA_VERSION,
     Benchmark,
     Error,
@@ -101,6 +102,8 @@ class Applied:
     failures: list[FailedJobLogs]
     # A header version other than `SCHEMA_VERSION`, which leaves the batch unapplied.
     schema_mismatch: int | None = None
+    # Whether an event named a new job id once the run had `MAX_JOB_ROWS` rows.
+    jobs_capped: bool = False
 
 
 def _is_retry(
@@ -141,6 +144,8 @@ class _EventProjector:
             job.snakemake_job_id: job
             for job in db.scalars(select(RunJob).where(RunJob.run_id == run.id))
         }
+        # Events that named at least one job id past the cap.
+        self.refused = 0
         self._benchmarked: set[int] = set()
         self._failed: dict[int, FailedJobLogs] = {}
         # When each stored FAILED row last failed, so a replayed start between
@@ -156,9 +161,7 @@ class _EventProjector:
             match event:
                 case WorkflowStarted():
                     if event.schema_version != SCHEMA_VERSION:
-                        return Applied(
-                            list(self._failed.values()), event.schema_version
-                        )
+                        return self._applied(event.schema_version)
                 case Rulegraph():
                     self._apply_rulegraph(event)
                 case Progress():
@@ -175,14 +178,28 @@ class _EventProjector:
                     self._apply_benchmark(event)
                 case Error():
                     self._apply_error(event)
-        return Applied(list(self._failed.values()))
+        return self._applied()
 
-    def _row(self, jobid: int) -> RunJob:
-        if jobid not in self._rows:
+    def _applied(self, schema_mismatch: int | None = None) -> Applied:
+        return Applied(
+            list(self._failed.values()), schema_mismatch, jobs_capped=self.refused > 0
+        )
+
+    def _known_or_new(self, jobid: int) -> RunJob | None:
+        """Return the job's row, created if need be, or None past the row cap."""
+        row = self._rows.get(jobid)
+        if row is None and len(self._rows) < MAX_JOB_ROWS:
             row = RunJob(run_id=self._run.id, snakemake_job_id=jobid, rule="")
             self._db.add(row)
             self._rows[jobid] = row
-        return self._rows[jobid]
+        return row
+
+    def _row(self, jobid: int) -> RunJob | None:
+        """Return the row of an event's one job, counting a refused event."""
+        row = self._known_or_new(jobid)
+        if row is None:
+            self.refused += 1
+        return row
 
     def _apply_rulegraph(self, event: Rulegraph) -> None:
         self._run.rulegraph = event.rulegraph
@@ -193,6 +210,8 @@ class _EventProjector:
 
     def _apply_job_info(self, event: JobInfo) -> None:
         row = self._row(event.jobid)
+        if row is None:
+            return
         row.rule = event.rule
         row.wildcards = event.wildcards
         row.resources = event.resources
@@ -206,8 +225,12 @@ class _EventProjector:
 
     def _apply_job_started(self, event: JobStarted) -> None:
         ts = _naive(event.ts)
+        refused = False
         for jobid in event.jobs:
-            row = self._row(jobid)
+            row = self._known_or_new(jobid)
+            if row is None:
+                refused = True
+                continue
             if _is_retry(
                 row.status, row.finished_at, self._stored_failures.get(jobid), ts
             ):
@@ -216,10 +239,13 @@ class _EventProjector:
                 self._failed.pop(jobid, None)
             row.status = RunJobStatus.RUNNING
             row.started_at = ts
+        self.refused += refused
 
     def _apply_job_finished(self, event: JobFinished) -> None:
         ts = _naive(event.ts)
         row = self._row(event.jobid)
+        if row is None:
+            return
         # The finish owns the row even when an error came first with no retry
         # start in between.
         for field in _ERROR_FIELDS:
@@ -245,6 +271,8 @@ class _EventProjector:
 
     def _apply_job_error(self, event: JobError) -> None:
         row = self._row(event.jobid)
+        if row is None:
+            return
         row.status = RunJobStatus.FAILED
         row.finished_at = _naive(event.ts)
         row.scheduler_job_id = event.external_jobid
@@ -324,6 +352,8 @@ class _EventProjector:
 
     def _apply_benchmark(self, event: Benchmark) -> None:
         row = self._row(event.jobid)
+        if row is None:
+            return
         row.wall_seconds = event.s
         row.max_rss_mb = event.max_rss
         row.cpu_seconds = event.cpu_time
@@ -338,7 +368,14 @@ class _EventProjector:
             self._run.error = event.exception
 
 
-def apply_events(db: Session, run: Run, events: Iterable[RunEvent]) -> Applied:
+def apply_events(
+    db: Session,
+    run: Run,
+    events: Iterable[RunEvent],
+    *,
+    dropped: int = 0,
+    from_start: bool = False,
+) -> Applied:
     """Fold a batch of run events into `run`'s job rows and progress fields.
 
     Mutates rows reached through a direct query (not `run.jobs`, which may
@@ -352,8 +389,17 @@ def apply_events(db: Session, run: Run, events: Iterable[RunEvent]) -> Applied:
     row's `log_path` when none), for enrichment. A `workflow_started` header
     whose version is not `SCHEMA_VERSION` ends the batch there and is reported
     in `Applied.schema_mismatch`.
+
+    A run holds at most `MAX_JOB_ROWS` rows: past that an event for a new job id
+    changes nothing. Such events and `dropped`, the parser's count for the batch, add
+    to `run.telemetry_dropped`. With `from_start` the batch replays the event file from
+    its beginning, so its count replaces the stored one.
     """
-    return _EventProjector(db, run).apply(events)
+    projector = _EventProjector(db, run)
+    applied = projector.apply(events)
+    before = 0 if from_start else run.telemetry_dropped
+    run.telemetry_dropped = before + dropped + projector.refused
+    return applied
 
 
 def failed_jobs_of(run: Run) -> list[RunJob]:

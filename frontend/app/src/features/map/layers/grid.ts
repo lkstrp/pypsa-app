@@ -18,7 +18,7 @@ import { emptyScene, geoWindow, hoverValue, legendScale } from "./geo-parts"
 import type { LegendItem } from "./presentation"
 import { fileSource } from "./source"
 
-const bands = z.union([z.number(), z.array(z.number())]).nullish()
+const bands = z.union([z.number(), z.array(z.number()).max(13)]).nullish()
 const range = z
   .tuple([z.number(), z.number()])
   .refine(([low, high]) => low <= high, "range min is above its max")

@@ -172,6 +172,28 @@ def test_too_many_series_is_unprocessable(tmp_path: Path) -> None:
         _table({"x": "k", "series": "s"}, path)
 
 
+def _regions(tmp_path: Path, regions: list[str]) -> Path:
+    path = tmp_path / "regions.csv"
+    pd.DataFrame({"region": regions, "k": "a", "v": 1}).to_csv(path, index=False)
+    return path
+
+
+def test_nine_panels_are_drawn(tmp_path: Path) -> None:
+    path = _regions(tmp_path, [f"r{i}" for i in range(9)])
+    assert len(_data(_table({"x": "k"}, path, facet="region")).rows) == 9
+
+
+@pytest.mark.parametrize("last", ["r9", ""], ids=["value", "empty_cell"])
+def test_a_tenth_panel_is_refused(tmp_path: Path, last: str) -> None:
+    path = _regions(tmp_path, [*(f"r{i}" for i in range(9)), last])
+    with pytest.raises(UnprocessableError) as error:
+        _table({"x": "k"}, path, facet="region")
+    assert str(error.value) == (
+        "10 panels on 'region' exceed the 9 a chart draws; "
+        "filter region to fewer values"
+    )
+
+
 def test_csv_with_variable_is_unprocessable(tmp_path: Path) -> None:
     with pytest.raises(UnprocessableError, match="variable"):
         _table({"variable": "cost", "x": "technology"}, _costs(tmp_path))

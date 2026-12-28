@@ -161,9 +161,14 @@ def test_llm_connection(
     return probe.test_connection(connection_under_test(db, body.base_url, body.api_key))
 
 
-def agent_models(db: Session, *, refresh: bool) -> AgentModelsResponse:
-    """Return the curated rows, merged with the endpoint's catalogue on `refresh`."""
-    return catalogue.list_models(db, resolve_connection(db), refresh=refresh)
+def agent_models(db: Session) -> AgentModelsResponse:
+    """Return the stored curated rows."""
+    return catalogue.list_models(db)
+
+
+def refresh_agent_models(db: Session) -> AgentModelsResponse:
+    """Refresh the catalogue from the endpoint and return it."""
+    return catalogue.refresh_models(db, resolve_connection(db))
 
 
 def update_agent_model(db: Session, body: AgentModelUpdate) -> AgentModelsResponse:

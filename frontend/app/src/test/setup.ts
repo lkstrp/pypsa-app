@@ -35,6 +35,22 @@ globalThis.ResizeObserver ??= class {
 
 Element.prototype.scrollIntoView ??= () => {}
 
+// jsdom lays nothing out, so every observed target counts as on screen and gated charts draw.
+globalThis.IntersectionObserver ??= class {
+  deliver: IntersectionObserverCallback
+  constructor(deliver: IntersectionObserverCallback) {
+    this.deliver = deliver
+  }
+  observe(target: Element) {
+    this.deliver(
+      [{ target, isIntersecting: true } as IntersectionObserverEntry],
+      this as unknown as IntersectionObserver,
+    )
+  }
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof IntersectionObserver
+
 // jsdom has no pointer capture; the map's lasso takes it on pointer down.
 Element.prototype.setPointerCapture ??= () => {}
 Element.prototype.releasePointerCapture ??= () => {}

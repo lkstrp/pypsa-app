@@ -25,8 +25,10 @@ server, with no Docker, at <http://localhost:5173>. State lives in the
 gitignored `.local-data/` (`LOCAL_DATA_DIR=<dir> make local` picks another
 one); delete it to start from an empty database. Settings whose Mode column in
 [docs/configuration.md](docs/configuration.md) reads `both` or `local` come
-from the environment or the root `.env`. `make dev` is the compose stack for
-server-mode work.
+from the environment or an env file. No file is read unless `--env-file` or
+`PYPSA_APP_ENV_FILE` names one; `make local` passes the root `.env` when it
+exists. `make dev` is the compose stack for server-mode work and takes its
+variables from `compose/.env` and `compose/dev.env`.
 
 `workflows/pypsa-eur` is a gitignored fork checkout that `make deps` fetches.
 `pins.toml` only points at the model's `model.yaml`, whose `workflow.repository`

@@ -13,7 +13,7 @@ from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Run
 from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.job_logs import enrich_failed_jobs
-from pypsa_app.backend.services.runs.record import apply_events
+from pypsa_app.backend.services.runs.record import Applied, apply_events
 from pypsa_app.backend.services.runs.status import (
     TERMINAL_STATUSES,
     apply_backend_status,
@@ -37,7 +37,7 @@ from pypsa_app.worker.jobs.run._outcome import (
     _CancelledMaybeLiveError,
     _SettledElsewhereError,
 )
-from runner import SCHEMA_VERSION, parse_events
+from runner import MAX_JOB_ROWS, SCHEMA_VERSION, parse_events
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -80,22 +80,33 @@ async def _drain_console(
 
 
 async def _apply_event_text(
-    db: Session, run: Run, backend: ComputeBackend, spec: RunSpec, text: str
-) -> tuple[int, bool]:
-    """Apply a drained events chunk, returning (parsed count, schema mismatch)."""
-    events = parse_events(text)
-    applied = apply_events(db, run, events)
+    db: Session,
+    run: Run,
+    backend: ComputeBackend,
+    spec: RunSpec,
+    text: str,
+    *,
+    from_start: bool,
+) -> tuple[int, Applied]:
+    """Apply a drained events chunk, returning the parsed count and what was applied.
+
+    `from_start` says the chunk begins at offset 0 of the events file.
+    """
+    parsed = parse_events(text)
+    applied = apply_events(
+        db, run, parsed.events, dropped=parsed.dropped, from_start=from_start
+    )
     kind = run.backend.type if run.backend is not None else None
     await enrich_failed_jobs(backend, str(spec.workdir), applied.failures, kind)
-    if applied.schema_mismatch is None:
-        return len(events), False
-    logger.warning(
-        "run %s events carry schema version %d, this worker reads %d; telemetry stops",
-        spec.run_id,
-        applied.schema_mismatch,
-        SCHEMA_VERSION,
-    )
-    return len(events), True
+    if applied.schema_mismatch is not None:
+        logger.warning(
+            "run %s events carry schema version %d, this worker reads %d; "
+            "telemetry stops",
+            spec.run_id,
+            applied.schema_mismatch,
+            SCHEMA_VERSION,
+        )
+    return len(parsed.events), applied
 
 
 CUT_TASK_PREFIX = "console-segment-cut-"
@@ -303,6 +314,7 @@ async def _poll(
     consecutive_errors = 0
     events_seen = 0
     events_stopped = False
+    jobs_capped = False
     stop = _Stop()
     status: JobStatusResponse | None = None
     while True:
@@ -314,6 +326,7 @@ async def _poll(
                 _commit_stop(spec, timing)
             console_offset, size = await _drain_console(backend, spec, console_offset)
             events_text = ""
+            from_start = events_offset == 0
             if not events_stopped:
                 events_text, events_offset, _ = await _drain(
                     backend, spec, "events", events_offset
@@ -349,11 +362,18 @@ async def _poll(
                 job is not None and job.cancel_requested
             )
             if events_text:
-                parsed, mismatch = await _apply_event_text(
-                    db, run, backend, spec, events_text
+                parsed, applied = await _apply_event_text(
+                    db, run, backend, spec, events_text, from_start=from_start
                 )
                 events_seen += parsed
-                events_stopped = events_stopped or mismatch
+                events_stopped = applied.schema_mismatch is not None
+                if applied.jobs_capped and not jobs_capped:
+                    jobs_capped = True
+                    logger.warning(
+                        "run %s reached the limit of %d job rows; new jobs are dropped",
+                        spec.run_id,
+                        MAX_JOB_ROWS,
+                    )
             apply_backend_status(db, run, status)
             await _meter_tick(
                 db, run, backend, spec, timing, meter, exited=status.state == "exited"

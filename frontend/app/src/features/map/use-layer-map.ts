@@ -136,12 +136,14 @@ export function useLayerMap(args: UseLayerMapArgs): LayerMap {
   let at = 0
   const loaded = instances.map((i) => preloaded?.[i.id] ?? fetched[at++]!)
 
+  const ids = useMemo(() => new Set(instances.map((i) => i.id)), [instances])
+
   // The axes of the visible layers; one entry per layer keeps its identity while payload and params hold.
   const axisOf = useRef(new Map<string, { data: unknown; params: unknown; axis: Axis | null }>())
   const prevAxes = useRef<Record<string, Axis>>({})
   const nextAxes: Record<string, Axis> = {}
   for (const id of axisOf.current.keys()) {
-    if (!instances.some((i) => i.id === id)) axisOf.current.delete(id)
+    if (!ids.has(id)) axisOf.current.delete(id)
   }
   instances.forEach((instance, i) => {
     const state = loaded[i]!
@@ -171,10 +173,11 @@ export function useLayerMap(args: UseLayerMapArgs): LayerMap {
 
   // Stage 2 over the visible layers; a hidden layer keeps its stage-1 state and fetches no frames.
   const visible = instances.filter((i) => i.visible)
+  const loadedById = new Map(instances.map((instance, i) => [instance.id, loaded[i]!]))
   const framed = useFrameStage(
     registry,
     visible,
-    visible.map((i) => loaded[instances.indexOf(i)]!),
+    visible.map((i) => loadedById.get(i.id)!),
     clock.times,
   )
   const prevStates = useRef<Record<string, LayerState<unknown>>>({})
@@ -199,9 +202,10 @@ export function useLayerMap(args: UseLayerMapArgs): LayerMap {
   const { value: stored, onValue } = args.selection
   // The layers panel can make a hidden or unloaded layer active, else the topmost selecting layer is.
   const selectable = selectionLayers.filter((l) => l.type.select || l.type.lasso || l.type.search)
-  const activeId = instances.some((i) => i.id === stored.active)
-    ? stored.active
-    : (selectable[selectable.length - 1]?.id ?? null)
+  const activeId =
+    stored.active !== null && ids.has(stored.active)
+      ? stored.active
+      : (selectable[selectable.length - 1]?.id ?? null)
   const effective = useMemo<MapSelection>(
     () => (activeId === stored.active ? stored : { active: activeId, keys: [] }),
     [activeId, stored],
@@ -235,6 +239,11 @@ export function useLayerMap(args: UseLayerMapArgs): LayerMap {
     [registry, instances, states, isDark, clock.times, selections, viewBounds, mode],
   )
   const { layers, bounds } = resolved
+  const layersById = useMemo(() => new Map(layers.map((l) => [l.instance.id, l])), [layers])
+  const groupsById = useMemo(
+    () => new Map(resolved.groups.map((g) => [g.id, g])),
+    [resolved.groups],
+  )
 
   // Holds the last data while a layer's next data loads so deck.gl has something to fade from, `layers` follows the new state.
   const drawn = useRef(new Map<string, DrawnGroup>())
@@ -244,7 +253,7 @@ export function useLayerMap(args: UseLayerMapArgs): LayerMap {
     for (const layer of layers) {
       const { instance, state } = layer
       if (!instance.visible) continue
-      const group = resolved.groups.find((g) => g.id === instance.id)
+      const group = groupsById.get(instance.id)
       const waiting = state.kind === "pending" || (state.kind === "ready" && state.loading)
       const look: GroupLook = {
         opacity: instance.opacity,
@@ -271,7 +280,7 @@ export function useLayerMap(args: UseLayerMapArgs): LayerMap {
     }
     drawn.current = next
     return out
-  }, [layers, resolved.groups, registry, ctx.projectId, selections, isDark, viewBounds, mode])
+  }, [layers, groupsById, registry, ctx.projectId, selections, isDark, viewBounds, mode])
 
   const onParamsRef = useRef(args.onParams)
   onParamsRef.current = args.onParams
@@ -294,7 +303,8 @@ export function useLayerMap(args: UseLayerMapArgs): LayerMap {
     [titles, activeId, effective.keys],
   )
 
-  const activeLayer = layers.find((l) => l.instance.id === activeId && l.instance.visible)
+  const active = activeId ? layersById.get(activeId) : undefined
+  const activeLayer = active?.instance.visible ? active : undefined
   const activeView = useMemo(
     () => (activeLayer ? viewOf(activeLayer) : null),
     [activeLayer, viewOf],
@@ -315,7 +325,7 @@ export function useLayerMap(args: UseLayerMapArgs): LayerMap {
   const hoverBlocks = useCallback(
     (picks: ScenePick[]): HoverBlock[] =>
       routeHover(layers, picks).flatMap(({ id, hover }) => {
-        const layer = layers.find((l) => l.instance.id === id)!
+        const layer = layersById.get(id)!
         const Body = registry.get(layer.instance.type).Hover
         const view = Body ? viewOf(layer) : null
         return [
@@ -328,7 +338,7 @@ export function useLayerMap(args: UseLayerMapArgs): LayerMap {
           },
         ]
       }),
-    [layers, registry, titles, viewOf],
+    [layers, layersById, registry, titles, viewOf],
   )
 
   const setKeys = useCallback(
@@ -344,8 +354,9 @@ export function useLayerMap(args: UseLayerMapArgs): LayerMap {
       mode,
       onPick: (pick, mods) => pickWith(pick ? [pick] : [], mods),
       onLasso: (polygon, mods) => {
-        const points = layers.find((l) => l.instance.id === activeId)?.built?.scene.points
-        if (!points || !activeId) return
+        if (!activeId) return
+        const points = layersById.get(activeId)?.built?.scene.points
+        if (!points) return
         const ids = lassoHits(
           points.map((p) => ({ id: p.id, position: p.position })),
           polygon,
@@ -356,7 +367,7 @@ export function useLayerMap(args: UseLayerMapArgs): LayerMap {
         )
       },
     }),
-    [mode, pickWith, lassoWith, layers, activeId],
+    [mode, pickWith, lassoWith, layersById, activeId],
   )
 
   return {

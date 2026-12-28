@@ -14,11 +14,9 @@ const ADMIN = { ...ME, role: "admin" as const }
 
 const routeModels = (http: FetchStub) => {
   http.route("/api/v1/settings/instance", { categories: [], fields: [] })
-  http.route("/api/v1/settings/agent-models", {
-    error: null,
-    bootstrap_refusal: null,
-    models: [],
-  })
+  const empty = { error: null, bootstrap_refusal: null, models: [] }
+  http.route("/api/v1/settings/agent-models", empty)
+  http.route("/api/v1/settings/agent-models/refresh", empty)
 }
 const routeUsers = (http: FetchStub) =>
   http.route("/api/v1/admin/users", {

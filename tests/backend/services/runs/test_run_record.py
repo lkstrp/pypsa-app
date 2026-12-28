@@ -58,6 +58,7 @@ from tests.support import evidence
 from tests.support.events import (
     TS,
     benchmark,
+    cap_job_rows,
     error,
     job_finished,
     job_info,
@@ -196,6 +197,77 @@ def test_a_wrong_schema_header_applies_nothing_after_it(db: Session, run: Run) -
     run = _reload(db, run)
     assert run.jobs_finished == 1
     assert run.jobs == []
+
+
+class TestTelemetryLimits:
+    @pytest.fixture(autouse=True)
+    def _cap(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        cap_job_rows(monkeypatch, 2)
+
+    def test_a_run_at_the_cap_drops_nothing(self, db: Session, run: Run) -> None:
+        applied = apply_events(db, run, [job_info(1), job_started(1, 2)])
+        db.commit()
+
+        assert applied.jobs_capped is False
+        run = _reload(db, run)
+        assert len(run.jobs) == 2
+        assert run.telemetry_dropped == 0
+
+    def test_job_ids_past_the_cap_create_no_rows(self, db: Session, run: Run) -> None:
+        events = [
+            job_info(1),
+            job_info(2),
+            job_info(3),
+            job_started(4, 5, 6),
+            job_finished(3),
+            benchmark(3, s=1.0),
+            _job_error(3),
+        ]
+        applied = apply_events(db, run, events)
+        db.commit()
+
+        assert applied.jobs_capped is True
+        assert applied.failures == []
+        run = _reload(db, run)
+        assert [job.snakemake_job_id for job in run.jobs] == [1, 2]
+        assert run.telemetry_dropped == 5
+
+    def test_known_jobs_still_apply_past_the_cap(self, db: Session, run: Run) -> None:
+        apply_events(db, run, [job_info(1), job_info(2)])
+        db.commit()
+
+        applied = apply_events(db, run, [job_started(3, 1, 2), job_finished(1, ts=T5)])
+        db.commit()
+
+        assert applied.jobs_capped is True
+        run = _reload(db, run)
+        assert [(job.snakemake_job_id, job.status) for job in run.jobs] == [
+            (1, RunJobStatus.COMPLETED),
+            (2, RunJobStatus.RUNNING),
+        ]
+        assert run.telemetry_dropped == 1
+
+    def test_the_count_adds_up_and_a_replay_replaces_it(
+        self, db: Session, run: Run
+    ) -> None:
+        first = [job_info(1), job_info(2), job_info(3)]
+
+        def drain(events: list[RunEvent], dropped: int, *, from_start: bool) -> int:
+            apply_events(db, run, events, dropped=dropped, from_start=from_start)
+            db.commit()
+            return _reload(db, run).telemetry_dropped
+
+        assert drain(first, 2, from_start=True) == 3
+        assert drain([job_info(4)], 1, from_start=False) == 5
+        assert drain(first, 2, from_start=True) == 3
+
+    def test_a_schema_mismatch_still_records_the_count(
+        self, db: Session, run: Run
+    ) -> None:
+        apply_events(db, run, [workflow_started(1)], dropped=2)
+        db.commit()
+
+        assert _reload(db, run).telemetry_dropped == 2
 
 
 _TRACEBACK = (
@@ -1016,7 +1088,7 @@ def test_every_event_kind_through_the_plugin_into_rows(
     handler.close()
 
     run = _run(db)
-    applied = apply_events(db, run, parse_events(events_path.read_text()))
+    applied = apply_events(db, run, parse_events(events_path.read_text()).events)
     db.commit()
 
     assert applied.schema_mismatch is None
@@ -1073,7 +1145,8 @@ def test_plugin_to_bundle_verdict_chain(
     handler.close()
 
     run, project, _session = failed_run_with_job(db, tmp_path, None)
-    assert apply_events(db, run, parse_events(events_path.read_text())).failures == []
+    events = parse_events(events_path.read_text()).events
+    assert apply_events(db, run, events).failures == []
     db.commit()
     db.refresh(run)
 

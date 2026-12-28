@@ -14,7 +14,7 @@ import pandas as pd
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.charts import MAX_SERIES, Encoding, TableData
-from pypsa_app.backend.services.charts.limits import MAX_PANELS
+from pypsa_app.backend.services.charts.limits import MAX_PANELS, require_drawable
 from recordstats import METRICS
 
 if TYPE_CHECKING:
@@ -89,13 +89,7 @@ def assign_encoding(
         )
         raise UnprocessableError(msg)
     if facet is not None:
-        panels = data[facet].nunique()
-        if panels > MAX_PANELS:
-            msg = (
-                f"{panels} panels on {facet!r} exceed the {MAX_PANELS} a chart "
-                f"draws; filter {facet} to fewer values"
-            )
-            raise UnprocessableError(msg)
+        require_drawable(data[facet].nunique(), "panels", facet, MAX_PANELS)
     columns = [c for c in columns if c != facet]
     time = [c for c in columns if c in TIME_COLUMNS]
     structural = [c for c in columns if c in _STRUCTURAL]
