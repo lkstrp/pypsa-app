@@ -11,6 +11,7 @@ from sqlalchemy import select
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import Run, StudyRun, utcnow
 from pypsa_app.backend.workdir.paths import run_config_path
+from tests.support.katalog import FakeKatalog, katalog, publish_reference  # noqa: F401
 from tests.support.study import (
     STUDY_CONFIG,
     STUDY_CONFIG_FILE,
@@ -122,16 +123,44 @@ async def test_the_apps_solver_applies_where_the_study_names_none(
 
 
 async def test_the_keys_are_compared_with_the_named_reference_run(
-    db: Session, tmp_path: Path
+    db: Session,
+    tmp_path: Path,
+    katalog: FakeKatalog,  # noqa: F811
 ) -> None:
+    publish_reference(katalog, tmp_path / "katalog")
     # `foresight` is no key of the checkout, only of the reference run's config.
     setup = _Setup(db, tmp_path, {**STUDY_CONFIG, "foresight": "myopic"})
 
     with pytest.raises(UnprocessableError, match="'foresight'"):
         await setup.start()
-    await setup.start(reference="alpha-base")
+    await setup.start(reference="base")
 
     assert len(setup.rows()[1]) == 1
+
+
+@pytest.mark.parametrize(
+    ("reference", "run_name", "refusal"),
+    [
+        ("base", "base", "named like its reference 'base'"),
+        ("nope", "mine", "reference 'nope': the Katalog does not list it"),
+    ],
+    ids=["run-name-taken", "unknown-reference"],
+)
+async def test_a_reference_the_run_cannot_start_from_is_refused(
+    db: Session,
+    tmp_path: Path,
+    katalog: FakeKatalog,  # noqa: F811
+    reference: str,
+    run_name: str,
+    refusal: str,
+) -> None:
+    publish_reference(katalog, tmp_path / "katalog")
+    setup = _Setup(db, tmp_path, {**STUDY_CONFIG, "run": {"name": run_name}})
+
+    with pytest.raises(UnprocessableError, match=refusal):
+        await setup.start(reference=reference)
+
+    assert setup.rows() == ([], [])
 
 
 @pytest.mark.parametrize(
@@ -139,8 +168,6 @@ async def test_the_keys_are_compared_with_the_named_reference_run(
     [
         (STUDY_CONFIG, {}, {"closed": True}, "no open study"),
         ({**STUDY_CONFIG, "typo": 1}, {}, {}, "'typo'"),
-        ({"run": {"name": "alpha-base"}}, {}, {}, "registered run 'alpha-base'"),
-        (STUDY_CONFIG, {"reference": "nope"}, {}, "reference 'nope'"),
         (STUDY_CONFIG, {}, {"profiled": False}, "network target"),
         (
             STUDY_CONFIG,
@@ -161,8 +188,6 @@ async def test_the_keys_are_compared_with_the_named_reference_run(
     ids=[
         "no-study",
         "unread-key",
-        "run-name-taken",
-        "unknown-reference",
         "unprofiled-no-targets",
         "unprofiled-rule-target",
         "config-override",

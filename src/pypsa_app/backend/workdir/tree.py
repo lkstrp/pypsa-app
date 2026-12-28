@@ -89,7 +89,7 @@ def _is_link_root(target: Path) -> bool:
     return target.is_relative_to(store_dir().resolve())
 
 
-def _tier_blob_digest(target: Path) -> str | None:
+def tier_blob_digest(target: Path) -> str | None:
     """Return the digest of `target` when it sits under the hub tier's `objects/`."""
     objects = (Path(tier_root(str(store_dir()))) / "objects").resolve()
     return target.name if target.parent.parent == objects else None
@@ -109,7 +109,7 @@ def register_tier_fetcher(fetch: Callable[[str, int | None], Path]) -> None:
 
 def is_lazy_link(target: Path) -> bool:
     """Whether `target` is a blob of the hub tier that is not fetched yet."""
-    return not target.exists() and _tier_blob_digest(target) is not None
+    return not target.exists() and tier_blob_digest(target) is not None
 
 
 def store_file(leaf: Path, raw_target: str) -> Path | None:
@@ -147,7 +147,7 @@ def visible_stat(
     except FileNotFoundError:
         if not is_lazy_link(target):
             raise
-        digest = _tier_blob_digest(target)
+        digest = tier_blob_digest(target)
         entry = walk_entries().get(rel_path) if walk_entries is not None else None
         if entry is None or entry[3] != digest:
             # A cached entry of an older blob would pair its size with the new one.
@@ -176,7 +176,7 @@ def _fetch_if_lazy(leaf: Path, target: Path) -> None:
     A blob gone from every source takes its dangling link with it, the one case
     that makes the file absent in the tree.
     """
-    digest = _tier_blob_digest(target)
+    digest = tier_blob_digest(target)
     if digest is not None and _tier_fetcher is not None:
         try:
             _tier_fetcher(digest, None)
@@ -308,7 +308,7 @@ def _entry_size(root: Path, child: os.DirEntry[str]) -> int:
 
 def dangling_tier_link(leaf: Path) -> bool:
     """Whether `leaf` is a link to a blob of the hub tier that is not fetched yet."""
-    return _tier_blob_digest(leaf.resolve()) is not None
+    return tier_blob_digest(leaf.resolve()) is not None
 
 
 def list_workdir(project: Project, rel_path: str = "") -> list[WorkdirEntry]:

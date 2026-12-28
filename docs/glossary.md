@@ -152,3 +152,13 @@ upload names, after a grace. A blob is only deleted once it has been unreachable
 
 `pypsa-app manage reindex`: rebuilds cache pointers and snapshot versions from the bucket's index
 objects after a database reset, adopting an index object that has no row.
+
+## Katalog
+
+The catalog of solved runs the app reads from `katalog.url`, a public bucket that only maintainers
+write to. Its entries are reviewed in the repo's [katalog/](../katalog/README.md) folder.
+
+## Run (Katalog)
+
+One item of the Katalog: a solved model setup with its config, networks and records, at a version.
+Attaching it places its files under `katalog/<run>/` in a project. It is not a run the app executes.

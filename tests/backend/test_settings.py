@@ -15,6 +15,7 @@ from pypsa_app.backend.settings import (
     Settings,
     SettingsConflict,
     explicit,
+    field_value_problem,
     registration_verification_problem,
 )
 from pypsa_app.backend.settings.renamed import RENAMED_ENV
@@ -539,6 +540,41 @@ def test_dropped_fallback_stays_quiet(
         else:
             monkeypatch.setenv(name, value)
     assert _fallback_warnings(caplog, Settings(mode="local")) == []
+
+
+@pytest.mark.parametrize(
+    ("url", "stored"),
+    [
+        ("", ""),
+        ("https://katalog.example.org/", "https://katalog.example.org"),
+        ("https://example.org/katalog", "https://example.org/katalog"),
+        ("http://127.0.0.1:9", "http://127.0.0.1:9"),
+        ("http://[::1]:9/", "http://[::1]:9"),
+    ],
+)
+def test_katalog_url_accepts_https_or_loopback_http(url: str, stored: str) -> None:
+    assert Settings(mode="local", katalog={"url": url}).katalog.url == stored
+    assert field_value_problem("katalog.url", url) is None
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://katalog.example.org",
+        "katalog.example.org",
+        "https://",
+        "https://user:hunter2@katalog.example.org",
+        "https://user@katalog.example.org",
+        "https://katalog.example.org?token=hunter2",
+        "https://katalog.example.org#top",
+        "https://katalog.example.org:port",
+    ],
+)
+def test_katalog_url_refuses_other_addresses(url: str) -> None:
+    with pytest.raises(ValidationError, match="PYPSA_APP_KATALOG_URL") as error:
+        Settings(mode="local", katalog={"url": url})
+    assert "hunter2" not in str(error.value)
+    assert field_value_problem("katalog.url", url) is not None
 
 
 # --- Open sign-up -----------------------------------------------------------

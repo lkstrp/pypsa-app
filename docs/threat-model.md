@@ -182,3 +182,12 @@ under a chart map. A request names only a tile's zoom and coordinates, so the ti
 areas the maps show, nothing else. Tiles are kept on disk and fetched once. A deployment without egress
 sets the URL to `none`. The fetch follows no redirects, and a tile over a size cap or one that does not
 decode leaves the map bare instead of being cached.
+
+## Server egress for the Katalog
+
+The api and worker processes fetch the Katalog's `index.json` from `katalog.url` when it is set, and an
+attach downloads the chosen run's files from `objects/` there. The default is empty, which makes no
+request. A request carries no credential, cookie or netrc entry, so the Katalog's host learns the
+server's address, the time and which files were attached. The fetches follow no redirects. An index over
+a size cap or one that does not validate in full never replaces the last good copy, and a file is used
+only when its size and hash match the index.

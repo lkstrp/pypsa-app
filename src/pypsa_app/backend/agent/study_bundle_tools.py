@@ -35,7 +35,7 @@ def instructions(ctx: RunContext[TurnDeps]) -> str | None:
 async def write_bundle(ctx: RunContext[TurnDeps], bundle: Bundle) -> dict[str, Any]:
     """Write the whole bundle the study will run, replacing any earlier draft.
 
-    Returns a verdict of pass/warn/fail/skip findings. Any [FAIL] finding must
+    Returns a verdict of pass/warn/fail/skip/unchecked findings. Any [FAIL] finding must
     be fixed before moving on. The draft persists even when the verdict fails,
     so fix it with a follow-up write_bundle of the whole bundle.
     """

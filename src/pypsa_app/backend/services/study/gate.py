@@ -17,12 +17,16 @@ import yaml
 from pydantic import ValidationError
 
 from knowledge import GENERIC_CONFIG
+from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.schemas.study import Bundle, Verdict
 from pypsa_app.backend.services.projects.source import ensure_source
 from pypsa_app.backend.services.projects.template import is_unfilled
 from pypsa_app.backend.services.study.bundle import check_bundle
 from pypsa_app.backend.services.study.checks.config_static import grep_consumers
-from pypsa_app.backend.services.study.checks.reference import reference_config
+from pypsa_app.backend.services.study.checks.reference import (
+    Reference,
+    resolve_reference,
+)
 from pypsa_app.backend.services.study.lifecycle import prior_run_ids
 from pypsa_app.backend.services.study.run_spec import fold_config, run_folder
 from pypsa_app.backend.services.study.specs import check_specs
@@ -47,8 +51,24 @@ class Gated:
     bundle: Bundle | None
     profile: WorkflowProfile | None
     verdict: Verdict
-    # The config of the bundle's reference run, folded under its changes.
-    reference_config: dict[str, Any] | None = None
+    reference: Reference | None = None
+
+    def config_to_fold(self) -> dict[str, Any] | None:
+        """Return the reference run's config, None without a reference.
+
+        Raises `UnavailableError` when the reference could not be read, as a run
+        built without its config would solve another model.
+        """
+        if self.reference is None:
+            return None
+        if self.reference.run is None:
+            name = self.bundle.reference if self.bundle else None
+            msg = (
+                f"could not read the reference '{name}' -- try again once the "
+                "Katalog is reachable or the run is attached"
+            )
+            raise UnavailableError(msg)
+        return self.reference.run.config
 
 
 def load_default_config(
@@ -168,13 +188,14 @@ def gate(db: Session, study: Study, project: Project) -> Gated:
     consumers = partial(grep_consumers, model_root) if model_root.is_dir() else None
     cards = knowledge_for(project.model_id) if project.model_id is not None else None
 
-    reference = reference_config(bundle.reference, cards)
+    reference = resolve_reference(bundle.reference, bundle.model, model_root)
+    config = reference.run.config if reference and reference.run else None
     run_dir = None
     if model_root.is_dir():
         # An unparseable config already failed above; the folder check then skips.
         with contextlib.suppress(ValueError, yaml.YAMLError):
             run_dir = run_folder(
-                model_root, profile, fold_config(profile, bundle, reference)
+                model_root, profile, fold_config(profile, bundle, config)
             )
 
     specs = study.specs or {}
@@ -188,8 +209,7 @@ def gate(db: Session, study: Study, project: Project) -> Gated:
             settled={key: entry["value"] for key, entry in specs.items()},
             cards=cards,
             workflow_sha=project.workflow_sha,
-            runs=cards,
-            in_project=lambda path: (model_root / path).is_file(),
+            reference=reference,
             run_dir=run_dir,
         )
     )

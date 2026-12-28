@@ -18,7 +18,6 @@ from knowledge.cards import (
 )
 from knowledge.manifest import Manifest
 from knowledge.quantities import QuantityFile, RecipeFile
-from knowledge.runs import ConfigEntry, RunEntry
 
 SCHEMA_DIR = Path(__file__).parent / "schemas"
 
@@ -37,8 +36,6 @@ def frontmatter_schemas() -> dict[str, dict[str, Any]]:
         "model-carriers": CarrierSection.model_json_schema(),
         "model-methods": MethodSection.model_json_schema(),
         "manifest": Manifest.model_json_schema(),
-        "config": ConfigEntry.model_json_schema(),
-        "run": RunEntry.model_json_schema(),
         "general-quantities": QuantityFile.model_json_schema(),
         "model-quantities": RecipeFile.model_json_schema(),
     }

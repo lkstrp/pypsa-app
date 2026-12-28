@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from pypsa_app.backend.schemas.agent import SessionStudyResponse, StudyView
 from pypsa_app.backend.schemas.study import BundleReview
 from pypsa_app.backend.services.study.lifecycle import open_study_of
-from pypsa_app.backend.services.study.review import bundle_hash
+from pypsa_app.backend.services.study.review import reviewed_hash
 from pypsa_app.backend.services.study.stage import study_stage
 from pypsa_app.backend.workflows.profile import profile_for_project
 
@@ -35,5 +35,5 @@ def study_view(db: Session, session: AgentSession) -> StudyView | None:
         bundle=study.bundle,
         review=review,
         review_current=review is not None
-        and study.review_bundle_hash == bundle_hash(study.bundle),
+        and study.review_bundle_hash == reviewed_hash(study, session.project),
     )

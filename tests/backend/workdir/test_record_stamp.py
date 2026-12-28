@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from pypsa_app.backend.workdir.record import (
     convert_to_record,
     is_record_dir,
     read_stamp,
+    record_version,
     write_network_record,
 )
 from recordstats import open_record
@@ -191,3 +193,54 @@ def test_a_record_stamped_with_format_2_reads_as_stale() -> None:
     assert _is_stale_record(source, record)
     current = stamp.model_copy(update={"format": RECORD_FORMAT})
     assert not _is_stale_record(source, ScannedRecord("net.record", current, ""))
+
+
+@pytest.mark.parametrize(
+    ("stamped", "found", "mtime_ns", "stale"),
+    [
+        ("a" * 64, "a" * 64, 99, False),
+        ("a" * 64, "b" * 64, 20, True),
+        (None, "a" * 64, 99, True),
+        (None, "a" * 64, 20, False),
+        ("a" * 64, None, 99, True),
+        ("a" * 64, None, 20, False),
+    ],
+    ids=[
+        "same-hash-other-mtime",
+        "other-hash-same-mtime",
+        "unstamped-other-mtime",
+        "unstamped-same-mtime",
+        "plain-file-other-mtime",
+        "plain-file-same-mtime",
+    ],
+)
+def test_the_source_hash_decides_over_the_mtime_when_both_sides_have_one(
+    stamped: str | None, found: str | None, mtime_ns: int, *, stale: bool
+) -> None:
+    source = ScannedSource("net.nc", 10, mtime_ns, "net.record", digest=found)
+    stamp = ConversionStamp(
+        format=RECORD_FORMAT,
+        name="net",
+        origin="converted",
+        source_path="net.nc",
+        source_size=10,
+        source_mtime_ns=20,
+        source_sha256=stamped,
+    )
+    record = ScannedRecord("net.record", stamp, "")
+    assert _is_stale_record(source, record) is stale
+
+
+def test_linked_manifests_placed_at_different_times_have_different_versions(
+    record: Path, tmp_path: Path
+) -> None:
+    # Every store file has the one mtime, so the link's own tells records apart.
+    blob = shutil.copy(record / "manifest.json", tmp_path / "blob")
+    versions = []
+    for name, placed in [("one", 1_000_000), ("two", 2_000_000)]:
+        linked = tmp_path / f"{name}.record"
+        linked.mkdir()
+        (linked / "manifest.json").symlink_to(blob)
+        os.utime(linked / "manifest.json", (placed, placed), follow_symlinks=False)
+        versions.append(record_version(linked))
+    assert versions[0] != versions[1]

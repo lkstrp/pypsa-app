@@ -90,8 +90,7 @@ def _kept_copy(key: tuple[object, ...]) -> _Copy | None:
         return copy
 
 
-def _copy_of(src: BinaryIO, resolved: Path, *, keep: bool) -> _Copy:
-    suffix = resolved.suffix.lower()
+def _copy_of(src: BinaryIO, resolved: Path, suffix: str, *, keep: bool) -> _Copy:
     if not keep:
         return _Copy(src, suffix)
     st = os.fstat(src.fileno())
@@ -118,8 +117,9 @@ def private_copy(resolved: Path, name: str, *, keep: bool = False) -> Generator[
     """Yield a copy of `resolved` that no guest can write.
 
     For a file that is checked and then opened again by a library. A file in the
-    content store is copied too, since a run VM can write there. The copy has the
-    lowercased suffix, and `name` is what a failure calls the file. `keep` leaves the
+    content store is copied too, since a run VM can write there. `name` is what a
+    failure calls the file. The copy has the lowercased suffix, taken from `name` for
+    a content store file, which has none. `keep` leaves the
     copy for the next read of the unchanged file, else it is removed after the block.
 
     A source that cannot be opened is an `UnprocessableError`, a copy that cannot be
@@ -132,7 +132,8 @@ def private_copy(resolved: Path, name: str, *, keep: bool = False) -> Generator[
         raise UnprocessableError(msg) from exc
     try:
         with src:
-            copy = _copy_of(src, resolved, keep=keep)
+            suffix = (resolved.suffix or Path(name).suffix).lower()
+            copy = _copy_of(src, resolved, suffix, keep=keep)
     except OSError as exc:
         msg = f"{name} could not be copied for reading"
         raise UnavailableError(msg) from exc

@@ -16,12 +16,12 @@ so they are not asked about again. With none listed, say nothing about
 it. When they could not be checked, tell the user so.
 
 1. Bring the reference in: `attach_run` on the run the study starts from puts
-   its solved network (under results/, with the components the build made),
-   its regions file (under resources/) and its config (config_file, under
-   config/reference/) into the project. Never edit that config file.
+   its solved networks (with the components the build made) and its config
+   (config.yaml) into the project, under katalog/<run>/. Never edit that
+   config file.
 2. Write the study's config as one file of its own, config/study/<name>.yaml:
    the reference config's content with the study's changes, and a run.name of
-   its own, since a run under the reference's name would write over it, a new
+   its own, since a run under the reference's name is refused, a new
    one for each later run of the study, so the earlier results stay. A
    ladder entry whose how line says config is such a change: its config block
    as it stands (fill a <...> value, a <year> key is each horizon).

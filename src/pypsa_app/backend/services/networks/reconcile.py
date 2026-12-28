@@ -247,7 +247,8 @@ def _clear(project: Project, rel: str) -> None:
 
 def _sniff(project: Project, source: ScannedSource) -> bool:
     """Whether `source` is a network file, recording a verdict when it is none."""
-    if is_network_source(workdir_tree.resolve_workdir_file(project, source.path)):
+    target = workdir_tree.resolve_workdir_file(project, source.path)
+    if is_network_source(target, source.path):
         return True
     with new_session() as db:
         set_verdict(
@@ -321,6 +322,7 @@ def _convert_source(
             display_name=PurePosixPath(rel).name,
             replace=True,
             currency=currency,
+            source_sha256=source.digest,
         )
     except (UnprocessableError, UnavailableError, OSError) as exc:
         _log_failure(project, "Network conversion failed", source_path=rel)

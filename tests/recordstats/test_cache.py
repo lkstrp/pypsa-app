@@ -79,6 +79,26 @@ def test_rewritten_manifest_is_a_miss(cache: RecordCache, paths: list[Path]) -> 
     assert cache.misses == before + 1
 
 
+def test_a_relinked_manifest_is_a_miss(cache: RecordCache, tmp_path: Path) -> None:
+    path, store = tmp_path / "net", tmp_path / "store"
+    write_record_dir(dispatch_network(), path)
+    store.mkdir()
+    manifest = path / "manifest.json"
+    manifest.rename(store / "blob")
+    set_record_link_roots(lambda: store)
+    try:
+        for placed in (1_000_000, 2_000_000):
+            manifest.unlink(missing_ok=True)
+            manifest.symlink_to(store / "blob")
+            # Only the link's own mtime differs, the store file keeps its one.
+            os.utime(manifest, (placed, placed), follow_symlinks=False)
+            with cache.open(path):
+                pass
+    finally:
+        set_record_link_roots()
+    assert cache.misses == 2
+
+
 def test_a_hit_does_not_follow_a_link_swapped_in(
     cache: RecordCache, tmp_path: Path
 ) -> None:

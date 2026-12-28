@@ -55,6 +55,7 @@ TABLE: dict[str, tuple[str, ...]] = {
         "networks",
         "stage",
         "knowledge",
+        "katalog",
         "policy",
         "backends",
         "feedback",
@@ -62,6 +63,7 @@ TABLE: dict[str, tuple[str, ...]] = {
     "study_scope": (
         "study_specs",
         "knowledge",
+        "katalog",
         "policy",
         "documents",
         "networks",
@@ -72,6 +74,7 @@ TABLE: dict[str, tuple[str, ...]] = {
         "study_specs",
         "study_bundle",
         "knowledge",
+        "katalog",
         "policy",
         "documents",
         "charts",
@@ -85,6 +88,7 @@ TABLE: dict[str, tuple[str, ...]] = {
         "study_specs",
         "study_change",
         "knowledge",
+        "katalog",
         "policy",
         "documents",
         "charts",
@@ -99,6 +103,7 @@ TABLE: dict[str, tuple[str, ...]] = {
         "study_specs",
         "study_close",
         "knowledge",
+        "katalog",
         "policy",
         "documents",
         "charts",
@@ -346,6 +351,7 @@ async def test_leaving_keeps_the_study_open_and_scope_resumes_its_specs(
 @pytest.mark.parametrize("node_id", list(TABLE))
 async def test_a_node_offers_only_its_tables_tools(node_id: str) -> None:
     deps = bare_deps(
+        project=ProjectDirInfo(project_id="p", workdir="", model_id="alpha"),
         exec=local_exec(),
         knowledge=fixture_knowledge(),
         policy=fixture_policy(),

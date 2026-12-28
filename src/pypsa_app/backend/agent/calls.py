@@ -179,6 +179,17 @@ async def result(deps: TurnDeps, awaitable: Awaitable[BaseModel]) -> dict[str, A
         return await error_result(deps, e)
 
 
+def live_run_error(e: CallRefusal) -> str | None:
+    """Return a live run's refusal of a workdir write with what to do, else None."""
+    run_id = e.body.get("run_id")
+    if run_id is None:
+        return None
+    return (
+        f"{e.detail}. Call cancel_run({run_id}) if this session dispatched it, "
+        "otherwise ask the user to cancel it from the run page or wait."
+    )
+
+
 async def error_result(deps: TurnDeps, error: CallError) -> dict[str, Any]:
     """Return the `{"error": ...}` result the policy gives a failed or refused call."""
     if error.code == ErrorCode.WORKFLOW_NOT_READY:

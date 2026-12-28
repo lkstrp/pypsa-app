@@ -35,8 +35,8 @@ def _coordinates() -> backends.S3Coordinates:
     return backends.S3Coordinates.from_url(url)
 
 
-def _worker_bucket_name() -> str:
-    return f"store-{os.environ.get('PYTEST_XDIST_WORKER', 'main')}"
+def _worker_bucket_name(name: str) -> str:
+    return f"{name}-{os.environ.get('PYTEST_XDIST_WORKER', 'main')}"
 
 
 def _admin_client(bucket: Bucket) -> Any:
@@ -110,8 +110,10 @@ def _moto_session() -> boto3.session.Session:
 
 
 @contextmanager
-def store_bucket() -> Iterator[Bucket]:
+def store_bucket(purpose: str = _MOTO_NAME) -> Iterator[Bucket]:
     """An empty store bucket: this worker's Garage bucket, or a fresh moto one.
+
+    Another `purpose` names a second bucket beside the store's.
 
     The Garage bucket is created if missing and emptied at every entry, so a test
     that crashed or dropped it cannot leak into the next.
@@ -120,12 +122,10 @@ def store_bucket() -> Iterator[Bucket]:
         with mock_aws():
             # `mock_aws` clears the default session and puts it back at the end.
             boto3.DEFAULT_SESSION = _moto_session()
-            boto3.client("s3", region_name=_MOTO_REGION).create_bucket(
-                Bucket=_MOTO_NAME
-            )
+            boto3.client("s3", region_name=_MOTO_REGION).create_bucket(Bucket=purpose)
             yield Bucket(
                 endpoint=None,
-                name=_MOTO_NAME,
+                name=purpose,
                 access_key_id=_MOTO_KEY,
                 secret_access_key=_MOTO_SECRET,
                 region=_MOTO_REGION,
@@ -133,7 +133,7 @@ def store_bucket() -> Iterator[Bucket]:
             )
         return
     coords = _coordinates()
-    name = _worker_bucket_name()
+    name = _worker_bucket_name(purpose)
     bucket = _bucket_on(
         name,
         {

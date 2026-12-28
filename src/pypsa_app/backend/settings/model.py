@@ -42,6 +42,7 @@ from pypsa_app.backend.settings.common import (
     site_of,
 )
 from pypsa_app.backend.settings.infra import InfraSettings
+from pypsa_app.backend.settings.katalog import KatalogSettings
 from pypsa_app.backend.settings.networks import NetworksSettings
 from pypsa_app.backend.settings.renamed import renamed_env_problem
 from pypsa_app.backend.settings.runs import RunsSettings
@@ -216,6 +217,7 @@ class Settings(BaseSettings):
     infra: InfraSettings = Field(default_factory=InfraSettings)
     auth: AuthSettings = Field(default_factory=AuthSettings)
     networks: NetworksSettings = Field(default_factory=NetworksSettings)
+    katalog: KatalogSettings = Field(default_factory=KatalogSettings)
     runs: RunsSettings = Field(default_factory=RunsSettings)
     agent: AgentSettings = Field(default_factory=AgentSettings)
     billing: BillingSettings = Field(default_factory=BillingSettings)
@@ -258,16 +260,6 @@ class Settings(BaseSettings):
     def runs_path(self) -> Path:
         """Root of the app-side per-run console log storage."""
         return self.data_dir_path / "runs"
-
-    @property
-    def registered_runs_path(self) -> Path | None:
-        """Folder of the solved files of registered runs.
-
-        One folder per model id laid out as the model checkout, from which a
-        project takes its copies. None in server mode, where the store holds a
-        run's files.
-        """
-        return self.data_dir_path / "registered-runs" if self.is_local else None
 
     @property
     def scratch_path(self) -> Path:

@@ -1,0 +1,104 @@
+id: nwe-power-50
+version: 1
+model: pypsa-eur
+title: North-West Europe and Poland, power only, 2030, today's grid
+description: The electricity system of eleven countries (AT BE CH DE DK FR GB IE LU NL PL) in 50 regions, one step for 2030 at 3-hourly resolution, under a carbon price of 100 EUR/t and with today's grid held fixed. The workshop reference that users improve change by change.
+contributor: PyPSA-App maintainers
+countries: 11
+regions: 50
+resolution: 3-hourly
+sectors:
+- power
+foresight: myopic
+horizons:
+- 2030
+weather_year: 2013
+carbon: 'Carbon price set in the config: 100 EUR/t in 2030; no emissions cap.'
+provides:
+- optimal-capacity
+- system-cost
+- energy-balance
+- electricity-price
+- site-electricity-price
+- carbon-price
+limitations:
+- 'Today''s grid, fixed: lines and links do not expand (transmission_limit v1.0) and no planned project is added, so there is no Germany to Great Britain link.'
+- One step (2030), weather year 2013.
+- Power only; no heat, transport or industry demand beyond today's electricity load.
+- 'Line losses by tangents (transmission_losses: 2), not the default secants.'
+- 'There is no gas price: a power-only model has no gas bus; fuel costs come from the cost tables.'
+known_issues:
+- Solved before the pin moved to d99241aa. That commit and the one before it change no solved network (one drops a list from a file Snakemake does not read, one repairs a crash of the availability raster rule), so a stale_ref on this run is no difference in the model.
+- 'Solved on z3 from a checkout at the pin with two uncommitted changes: pixi.lock re-locked by a newer pixi, and scripts/build_availability_raster.py repairing self-crossing region borders (make_valid) before their union, which the unrepaired script refuses.'
+- A link added from a transmission project list carries power one way only in a power-only run (p_min_pu is never set); the transmission-expansion-projects card names the edit that makes it two-way.
+- This run is a test entry.
+source:
+  repository: https://github.com/LukasFrankenQ/pypsa-eur
+  commit: b52ce08886476a9a7fc67ac137e8c435b770c598
+solved: 2026-12-07
+estimate:
+  cpu_hours: 4
+  wall_hours: 0.3
+  memory_gb: 15
+config:
+  run:
+    name: nwe-power-50
+    shared_resources:
+      policy: false
+    disable_progressbar: true
+  foresight: myopic
+  planning_horizons:
+  - 2030
+  countries:
+  - AT
+  - BE
+  - CH
+  - DE
+  - DK
+  - FR
+  - GB
+  - IE
+  - LU
+  - NL
+  - PL
+  sector:
+    enabled: false
+  clustering:
+    cluster_network:
+      n_clusters: 50
+    temporal:
+      averaging: 3h
+  costs:
+    emission_prices:
+      enable: true
+      co2:
+        2030: 100
+  co2_budget:
+    relative: false
+    upper:
+    lower:
+  electricity:
+    transmission_limit: v1.0
+  transmission_projects:
+    enable: false
+  solving:
+    solver:
+      name: gurobi
+      options: gurobi-default
+    options:
+      transmission_losses: 2
+    mem_mb: 60000
+    runtime: 12h
+    solver_options:
+      gurobi-default:
+        threads: 16
+  snapshots:
+    start: 2013-01-01 00:00
+    end: 2013-12-31 23:00
+  atlite:
+    default_cutout: europe-2013-sarah3-era5
+files:
+- path: networks/solved_2030.nc
+  horizon: 2030
+  size: 58375215
+  sha256: a3a4a8a658ec8e98df9c0b5d072682386049a28561815576c8a280ff45367978

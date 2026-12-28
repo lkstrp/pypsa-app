@@ -28,6 +28,7 @@ from pypsa_app.backend.services.store.snapshots import current_commit
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.git import checkout_commit
 from pypsa_app.backend.workdir.paths import (
+    KATALOG_DIR,
     exclude_app_dir,
     has_workflow,
     is_checkout,
@@ -133,7 +134,7 @@ def _job_create(spec: RunSpec, git_sha: str | None) -> JobCreate:
             SiteStore(
                 project_id=str(spec.project_id),
                 exclude=settings.store.exclude_patterns,
-                lazy=[f"*{RECORD_SUFFIX}"],
+                lazy=[f"*{RECORD_SUFFIX}", KATALOG_DIR],
                 courier="bucket" if settings.store_bucket_enabled else "ssh",
                 retrieved=spec.retrieved,
             )

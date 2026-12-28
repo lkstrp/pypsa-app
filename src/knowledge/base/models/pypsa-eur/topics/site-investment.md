@@ -1,7 +1,7 @@
 ---
 methods:
 - id: investor-appraisal
-  role: 'the headline: the site''s cash flows at the prices of the solved runs, with
+  role: 'the headline: the site''s cash flows at the prices of the Katalog''s solved runs, with
     the verdict, the cost of steam by route and the sensitivities'
 - id: price-formation
   role: what the electricity price read at the site's region is and is not — the marginal
@@ -19,7 +19,7 @@ defaults:
 
 ## Approach
 
-The site's question is answered from runs that are already solved. The prices are read at the site's region for every planning year and weather year: the electricity price per three-hour step, the gas price and the carbon price per year. The appraisal program then works on the user's figures for the site, the technology, the charges and taxes, the support and the financing. Nothing the site does feeds back into the system: 20 MW of new load is far below what moves a regional price.
+The site's question is answered from the Katalog's solved runs, which `find_runs` lists. The prices are read at the site's region for every planning year and weather year: the electricity price per three-hour step, the gas price and the carbon price per year. The appraisal program then works on the user's figures for the site, the technology, the charges and taxes, the support and the financing. Nothing the site does feeds back into the system: 20 MW of new load is far below what moves a regional price.
 
 ## Trade-offs
 

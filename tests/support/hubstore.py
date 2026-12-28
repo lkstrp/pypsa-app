@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING
 
+import pytest
 from sqlalchemy import select
 
 from pypsa_app.backend.bucket import client as bucket_client
@@ -17,7 +18,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from pathlib import Path
 
-    import pytest
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.bucket.client import Bucket
@@ -37,6 +37,13 @@ def hub_bucket(monkeypatch: pytest.MonkeyPatch) -> Iterator[Bucket]:
                 put_part_into(client),
             )
         yield client
+
+
+@pytest.fixture
+def private_bucket(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The store bucket an attach on a server writes to."""
+    for _ in hub_bucket(monkeypatch):
+        yield
 
 
 def put_part_into(bucket: Bucket) -> Callable[..., None]:

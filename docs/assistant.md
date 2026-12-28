@@ -10,12 +10,13 @@ condition holds, so the list a session sees depends on the mode and the project.
 
 | Family | Tools | Available when |
 | --- | --- | --- |
-| `exec` | run Python and shell, read, write and edit files, copy a knowledge card's analysis code into the project, fetch cluster files, dry-run a workflow, bring a registered run's files into the project | execution is active |
+| `exec` | run Python and shell, read, write and edit files, copy a knowledge card's analysis code into the project, fetch cluster files, dry-run a workflow | execution is active |
 | `runs` | start a run from a config, cancel a run, read a run's status, monitor a run | always |
 | `documents` | list and read the project's reports, maps, charts and tables, save a document, create and edit a report | always |
 | `charts` | create and adjust a chart, create a table, read what a chart kind accepts, place figures on a board, read a chart back | always |
 | `networks` | list the project's networks | always |
-| `knowledge` | list topics, read a topic card or how the model answers it, find the model's solved runs, read a quantity, data quality, a method or a carrier, list carriers, list the registry's models | the knowledge base is present |
+| `knowledge` | list topics, read a topic card or how the model answers it, read a quantity, data quality, a method or a carrier, list carriers, list the registry's models | the knowledge base is present |
+| `katalog` | list the Katalog's solved runs of the project's model, attach a run's files to the project | the project is bound to a model |
 | `policy` | policy coverage and policy queries | the knowledge base is present |
 | `backends` | register a cluster from an ssh alias | local mode |
 | `study_specs` | settle or drop a spec, check the study | the node is `study_scope`, `study_change`, `study_bundle` or `study_results` |
@@ -38,8 +39,8 @@ and is closed. Where code execution is available, scoping hands over to the chan
   from the project's original version are listed, and the assistant asks whether to keep
   them (default) or revert them. Reverting restores file contents, which removes files that
   are new, and never moves the branches, `HEAD` or index of a registered checkout.
-- Changes. The assistant attaches the reference run (which also writes its config to
-  `config/reference/<run>.yaml`), writes the study's config as one file under
+- Changes. The assistant attaches the reference run (which also places its config at
+  `katalog/<run>/config.yaml`), writes the study's config as one file under
   `config/study/`, makes any edit in the checkout, dry-runs the workflow, presents each
   change and asks once, Go or Not yet.
 - Key check. On Go it starts the run with `run_config`. First, code compares the study's

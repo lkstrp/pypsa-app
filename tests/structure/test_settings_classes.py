@@ -119,6 +119,7 @@ def test_categories_follow_the_declared_order() -> None:
         "Database",
         "Authentication",
         "Networks",
+        "Katalog",
         "Worker",
         "Runs",
         "Execution",

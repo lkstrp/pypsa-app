@@ -190,7 +190,11 @@ class Upload:
     part_size: int | None = None
 
 
-class SnapshotStore(Protocol):
+class BlobReader(Protocol):
+    def fetch(self, digest: str, dest: Path) -> None: ...
+
+
+class SnapshotStore(BlobReader, Protocol):
     def request_upload(
         self,
         hash: str,  # noqa: A002
@@ -219,7 +223,6 @@ class SnapshotStore(Protocol):
         held: Sequence[str] = (),
     ) -> Published: ...
     def snapshot(self, version: int | None) -> Snapshot | None: ...
-    def fetch(self, digest: str, dest: Path) -> None: ...
 
 
 def parse_snapshot(resp: dict[str, Any]) -> Snapshot:

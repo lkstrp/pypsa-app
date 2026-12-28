@@ -1,6 +1,8 @@
 """Bucket client against moto, and against Garage where the real backends run."""
 
+import base64
 import hashlib
+import sys
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -166,3 +168,56 @@ def test_download_reassembles_a_chunked_blob(bucket: Bucket, tmp_path: Path) -> 
     dest = tmp_path / "out"
     bucket.download(digest, dest)
     assert dest.read_bytes() == b"aaaabbbbcc"
+
+
+def _checksum_of(bucket: Bucket, key: str) -> str:
+    head = bucket._client.head_object(Bucket=NAME, Key=key, ChecksumMode="ENABLED")
+    return head["ChecksumSHA256"]
+
+
+def test_upload_file_stores_the_file_with_its_checksum(
+    bucket: Bucket, tmp_path: Path
+) -> None:
+    path = tmp_path / "f"
+    path.write_bytes(b"hello")
+    digest = hashlib.sha256(b"hello").hexdigest()
+
+    bucket.upload_file(f"objects/{digest}", path, digest)
+
+    assert bucket.get_bytes(f"objects/{digest}") == b"hello"
+    assert _checksum_of(bucket, f"objects/{digest}") == base64.b64encode(
+        bytes.fromhex(digest)
+    ).decode("ascii")
+
+
+def test_upload_file_above_the_single_put_limit_is_multipart(
+    bucket: Bucket, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The package's `client` attribute shadows the submodule of that name.
+    module = sys.modules[Bucket.__module__]
+    monkeypatch.setattr(module, "_SINGLE_PUT_LIMIT", 6 * 1024 * 1024)
+    data = bytes(9 * 1024 * 1024)
+    path = tmp_path / "f"
+    path.write_bytes(data)
+
+    bucket.upload_file("objects/big", path, hashlib.sha256(data).hexdigest())
+
+    assert bucket.get_bytes("objects/big") == data
+    etag = bucket._client.head_object(Bucket=NAME, Key="objects/big")["ETag"]
+    assert etag.strip('"').endswith("-2")
+
+
+def test_upload_file_reports_a_refused_write(bucket: Bucket, tmp_path: Path) -> None:
+    path = tmp_path / "f"
+    path.write_bytes(b"hello")
+    bucket.name = "nowhere"
+
+    with pytest.raises(BucketUnavailableError, match="objects/x"):
+        bucket.upload_file("objects/x", path, DIGEST)
+
+
+def test_put_bytes_sets_the_cache_control(bucket: Bucket) -> None:
+    bucket.put_bytes("index.json", b"{}", cache_control="max-age=60")
+
+    head = bucket._client.head_object(Bucket=NAME, Key="index.json")
+    assert head["CacheControl"] == "max-age=60"

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
+import threading
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -17,6 +19,7 @@ from pypsa_app.backend.errors import (
     ConflictError,
     ForbiddenError,
     PublishPendingError,
+    UnavailableError,
     UnprocessableError,
 )
 from pypsa_app.backend.jobs import queue
@@ -35,6 +38,7 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.schemas.study import BundleReview, ReviewFinding
 from pypsa_app.backend.services.assistant.turn_actions import submit_session_bundle
+from pypsa_app.backend.services.katalog import attach
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.runs.dispatch import RunCreateParams, dispatch_run
 from pypsa_app.backend.services.runs.folder import run_folder_for
@@ -44,8 +48,10 @@ from pypsa_app.backend.services.study.review import (
     bundle_hash,
     fold_for_review,
     review_refusal,
+    reviewed_hash,
 )
 from pypsa_app.backend.services.study.submit import submit_bundle
+from pypsa_app.backend.services.study.view import study_view
 from pypsa_app.backend.workdir.paths import (
     WorkflowNotReadyError,
     has_workflow,
@@ -56,7 +62,8 @@ from pypsa_app.backend.workdir.paths import (
 from tests.support.agent_monitors import add_run
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.git import git
-from tests.support.hubstore import hub_bucket
+from tests.support.hubstore import hub_bucket, private_bucket  # noqa: F401
+from tests.support.katalog import FakeKatalog, katalog, publish_reference  # noqa: F401
 from tests.support.knowledge import FIXTURE_TREE
 from tests.support.settings import EXEC_HOST_SETTINGS, settings_override
 from tests.support.study import (
@@ -297,6 +304,69 @@ async def test_a_failing_gate_or_no_draft_dispatches_nothing(
     _assert_nothing_submitted(db, project)
     repo = Path(project.path)
     assert git("for-each-ref", "refs/pypsa-app/history", cwd=repo) == ""
+
+
+async def test_a_reference_that_cannot_be_read_dispatches_nothing(
+    db: Session, tmp_path: Path, pixi: None
+) -> None:
+    # Nothing answers there and no copy is stored.
+    settings_override(katalog={"url": "http://127.0.0.1:9"})
+    user, project, session, study = _study(db, tmp_path, bundle_doc(reference="base"))
+    verdict = gate(db, study, project).verdict
+    assert not verdict.failed, verdict.fail_lines()
+
+    with pytest.raises(UnavailableError, match="try again"):
+        await _submit(db, project, user, session)
+    with pytest.raises(UnavailableError, match="try again"):
+        fold_for_review(db, editor_access(project, user), session)
+
+    _assert_nothing_submitted(db, project)
+
+
+async def test_submit_reads_the_katalog_off_the_event_loop(
+    db: Session,
+    tmp_path: Path,
+    katalog: FakeKatalog,  # noqa: F811
+    private_bucket: None,  # noqa: F811
+) -> None:
+    publish_reference(katalog, tmp_path / "katalog")
+    user, project, session, _ = _study(db, tmp_path, bundle_doc(reference="base"))
+    loop = asyncio.get_running_loop()
+    loop_answered: list[bool] = []
+
+    def probe(_path: str) -> None:
+        # The loop can only run this while the read is off it.
+        ran = threading.Event()
+        loop.call_soon_threadsafe(ran.set)
+        loop_answered.append(ran.wait(2))
+
+    katalog.on_request = probe
+
+    with pytest.raises(UnprocessableError, match="reference-not-attached"):
+        await _submit(db, project, user, session)
+
+    assert loop_answered == [True]
+
+
+async def test_submit_folds_the_references_config_under_the_changes(
+    db: Session,
+    tmp_path: Path,
+    pixi: None,
+    katalog: FakeKatalog,  # noqa: F811
+    private_bucket: None,  # noqa: F811
+) -> None:
+    config = {"foresight": "myopic", "renewable": {"onwind": {"capacity_per_sqkm": 9}}}
+    publish_reference(katalog, tmp_path / "katalog", config=config)
+    user, project, session, _study_row = _study(
+        db, tmp_path, bundle_doc(reference="base")
+    )
+    attach.attach_run(db, editor_access(project, user), "base")
+
+    submitted = await _submit(db, project, user, session)
+
+    folded = yaml.safe_load(submitted.spec.config_text)
+    assert folded["foresight"] == "myopic"
+    assert folded["renewable"]["onwind"]["capacity_per_sqkm"] == 4.0
 
 
 async def test_an_inactive_named_backend_leaves_nothing_behind(
@@ -588,7 +658,11 @@ def _finding(severity: str, target: str = "frame") -> dict[str, Any]:
     ("findings", "stale", "refusal"),
     [
         (None, False, "no review of this bundle: call bundle_review"),
-        ([], True, "the review is of an earlier bundle: call bundle_review again"),
+        (
+            [],
+            True,
+            "the review is of an earlier bundle or reference: call bundle_review again",
+        ),
         (
             [_finding("blocking", "solver"), _finding("advisory")],
             False,
@@ -605,7 +679,7 @@ def test_a_review_refuses_a_submission_by_its_state(
     if findings is not None:
         _reviewed(study, *findings, stale=stale)
 
-    assert review_refusal(study) == refusal
+    assert review_refusal(study, None) == refusal
 
 
 async def test_submit_with_exec_refuses_an_unusable_review(
@@ -635,6 +709,37 @@ async def test_a_current_review_submits_and_the_run_carries_it(
     row = db.get(StudyRun, submitted.run.id)
     assert row is not None
     assert row.review == study.review
+
+
+async def test_a_review_goes_stale_with_the_references_config(
+    db: Session,
+    tmp_path: Path,
+    pixi: None,
+    katalog: FakeKatalog,  # noqa: F811
+    private_bucket: None,  # noqa: F811
+) -> None:
+    publish_reference(katalog, tmp_path / "katalog")
+    user, project, session, study = _study(db, tmp_path, bundle_doc(reference="base"))
+    attach.attach_run(db, editor_access(project, user), "base")
+    _reviewed(study)
+    study.review_bundle_hash = reviewed_hash(study, project)
+    db.commit()
+    assert study_view(db, session).review_current
+    entry = project_dir(project) / "katalog" / "base" / "entry.yaml"
+    text = entry.read_text()
+    entry.unlink()
+    entry.write_text(text.replace("foresight: myopic", "foresight: overnight"))
+
+    assert not study_view(db, session).review_current
+    backend = add_backend(db).name
+    with pytest.raises(UnprocessableError, match="earlier bundle or reference"):
+        await _submit(db, project, user, session, backend=backend, require_review=True)
+
+    entry.write_text(text)
+    submitted = await _submit(
+        db, project, user, session, backend=backend, require_review=True
+    )
+    assert submitted.ordinal == 1
 
 
 def _unfilled_study(db: Session, user: User, project: Project) -> Study:

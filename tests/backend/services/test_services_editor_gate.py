@@ -81,12 +81,14 @@ from pypsa_app.backend.services.documents import citations
 from pypsa_app.backend.services.documents import reports as document_reports
 from pypsa_app.backend.services.documents import service as documents
 from pypsa_app.backend.services.documents.chat_uses import chat_uses
+from pypsa_app.backend.services.katalog import attach as katalog_attach
+from pypsa_app.backend.services.katalog.attached import list_runs
 from pypsa_app.backend.services.metering import run_cost
 from pypsa_app.backend.services.networks import ingest, records
 from pypsa_app.backend.services.pointers.adjust import adjust_chart
 from pypsa_app.backend.services.pointers.resolve import resolve_chart
 from pypsa_app.backend.services.pointers.uses import uses_of
-from pypsa_app.backend.services.projects import attach, delete, members, workdir
+from pypsa_app.backend.services.projects import delete, members, workdir
 from pypsa_app.backend.services.projects import project as project_service
 from pypsa_app.backend.services.projects.source import prepare_source
 from pypsa_app.backend.services.runs import control, dispatch
@@ -233,8 +235,8 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
         lambda _s, a: records.delete_network(a, "n.record"),
         EDITOR,
     ),
-    "attach.attach_registered_run": (
-        lambda s, a: attach.attach_registered_run(s.db, a, "alpha", []),
+    "attach.attach_run": (
+        lambda s, a: katalog_attach.attach_run(s.db, a, "alpha"),
         EDITOR,
     ),
     "workdir.upload_workdir_file": (
@@ -538,6 +540,7 @@ def _place_item() -> PlaceDefinition:
 
 
 READS: dict[str, Call] = {
+    "attached.list_runs": lambda _s, a: list_runs(a),
     "project.project_response": lambda s, a: project_service.project_response(
         s.project, a
     ),

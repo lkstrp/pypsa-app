@@ -86,6 +86,8 @@ def test_exclude_app_dir_is_idempotent(tmp_path: Path) -> None:
     lines = (tmp_path / ".git" / "info" / "exclude").read_text().splitlines()
     assert lines.count(".pypsa-app/") == 1
     assert lines.count(".script-*") == 1
+    # Anchored: a `katalog/` folder the project has further down stays tracked.
+    assert lines.count("/katalog/") == 1
 
 
 # --- sessions ---------------------------------------------------------------

@@ -28,6 +28,7 @@ node = Interactive(
         "networks",
         "stage",
         "knowledge",
+        "katalog",
         "policy",
         "backends",
         "feedback",

@@ -25,7 +25,7 @@ methods:
 defaults:
 - aspect: one-horizon
   is: 'one target year, all capacity decided at once; the pair inherits the reference''s
-    foresight and year (a registered run such as nwe-power-50 is one 2030 step)'
+    foresight and year (a Katalog run such as nwe-power-50 is one 2030 step)'
   note: reach for a pathway method only when timing is the question — a single-horizon
     benefit does not need one.
 - aspect: transmission-expansion
@@ -39,7 +39,7 @@ defaults:
 
 ## Approach
 
-One of pypsa-eur's strongest topics. The canonical study solves the system with and without the asset and reads B1/B2/B3 as the difference against the reference. Here the reference is a registered run or one of the project's own solved runs, and the asset is put in or taken out through its carrier's boundary ladder: a user's interconnector as a row in the manual project list plus the edit that makes it two-way, a listed TYNDP/NEP project by its row in the transmission project files. The two solved networks are then compared by the single-asset-cba method's program, which warns when they differ by more than the asset. System design under a whole demand scenario stays the capacity-expansion topic; this card prices the delta of one named intervention.
+One of pypsa-eur's strongest topics. The canonical study solves the system with and without the asset and reads B1/B2/B3 as the difference against the reference. Here the reference is one of the Katalog's solved runs (`find_runs`) or one of the project's own solved runs, and the asset is put in or taken out through its carrier's boundary ladder: a user's interconnector as a row in the manual project list plus the edit that makes it two-way, a listed TYNDP/NEP project by its row in the transmission project files. The two solved networks are then compared by the single-asset-cba method's program, which warns when they differ by more than the asset. System design under a whole demand scenario stays the capacity-expansion topic; this card prices the delta of one named intervention.
 
 ## Trade-offs
 

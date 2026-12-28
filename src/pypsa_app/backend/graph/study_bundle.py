@@ -25,6 +25,7 @@ node = Interactive(
         "study_specs",
         "study_bundle",
         "knowledge",
+        "katalog",
         "policy",
         "documents",
         "charts",

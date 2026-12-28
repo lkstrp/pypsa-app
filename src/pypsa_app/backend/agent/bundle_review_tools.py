@@ -18,8 +18,8 @@ from pypsa_app.backend.services.assistant.graph import chat_engine
 from pypsa_app.backend.services.study import edit
 from pypsa_app.backend.services.study.lifecycle import open_study_of
 from pypsa_app.backend.services.study.review import (
-    bundle_hash,
     fold_for_review,
+    reviewed_hash,
     store_review,
 )
 
@@ -40,16 +40,17 @@ class _Material:
     specs: dict[str, Any]
     bundle: dict[str, Any]
     verdict_lines: list[str]
+    reviewed_hash: str
 
 
 def _verdict_lines(verdict: Verdict | None) -> list[str]:
-    """Every fail and warn finding of `verdict` as '[LEVEL] code: msg'."""
+    """Every fail, warn and unchecked finding of `verdict` as '[LEVEL] code: msg'."""
     if verdict is None:
         return []
     return [
         f"[{finding.level.upper()}] {finding.code}: {finding.msg}"
         for finding in verdict.findings
-        if finding.level in ("fail", "warn")
+        if finding.level in ("fail", "warn", "unchecked")
     ]
 
 
@@ -71,7 +72,10 @@ def _read_material(db: Any, deps: TurnDeps) -> _Material | None:
     study = open_study_of(db, deps.session_id)
     if study is None or study.bundle is None:
         return None
-    checked = edit.check_study(db, calls.session_of(db, deps))
+    session = calls.session_of(db, deps)
+    # Taken before the check, so a reference that changes meanwhile stales the review.
+    covered = reviewed_hash(study, session.project)
+    checked = edit.check_study(db, session)
     return _Material(
         study_id=study.id,
         specs=dict(study.specs or {}),
@@ -80,6 +84,7 @@ def _read_material(db: Any, deps: TurnDeps) -> _Material | None:
             *_verdict_lines(checked.specs),
             *_verdict_lines(checked.bundle),
         ],
+        reviewed_hash=covered,
     )
 
 
@@ -98,13 +103,12 @@ async def read_bundle(ctx: RunContext[TurnDeps]) -> dict[str, Any]:
         return await calls.error_result(deps, e)
     if material is None:
         return {"error": "no bundle to review: write the bundle first"}
-    reviewed_hash = bundle_hash(material.bundle)
     study_id = str(material.study_id)
 
     def record(db: Any, _access: Any) -> None:
         def write(db: Any) -> None:
             session = chat_engine(db).open(str(deps.session_id))
-            session.write(deps.step_id, "bundle_hash", reviewed_hash)
+            session.write(deps.step_id, "bundle_hash", material.reviewed_hash)
             session.write(deps.step_id, "study_id", study_id)
 
         side_branch.write_transaction(db, write)
@@ -175,7 +179,7 @@ async def on_report(
         if "bundle_hash" not in values or "study_id" not in values:
             msg = "reported reviewed without calling read_bundle"
             raise RuntimeError(msg)
-        reviewed_hash, study_id = str(values["bundle_hash"]), str(values["study_id"])
+        covered, study_id = str(values["bundle_hash"]), str(values["study_id"])
         review = BundleReview.model_validate(
             {
                 "findings": list(report.findings),
@@ -190,7 +194,7 @@ async def on_report(
                 db,
                 uuid.UUID(study_id),
                 review.model_dump(mode="json"),
-                reviewed_hash,
+                covered,
             )
 
         side_branch.write_transaction(db, write)

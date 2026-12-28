@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 import yaml
 from starlette.concurrency import run_in_threadpool
 
-from knowledge import GENERIC_CONFIG, KnowledgeError
+from knowledge import GENERIC_CONFIG
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import ProjectRole, StudyRun, utcnow
 from pypsa_app.backend.schemas.study import VerifyNetwork
@@ -22,7 +22,10 @@ from pypsa_app.backend.services.runs.config_snapshot import read_run_config
 from pypsa_app.backend.services.runs.dispatch import ensure_workdir
 from pypsa_app.backend.services.runs.folder import writes_many_folders
 from pypsa_app.backend.services.study.checks.changed_keys import check_changed_keys
-from pypsa_app.backend.services.study.checks.reference import check_reference
+from pypsa_app.backend.services.study.checks.reference import (
+    folder_taken,
+    resolve_reference,
+)
 from pypsa_app.backend.services.study.lifecycle import open_study_of
 from pypsa_app.backend.services.study.run_spec import (
     render_templates,
@@ -37,14 +40,13 @@ from pypsa_app.backend.workflows.config import (
     is_oversized,
     load_yaml,
 )
-from pypsa_app.backend.workflows.profile import knowledge_for, profile_for_project
+from pypsa_app.backend.workflows.profile import profile_for_project
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from sqlalchemy.orm import Session
 
-    from knowledge import Knowledge
     from pypsa_app.backend.models import AgentSession, Project
     from pypsa_app.backend.services.access.policy import Access
     from pypsa_app.backend.workflows.profile import WorkflowProfile
@@ -71,7 +73,7 @@ async def prepare_change_run(
 ) -> ChangeRun:
     """Check the study's config and derive the networks its run must solve.
 
-    `reference` names the registered run the study starts from, without it the
+    `reference` names the Katalog run the study starts from, without it the
     project's own config is compared against. Nothing is written: the row rides in
     the run's own commit. Every refusal is an `UnprocessableError`.
     """
@@ -82,10 +84,9 @@ async def prepare_change_run(
         msg = "there is no open study to link the run to"
         raise UnprocessableError(msg)
     profile = profile_for_project(project)
-    knowledge = None if project.model_id is None else knowledge_for(project.model_id)
-    reference_config = _reference_config(knowledge, reference)
     # The key check only warns on a cold workdir.
     await ensure_workdir(db, project)
+    reference_config = await run_in_threadpool(_reference_config, project, reference)
     # Read once, so the text checked is the text dispatched.
     text = await run_in_threadpool(read_run_config, project, configfile)
     config = _mapping(configfile, text)
@@ -98,7 +99,7 @@ async def prepare_change_run(
         raise UnprocessableError(verdict.fail_lines())
 
     config_text, targets, verify = await run_in_threadpool(
-        _render, project, profile, knowledge, text or "", config, targets
+        _render, project, profile, reference, text or "", config, targets
     )
     run_id = uuid.uuid4()
     study_run = StudyRun(
@@ -113,19 +114,19 @@ async def prepare_change_run(
     return ChangeRun(study_run, run_id, config_text, targets)
 
 
-def _reference_config(
-    knowledge: Knowledge | None, reference: str | None
-) -> dict[str, Any]:
-    if reference is None:
+def _reference_config(project: Project, name: str | None) -> dict[str, Any]:
+    """Return the config of the Katalog run `name`, empty without one."""
+    if name is None:
         return {}
-    if knowledge is None:
-        msg = f"reference '{reference}': no knowledge base covers this workflow"
+    if project.model_id is None:
+        msg = f"reference '{name}': the project has no model"
         raise UnprocessableError(msg)
-    try:
-        return knowledge.run_config_mapping(reference)
-    except KnowledgeError as e:
-        msg = f"reference '{reference}': {e}"
-        raise UnprocessableError(msg) from e
+    reference = resolve_reference(name, project.model_id, project_dir(project))
+    if reference is None or reference.run is None:
+        note = None if reference is None else reference.note
+        msg = f"reference '{name}': {note or 'it could not be read'}"
+        raise UnprocessableError(msg)
+    return reference.run.config
 
 
 def _mapping(configfile: str, text: str | None) -> dict[str, Any]:
@@ -161,7 +162,7 @@ def _refuse_workflow_config(
 def _render(
     project: Project,
     profile: WorkflowProfile | None,
-    knowledge: Knowledge | None,
+    reference: str | None,
     text: str,
     config: dict[str, Any],
     targets: list[str] | None,
@@ -182,7 +183,7 @@ def _render(
             "of its own"
         )
         raise UnprocessableError(msg)
-    _refuse_taken_folder(knowledge, run_folder(workdir, profile, config))
+    _refuse_taken_folder(reference, run_folder(workdir, profile, config))
 
     if targets is None:
         targets = render_templates(run_targets(profile, None), cfg, run_dir_keys)
@@ -207,17 +208,10 @@ def _render(
     return text, targets, verify
 
 
-def _refuse_taken_folder(knowledge: Knowledge | None, folder: str) -> None:
-    """Refuse a run that would write over a registered run's folder."""
-    verdict = check_reference(
-        None,
-        runs=knowledge,
-        workflow_sha=None,
-        in_project=lambda _: True,
-        run_dir=folder,
-    )
-    if verdict.failed:
-        raise UnprocessableError(verdict.fail_lines())
+def _refuse_taken_folder(reference: str | None, folder: str) -> None:
+    """Refuse a run whose folder is named like its reference."""
+    if problem := folder_taken(reference, folder):
+        raise UnprocessableError(problem)
 
 
 __all__ = ["ChangeRun", "prepare_change_run"]

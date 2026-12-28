@@ -30,6 +30,7 @@ from pypsa_app.backend.workdir.tree import (
     dangling_tier_link,
     is_lazy_link,
     resolve_visible,
+    tier_blob_digest,
     visible_stat,
 )
 from runner.plugin.pypsa_app_snapshot import load_state
@@ -57,6 +58,8 @@ class ScannedSource:
     size: int
     mtime_ns: int
     record: str
+    # Set for a link into the disk store, fetched or not.
+    digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -140,10 +143,12 @@ def scan_networks(project: Project) -> NetworkScan:
     if root.is_dir():
         _scan_dir(root, "", (records, candidates))
     stats: dict[str, tuple[int, int]] = {}
+    digests: dict[str, str | None] = {}
     for rel in candidates:
         try:
             target = resolve_visible(project, rel, must_exist=True, fetch=False)
             stats[rel] = _source_stat(project, rel, target)
+            digests[rel] = tier_blob_digest(target)
         except (NotFoundError, ForbiddenError, OSError):
             continue
     ranked = sorted(
@@ -154,7 +159,9 @@ def scan_networks(project: Project) -> NetworkScan:
         ),
     )
     sources = [
-        ScannedSource(rel, stats[rel][0], stats[rel][1], record_rel_for(rel))
+        ScannedSource(
+            rel, stats[rel][0], stats[rel][1], record_rel_for(rel), digests[rel]
+        )
         for rel in ranked
     ]
     records.sort(key=lambda record: record.path)

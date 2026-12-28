@@ -160,7 +160,7 @@ async def run_config(
     --profile, --workflow-profile, --executor, --configfile and --logger are
     set by the app and refused too; pass a config file through configfile.
     reference is only for a study's run from the change stage, where it names
-    the registered run the study starts from: the config keys that differ from
+    the Katalog run the study starts from: the config keys that differ from
     that run's are checked before the run starts. From that stage extra_args
     takes no --config.
     Returns a run reference immediately while the run executes in the

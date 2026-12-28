@@ -21,8 +21,13 @@ from typing import TYPE_CHECKING, Any, Literal, get_args
 from sqlalchemy import and_, or_, select, text, true, update
 
 from pypsa_app.backend.bucket import bucket
+from pypsa_app.backend.bucket.client import BUCKET_ERRORS
 from pypsa_app.backend.database import get_engine, new_session
-from pypsa_app.backend.errors import BlobCorruptError, NotFoundError
+from pypsa_app.backend.errors import (
+    BlobCorruptError,
+    NotFoundError,
+    UnavailableError,
+)
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     Job,
@@ -43,6 +48,7 @@ from pypsa_app.backend.schemas.store import (
     UploadPresent,
     UploadRequest,
 )
+from pypsa_app.backend.services.katalog import blobs as katalog_blobs
 from pypsa_app.backend.services.projects.template import template_holder_ids
 from pypsa_app.backend.services.runs.compute import fetch_from_sites
 from pypsa_app.backend.services.runs.live import live_run
@@ -272,19 +278,30 @@ class HubStore:
 
 
 def fetch_into_tier(digest: str, size: int | None) -> Path:
-    """Download a blob into the hub's tier, from the bucket or else a cluster."""
+    """Download a blob into the hub's tier.
+
+    The source is the bucket, else the Katalog. Without a bucket it is the Katalog
+    for what it names, else a cluster.
+    """
     if bucket() is None:
+        if katalog_blobs.names(digest):
+            return katalog_blobs.fetch(digest)
         return fetch_from_sites(digest)
     tier = Path(tier_root(str(store_dir())))
     store = HubStore(new_session, durable_tier(), uuid.UUID(int=0))
     try:
         fetch_blob(store, tier, digest, size)
     except FileNotFoundError as e:
+        if katalog_blobs.names(digest):
+            return katalog_blobs.fetch(digest)
         msg = f"Blob {digest} is not in the store"
         raise NotFoundError(msg) from e
     except StoreError as e:
         msg = f"Blob {digest} does not match its hash"
         raise BlobCorruptError(msg, digest) from e
+    except BUCKET_ERRORS as e:
+        msg = f"The store did not deliver the blob {digest}"
+        raise UnavailableError(msg) from e
     return tier_object(tier, digest)
 
 

@@ -12,8 +12,6 @@ KINDS = {
     "model-carriers",
     "model-methods",
     "manifest",
-    "config",
-    "run",
     "general-quantities",
     "model-quantities",
 }

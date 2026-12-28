@@ -82,7 +82,7 @@ def test_verdict_block_renders_the_cause_then_the_fail_lines() -> None:
         "Study verdict: fail",
         "Cause: solver",
         "[FAIL] network-missing: a.nc",
-        "-- study-settlement: 0 pass, 0 warn, 1 fail, 0 skip",
+        "-- study-settlement: 0 pass, 0 warn, 1 fail, 0 skip, 0 unchecked",
     ]
 
 
@@ -106,7 +106,7 @@ def test_verdict_block_of_a_transient_shows_the_job_cause_text() -> None:
         "Study verdict: transient",
         "Cause: HTTP 503 from the data host",
         "[WARN] external-transient: HTTP 503 from the data host",
-        "-- study-settlement: 0 pass, 1 warn, 0 fail, 0 skip",
+        "-- study-settlement: 0 pass, 1 warn, 0 fail, 0 skip, 0 unchecked",
     ]
 
 
@@ -124,7 +124,7 @@ def test_verdict_block_of_a_cancelled_run_shows_its_reason() -> None:
     assert text.splitlines() == [
         "Study verdict: infra-error",
         "[WARN] run-cancelled: cancelled by user",
-        "-- study-settlement: 0 pass, 1 warn, 0 fail, 0 skip",
+        "-- study-settlement: 0 pass, 1 warn, 0 fail, 0 skip, 0 unchecked",
     ]
 
 

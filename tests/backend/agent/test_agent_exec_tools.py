@@ -1184,7 +1184,7 @@ async def test_a_failing_fill_in_a_write_is_a_retry_for_the_model(
         await exec_tools.write_file(run_context(unfilled_deps), "notes.txt", "x")
 
 
-async def test_shell_python_and_attach_run_leave_a_project_unfilled(
+async def test_shell_and_python_leave_a_project_unfilled(
     unfilled_deps: TurnDeps, unfilled_env
 ) -> None:
     db, _user, project = unfilled_env
@@ -1194,8 +1194,6 @@ async def test_shell_python_and_attach_run_leave_a_project_unfilled(
     await exec_tools.run_shell(run_context(unfilled_deps), "ls")
     await exec_tools.run_python(run_context(unfilled_deps), "print(1)")
     await knowledge_tools.list_topics(run_context(unfilled_deps))
-    attached = await exec_tools.attach_run(run_context(unfilled_deps), "alpha-base")
-    assert "read or change a workflow file" in attached["error"]
 
     assert source_state(db, project) == "unfilled"
     assert not (project_dir(project) / "Snakefile").exists()

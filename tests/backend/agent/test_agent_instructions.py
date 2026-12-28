@@ -119,6 +119,9 @@ def test_every_fragment_is_rendered_exactly_once_in_the_package() -> None:
 _FAMILY_DEPS = {
     "exec": lambda: bare_deps(exec=local_exec()),
     "knowledge": lambda: bare_deps(knowledge=fixture_knowledge()),
+    "katalog": lambda: bare_deps(
+        project=ProjectDirInfo(project_id=PROJECT_ID, workdir="", model_id="alpha")
+    ),
     "policy": lambda: bare_deps(policy=fixture_policy()),
     "backends": lambda: bare_deps(local_mode=True),
     "feedback": lambda: bare_deps(feedback_enabled=True),
@@ -137,8 +140,12 @@ _FAMILY_NODE = {
     "study_close": "study_results",
 }
 
-# charts names `get_input_figures` only when the knowledge tools are shown.
-_HEDGED = {"charts": {"get_input_figures"}}
+# charts names `get_input_figures` only when the knowledge tools are shown, knowledge
+# names the Katalog's tools for a bound model.
+_HEDGED = {
+    "charts": {"get_input_figures"},
+    "knowledge": {"find_runs", "attach_run"},
+}
 
 
 @pytest.mark.parametrize("family", FAMILIES, ids=lambda f: f.toolset.id)

@@ -18,9 +18,9 @@ from pypsa_app.backend.errors import ForbiddenError, NotFoundError
 from pypsa_app.backend.models import Project, StudyRun
 from pypsa_app.backend.schemas.store import SnapshotEntry, SnapshotFile
 from pypsa_app.backend.workdir.tree import (
-    _tier_blob_digest,
     is_lazy_link,
     resolve_workdir_file,
+    tier_blob_digest,
 )
 from runner.plugin.pypsa_app_snapshot import link_destination, path_problem
 
@@ -142,7 +142,7 @@ def _workdir_entry(project: Project, verify: dict[str, Any]) -> dict[str, Any]:
         path = resolve_workdir_file(project, str(verify.get("path", "")), fetch=False)
     except (NotFoundError, ForbiddenError):
         return _entry(verify, present=False, hash_=None)
-    if digest := _tier_blob_digest(path):
+    if digest := tier_blob_digest(path):
         return _entry(verify, present=True, hash_=digest)
     present = not is_lazy_link(path) and path.is_file()
     return _entry(verify, present=present, hash_=None)

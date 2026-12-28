@@ -34,7 +34,8 @@ __all__ = [
     "VersionAnchor",
 ]
 
-Level = Literal["pass", "warn", "fail", "skip"]
+# `unchecked` neither passes nor fails: what it is about could not be read.
+Level = Literal["pass", "warn", "fail", "skip", "unchecked"]
 # Which phase of the study a check runs at.
 Stage = Literal["scoping", "pre-bundle", "post-oracle"]
 # How a submitted run settles.
@@ -73,6 +74,9 @@ class Verdict(_Strict):
     def skip(self, code: str, msg: str) -> None:
         self.findings.append(Finding(level="skip", code=code, msg=msg))
 
+    def unchecked(self, code: str, msg: str) -> None:
+        self.findings.append(Finding(level="unchecked", code=code, msg=msg))
+
     def merge(self, other: "Verdict") -> None:
         """Absorb another verdict's findings, keeping this one's checker name."""
         self.findings.extend(other.findings)
@@ -80,6 +84,10 @@ class Verdict(_Strict):
     @property
     def failed(self) -> bool:
         return any(finding.level == "fail" for finding in self.findings)
+
+    @property
+    def passed(self) -> bool:
+        return all(f.level not in ("fail", "unchecked") for f in self.findings)
 
     def fail_lines(self) -> str:
         """Zygon's report format: one line per failure, then a count summary."""
@@ -160,7 +168,7 @@ class ConfigChange(_Strict):
 class Bundle(_Strict):
     """The full contract a run executes: config changes onto the model's base config.
 
-    `reference` names a registered run. Its config is folded between the base
+    `reference` names a Katalog run. Its config is folded between the base
     config and the changes, so the run differs from it only by what is stated here.
     """
 

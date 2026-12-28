@@ -38,7 +38,7 @@ from ._walk import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from ._client import EntryRow, FileRow, Header, Snapshot, SnapshotStore
+    from ._client import BlobReader, EntryRow, FileRow, Header, Snapshot, SnapshotStore
 
 _DEFAULT_MODE = 0o644
 _LINK_ENTRY = 5
@@ -56,7 +56,7 @@ class Materialised:
     refused: tuple[str, ...] = ()
 
 
-def fetch_blob(store: SnapshotStore, tier: Path, digest: str, size: int | None) -> None:
+def fetch_blob(store: BlobReader, tier: Path, digest: str, size: int | None) -> None:
     """Download a blob into the tier, verified whole, stamped `OLD_MTIME_NS`."""
     dest = tier_object(tier, digest)
     dest.parent.mkdir(parents=True, exist_ok=True)

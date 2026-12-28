@@ -30,7 +30,8 @@ class Study(Base):
     specs: Mapped[Any] = mapped_column(JSON, default=dict)
     # The draft `Bundle.model_dump(mode="json")`, null until one is written.
     bundle: Mapped[Any | None] = mapped_column(JSON, default=None)
-    # The latest `BundleReview` dump and the hash of the bundle it reviewed.
+    # The latest `BundleReview` dump and the hash of the bundle and reference it
+    # reviewed.
     review: Mapped[Any | None] = mapped_column(JSON, default=None)
     review_bundle_hash: Mapped[str | None] = mapped_column(String(64), default=None)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP, default=utcnow)

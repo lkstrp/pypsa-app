@@ -27,7 +27,7 @@ def citation_errors(handle: Knowledge) -> list[str]:
 
 
 def reference_errors(handle: Knowledge) -> list[str]:
-    """Every id a topic, config, run or recipe names resolves in the tree.
+    """Every id a topic or recipe names resolves in the tree.
 
     A topic's `quantities` are in the vocabulary and its `analysis` is a method.
     Two topics that ask the same user-input key ask the same question, since a
@@ -35,15 +35,13 @@ def reference_errors(handle: Knowledge) -> list[str]:
     A method's `script` loads; a topic whose analysis has one fits it: every
     user-input key is one of its `INPUTS`, the topic lists every quantity it
     reads, and a deliverable's file and columns are among its `OUTPUTS`.
-    A config's `provides` ids are in the vocabulary and have the model's recipe;
-    `based_on` names a config; a run's `config` names a config. Reading the
-    recipes checks that each is for a vocabulary id.
+    Reading the recipes checks that each is for a vocabulary id.
     """
     model = handle.model
     errors: list[str] = []
     try:
         vocabulary = {q.id for q in handle.quantities()}
-        recipes = {r.id for r in handle.recipes()}
+        handle.recipes()
     except KnowledgeError as exc:
         return [f"quantities/{model}: {exc}"]
     methods = {method.id for method in handle.methods()}
@@ -78,21 +76,6 @@ def reference_errors(handle: Knowledge) -> list[str]:
                 f"{where}: {error}"
                 for error in _script_errors(topic, scripts[topic.analysis])
             )
-    configs = {config.id: config for config in handle.configs()}
-    for config in configs.values():
-        where = f"configs/{config.id}/{model}"
-        if config.based_on is not None and config.based_on not in configs:
-            errors.append(f"{where}: based_on {config.based_on} is not a config")
-        for quantity in config.provides or []:
-            if quantity not in vocabulary:
-                errors.append(f"{where}: provides {quantity}, not a quantity")
-            elif quantity not in recipes:
-                errors.append(f"{where}: provides {quantity}, which has no recipe")
-    errors.extend(
-        f"runs/{run.id}/{model}: config {run.config} is not a config"
-        for run in handle.runs()
-        if run.config not in configs
-    )
     return errors
 
 

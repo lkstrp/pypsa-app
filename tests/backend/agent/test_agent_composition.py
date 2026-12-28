@@ -12,6 +12,7 @@ from pypsa_app.backend.agent import (
     documents_tools,
     exec_tools,
     feedback_tools,
+    katalog_tools,
     knowledge_tools,
     networks_tools,
     policy_tools,
@@ -110,6 +111,7 @@ def _full_request(node_id: str = "chat") -> TurnInput:
             project_id=PROJECT_ID,
             workflow_url="http://repo",
             workdir=f"/nonexistent/projects/{PROJECT_ID}",
+            model_id="alpha",
         ),
         knowledge=fixture_knowledge(),
         policy=fixture_policy(),
@@ -146,6 +148,7 @@ _FAMILY_FILES = {
     "charts": charts_tools,
     "networks": networks_tools,
     "knowledge": knowledge_tools,
+    "katalog": katalog_tools,
     "policy": policy_tools,
     "backends": backends_tools,
     "stage": stage_tools,
@@ -158,6 +161,8 @@ _FAMILY_FILES = {
 
 def _on_deps(family: str, project: ProjectDirInfo) -> TurnDeps:
     """Deps whose turn holds the family's gate open."""
+    if family == "katalog":
+        project = project.model_copy(update={"model_id": "alpha"})
     return bare_deps(
         project=project,
         exec=local_exec() if family == "exec" else None,
@@ -395,7 +400,6 @@ async def test_registered_tool_names_are_pinned(
     assert names == {
         # exec
         "copy_analysis_code",
-        "attach_run",
         "dry_run",
         "edit_file",
         "fetch_files",
@@ -434,9 +438,11 @@ async def test_registered_tool_names_are_pinned(
         "get_method",
         "get_topic_card",
         "get_topic_approach",
-        "find_runs",
         "list_carriers",
         "list_topics",
+        # katalog
+        "find_runs",
+        "attach_run",
         # policy
         "get_policy_coverage",
         "query_policy",
@@ -683,6 +689,7 @@ async def test_each_study_nodes_prose_names_only_tools_it_offers(
 ) -> None:
     """The callable set is whatever the node's tools show, never a list."""
     deps = _study_deps(project, node_id)
+    deps.project.model_id = "alpha"
     deps.knowledge = fixture_knowledge()
     deps.policy = fixture_policy()
     mentioned = backticked_tool_mentions(node_prose(node_id))
@@ -716,11 +723,11 @@ EXEC_FREE_TOOLS = {
     "describe_network",
     "ask",
 }
+KATALOG_TOOLS = {"find_runs", "attach_run"}
 KNOWLEDGE_TOOLS = {
     "get_carrier",
     "get_data_quality",
     "get_method",
-    "find_runs",
     "get_quantity",
     "get_topic_approach",
     "get_topic_card",
@@ -760,6 +767,15 @@ async def test_bundle_review_is_offered_with_exec_alone() -> None:
 async def test_knowledge_tools_hide_without_a_handle_and_show_with_one() -> None:
     assert await tool_names(bare_deps()) & KNOWLEDGE_TOOLS == set()
     assert KNOWLEDGE_TOOLS <= await tool_names(bare_deps(knowledge=fixture_knowledge()))
+
+
+async def test_katalog_tools_show_once_a_model_is_bound(
+    project: ProjectDirInfo,
+) -> None:
+    bound = project.model_copy(update={"model_id": "alpha"})
+
+    assert not await tool_names(bare_deps(project=project)) & KATALOG_TOOLS
+    assert await tool_names(bare_deps(project=bound)) >= KATALOG_TOOLS
 
 
 # --- the project block, over a project directory --------------------------------

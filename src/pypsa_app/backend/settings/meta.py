@@ -60,6 +60,7 @@ CATEGORY_ORDER: tuple[str, ...] = (
     "Database",
     "Authentication",
     "Networks",
+    "Katalog",
     "Worker",
     "Runs",
     "Execution",

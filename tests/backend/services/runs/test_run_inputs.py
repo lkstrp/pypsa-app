@@ -69,6 +69,9 @@ def test_outputs_logs_and_app_state_are_left_out(world) -> None:
     for path in (
         "resources/kept.csv",
         "data/logs",
+        "data/katalog/costs.csv",
+        "katalog/base/networks/solved.nc",
+        "katalog/base/config.yaml",
         "a.tmp",
         "runs/2030/demand.nc",
         "runs/12345678-1234-1234-1234-123456789012/config.yaml",
@@ -83,6 +86,7 @@ def test_outputs_logs_and_app_state_are_left_out(world) -> None:
         put_file(project, path)
 
     assert _paths(project) == [
+        "data/katalog/costs.csv",
         "data/logs",
         "resources/kept.csv",
         "runs/2030/demand.nc",

@@ -104,17 +104,20 @@ def _pending_entry(
 
 
 def _is_stale_record(source: ScannedSource, record: ScannedRecord | None) -> bool:
-    """Whether the record is missing or was converted from another stat."""
+    """Whether the record is missing or was converted from another source.
+
+    Where stamp and source both have a hash, it replaces the mtime.
+    """
     if record is None:
         return True
     stamp = record.stamp
     if stamp is None:
         return False
-    return (
-        stamp.format != RECORD_FORMAT
-        or stamp.source_size != source.size
-        or stamp.source_mtime_ns != source.mtime_ns
-    )
+    if stamp.format != RECORD_FORMAT or stamp.source_size != source.size:
+        return True
+    if stamp.source_sha256 and source.digest:
+        return stamp.source_sha256 != source.digest
+    return stamp.source_mtime_ns != source.mtime_ns
 
 
 def _is_orphan(

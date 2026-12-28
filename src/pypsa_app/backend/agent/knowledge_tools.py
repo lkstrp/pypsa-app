@@ -13,7 +13,7 @@ import functools
 import logging
 import re
 from dataclasses import asdict
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 from typing import Any
 
 from pydantic_ai import ModelRetry, RunContext
@@ -30,10 +30,8 @@ from knowledge import (
     Registry,
     Topic,
     UserInput,
-    anchor_matches,
 )
 from knowledge.quantities import ANALYSIS_DIR
-from knowledge.runs import SUMMARY_FIELDS, ConfigEntry, RunEntry, config_status
 from pypsa_app.backend.agent import calls, effects, family
 from pypsa_app.backend.agent.calls import CallError
 from pypsa_app.backend.agent.deps import TurnDeps
@@ -57,7 +55,6 @@ from pypsa_app.backend.services.charts.recipes import (
 )
 from pypsa_app.backend.services.projects.files import file_names
 from pypsa_app.backend.services.projects.project import model_listing
-from pypsa_app.backend.settings import settings
 
 logger = logging.getLogger(__name__)
 
@@ -416,130 +413,6 @@ async def get_topic_approach(
         topic_id: The topic's id from `list_topics`.
     """
     return await get_topic_approach_impl(ctx.deps, topic_id)
-
-
-def _files_in(run: RunEntry, model: str | None, workdir: Path | None) -> str | None:
-    """Where a run's solved files are: `project`, `instance` or nowhere.
-
-    `project` when the project holds every file at the size the run states, the
-    cheap sign of the solved file and not a cut-off copy or another run's
-    output. Else `instance` when the model's folder among the instance's
-    registered runs holds them, from where they can be brought into the
-    project. Else None.
-    """
-    if not run.files:
-        return None
-    runs = settings.registered_runs_path
-    shared = runs / model if runs is not None and model else None
-    for root, name in ((workdir, "project"), (shared, "instance")):
-        if root is not None and all(_holds(root / f.path, f.size) for f in run.files):
-            return name
-    return None
-
-
-def _run_row(
-    run: RunEntry, knowledge: Knowledge, workdir: Path | None
-) -> dict[str, Any]:
-    pin = knowledge.pin
-    return {
-        "name": run.id,
-        "ref": None if run.workflow_ref is None else run.workflow_ref[:8],
-        "weather_year": run.weather_year,
-        "status": run.status,
-        "horizons": run.horizons,
-        "files": [f.path for f in run.files],
-        "files_in": _files_in(run, knowledge.model, workdir),
-        "known_issues": list(run.known_issues),
-        "stale_ref": run.workflow_ref is not None
-        and pin is not None
-        and not anchor_matches(pin, run.workflow_ref),
-    }
-
-
-def _holds(path: Path, size: int) -> bool:
-    """Whether `path` is a file of the size the run entry states."""
-    try:
-        return path.is_file() and path.stat().st_size == size
-    except OSError:
-        return False
-
-
-def _config_row(
-    config: ConfigEntry,
-    runs: list[RunEntry],
-    wanted: list[str],
-    knowledge: Knowledge,
-    workdir: Path | None,
-) -> dict[str, Any]:
-    provides = config.provides or []
-    return {
-        "id": config.id,
-        "title": config.title,
-        "description": config.description,
-        **{name: getattr(config, name) for name in SUMMARY_FIELDS},
-        "based_on": config.based_on,
-        "changes": [change.model_dump() for change in config.changes],
-        "provides": provides,
-        "missing": [q for q in wanted if q not in provides],
-        "limitations": list(config.limitations),
-        "estimate": config.estimate.model_dump(exclude_none=True),
-        "status": config_status(runs),
-        "runs": [_run_row(run, knowledge, workdir) for run in runs],
-    }
-
-
-_STATUS_ORDER = ("solved", "solving", "proposed")
-
-
-@effects.tool(toolset, touches=frozenset())
-async def find_runs(
-    ctx: RunContext[TurnDeps], topic_id: str | None = None
-) -> list[dict[str, Any]]:
-    """List the model's registered setups and their solved runs, best fit first.
-
-    One row per config: what it is (`description`, countries, regions,
-    resolution, sectors, foresight, horizons, carbon), `based_on` and `changes`
-    for a variation of another config, the quantity ids it `provides`, its
-    `limitations`, the `estimate` of one execution and its `status`. With a
-    topic, `missing` are the topic's quantities the config does not provide, and
-    rows are sorted by fewest missing, solved first. `runs` are its executions:
-    weather year, status, horizons and solved `files`; `files_in` says where
-    those files are: `project` when this project holds them, `instance` when
-    they first have to be brought into it, and null when they are not here;
-    `ref` is the workflow commit it was solved on, and
-    `stale_ref` marks one that is not the model's pin. Answer from a solved run
-    before proposing a new one.
-
-    Args:
-        topic_id: The topic whose quantities the runs should provide, if any.
-    """
-    knowledge = _need_model(ctx.deps, "registered configs or runs")
-    workdir = Path(ctx.deps.project.workdir) if ctx.deps.project.workdir else None
-    with family.model_facing():
-        wanted: list[str] = []
-        if topic_id is not None:
-            topic, _ = knowledge.topic(topic_id, strict=False)
-            wanted = [ref.id for ref in topic.quantities]
-        configs = [knowledge.config(entry.id) for entry in knowledge.configs()]
-        runs = knowledge.runs()
-    rows = [
-        _config_row(
-            config,
-            [run for run in runs if run.config == config.id],
-            wanted,
-            knowledge,
-            workdir,
-        )
-        for config in configs
-    ]
-    return sorted(
-        rows,
-        key=lambda row: (
-            len(row["missing"]),
-            _STATUS_ORDER.index(row["status"]),
-            row["id"],
-        ),
-    )
 
 
 @effects.tool(toolset, touches=frozenset())

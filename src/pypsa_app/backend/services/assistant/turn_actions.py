@@ -87,7 +87,7 @@ async def start_session_run(  # noqa: PLR0913 the fields of one run request
 
     The run is in place for a registered project, and the session's monitor is armed
     over it. From the change stage the run is linked to the open study, and
-    `reference` names the registered run the study starts from.
+    `reference` names the Katalog run the study starts from.
     """
     require(access, ProjectRole.EDITOR)
     _check_text("configfile", configfile, shortest=1, longest=CONFIGFILE_MAX)

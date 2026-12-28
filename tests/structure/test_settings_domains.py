@@ -18,6 +18,7 @@ def test_domain_declaration_order() -> None:
         "infra",
         "auth",
         "networks",
+        "katalog",
         "runs",
         "agent",
         "billing",

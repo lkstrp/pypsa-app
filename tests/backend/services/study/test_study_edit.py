@@ -7,11 +7,13 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from sqlalchemy import select
 
+from pypsa_app.backend.agent.bundle_review_tools import _verdict_lines
 from pypsa_app.backend.errors import ForbiddenError, UnprocessableError
 from pypsa_app.backend.models import AgentSession, Project, ProjectRole, Study, User
 from pypsa_app.backend.schemas.study import Bundle
 from pypsa_app.backend.services.study import edit
 from tests.support.knowledge import FIXTURE_TREE
+from tests.support.settings import settings_override
 from tests.support.study import (
     GOOD_SPECS,
     bundle_doc,
@@ -191,6 +193,24 @@ def test_check_study_reports_stage_both_verdicts_and_passed(env) -> None:
     assert bad.bundle is not None
     assert bad.bundle.failed
     assert not bad.specs.failed
+
+
+def test_an_unchecked_reference_does_not_pass_and_reaches_the_reviewer(env) -> None:
+    db, user, project, session, study = env
+    settle_all(db, study)
+    settings_override(katalog={"url": ""})
+    edit.write_bundle(
+        db, editor_access(project, user), session, _bundle(reference="base")
+    )
+
+    checked = edit.check_study(db, session)
+
+    assert checked.passed is False
+    assert not checked.bundle.failed
+    [line] = [
+        line for line in _verdict_lines(checked.bundle) if "reference-unchecked" in line
+    ]
+    assert line.startswith("[UNCHECKED]")
 
 
 def test_check_study_fails_on_specs_at_scoping(env) -> None:

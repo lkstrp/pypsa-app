@@ -16,7 +16,10 @@ from pypsa_app.backend.models import (
     StudyRun,
     User,
 )
+from pypsa_app.backend.services.katalog import attach
 from pypsa_app.backend.services.study.gate import gate
+from tests.support.hubstore import private_bucket  # noqa: F401
+from tests.support.katalog import FakeKatalog, katalog, publish_reference  # noqa: F401
 from tests.support.knowledge import FIXTURE_TREE
 from tests.support.study import (
     CHANGE_KEY,
@@ -31,6 +34,7 @@ from tests.support.study import (
     study_for,
     study_run,
 )
+from tests.support.users import editor_access
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -122,20 +126,22 @@ def test_a_profiled_project_passes_a_cited_carrier_at_l1(
     assert "lever-match" in _codes(gated.verdict, "pass")
 
 
-def test_a_reference_is_resolved_and_its_config_handed_on(
-    db: Session, tmp_path: Path
+def test_a_reference_is_resolved_and_handed_on(
+    db: Session,
+    tmp_path: Path,
+    katalog: FakeKatalog,  # noqa: F811
+    private_bucket: None,  # noqa: F811
 ) -> None:
-    project, study = _study(db, tmp_path, bundle_doc(reference="alpha-base"))
+    publish_reference(katalog, tmp_path / "katalog")
+    project, study = _study(db, tmp_path, bundle_doc(reference="base"))
 
     missing = gate(db, study, project)
-    solved = Path(project.path) / "results/alpha-base/networks/solved_2030.nc"
-    solved.parent.mkdir(parents=True)
-    solved.write_bytes(b"abc")
-    attached = gate(db, study, project)
+    attach.attach_run(db, editor_access(project), "base")
+    held = gate(db, study, project)
 
     assert fail_codes(missing.verdict) == ["reference-not-attached"]
-    assert not attached.verdict.failed, attached.verdict.fail_lines()
-    assert attached.reference_config == {"foresight": "myopic"}
+    assert not held.verdict.failed, held.verdict.fail_lines()
+    assert held.reference.run.config == {"foresight": "myopic"}
 
 
 def test_the_workflows_schema_decides_which_keys_exist(

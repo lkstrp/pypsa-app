@@ -19,9 +19,13 @@ writes are:
   `networks/<stem><suffix>`: a hardlink of the app's staged file or a copy of a user's, deliberately
   not git-excluded since it is the project's input and its per-upload name would only accumulate
   exclude lines);
+- `katalog/<run>/`, a run attached from the Katalog: read-only links to its networks and records,
+  its entry and its config. Snapshots include the folder, git history does not, and a run on a
+  cluster does not download it;
 - the [run folder](#run-folder) `runs/<run id>/` of each run, which stays when the project is
   deleted;
-- the idempotent `.pypsa-app/`, `*.record/`, `.script-*` and run folder lines in `.git/info/exclude`;
+- the idempotent `.pypsa-app/`, `*.record/`, `/katalog/`, `.script-*` and run folder lines in
+  `.git/info/exclude`;
 - the [history](#history) on `refs/pypsa-app/history`, with the git objects it needs;
 - after a run on a remote backend, the files that run produced, pulled newer-local-wins and never
   deleting anything local. This is the local-mode path: with a bucket configured, a cluster run
@@ -90,7 +94,7 @@ read the project can download its commits.
 A commit holds the tracked files and the new files the workflow's `.gitignore` and
 `.git/info/exclude` let through. In a registered directory, files the user's own HEAD tracks count as
 tracked, ignored or not. Left out are `.pypsa-app/`, `*.record/`, `.script-*`, untracked
-files under `networks/` and nested repositories. Beyond that, only an undo adds an ignored file, when it
+files under `networks/` and `katalog/` and nested repositories. Beyond that, only an undo adds an ignored file, when it
 restores one the turn's commit deleted. Files are stored as they are on disk: no content filter, hook or
 global git setting applies. A file that is over the upload limit or that the app may not read
 refuses the commit, and a run dispatch with it, by name. A turn that edited files names it on its
@@ -117,10 +121,11 @@ A change to either file while the run is queued is undone at launch.
 The inputs are the files the commit does not hold, hashed from the workdir at dispatch: untracked
 files and retrieved files of the snapshot that are not on disk. Left out are
 `store.exclude_patterns`, `.pypsa-app/`, `.snakemake/`, `*.record/`, the run folders in `runs/`, the
-top-level `logs/` and `benchmarks/`, and the results folder apart from the run's own. Result hashes
-are not recorded. The app keeps the same list with the run (`GET /api/v1/runs/{id}/inputs`), and it
-outlives [retention](#eviction-and-retention) until the run is deleted. With a bucket, the file
-contents are kept while a study cites the run. Those of other runs follow normal snapshot retention.
+top-level `logs/`, `benchmarks/` and `katalog/`, and the results folder apart from the run's own.
+Result hashes are not recorded. The app keeps the same list with the run
+(`GET /api/v1/runs/{id}/inputs`), and it outlives [retention](#eviction-and-retention) until the run
+is deleted. With a bucket, the file contents are kept while a study cites the run. Those of other
+runs follow normal snapshot retention.
 
 A file over 100 GB that has no cached hash refuses the dispatch with 422. Hashing that takes over
 two minutes refuses it with 503 and keeps the hashes it has, so another try goes on from there.
