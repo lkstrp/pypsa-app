@@ -2,8 +2,9 @@
 
 Settings build in layers: field defaults, then stored overrides for fields that
 are not `boot` and not set by the environment, then the environment (process env
-and `.env`) on top. No setting is env-only by mode. Fields are keyed by dotted
-name, `<domain>.<field>`, and built as `Settings(**nest(...))`.
+and the env file `PYPSA_APP_ENV_FILE` names) on top. No setting is env-only by
+mode. Fields are keyed by dotted name, `<domain>.<field>`, and built as
+`Settings(**nest(...))`.
 """
 
 import logging
@@ -55,7 +56,11 @@ class PendingRestartError(Exception):
 
 
 def _build(flat: Mapping[str, Any]) -> Settings:
-    return Settings(**nest(flat))
+    """Build over the base, which already holds what the named env file set.
+
+    The file is not read again, so it may be gone by now.
+    """
+    return Settings(_env_file=(), **nest(flat))
 
 
 def current() -> Settings:
@@ -78,7 +83,7 @@ def install(instance: Settings) -> None:
 
 
 def boot_base() -> Settings:
-    """Build the settings from process env and `.env` and install them."""
+    """Build the settings from process env and the named env file and install them."""
     instance = Settings()
     install(instance)
     return instance

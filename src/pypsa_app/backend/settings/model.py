@@ -4,6 +4,7 @@ Mode becomes policy only here, as derived values and properties on `Settings`.
 """
 
 import logging
+import os
 import urllib.parse
 from collections.abc import Mapping
 from pathlib import Path
@@ -120,6 +121,23 @@ class _EmptyFeedbackSink(PydanticBaseSettingsSource):
 
 _RENAMED_KEY = "__renamed_env__"
 
+# Not a field, so setting it inside the env file has no effect.
+_ENV_FILE_VAR = f"{ENV_PREFIX}ENV_FILE"
+
+
+def _named_env_file() -> Path | None:
+    """Return the file `PYPSA_APP_ENV_FILE` names, None when it is unset or empty."""
+    name = os.environ.get(_ENV_FILE_VAR)
+    if not name:
+        return None
+    path = Path(name)
+    # pydantic-settings would skip a missing file and start on the wrong settings.
+    # A pipe yields its content once, and every process builds its own settings.
+    if not path.is_file():
+        msg = f"{_ENV_FILE_VAR} names {name!r}, which is not a regular file"
+        raise ValueError(msg)
+    return path
+
 
 class _RenamedEnv(PydanticBaseSettingsSource):
     """Hands `refuse_renamed_env` the pre-rename env names set in the env or dotenv.
@@ -158,7 +176,6 @@ class Settings(BaseSettings):
         env_prefix=ENV_PREFIX,
         env_nested_delimiter="_",
         env_nested_max_split=1,
-        env_file=".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
@@ -177,24 +194,26 @@ class Settings(BaseSettings):
         dotenv_settings: PydanticBaseSettingsSource,
         file_secret_settings: PydanticBaseSettingsSource,
     ) -> tuple[PydanticBaseSettingsSource, ...]:
-        """Keep an empty feedback sink: it turns feedback off. Refuse old env names."""
-        env_file = cast("DotEnvSettingsSource", dotenv_settings).env_file
+        """Add the named env file, the empty feedback sink and the old-name refusal."""
+        dotenv = cast("DotEnvSettingsSource", dotenv_settings)
+        if dotenv.env_file is None and (named := _named_env_file()) is not None:
+            dotenv = DotEnvSettingsSource(settings_cls, env_file=named)
         return (
             init_settings,
             _RenamedEnv(
                 settings_cls,
                 cast("EnvSettingsSource", env_settings),
-                cast("DotEnvSettingsSource", dotenv_settings),
+                dotenv,
             ),
             env_settings,
             _EmptyFeedbackSink(
                 settings_cls, EnvSettingsSource(settings_cls, env_ignore_empty=False)
             ),
-            dotenv_settings,
+            dotenv,
             _EmptyFeedbackSink(
                 settings_cls,
                 DotEnvSettingsSource(
-                    settings_cls, env_file=env_file, env_ignore_empty=False
+                    settings_cls, env_file=dotenv.env_file, env_ignore_empty=False
                 ),
             ),
             file_secret_settings,

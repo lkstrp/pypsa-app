@@ -12,6 +12,7 @@ import time
 import uuid
 from dataclasses import replace
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
 import pytest
 from sqlalchemy import select, update
@@ -52,6 +53,9 @@ from tests.worker.loop.helpers import (
     _running,
     _worker,
 )
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 async def test_an_enqueue_wakes_the_worker_before_the_poll(engine_db) -> None:
@@ -850,11 +854,32 @@ async def test_the_default_spawner_runs_the_child_module(
 
     assert seen["argv"] == [
         sys.executable,
+        "-P",
         "-m",
         "pypsa_app.worker.child",
         "reconcile",
         str(job.ref_id),
     ]
+
+
+async def test_the_job_child_imports_nothing_from_the_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    markers = [tmp_path / "pypsa_app_imported", tmp_path / "pydantic_imported"]
+    planted = [tmp_path / "pypsa_app" / "__init__.py", tmp_path / "pydantic.py"]
+    planted[0].parent.mkdir()
+    for module, marker in zip(planted, markers, strict=True):
+        module.write_text(f"open({str(marker)!r}, 'w').close()\n")
+    monkeypatch.chdir(tmp_path)
+
+    child = await loop.spawn_child(
+        Job(id=uuid.uuid4(), kind="unknown", ref_id=uuid.uuid4())
+    )
+    returncode = await asyncio.wait_for(child.wait(), timeout=120)
+
+    # 2 is the installed child's usage error for a kind it does not know.
+    assert returncode == 2
+    assert [marker.name for marker in markers if marker.exists()] == []
 
 
 async def test_a_child_exiting_zero_with_its_job_open_is_released_for_reclaim(

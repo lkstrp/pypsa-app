@@ -22792,20 +22792,8 @@
   },
   "/api/v1/settings/agent-models": {
    "get": {
-    "description": "Return the endpoint's catalogue merged with the curated rows.",
+    "description": "Return the stored curated models, without calling the endpoint.",
     "operationId": "get_agent_models_api_v1_settings_agent_models_get",
-    "parameters": [
-     {
-      "in": "query",
-      "name": "refresh",
-      "required": false,
-      "schema": {
-       "default": false,
-       "title": "Refresh",
-       "type": "boolean"
-      }
-     }
-    ],
     "responses": {
      "200": {
       "content": {
@@ -22816,16 +22804,6 @@
        }
       },
       "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
      }
     },
     "summary": "Get Agent Models",
@@ -22869,6 +22847,28 @@
      }
     },
     "summary": "Patch Agent Model",
+    "tags": [
+     "settings"
+    ]
+   }
+  },
+  "/api/v1/settings/agent-models/refresh": {
+   "post": {
+    "description": "Fetch and probe the endpoint's models and return them with the curated rows.",
+    "operationId": "refresh_agent_models_api_v1_settings_agent_models_refresh_post",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AgentModelsResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Refresh Agent Models",
     "tags": [
      "settings"
     ]

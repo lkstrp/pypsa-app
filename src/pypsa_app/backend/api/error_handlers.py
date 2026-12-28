@@ -10,6 +10,7 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 
+from pypsa_app.backend.api.framing import FRAMING_HEADERS
 from pypsa_app.backend.errors import DomainError, recordstats_status
 from pypsa_app.backend.observability.correlation import (
     REQUEST_ID_HEADER,
@@ -83,11 +84,15 @@ def install_exception_handlers(app: FastAPI) -> None:
         # middleware's frame has already unwound. The var survives that
         # unwind, so it is still readable here.
         request_id = request_id_var.get()
+        # FramingMiddleware's frame is gone too, so its headers are added here.
+        headers = dict(FRAMING_HEADERS)
+        if request_id:
+            headers[REQUEST_ID_HEADER] = request_id
         return JSONResponse(
             status_code=500,
             content={
                 "detail": "An internal server error occurred",
                 "request_id": request_id,
             },
-            headers={REQUEST_ID_HEADER: request_id} if request_id else None,
+            headers=headers,
         )

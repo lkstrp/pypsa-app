@@ -40,6 +40,8 @@ import {
   useTestAgentConnection,
   useUpdateAgentModel,
   useSyncAgentLLM,
+  useRefreshAgentModels,
+  useIsRefreshingAgentModels,
   useWriteSetting,
 } from "@/lib/api/queries"
 import { ApiError } from "@/lib/api/errors"
@@ -448,7 +450,9 @@ function TierMap({ models }: { models: AgentModelEntry[] }) {
 }
 
 export function AgentModelsPanel() {
-  const { data, isPending, isFetching, refetch } = useAgentModels()
+  const { data, isPending, isFetching } = useAgentModels()
+  const refresh = useRefreshAgentModels()
+  const refreshing = useIsRefreshingAgentModels() || isFetching
   const [search, setSearch] = useState("")
   const [enabledOnly, setEnabledOnly] = useState(false)
   const [openOverrides, setOpenOverrides] = useState<Record<string, boolean>>({})
@@ -492,10 +496,7 @@ export function AgentModelsPanel() {
   }
   const defaultOpen = defaultOpenRef.current ?? new Map<string, boolean>()
 
-  const onRefresh = async () => {
-    const result = await refetch()
-    if (result.error) showApiError(result.error)
-  }
+  const onRefresh = () => refresh.mutate(undefined, { onError: showApiError })
 
   return (
     <div className="flex flex-col gap-8">
@@ -542,8 +543,8 @@ export function AgentModelsPanel() {
                 <ToggleGroupItem value="all">All</ToggleGroupItem>
                 <ToggleGroupItem value="enabled">Enabled</ToggleGroupItem>
               </ToggleGroup>
-              <Button variant="outline" size="sm" onClick={onRefresh} disabled={isFetching}>
-                {isFetching ? (
+              <Button variant="outline" size="sm" onClick={onRefresh} disabled={refreshing}>
+                {refreshing ? (
                   <Loader2 className="size-3.5 animate-spin" />
                 ) : (
                   <RefreshCw className="size-3.5" />

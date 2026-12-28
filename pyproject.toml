@@ -24,6 +24,8 @@ dependencies = [
     "uvicorn[standard]>=0.49.0,<0.53",
     "pydantic[email]>=2.13.4,<3",
     "pydantic-settings>=2.14.2,<3",
+    # 1.2 added PYTHON_DOTENV_DISABLED, set in pypsa_app/__init__.py.
+    "python-dotenv>=1.2,<2",
     "sqlalchemy>=2.0.51,<3",
     # The turn log's Redis stream (services/assistant/session_log.py imports it in every mode).
     "redis>=6.4,<9",

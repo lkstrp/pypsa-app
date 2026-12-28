@@ -57,11 +57,9 @@ const back = () => act(async () => void (await navigate(-1)))
 
 async function setup(version: typeof VERSION) {
   http.route("/api/v1/settings/instance", { categories: [], fields: [] })
-  http.route("/api/v1/settings/agent-models", {
-    error: null,
-    bootstrap_refusal: null,
-    models: [],
-  })
+  const empty = { error: null, bootstrap_refusal: null, models: [] }
+  http.route("/api/v1/settings/agent-models", empty)
+  http.route("/api/v1/settings/agent-models/refresh", empty)
   http.route("/api/v1/me/wallet", { currency: "EUR", gating: false })
   http.route("/api/v1/me/usage", {
     currency: "EUR",

@@ -2,11 +2,18 @@
  * The assistant's LLM configuration, the instance-wide connection and its
  * curated model catalogue.
  */
-import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import {
+  queryOptions,
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query"
 import { api, unwrap, unwrapSchema } from "../client"
 import { ApiError } from "../errors"
 import type {
   AgentConnectionTestRequest,
+  AgentModelsResponse,
   AgentModelUpdate,
   InstanceSettingsResponse,
   SettingField,
@@ -28,26 +35,83 @@ export function useTestAgentConnection() {
   })
 }
 
-/**
- * The endpoint's model catalogue merged with the curated rows. Requests a
- * refresh, so the first settings-page open and the refresh button
- * fetch the endpoint and bootstrap an empty table; plain reads never do.
- */
+/** Fetch, probe and store the endpoint's models. */
+const probeAgentModels = async (signal?: AbortSignal) =>
+  unwrap(await api.POST("/api/v1/settings/agent-models/refresh", { signal }))
+
+/** The stored models, probed when there are none. */
 const agentModelsQuery = () =>
   queryOptions({
     queryKey: settingsKeys.agentModels(),
-    queryFn: async ({ signal }) =>
-      unwrap(
-        await api.GET("/api/v1/settings/agent-models", {
-          signal,
-          params: { query: { refresh: true } },
-        }),
-      ),
-    staleTime: 60_000,
+    queryFn: async ({ signal }): Promise<AgentModelsResponse> => {
+      const stored = unwrap(await api.GET("/api/v1/settings/agent-models", { signal }))
+      if (stored.models.length > 0) return stored
+      try {
+        return await probeAgentModels(signal)
+      } catch (error) {
+        if (signal.aborted) throw error
+        // Answered as data, so the query's retry cannot probe again.
+        return { ...stored, error: error instanceof Error ? error.message : String(error) }
+      }
+    },
+    // A refetch would drop every listed model that is not stored.
+    staleTime: Infinity,
   })
 
 export function useAgentModels(opts?: ReadOptions) {
   return useQuery({ ...agentModelsQuery(), ...opts })
+}
+
+const refreshMutationKey = ["settings", "agent-models", "refresh"]
+
+/** Probe the endpoint again and cache the answer. */
+export function useRefreshAgentModels() {
+  const qc = useQueryClient()
+  const queryKey = settingsKeys.agentModels()
+  return useMutation({
+    mutationKey: refreshMutationKey,
+    scope: { id: "agent-models-refresh" },
+    mutationFn: async () => {
+      await qc.cancelQueries({ queryKey })
+      qc.setQueryData(queryKey, await probeAgentModels())
+    },
+    onSettled: async () => {
+      // A failure may have cancelled the first load, so start it again.
+      if (qc.getQueryData(queryKey) === undefined) void qc.invalidateQueries({ queryKey })
+      // The capability counts the model a refresh seeds.
+      await qc.invalidateQueries({ queryKey: authKeys.version() })
+    },
+  })
+}
+
+/** Whether any caller's refresh is running. */
+export function useIsRefreshingAgentModels() {
+  return useIsMutating({ mutationKey: refreshMutationKey }) > 0
+}
+
+/** A write answers with the stored rows only, so keep what only a probe's answer carries. */
+function mergeAgentModels(
+  cached: AgentModelsResponse,
+  answer: AgentModelsResponse,
+): AgentModelsResponse {
+  const stored = new Map(answer.models.map((m) => [m.id, m]))
+  const models = cached.models.map((m) => {
+    const row = stored.get(m.id)
+    stored.delete(m.id)
+    if (row) return { ...row, context_length: m.context_length, available: m.available }
+    return {
+      ...m,
+      enabled: false,
+      probe_status: null,
+      probe_message: null,
+      probe_checked_at: null,
+    }
+  })
+  return {
+    ...cached,
+    bootstrap_refusal: answer.bootstrap_refusal,
+    models: [...models, ...stored.values()],
+  }
 }
 
 /** Enable, disable or star one model. */
@@ -56,8 +120,11 @@ export function useUpdateAgentModel() {
   return useMutation({
     mutationFn: async (body: AgentModelUpdate) =>
       unwrap(await api.PATCH("/api/v1/settings/agent-models", { body })),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: settingsKeys.agentModels() })
+    onSuccess: (answer) => {
+      const queryKey = settingsKeys.agentModels()
+      const cached = qc.getQueryData<AgentModelsResponse>(queryKey)
+      if (cached) qc.setQueryData(queryKey, mergeAgentModels(cached, answer))
+      else qc.invalidateQueries({ queryKey })
       qc.invalidateQueries({ queryKey: authKeys.version() })
     },
     onError: showApiError,
@@ -85,12 +152,20 @@ function showUnlessRefused(error: unknown) {
   showApiError(error)
 }
 
-/** Refresh the model table, then `/version`, whose capability counts the model the refresh seeds. */
+/** Refresh the model table after a connection write, silently. */
 export function useSyncAgentLLM() {
   const qc = useQueryClient()
+  const { mutateAsync } = useRefreshAgentModels()
   return async () => {
-    await qc.fetchQuery({ ...agentModelsQuery(), staleTime: 0 }).catch(() => {})
-    await qc.invalidateQueries({ queryKey: authKeys.version() })
+    const queryKey = settingsKeys.agentModels()
+    const cached = qc.getQueryData(queryKey) !== undefined
+    try {
+      await mutateAsync()
+    } catch {
+      // The write may have dropped the stored models, so a cached list cannot stay.
+      // With none cached the refresh has already started the load again.
+      if (cached) await qc.invalidateQueries({ queryKey })
+    }
   }
 }
 

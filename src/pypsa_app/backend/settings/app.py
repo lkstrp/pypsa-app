@@ -183,9 +183,10 @@ class AppSettings(BaseModel):
     )
 
     cors_origins: str = Field(
-        default="http://localhost:5173,http://localhost:5174",
+        default="",
         description=(
-            "Comma-separated list of allowed CORS origins for the separate frontend"
+            "Comma-separated list of other origins a browser may call the API from. "
+            "Empty allows no other origin."
         ),
         json_schema_extra={
             "restricts": True,

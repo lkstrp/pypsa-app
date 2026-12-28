@@ -52,12 +52,13 @@ answers only requests whose Host header names `localhost`, `127.0.0.1`, `[::1]` 
 the explicit `--host` the CLI bound to, unless that is a wildcard. Any other Host
 gets a 400 before routing or identity resolution runs.
 
-The check is what stops DNS rebinding. A page whose domain is re-pointed at
+The check stops DNS rebinding and nothing else. A page whose domain is re-pointed at
 127.0.0.1 shares an origin with the API after the rebind, so CORS lets its requests
-through, but they still carry the page's own hostname. A wildcard bind (`0.0.0.0`,
-`::`) admits only the loopback names, and the CLI warns that LAN clients get a 400.
-Binding beyond loopback is not a supported way to share an instance; sharing needs
-server mode.
+through, but they still carry the page's own hostname. A network client chooses its
+own Host header, so the check does not keep it out. `pypsa-app` therefore refuses a
+non-loopback bind in local mode unless `--unsafe-network` is passed, and then every
+client that reaches the port gets the administrator's access. Binding beyond loopback
+is not a supported way to share an instance; sharing needs server mode.
 
 Server mode has no Host check. Its session cookies are bound to the real origin, so
 a rebound page carries no identity.

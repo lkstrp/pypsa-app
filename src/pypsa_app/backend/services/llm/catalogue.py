@@ -180,20 +180,21 @@ def _entry(
     )
 
 
-def list_models(
-    db: Session, connection: Connection | None, *, refresh: bool
+def list_models(db: Session) -> AgentModelsResponse:
+    """Return the curated rows and any stored refusal. No network call, no write."""
+    return _view(db, None, None)
+
+
+def refresh_models(db: Session, connection: Connection | None) -> AgentModelsResponse:
+    """Sync with the endpoint and return its list merged with the curated rows."""
+    if connection is None:
+        return list_models(db)
+    return _view(db, *sync(db, connection))
+
+
+def _view(
+    db: Session, fetched: list[FetchedModel] | None, error: str | None
 ) -> AgentModelsResponse:
-    """Return the curated rows, merged with the endpoint's list on `refresh`.
-
-    There is no network call otherwise.
-    """
-    fetched: list[FetchedModel] | None = None
-    error: str | None = None
-    if refresh:
-        if connection is None:
-            return AgentModelsResponse(models=[], bootstrap_refusal=None, error=None)
-        fetched, error = sync(db, connection)
-
     rows = {row.id: row for row in _rows(db)}
     table_empty = not rows
     entries: list[AgentModelEntry] = []
@@ -265,4 +266,4 @@ def update_model(
         db.delete(row)
         db.commit()
 
-    return list_models(db, connection, refresh=False)
+    return list_models(db)

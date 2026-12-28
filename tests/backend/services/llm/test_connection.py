@@ -8,9 +8,9 @@ from pypsa_app.backend.schemas.settings import AgentLLMSettingsUpdate
 from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.llm import (
     agent_capability,
-    agent_models,
     connection_settings,
     llm_settings,
+    refresh_agent_models,
     resolve_connection,
     save_and_test,
     save_connection,
@@ -164,7 +164,7 @@ def test_agent_models_refresh_merges_the_endpoint_listing(
         db, {"base_url": fakellm_endpoint.url, "api_key": "sk-test"}, actor="test"
     )
 
-    response = agent_models(db, refresh=True)
+    response = refresh_agent_models(db)
 
     by_id = {m.id: m for m in response.models}
     assert by_id[MODEL_ID].enabled is True
@@ -181,7 +181,7 @@ def test_agent_models_refresh_reports_a_refused_listing(
         db, {"base_url": fakellm_endpoint.url, "api_key": "sk-bad"}, actor="test"
     )
 
-    response = agent_models(db, refresh=True)
+    response = refresh_agent_models(db)
 
     assert response.models == []
     assert response.error is not None
@@ -189,6 +189,6 @@ def test_agent_models_refresh_reports_a_refused_listing(
 
 
 def test_agent_models_refresh_without_a_connection_is_empty(db: Session) -> None:
-    response = agent_models(db, refresh=True)
+    response = refresh_agent_models(db)
 
     assert (response.models, response.error) == ([], None)

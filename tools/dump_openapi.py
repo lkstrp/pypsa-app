@@ -8,6 +8,7 @@ regenerates the frontend types from the file.
 
 import json
 import logging
+import os
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -18,8 +19,8 @@ from pypsa_app.backend.settings import Settings
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# Explicit configs, not the developer .env, so the dump is deterministic.
-Settings.model_config["env_file"] = None
+# Explicit configs, not the developer's env file, so the dump is deterministic.
+os.environ.pop("PYPSA_APP_ENV_FILE", None)
 
 # Its mere existence, not its content, is what makes the server-mode app
 # mount the runs router the same way a real deployment's

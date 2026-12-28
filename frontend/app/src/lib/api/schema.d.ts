@@ -2161,7 +2161,7 @@ export interface paths {
         };
         /**
          * Get Agent Models
-         * @description Return the endpoint's catalogue merged with the curated rows.
+         * @description Return the stored curated models, without calling the endpoint.
          */
         get: operations["get_agent_models_api_v1_settings_agent_models_get"];
         put?: never;
@@ -2174,6 +2174,26 @@ export interface paths {
          * @description Enable or disable one model.
          */
         patch: operations["patch_agent_model_api_v1_settings_agent_models_patch"];
+        trace?: never;
+    };
+    "/api/v1/settings/agent-models/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Agent Models
+         * @description Fetch and probe the endpoint's models and return them with the curated rows.
+         */
+        post: operations["refresh_agent_models_api_v1_settings_agent_models_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/settings/instance": {
@@ -12523,9 +12543,7 @@ export interface operations {
     };
     get_agent_models_api_v1_settings_agent_models_get: {
         parameters: {
-            query?: {
-                refresh?: boolean;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -12539,15 +12557,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentModelsResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -12581,6 +12590,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_agent_models_api_v1_settings_agent_models_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentModelsResponse"];
                 };
             };
         };

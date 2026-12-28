@@ -180,8 +180,9 @@ def generate_env() -> str:
     lines = [
         "# Copy this file to .env and adjust values as needed.",
         "# This template configures a server-mode deployment (the compose stack).",
-        "# Local mode reads the same names from .env or the environment, and",
-        "# docs/configuration.md gives each name's scope.",
+        "# Local mode reads the same names from the environment or an env file, and",
+        "# docs/configuration.md gives each name's scope. No file is read unless",
+        "# --env-file or PYPSA_APP_ENV_FILE names one.",
         "",
     ]
     for cat, specs in grouped_fields().items():
@@ -208,6 +209,13 @@ def generate_docs() -> str:
         "# Configuration Reference",
         "",
         "Environment variables for PyPSA App.",
+        "",
+        (
+            "No env file is read unless `--env-file` or `PYPSA_APP_ENV_FILE` names "
+            "one. The process environment outranks the file. The file supplies only "
+            "the app's own settings: set any other variable, such as `OTEL_*` or one "
+            "a backends file references, in the process environment."
+        ),
         "",
         (
             "The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus "
