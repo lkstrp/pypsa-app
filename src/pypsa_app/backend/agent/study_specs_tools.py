@@ -22,12 +22,20 @@ _family_instructions = family.instructions(toolset, available)
 
 
 def instructions(ctx: RunContext[TurnDeps]) -> str | None:
-    """Return the family text, then the study's specs once there is a block."""
+    """Return the family text, the study's path where scoping, then its specs."""
     text = _family_instructions(ctx)
-    specs = ctx.deps.project.specs_block
-    if text is None or specs is None:
+    if text is None:
         return text
-    return f"{text}\n\n{TREE.render('study-specs', specs=specs)}"
+    on_change_path = ctx.deps.project.change_path
+    if on_change_path is not None:
+        path = (
+            TREE.render("path-change") if on_change_path else TREE.render("path-bundle")
+        )
+        text = f"{text}\n\n{path}"
+    specs = ctx.deps.project.specs_block
+    if specs is not None:
+        text = f"{text}\n\n{TREE.render('study-specs', specs=specs)}"
+    return text
 
 
 def _fail_lines(verdict: dict[str, Any] | None) -> list[str]:

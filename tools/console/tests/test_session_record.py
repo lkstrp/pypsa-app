@@ -233,3 +233,32 @@ def test_a_report_tool_moves_the_stage_without_a_recorded_result(
     conversation = SimpleNamespace(turns=[SimpleNamespace(items=items)])
 
     assert _stage(conversation) == stage  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("names", "stage"),
+    [
+        (["study_change", "run_config"], "run"),
+        (["study_change", "run_config", "study_results", "create_report"], "results"),
+        (["run_config"], "scoping"),
+        (["study_change", "chat", "run_config"], "scoping"),
+    ],
+    ids=["run", "results", "no-study", "left"],
+)
+def test_a_run_from_the_change_stage_moves_the_stage(
+    names: list[str], stage: str
+) -> None:
+    items = [ToolCall(call_id=n, span_id=None, name=n, result=None) for n in names]
+    conversation = SimpleNamespace(turns=[SimpleNamespace(items=items)])
+
+    assert _stage(conversation) == stage  # type: ignore[arg-type]
+
+
+def test_a_refused_run_leaves_the_stage() -> None:
+    items = [
+        ToolCall(call_id="a", span_id=None, name="study_change", result=None),
+        ToolCall(call_id="b", span_id=None, name="run_config", failed=True),
+    ]
+    conversation = SimpleNamespace(turns=[SimpleNamespace(items=items)])
+
+    assert _stage(conversation) == "scoping"  # type: ignore[arg-type]

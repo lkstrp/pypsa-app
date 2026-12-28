@@ -229,7 +229,7 @@ async def test_interview_loop_walks_policy_to_post_oracle(
     await evaluate_monitors(MemorySessionLog())
     db.refresh(monitor)
     text = outcome_text(db, monitor)
-    assert "Bundle verdict: pass" in text
+    assert "Study verdict: pass" in text
 
     post_run = await study_specs_tools.check_study(run_context(deps))
     assert post_run["stage"] == "post-oracle"

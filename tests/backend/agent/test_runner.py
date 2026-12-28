@@ -32,6 +32,7 @@ def test_runners_hold_the_chat_agent_and_a_job_runner() -> None:
     assert set(chat.agents) == {
         "chat",
         "study_scope",
+        "study_change",
         "study_bundle",
         "study_results",
         "diagnosis",

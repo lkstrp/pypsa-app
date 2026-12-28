@@ -7,6 +7,7 @@ import pytest
 
 from pypsa_app.backend.models import Project, Run
 from pypsa_app.backend.services.runs.folder import run_folder_for, run_folder_of
+from tests.support.study import nested_aliases
 
 
 def _run(
@@ -101,10 +102,8 @@ def test_the_folder_is_read_across_the_config_layers(tmp_path: Path) -> None:
 
 def test_nested_aliases_in_the_project_configs_do_not_hang(tmp_path: Path) -> None:
     # Merging the two files takes 2**60 steps.
-    lines = ["l0: &l0 {a: 1}"]
-    lines += [f"l{i}: &l{i} {{a: *l{i - 1}, b: *l{i - 1}}}" for i in range(1, 60)]
     for name in ("config.default.yaml", "config.yaml"):
-        _project_config(tmp_path, name, "\n".join(lines) + "\n")
+        _project_config(tmp_path, name, nested_aliases(60))
 
     assert run_folder_of(_run(tmp_path, "run:\n  name: test\n")) == "test"
 

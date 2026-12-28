@@ -1,5 +1,29 @@
 {
   "$defs": {
+    "Change": {
+      "additionalProperties": false,
+      "description": "One config key a variation sets differently from its parent, and why.",
+      "properties": {
+        "key": {
+          "title": "Key",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value"
+        },
+        "why": {
+          "title": "Why",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "value",
+        "why"
+      ],
+      "title": "Change",
+      "type": "object"
+    },
     "RunFile": {
       "additionalProperties": false,
       "description": "One solved file of a run, relative to the checkout root.",
@@ -54,6 +78,13 @@
     "weather_year": {
       "title": "Weather Year",
       "type": "integer"
+    },
+    "changes": {
+      "items": {
+        "$ref": "#/$defs/Change"
+      },
+      "title": "Changes",
+      "type": "array"
     },
     "workflow_ref": {
       "anyOf": [

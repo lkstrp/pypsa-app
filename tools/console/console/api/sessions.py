@@ -202,8 +202,8 @@ def artifacts_view(conversation: Conversation) -> ArtifactsView:
 def run_views(conversation: Conversation) -> list[RunRefView]:
     """One view per run, from its first reference.
 
-    `close_study` names the run `submit_bundle` started, and the first carries
-    the name and the turn that started it.
+    `close_study` names the run `submit_bundle` or `run_config` started, and the
+    first carries the name and the turn that started it.
     """
     views: dict[str, RunRefView] = {}
     for turn in conversation.turns:

@@ -72,7 +72,7 @@ CHARTS_TEXT = Template(TREE.family("charts")).substitute(
 WRITING_TEXT = TREE.render("writing")
 PROJECT_ID = "11111111-1111-1111-1111-111111111111"
 
-STUDY_NODES = ("study_scope", "study_bundle", "study_results")
+STUDY_NODES = ("study_scope", "study_change", "study_bundle", "study_results")
 STUDY_TOOLS = {
     "settle_spec",
     "drop_spec",
@@ -371,8 +371,10 @@ async def test_study_tools_are_on_the_study_nodes_only(
     scope = await tool_names(deps, "study_scope")
     assert scope >= {"settle_spec", "drop_spec", "check_study"}
     assert not scope & {"write_bundle", "submit_bundle", "close_study"}
-    for node_id in ("study_bundle", "study_results"):
-        assert STUDY_TOOLS <= await tool_names(deps, node_id)
+    assert STUDY_TOOLS - {"close_study"} <= await tool_names(deps, "study_bundle")
+    results = await tool_names(deps, "study_results")
+    assert results >= {"settle_spec", "close_study"}
+    assert not results & {"write_bundle", "submit_bundle"}
 
 
 async def test_no_registered_tool_is_named_baseline(

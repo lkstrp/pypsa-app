@@ -57,6 +57,7 @@ def test_server_mode_reports_auth_and_sharing_settings(db: Session) -> None:
             "chat",
             "diagnosis",
             "study_bundle",
+            "study_change",
             "study_results",
             "study_scope",
         ),

@@ -1,6 +1,22 @@
 id: eu-power-3h-wy2010
 config: eu-power-3h
 weather_year: 2010
+changes:
+- key: run.name
+  value: eu-power-3h-wy2010
+  why: the run writes to its own folder
+- key: snapshots.start
+  value: '2010-01-01 00:00'
+  why: its weather year
+- key: snapshots.end
+  value: '2010-12-31 23:00'
+  why: its weather year
+- key: atlite.default_cutout
+  value: europe-2010-sarah3-era5
+  why: the cutout of its weather year
+- key: clustering.mode
+  value: custom_busmap
+  why: the regions are the 2013 run's, read from its busmap
 workflow_ref: b52ce08886476a9a7fc67ac137e8c435b770c598
 status: solved
 solved: 2026-12-01

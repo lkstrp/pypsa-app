@@ -72,6 +72,15 @@ class AgentSettings(BaseModel):
         json_schema_extra={"scope": "both", "editable": "live", "category": "Agent"},
     )
 
+    study_controls: bool = Field(
+        default=False,
+        description=(
+            "Keep the bundle, its gate and the reviewer in a study. Off, a study "
+            "makes its changes in the checkout and asks once before the run."
+        ),
+        json_schema_extra={"scope": "both", "editable": "live", "category": "Agent"},
+    )
+
     model_tiers: dict[Tier, str] = Field(
         default_factory=dict,
         description=(

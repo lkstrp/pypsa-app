@@ -4,6 +4,7 @@ from pydantic import Field, field_validator
 
 from contextgraph import Facts, StepView
 from pypsa_app.backend.graph._watch import Watching
+from pypsa_app.backend.services.study.facts import takes_change_path
 from pypsa_app.backend.services.study.topics import topic_ids
 
 
@@ -49,6 +50,29 @@ def specs_ready(_view: StepView, facts: Facts) -> bool:
     return bool(facts["specs_ready"])
 
 
+def change_ready(_view: StepView, facts: Facts) -> bool:
+    """Whether the specs pass and the study takes the change path."""
+    return specs_ready(_view, facts) and takes_change_path(
+        study_controls=bool(facts["study_controls"]),
+        exec_available=bool(facts["exec_available"]),
+    )
+
+
+def bundle_ready(_view: StepView, facts: Facts) -> bool:
+    """Whether the specs pass and the study takes the bundle path."""
+    return specs_ready(_view, facts) and not change_ready(_view, facts)
+
+
 def run_settled(_view: StepView, facts: Facts) -> bool:
     """Whether a submitted run of the open study has a verdict."""
     return bool(facts["run_settled"])
+
+
+def came_by_change(_view: StepView, facts: Facts) -> bool:
+    """Whether the open study's latest run came through the change stage."""
+    return facts["study_path"] == "change"
+
+
+def came_by_bundle(_view: StepView, facts: Facts) -> bool:
+    """Whether the open study's latest run came through the bundle stage."""
+    return facts["study_path"] == "bundle"

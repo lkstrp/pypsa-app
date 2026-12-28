@@ -42,8 +42,12 @@ from pypsa_app.backend.services.projects.history import (
 )
 from pypsa_app.backend.services.projects.publish import history_lock, request_publish
 from pypsa_app.backend.services.runs.control import cancel_run
-from pypsa_app.backend.services.runs.live import require_workdir_writable
+from pypsa_app.backend.services.runs.live import (
+    hold_off_runs,
+    require_workdir_writable,
+)
 from pypsa_app.backend.services.runs.status import TERMINAL_STATUSES
+from pypsa_app.backend.services.study.leftovers import relist_leftovers
 from pypsa_app.backend.workdir.git import (
     commit_subject,
     printable_path,
@@ -136,7 +140,7 @@ def undo_turn(
         # A document deleted meanwhile rolls the lock back and drops the row lock.
         record = _lock_unless_undone(db, row)
         if restores_files:
-            _hold_off_runs(db, project)
+            hold_off_runs(db, project)
             restored = _revert_files(db, access, row, card, changes, undone)
             # What was put back is no longer a change the turn has to claim.
             paths = {p: at for p, at in record["paths"].items() if p not in restored}
@@ -176,17 +180,6 @@ def _require_last_reply(session: AgentSession, row: AgentMessage) -> None:
     if reply is None or reply.id != row.id:
         msg = "Only the last reply can be undone"
         raise ConflictError(msg)
-
-
-def _hold_off_runs(db: Session, project: Project) -> None:
-    """Refuse a live run and keep a new one out until the transaction ends."""
-    # A run is inserted under this row lock.
-    db.scalar(select(Project.id).where(Project.id == project.id).with_for_update())
-    try:
-        require_workdir_writable(db, project)
-    except ConflictError:
-        db.rollback()
-        raise
 
 
 def _unrestored(card: ChangeCardPart, changes: TurnChanges) -> list[str]:
@@ -239,6 +232,11 @@ def _revert_files(
     if left := changes.paths.keys() - changed:
         uncommitted = left & pending_paths(project)
         undone.kept_files += sorted(map(printable_path, uncommitted))
+    records = db.scalars(
+        select(AgentMessage.turn_changes).where(AgentMessage.id.in_(attempts))
+    )
+    leftovers = {path for record in records if record for path in record["leftovers"]}
+    relist_leftovers(db, access, row.session, put_back & leftovers)
     return put_back
 
 

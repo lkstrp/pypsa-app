@@ -24,7 +24,7 @@ describe("RunMetaLine badges", () => {
       />,
     )
     expect(screen.getByText("exit 1")).toBeInTheDocument()
-    expect(screen.getByText("Bundle")).toBeInTheDocument()
+    expect(screen.getByText("Study")).toBeInTheDocument()
     expect(screen.getByText("no telemetry")).toBeInTheDocument()
   })
 
@@ -34,7 +34,7 @@ describe("RunMetaLine badges", () => {
   ])("marks nothing and links no chat on a clean run with %j", (clean) => {
     render(<RunMetaLine run={{ ...RUN, study_id: null, ...clean }} projectName={undefined} />)
     expect(screen.queryByText(/^exit /)).not.toBeInTheDocument()
-    expect(screen.queryByText("Bundle")).not.toBeInTheDocument()
+    expect(screen.queryByText("Study")).not.toBeInTheDocument()
     expect(screen.queryByText("no telemetry")).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /dispatched from chat/i })).not.toBeInTheDocument()
   })

@@ -78,14 +78,14 @@ async def test_card_index_is_byte_stable_across_turns_of_a_session(
     assert first[:end] == second[:end]
 
 
-async def test_retrieval_discipline_reaches_the_model_request(
+async def test_the_own_case_flow_reaches_the_model_request(
     instructions_for: Callable[[TurnInput], Awaitable[str]],
 ) -> None:
     instructions = await instructions_for(
         replace(_request(), knowledge=fixture_knowledge())
     )
 
-    assert "Retrieval discipline" in instructions
+    assert "The user's own case, step by step" in instructions
 
 
 @pytest.mark.parametrize(

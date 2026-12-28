@@ -256,6 +256,14 @@ def test_grep_consumers_finds_word_boundary_readers(tmp_path: Path) -> None:
     assert grep_consumers(tmp_path, "absent") == []
 
 
+def test_grep_consumers_finds_a_name_ending_in_a_symbol(tmp_path: Path) -> None:
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "a.py").write_text("x = opts['heat500+']\n")
+    (tmp_path / "scripts" / "b.py").write_text("x = opts['preheat500+']\n")
+
+    assert grep_consumers(tmp_path, "heat500+") == ["scripts/a.py"]
+
+
 # --- citations --------------------------------------------------------------------
 
 

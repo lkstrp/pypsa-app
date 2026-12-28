@@ -106,10 +106,11 @@ Every run gets `runs/<run id>/`, written by the app at dispatch:
   refuses the dispatch with 422.
 - `record.yaml` holds `id`, `name`, `command` (`snakemake` with the run folder's config and the
   run's arguments, without the other flags the app adds), `targets`, `snakemake_args`,
-  `config_source` (the config file the user picked, null for a study run), `image` (the guest image
-  digest, null where none is used or it is unknown) and `inputs`, one line per file as `{"path",
-  "size", "sha256"}`, or `{"path", "reason"}` for a file that cannot be hashed: `outside_root` (a
-  link leading outside the project), `dangling`, `special` or `invalid` (the name).
+  `config_source` (the config file the run was started with, null for a study's bundle run),
+  `image` (the guest image digest, null where none is used or it is unknown) and `inputs`, one line
+  per file as `{"path", "size", "sha256"}`, or `{"path", "reason"}` for a file that cannot be
+  hashed: `outside_root` (a link leading outside the project), `dangling`, `special` or `invalid`
+  (the name).
 
 A change to either file while the run is queued is undone at launch.
 

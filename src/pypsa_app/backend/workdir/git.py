@@ -73,6 +73,12 @@ _CHUNK_BYTES = 1 << 20
 _SMALL_BLOB_BYTES = 1 << 20
 _SPOOL_BYTES = 64 << 20
 
+_LFS_POINTER_BYTES = 1024
+_LFS_POINTER = re.compile(
+    rb"version https://git-lfs\.github\.com/spec/v1\n"
+    rb"oid sha256:([0-9a-f]{64})\nsize (\d+)\n"
+)
+
 _STATUS_MAP: dict[str, _Status] = {"A": "added", "M": "modified", "D": "deleted"}
 
 
@@ -609,6 +615,72 @@ def changed_paths(project: Project, from_tree: str, to_tree: str) -> set[str]:
         isolated=True,
     ).stdout
     return {p for p in out.split("\0") if p}
+
+
+def edited_paths(project: Project, from_tree: str, to_tree: str) -> set[str]:
+    """Return the paths that differ by more than what a checkout's filters change.
+
+    Leaves out files that differ in line endings alone, and a Git LFS file whose
+    pointer `from_tree` holds. Judged by the stored content, as running a filter
+    would run a command that the repo's config names.
+    """
+    out = _git(
+        project,
+        "diff-tree",
+        "-r",
+        "-z",
+        "--numstat",
+        "--no-renames",
+        "--ignore-cr-at-eol",
+        from_tree,
+        to_tree,
+        exact=True,
+        isolated=True,
+    ).stdout
+    paths = {line.split("\t", 2)[2] for line in out.split("\0") if line}
+    old, new = _tree_entries(project, from_tree), _tree_entries(project, to_tree)
+    return {
+        path
+        for path in paths
+        if path not in old
+        or path not in new
+        or old[path].mode != new[path].mode
+        # A submodule pin names no blob here.
+        or old[path].mode == "160000"
+        or not _is_lfs_content(project, old[path].sha, new[path].sha)
+    }
+
+
+def lfs_paths(project: Project, tree: str, paths: set[str]) -> set[str]:
+    """Return those of `paths` that `tree` holds as a Git LFS pointer only."""
+    return {
+        path
+        for path, entry in _tree_entries(project, tree).items()
+        if path in paths
+        and entry.mode != "160000"
+        and _lfs_pointer(project, entry.sha) is not None
+    }
+
+
+def _blob_size(project: Project, sha: str) -> int:
+    return int(_git(project, "cat-file", "-s", sha, isolated=True).stdout)
+
+
+def _lfs_pointer(project: Project, sha: str) -> re.Match[bytes] | None:
+    if _blob_size(project, sha) > _LFS_POINTER_BYTES:
+        return None
+    return _LFS_POINTER.fullmatch(_blob_bytes(project, sha))
+
+
+def _is_lfs_content(project: Project, pointer: str, content: str) -> bool:
+    """Whether blob `pointer` is the Git LFS pointer to what blob `content` holds."""
+    found = _lfs_pointer(project, pointer)
+    if found is None or int(found[2]) != _blob_size(project, content):
+        return False
+    with tempfile.TemporaryFile() as file:
+        _git(project, "cat-file", "blob", content, stdout=file, isolated=True)
+        file.seek(0)
+        return hashlib.file_digest(file, "sha256").hexdigest() == found[1].decode()
 
 
 def resolve_ref(project: Project, ref: str) -> str | None:

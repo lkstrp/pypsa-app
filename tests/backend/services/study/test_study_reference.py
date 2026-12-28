@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+import shutil
 from typing import TYPE_CHECKING
 
-from knowledge import KnowledgeError
+import yaml
+
+from knowledge import KnowledgeError, Registry
 from pypsa_app.backend.services.study.checks.reference import (
     check_reference,
     first_file,
     reference_config,
 )
-from tests.support.knowledge import fixture_knowledge
+from tests.support.knowledge import FIXTURE_TREE, fixture_knowledge
 from tests.support.study import fail_codes
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from knowledge.runs import RunEntry
     from pypsa_app.backend.schemas.study import Verdict
 
@@ -107,6 +112,21 @@ def test_the_reference_config_is_the_runs_config_mapping() -> None:
     assert reference_config(None, kb) is None
     assert reference_config("nope", kb) is None
     assert reference_config("alpha-base", None) is None
+
+
+def test_the_reference_config_carries_the_runs_own_changes(tmp_path: Path) -> None:
+    tree = tmp_path / "knowledge"
+    shutil.copytree(FIXTURE_TREE, tree)
+    card = tree / "models" / "alpha" / "runs" / "alpha-base.yaml"
+    change = {"key": "run.name", "value": "alpha-base", "why": "own folder"}
+    doc = yaml.safe_load(card.read_text()) | {"changes": [change]}
+    card.write_text(yaml.safe_dump(doc))
+    kb = Registry.open(tree).knowledge("alpha")
+
+    assert reference_config("alpha-base", kb) == {
+        "foresight": "myopic",
+        "run": {"name": "alpha-base"},
+    }
 
 
 def test_the_first_file_is_the_earliest_horizons() -> None:

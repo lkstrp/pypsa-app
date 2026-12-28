@@ -210,7 +210,8 @@ async def test_a_study_session_walks_through_its_stages(db: Session) -> None:
     _settle_run(db, run, "fail")
     stage, names, text = await next_turn()
     assert stage == "post-oracle"
-    assert {"submit_bundle", "close_study"} <= names
+    assert "close_study" in names
+    assert "submit_bundle" not in names
     assert check_study(db, session).stage == "post-oracle"
 
     stage, names, text = await next_turn(chat=True)

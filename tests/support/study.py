@@ -35,9 +35,15 @@ from pypsa_app.backend.schemas.study import (
     Verdict,
     VersionAnchor,
 )
+from pypsa_app.backend.services.assistant.graph import chat_engine, current_step
+from pypsa_app.backend.services.assistant.turn_actions import start_session_run
 from pypsa_app.backend.services.study.facts import study_facts
 from pypsa_app.backend.workdir.paths import run_config_path
-from tests.support.users import add_user
+from tests.support.agent_monitors import add_session
+from tests.support.knowledge import FIXTURE_TREE
+from tests.support.settings import EXEC_HOST_SETTINGS
+from tests.support.users import add_user, editor_access
+from tests.support.workdir import put_file
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -213,6 +219,13 @@ def registered_project(
     return project
 
 
+def nested_aliases(levels: int) -> str:
+    """YAML whose aliases double at each level, so its written-out size is 2**levels."""
+    lines = ["l0: &l0 {a: 1}"]
+    lines += [f"l{i}: &l{i} {{a: *l{i - 1}, b: *l{i - 1}}}" for i in range(1, levels)]
+    return "\n".join(lines) + "\n"
+
+
 def study_for(db: Session, session: AgentSession) -> Study:
     """A fresh open study of `session`."""
     study = Study(project_id=session.project_id, session_id=session.id)
@@ -229,6 +242,80 @@ def study_of(db: Session, project: Project) -> Study:
     db.add(session)
     db.commit()
     return study_for(db, session)
+
+
+STUDY_CONFIG_FILE = "config/study/mine.yaml"
+STUDY_SOLVED = "results/mine/networks/solved_2050.nc"
+STUDY_CONFIG: dict[str, Any] = {
+    "run": {"name": "mine"},
+    "renewable": {"onwind": {"capacity_per_sqkm": 4.0}},
+}
+
+
+def change_settings(*, controls: bool = False) -> dict[str, object]:
+    """Settings for a study with execution over the fixture knowledge."""
+    settings = path_settings(controls=controls, execution=True)
+    settings["app"] = {
+        "knowledge_dir": str(FIXTURE_TREE),
+        "default_model": MODEL,
+    }
+    return settings
+
+
+class ScopedStudy:
+    """A session of the `system` user at `study_scope`, its specs passing.
+
+    The project's checkout holds the study's config at `STUDY_CONFIG_FILE`.
+    """
+
+    def __init__(
+        self,
+        db: Session,
+        tmp_path: Path,
+        config: Any = STUDY_CONFIG,
+        *,
+        profiled: bool = True,
+    ) -> None:
+        self.db = db
+        self.user = db.scalar(select(User).where(User.username == "system"))
+        self.project = registered_project(
+            db,
+            self.user,
+            local_git_repo(tmp_path),
+            ALPHA_URL if profiled else FIXTURE_URL,
+        )
+        put_file(self.project, STUDY_CONFIG_FILE, yaml.safe_dump(config).encode())
+        self.session = add_session(db, self.user, self.project)
+        self.access = editor_access(self.project, self.user)
+        self.backend = add_backend(db).name
+        self.take("study_scope")
+        self.study = settle_all(
+            db, study_for(db, self.session), GOOD_SPECS if profiled else CORE_SPECS
+        )
+
+    def take(self, target: str, **fields: Any) -> None:
+        """Move the session to the stage `target`."""
+        step_id = current_step(self.db, self.session.id)
+        engine = chat_engine(self.db).open(str(self.session.id))
+        engine.take_next(step_id, target, fields, None)
+        self.db.commit()
+
+    async def start(self, **kwargs: Any) -> uuid.UUID:
+        """Start the study's config as `run_config` does, and return the run's id."""
+        started = await start_session_run(
+            self.db,
+            self.access,
+            self.session,
+            **{
+                "configfile": STUDY_CONFIG_FILE,
+                "reference": None,
+                "targets": None,
+                "snakemake_args": None,
+                "backend": self.backend,
+                **kwargs,
+            },
+        )
+        return started.run_id
 
 
 def study_run(
@@ -339,3 +426,18 @@ def stage_of(db: Session, session: AgentSession) -> str:
     if facts(str(session.id), "specs_ready"):
         return "pre-bundle"
     return "scoping"
+
+
+def path_settings(*, controls: bool, execution: bool) -> dict[str, object]:
+    """Settings for one study path setup.
+
+    Server mode on both database legs, since only there can execution be switched off.
+    """
+    return {
+        "mode": "server",
+        "agent": {"study_controls": controls},
+        "runs": {
+            **EXEC_HOST_SETTINGS["runs"],
+            "exec_runtime": "microvm" if execution else "disabled",
+        },
+    }

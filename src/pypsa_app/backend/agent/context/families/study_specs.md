@@ -4,7 +4,8 @@ the study's specs, one typed key per agreement, {value, why}, settled with
 default; `drop_spec` retracts a key the user takes back. The current specs
 render into your instructions every turn, so there is nothing to read. A
 confirmed fact that fits no key goes under notes, one sentence of intent,
-never a config key. Every `settle_spec` returns the specs verdict at the
+never a config key. An answer the user's words already imply is settled as
+such and said in prose, never asked. Every `settle_spec` returns the specs verdict at the
 current stage, and `check_study` reruns every check on demand: fix every
 [FAIL] finding before moving on; [WARN] findings are advisory.
 

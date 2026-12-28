@@ -342,7 +342,7 @@ One `console.evals.outcome.Outcome` per interview, stored as one `outcomes` row:
 | `status` | See "Status vocabulary" below |
 | `error` | The exception repr when `status` is `infra`, else `null` |
 | `turns_used` | User turns sent (a resume's own reply is not a turn) |
-| `bundle_produced` | Study: whether a `submit_bundle` tool call ever dispatched a run |
+| `bundle_produced` | Study: whether the study ever dispatched a run, by `submit_bundle` or by `run_config` on the change path |
 | `runs` | Study: one `RunRecord` per oracle run: id, terminal run status, parsed verdict, wall time |
 | `charts` | `chart` and `chart-ref` parts produced over the interview |
 | `checks` | Study: one `StudySnapshot` (stage, bundle review findings, `dry_run_ok`, `review_current`; or `null`) per stage - `scoping`, `pre-bundle`, `post-oracle` |
@@ -381,7 +381,7 @@ Ported from zygon's `evals/interviews/run.py` (the loop, closure assignment, out
 shape) and `user_sim.py` (persona template, closure blocks). What changed:
 
 - **The oracle is the runs pipeline**, not a shelled `bin/harness oracle` subprocess - the
-  settle event that resumes the chat after a `submit_bundle` dispatch carries the `run-ref`
+  settle event that resumes the chat after a `submit_bundle` or `run_config` dispatch carries the `run-ref`
   part naming the run (the dispatching turn itself carries none), and the run's terminal
   status and verdict are read back over the API instead of parsed from a JSON blob on disk.
 - **No gate or nudge loop.** zygon's driver ran the report/tracker contract checkers itself
@@ -394,7 +394,7 @@ shape) and `user_sim.py` (persona template, closure blocks). What changed:
 - **`DONE` replaces `SESSION COMPLETE`.** The sim's own sentinel for "I have what I need",
   since there is no consultant-side sentinel parser to match against.
 - **The verdict comes from the resume message**, not a driver-parsed `ORACLE RESULT:` line -
-  the app's `event`-role message text is matched against `Bundle verdict: <verdict>`
+  the app's `event`-role message text is matched against `Study verdict: <verdict>`
   directly, since the driver never shells the oracle itself.
 
 Not ported at all: `backends.py` CLI transports, `SESSION ABANDONED` (no consultant

@@ -5,7 +5,8 @@ Two strict YAML kinds under `models/<id>/`:
     configs/<config>.yaml   ConfigEntry: a model setup, a root with its config
                             mapping or a variation `based_on` a root with `changes`
     runs/<run name>.yaml    RunEntry: one execution of a config, its weather year,
-                            status and solved files with size and SHA-256
+                            what it `changes` on the config, status and solved
+                            files with size and SHA-256
 
 A run's name equals its folder under the checkout's `results/`. A config's status
 is derived from its runs (`config_status`). `Knowledge.configs()`, `.config()`,
@@ -129,6 +130,8 @@ class RunEntry(_Card):
     id: str
     config: str
     weather_year: int
+    # What this execution set differently from its config.
+    changes: list[Change] = Field(default_factory=list)
     workflow_ref: str | None = None
     status: RunStatus
     solved: date | None = None

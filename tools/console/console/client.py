@@ -28,11 +28,11 @@ if TYPE_CHECKING:
 
 _OPEN_STATUSES = frozenset({"queued", "streaming"})
 _TURN_POLL_INTERVAL = 1.0
-# The settle event's first line: `Bundle verdict: <verdict> (submission N)`.
+# The settle event's first line, `Study verdict: <verdict> (submission N)`.
 # A run also wakes the session mid-way (a job failed under --keep-going, a
 # monitor expired); those event rows carry no verdict and are not a resume.
-BUNDLE_VERDICT_RE = re.compile(
-    r"^Bundle verdict:\s*(pass|fail|infra-error)\b", re.MULTILINE
+STUDY_VERDICT_RE = re.compile(
+    r"^Study verdict:\s*(pass|fail|infra-error)\b", re.MULTILINE
 )
 _ALREADY_SET_UP = 409
 _CONFLICT = 409
@@ -133,8 +133,8 @@ class TurnResult(BaseModel):
     tool_calls: list[str]
     # Each tool-call's own summary, keyed by tool name - the last call wins when
     # a name repeats. Lets a caller tell a successful call apart from a
-    # rejected one without a second round trip, e.g. `_is_bundle_turn` reading
-    # whether `submit_bundle`'s summary carries a `run_id`.
+    # rejected one without a second round trip, e.g. `Interview` reading
+    # whether `submit_bundle`'s or `run_config`'s summary carries a `run_id`.
     tool_summaries: dict[str, str]
     # Every call in part order, with its id (for `AppClient.call`), agent and
     # parent, so a nested agent's calls can be shown under their dispatch.
@@ -277,7 +277,7 @@ def _find_resume(
     """Return the first unknown settle event whose paired assistant row is terminal.
 
     Returns the event's text, the run ids its own run-ref parts name, and
-    the paired assistant turn. An unknown event row without a bundle verdict
+    the paired assistant turn. An unknown event row without a study verdict
     (a mid-run wake) is skipped, not returned: the settle event comes later.
     """
     known_str = {str(k) for k in known}
@@ -286,7 +286,7 @@ def _find_resume(
             continue
         event_parts: list[dict[str, Any]] = row.get("parts", {}).get("parts", [])
         event_text = text_of(event_parts)
-        if BUNDLE_VERDICT_RE.search(event_text) is None:
+        if STUDY_VERDICT_RE.search(event_text) is None:
             continue
         if index + 1 >= len(rows):
             return None

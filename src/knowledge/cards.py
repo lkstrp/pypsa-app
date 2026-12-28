@@ -54,7 +54,7 @@ from knowledge.errors import KnowledgeError
 
 if TYPE_CHECKING:
     from knowledge.quantities import Quantity, Recipe, RecipeFile
-    from knowledge.runs import ConfigEntry, RunEntry
+    from knowledge.runs import Change, ConfigEntry, RunEntry
 
 CarrierBook = Literal["generation_conversion", "demand"]
 CARRIER_BOOKS: tuple[CarrierBook, ...] = get_args(CarrierBook)
@@ -770,16 +770,14 @@ class Knowledge:
             )
             raise KnowledgeError(msg)
         mapping = copy.deepcopy(parent.config)
-        for change in entry.changes:
-            node = mapping
-            *parents, leaf = change.key.split(".")
-            for part in parents:
-                key = _typed_key(node, part)
-                child = node.get(key)
-                if not isinstance(child, dict):
-                    child = node[key] = {}
-                node = child
-            node[_typed_key(node, leaf)] = copy.deepcopy(change.value)
+        _apply_changes(mapping, entry.changes)
+        return mapping
+
+    def run_config_mapping(self, name: str) -> dict[str, Any]:
+        """Return a run's config mapping with the run's own changes set on top."""
+        run = self.run(name)
+        mapping = self.config_mapping(run.config)
+        _apply_changes(mapping, run.changes)
         return mapping
 
     def runs(self) -> "list[RunEntry]":
@@ -1271,3 +1269,17 @@ def _typed_key(node: dict[Any, Any], part: str) -> Any:
     if part not in node and part.isascii() and part.isdigit() and int(part) in node:
         return int(part)
     return part
+
+
+def _apply_changes(mapping: dict[str, Any], changes: "list[Change]") -> None:
+    """Set each change's dotted key in `mapping`, in order."""
+    for change in changes:
+        node = mapping
+        *parents, leaf = change.key.split(".")
+        for part in parents:
+            key = _typed_key(node, part)
+            child = node.get(key)
+            if not isinstance(child, dict):
+                child = node[key] = {}
+            node = child
+        node[_typed_key(node, leaf)] = copy.deepcopy(change.value)

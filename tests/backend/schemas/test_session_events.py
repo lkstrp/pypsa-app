@@ -153,6 +153,7 @@ def test_session_summary_validates_a_session_row(engine_db: Session) -> None:
                 "chat",
                 "diagnosis",
                 "study_bundle",
+                "study_change",
                 "study_results",
                 "study_scope",
             ),

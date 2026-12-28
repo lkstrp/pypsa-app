@@ -25,8 +25,8 @@ class RunResolver(Protocol):
         """Every registered run of the model."""
         ...
 
-    def config_mapping(self, slug: str) -> dict[str, Any]:
-        """Return the config file content of one registered config."""
+    def run_config_mapping(self, name: str) -> dict[str, Any]:
+        """Return the config file content one registered run was solved with."""
         ...
 
 
@@ -49,7 +49,7 @@ def reference_config(
     if reference is None or runs is None:
         return None
     try:
-        return runs.config_mapping(runs.run(reference).config)
+        return runs.run_config_mapping(reference)
     except KnowledgeError:
         return None
 
@@ -63,7 +63,7 @@ def _check_named(
 ) -> None:
     try:
         run = runs.run(reference)
-        runs.config_mapping(run.config)
+        runs.run_config_mapping(reference)
     except KnowledgeError as e:
         verdict.fail("reference-unknown", f"reference '{reference}': {e}")
         return

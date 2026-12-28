@@ -2,7 +2,7 @@
  {
   "attributes": {
    "pypsa_app.branch_id": "main",
-   "pypsa_app.graph_hash": "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+   "pypsa_app.graph_hash": "0bd5a122c827889c1fd0f3dc6fb064241523d2f3d05ad5723d46ab3507f493f0",
    "pypsa_app.message_id": "3e550000-0000-4000-8000-000000000010",
    "pypsa_app.node_id": "chat",
    "pypsa_app.project_hash": "7e1ae7ae63e31500ca6c13553143f610",
@@ -37,7 +37,7 @@
   "attributes": {
    "pypsa_app.blocking": true,
    "pypsa_app.branch_id": "b1",
-   "pypsa_app.graph_hash": "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+   "pypsa_app.graph_hash": "0bd5a122c827889c1fd0f3dc6fb064241523d2f3d05ad5723d46ab3507f493f0",
    "pypsa_app.node_id": "diagnosis",
    "pypsa_app.outcome": "done",
    "pypsa_app.role": "node:diagnosis",
@@ -71,7 +71,7 @@
   "attributes": {
    "pypsa_app.blocking": false,
    "pypsa_app.branch_id": "b2",
-   "pypsa_app.graph_hash": "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+   "pypsa_app.graph_hash": "0bd5a122c827889c1fd0f3dc6fb064241523d2f3d05ad5723d46ab3507f493f0",
    "pypsa_app.node_id": "watch",
    "pypsa_app.role": "node:watch",
    "pypsa_app.session_id": "5e5510a0-0000-4000-8000-000000000005",
@@ -103,7 +103,7 @@
  {
   "attributes": {
    "pypsa_app.branch_id": "main",
-   "pypsa_app.graph_hash": "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+   "pypsa_app.graph_hash": "0bd5a122c827889c1fd0f3dc6fb064241523d2f3d05ad5723d46ab3507f493f0",
    "pypsa_app.message_id": "3e550000-0000-4000-8000-000000000011",
    "pypsa_app.node_id": "chat",
    "pypsa_app.project_hash": "7e1ae7ae63e31500ca6c13553143f610",
@@ -137,8 +137,10 @@
  {
   "attributes": {
    "pypsa_app.branch_id": "main",
+   "pypsa_app.fact.exec_available": true,
    "pypsa_app.fact.specs_ready": true,
-   "pypsa_app.graph_hash": "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+   "pypsa_app.fact.study_controls": true,
+   "pypsa_app.graph_hash": "0bd5a122c827889c1fd0f3dc6fb064241523d2f3d05ad5723d46ab3507f493f0",
    "pypsa_app.message_id": "3e550000-0000-4000-8000-000000000012",
    "pypsa_app.node_id": "study_scope",
    "pypsa_app.project_hash": "7e1ae7ae63e31500ca6c13553143f610",
@@ -174,7 +176,7 @@
   "attributes": {
    "pypsa_app.blocking": false,
    "pypsa_app.branch_id": "b2",
-   "pypsa_app.graph_hash": "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+   "pypsa_app.graph_hash": "0bd5a122c827889c1fd0f3dc6fb064241523d2f3d05ad5723d46ab3507f493f0",
    "pypsa_app.node_id": "watch",
    "pypsa_app.outcome": "done",
    "pypsa_app.role": "node:watch",
@@ -207,8 +209,10 @@
  {
   "attributes": {
    "pypsa_app.branch_id": "main",
+   "pypsa_app.fact.exec_available": true,
    "pypsa_app.fact.specs_ready": true,
-   "pypsa_app.graph_hash": "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+   "pypsa_app.fact.study_controls": true,
+   "pypsa_app.graph_hash": "0bd5a122c827889c1fd0f3dc6fb064241523d2f3d05ad5723d46ab3507f493f0",
    "pypsa_app.message_id": "3e550000-0000-4000-8000-000000000013",
    "pypsa_app.node_id": "study_scope",
    "pypsa_app.project_hash": "7e1ae7ae63e31500ca6c13553143f610",
@@ -244,7 +248,7 @@
   "attributes": {
    "pypsa_app.branch_id": "main",
    "pypsa_app.fact.run_settled": false,
-   "pypsa_app.graph_hash": "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+   "pypsa_app.graph_hash": "0bd5a122c827889c1fd0f3dc6fb064241523d2f3d05ad5723d46ab3507f493f0",
    "pypsa_app.message_id": "3e550000-0000-4000-8000-000000000014",
    "pypsa_app.node_id": "study_bundle",
    "pypsa_app.project_hash": "7e1ae7ae63e31500ca6c13553143f610",
@@ -280,7 +284,7 @@
   "attributes": {
    "pypsa_app.blocking": true,
    "pypsa_app.branch_id": "b3",
-   "pypsa_app.graph_hash": "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+   "pypsa_app.graph_hash": "0bd5a122c827889c1fd0f3dc6fb064241523d2f3d05ad5723d46ab3507f493f0",
    "pypsa_app.node_id": "bundle_review",
    "pypsa_app.outcome": "done",
    "pypsa_app.role": "node:bundle_review",
@@ -314,7 +318,7 @@
   "attributes": {
    "pypsa_app.blocking": false,
    "pypsa_app.branch_id": "b4",
-   "pypsa_app.graph_hash": "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+   "pypsa_app.graph_hash": "0bd5a122c827889c1fd0f3dc6fb064241523d2f3d05ad5723d46ab3507f493f0",
    "pypsa_app.node_id": "watch",
    "pypsa_app.role": "node:watch",
    "pypsa_app.session_id": "5e5510a0-0000-4000-8000-000000000005",
@@ -346,7 +350,7 @@
  {
   "attributes": {
    "pypsa_app.branch_id": "main",
-   "pypsa_app.graph_hash": "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+   "pypsa_app.graph_hash": "0bd5a122c827889c1fd0f3dc6fb064241523d2f3d05ad5723d46ab3507f493f0",
    "pypsa_app.message_id": "3e550000-0000-4000-8000-000000000015",
    "pypsa_app.node_id": "chat",
    "pypsa_app.project_hash": "7e1ae7ae63e31500ca6c13553143f610",
@@ -381,8 +385,10 @@
  {
   "attributes": {
    "pypsa_app.branch_id": "main",
+   "pypsa_app.fact.exec_available": true,
    "pypsa_app.fact.specs_ready": false,
-   "pypsa_app.graph_hash": "5a9e69d2e7adc8816d28de544652b3341dd7333f86f8e755f12fab4a90b9510c",
+   "pypsa_app.fact.study_controls": true,
+   "pypsa_app.graph_hash": "0bd5a122c827889c1fd0f3dc6fb064241523d2f3d05ad5723d46ab3507f493f0",
    "pypsa_app.message_id": "3e550000-0000-4000-8000-000000000016",
    "pypsa_app.node_id": "study_scope",
    "pypsa_app.project_hash": "7e1ae7ae63e31500ca6c13553143f610",

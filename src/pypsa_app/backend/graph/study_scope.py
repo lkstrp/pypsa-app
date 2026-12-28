@@ -1,7 +1,7 @@
 """The study_scope node: scope the user's case into settled specs."""
 
 from contextgraph import Interactive, Next, Spawn, Tier
-from pypsa_app.backend.graph._study import StudyStart, specs_ready
+from pypsa_app.backend.graph._study import StudyStart, bundle_ready, change_ready
 from pypsa_app.backend.graph._watch import WatchReport
 
 node = Interactive(
@@ -9,8 +9,12 @@ node = Interactive(
     title="Scope",
     tier=Tier.STANDARD,
     accepts=StudyStart,
-    facts=("specs_ready",),
-    next=(Next("study_bundle", when=specs_ready), Next("chat")),
+    facts=("specs_ready", "study_controls", "exec_available"),
+    next=(
+        Next("study_change", when=change_ready),
+        Next("study_bundle", when=bundle_ready),
+        Next("chat"),
+    ),
     description=(
         "Scopes the user's own case into settled specs, the first stage of a "
         "study. Take it once the user confirms they want their case modelled, "

@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 from typing import TYPE_CHECKING
 
 import pytest
+import yaml
 from sqlalchemy import select
 
 from pypsa_app.backend.errors import ForbiddenError, NotFoundError, UnprocessableError
 from pypsa_app.backend.jobs import queue
-from pypsa_app.backend.models import RunStatus, User
+from pypsa_app.backend.models import RunStatus, User, WorkdirWrite
 from pypsa_app.backend.services.networks.scan import scan
 from pypsa_app.backend.services.projects.attach import (
     SolvedFile,
@@ -121,6 +123,91 @@ def test_attach_places_the_network_its_record_and_the_input_files(
     # The staging folder of the attach is gone, and no placed file can be written.
     assert not any((root / ".pypsa-app" / "staging").iterdir())
     assert (root / SOLVED).stat().st_mode & 0o222 == 0
+
+
+def test_attach_writes_the_runs_config_as_a_file_a_new_run_starts_from(
+    db: Session, project: Project, shared: Path
+) -> None:
+    config = {"run": {"name": "alpha-base"}, "countries": ["DE"]}
+
+    out = attach_registered_run(
+        db,
+        editor_access(project),
+        MODEL,
+        _solved(shared),
+        reference=("alpha-base", config),
+    )
+
+    assert out.config_file == "config/reference/alpha-base.yaml"
+    written = yaml.safe_load((project_dir(project) / out.config_file).read_text())
+    assert written == config
+
+
+def test_attach_rewrites_the_reference_config_only_when_it_changes(
+    db: Session, project: Project, shared: Path
+) -> None:
+    def attach(countries: list[str]) -> int:
+        reference = ("alpha-base", {"countries": countries})
+        attach_registered_run(
+            db, editor_access(project), MODEL, [], reference=reference
+        )
+        return len(db.scalars(select(WorkdirWrite)).all())
+
+    assert attach(["DE"]) == 1
+    assert attach(["DE"]) == 1
+    assert attach(["FR"]) == 2
+
+
+def test_attach_refuses_a_reference_folder_linked_out_of_the_project(
+    db: Session, project: Project, shared: Path, tmp_path: Path
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (project_dir(project) / "config").mkdir(exist_ok=True)
+    (project_dir(project) / "config" / "reference").symlink_to(outside)
+
+    with pytest.raises(ForbiddenError):
+        attach_registered_run(
+            db, editor_access(project), MODEL, [], reference=("alpha-base", {"a": 1})
+        )
+
+    assert not any(outside.iterdir())
+
+
+def test_a_refused_reference_config_still_queues_the_placed_networks(
+    db: Session, project: Project, shared: Path, tmp_path: Path
+) -> None:
+    shutil.rmtree(shared / RECORD)
+    (project_dir(project) / "config").symlink_to(tmp_path)
+
+    with pytest.raises(ForbiddenError):
+        attach_registered_run(
+            db,
+            editor_access(project),
+            MODEL,
+            _solved(shared),
+            reference=("alpha-base", {"a": 1}),
+        )
+
+    assert queue.open_job(db, "reconcile", project.id) is not None
+
+
+@pytest.mark.parametrize("inside", [True, False], ids=["inside", "outside"])
+def test_attach_never_changes_the_target_of_a_linked_reference_config(
+    db: Session, project: Project, shared: Path, tmp_path: Path, *, inside: bool
+) -> None:
+    folder = project_dir(project) / "config" / "reference"
+    folder.mkdir(parents=True)
+    target = (project_dir(project) if inside else tmp_path) / "mine.yaml"
+    target.write_text("a: 0\n")
+    (folder / "alpha-base.yaml").symlink_to(target)
+
+    with contextlib.suppress(ForbiddenError):
+        attach_registered_run(
+            db, editor_access(project), MODEL, [], reference=("alpha-base", {"a": 1})
+        )
+
+    assert target.read_text() == "a: 0\n"
 
 
 def test_an_attached_network_is_ready_and_nothing_is_due(

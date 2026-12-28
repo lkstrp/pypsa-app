@@ -19,7 +19,7 @@ def test_an_admin_gets_the_graph_with_one_hash_across_requests(
 
     assert first.status_code == 200
     body = first.json()
-    assert len(body["nodes"]) == 7
+    assert len(body["nodes"]) == 8
     assert body["edges"]
     assert {n["model"] for n in body["nodes"]} == {"default-model", None}
     assert second.json()["hash"] == body["hash"]

@@ -143,7 +143,7 @@ async def test_submit_bundle_refusal_is_an_error_result_and_does_not_halt(
     assert deps.halt is None
 
 
-async def test_study_results_offers_submit_and_close_and_the_tools_refuse_early(
+async def test_study_results_offers_close_only_and_the_tools_refuse_early(
     env,
 ) -> None:
     db, *_rest, deps = env
@@ -153,7 +153,8 @@ async def test_study_results_offers_submit_and_close_and_the_tools_refuse_early(
     submitted = await study_bundle_tools.submit_bundle(run_context(deps))
     closed = await study_close_tools.close_study(run_context(deps), str(uuid.uuid4()))
 
-    assert {"submit_bundle", "close_study"} <= names
+    assert "close_study" in names
+    assert not {"write_bundle", "submit_bundle"} & names
     assert "bundle-missing" in submitted["error"]
     assert "error" in closed
     assert deps.halt is None

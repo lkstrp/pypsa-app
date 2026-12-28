@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from sqlalchemy import func, select, update
@@ -38,6 +39,7 @@ from pypsa_app.backend.services.documents import store
 from pypsa_app.backend.services.projects.members import ensure_owner
 from pypsa_app.backend.services.projects.template import bind_template
 from pypsa_app.backend.settings import settings
+from pypsa_app.backend.workdir.git import head_sha_at
 from pypsa_app.backend.workdir.paths import (
     ensure_app_dir,
     project_dir,
@@ -47,7 +49,6 @@ from pypsa_app.backend.workdir.paths import (
 if TYPE_CHECKING:
     import uuid
     from collections.abc import Callable, Sequence
-    from pathlib import Path
 
     from sqlalchemy import CursorResult
     from sqlalchemy.orm import Session
@@ -238,7 +239,9 @@ def create_project(
 def add_fork_project(db: Session, source: Project, owner: User) -> Project:
     """Return a provisioned copy of ``source``'s own fields owned by ``owner``, flushed.
 
-    The working directory and the copied rows are the fork service's to add.
+    The working directory and the copied rows are the fork service's to add. The copy
+    of a registered folder is pinned at its `HEAD`, so the user's commits are part of
+    the workflow there too.
     """
     project = Project(
         name=f"{source.name[:248]} (fork)",
@@ -247,7 +250,9 @@ def add_fork_project(db: Session, source: Project, owner: User) -> Project:
         model_id=source.model_id,
         workflow_url=source.workflow_url,
         workflow_ref=source.workflow_ref,
-        workflow_sha=source.workflow_sha,
+        workflow_sha=source.workflow_sha
+        if source.path is None
+        else head_sha_at(Path(source.path)),
         workflow_error=source.workflow_error,
         template_id=source.template_id,
         source_state=source.source_state,

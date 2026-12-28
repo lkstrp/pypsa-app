@@ -647,6 +647,7 @@ async def attach_run_impl(deps: TurnDeps, run: str) -> dict[str, Any]:
     with family.model_facing():
         entry = knowledge.run(run)
         patterns = _input_patterns(knowledge, run)
+        reference = (run, knowledge.run_config_mapping(run))
     if entry.status != "solved" or not entry.files:
         msg = f"The run {run} is {entry.status} and has no solved files."
         raise ModelRetry(msg)
@@ -655,7 +656,7 @@ async def attach_run_impl(deps: TurnDeps, run: str) -> dict[str, Any]:
         attached = await calls.call(
             deps,
             lambda db, access: attach_registered_run(
-                db, access, model, files, patterns
+                db, access, model, files, patterns, reference, deps.message_id
             ),
             action="attach_run",
         )
@@ -676,7 +677,8 @@ async def attach_run(ctx: RunContext[TurnDeps], run: str) -> dict[str, Any]:
     `unconverted` are solved files that came without a record and convert in
     the background; `input_files` are the run's input files now in the project
     and `missing_inputs` the patterns of those this instance does not hold, so
-    figures of them cannot be drawn. The files are read-only.
+    figures of them cannot be drawn. The files are read-only. `config_file` is
+    the config the run was solved with, as a file a new run can start from.
 
     Args:
         run: A run's name from `find_runs`.

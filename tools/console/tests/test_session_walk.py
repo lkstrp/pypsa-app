@@ -222,7 +222,9 @@ async def test_edges_are_taken_open_or_closed_by_their_fact(
         ("watch", "spawn", "taken", ["s7"], None, None),
     ]
     assert _edges(steps["s9"]) == [
-        ("study_bundle", "next", "closed", [], "specs_ready", False),
+        # their conditions weigh several facts, so they name none
+        ("study_change", "next", "unknown", [], None, None),
+        ("study_bundle", "next", "unknown", [], None, None),
         ("chat", "next", "open", [], None, None),
         ("watch", "spawn", "open", [], None, None),
     ]
@@ -236,16 +238,16 @@ async def test_a_declared_fact_the_app_left_out_closes_its_edge(
 ) -> None:
     spans = load_fixture("walk_content")
     for span in spans:
-        span.attributes.pop("pypsa_app.fact.specs_ready", None)
+        span.attributes.pop("pypsa_app.fact.run_settled", None)
 
     steps = _steps(await _walk(console_app, spans, _definition()))
 
-    assert _edges(steps["s9"])[0] == (
-        "study_bundle",
+    assert _edges(steps["s5"])[0] == (
+        "study_results",
         "next",
         "closed",
         [],
-        "specs_ready",
+        "run_settled",
         None,
     )
 
@@ -264,7 +266,7 @@ async def test_a_fact_sent_as_json_text_is_decoded(
 
     steps = _steps(await _walk(console_app, spans))
 
-    assert steps["s9"]["facts"] == {"specs_ready": read}
+    assert steps["s9"]["facts"]["specs_ready"] == read
 
 
 async def test_a_condition_that_names_no_fact_is_unknown(
@@ -272,12 +274,19 @@ async def test_a_condition_that_names_no_fact_is_unknown(
 ) -> None:
     definition = _definition()
     for edge in definition.edges:
-        if edge.condition == "specs_ready":
+        if edge.condition == "run_settled":
             edge.condition = "looks_good"
 
     steps = _steps(await _walk(console_app, load_fixture("walk_content"), definition))
 
-    assert _edges(steps["s9"])[0] == ("study_bundle", "next", "unknown", [], None, None)
+    assert _edges(steps["s5"])[0] == (
+        "study_results",
+        "next",
+        "unknown",
+        [],
+        None,
+        None,
+    )
 
 
 async def test_without_the_stored_definition_there_are_no_edges(

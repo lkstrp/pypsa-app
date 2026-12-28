@@ -8,6 +8,7 @@ import pytest
 
 from knowledge import Registry
 from pypsa_app.backend.models import Project, WorkflowTemplate
+from pypsa_app.backend.services.projects.local import register_project_dir
 from pypsa_app.backend.services.projects.project import (
     add_fork_project,
     create_project,
@@ -17,10 +18,12 @@ from pypsa_app.backend.services.projects.workflow import (
 )
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import project_dir
+from tests.support.git import git
 from tests.support.hubstore import hub_bucket
 from tests.support.knowledge import FIXTURE_TREE
 from tests.support.settings import settings_override
-from tests.support.users import admin_user
+from tests.support.study import local_git_repo
+from tests.support.users import add_user, admin_user
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -139,3 +142,17 @@ def test_a_fork_keeps_the_binding(world) -> None:
 
     assert fork.template_id == template.id
     assert fork.source_state == "unfilled"
+
+
+def test_a_fork_of_a_registered_folder_is_pinned_at_its_head(
+    engine_db: Session, tmp_path: Path
+) -> None:
+    owner = add_user(engine_db)
+    repo = local_git_repo(tmp_path)
+    source = register_project_dir(engine_db, repo, owner)
+    git("commit", "-q", "--allow-empty", "-m", "own", cwd=repo)
+
+    fork = add_fork_project(engine_db, source, owner)
+
+    assert fork.workflow_sha == git("rev-parse", "HEAD", cwd=repo)
+    assert fork.workflow_sha != source.workflow_sha

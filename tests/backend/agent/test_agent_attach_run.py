@@ -4,11 +4,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 from pydantic_ai import ModelRetry
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from pypsa_app.backend.agent import exec_tools
 from pypsa_app.backend.agent.deps import TurnDeps
-from pypsa_app.backend.models import Project, RunStatus
+from pypsa_app.backend.models import Project, RunStatus, WorkdirWrite
 from pypsa_app.backend.settings import settings
 from tests.support.agent import run_context
 from tests.support.knowledge import fixture_knowledge
@@ -43,7 +46,7 @@ def _with_registered_run(deps: TurnDeps) -> Path:
 
 
 async def test_attach_run_brings_the_solved_file_and_the_input_files(
-    deps: TurnDeps,
+    engine_db: Session, deps: TurnDeps
 ) -> None:
     _with_registered_run(deps)
 
@@ -56,8 +59,13 @@ async def test_attach_run_brings_the_solved_file_and_the_input_files(
         "input_files": ["resources/alpha-base/base.csv"],
         "missing_inputs": ["data/*.geojson"],
         "already_there": [],
+        "config_file": "config/reference/alpha-base.yaml",
     }
     assert (_project_path(deps) / ALPHA_SOLVED).read_bytes() == b"abc"
+    config = _project_path(deps) / "config/reference/alpha-base.yaml"
+    assert yaml.safe_load(config.read_text()) == {"foresight": "myopic"}
+    written = engine_db.scalars(select(WorkdirWrite)).one()
+    assert written.message_id == deps.message_id
 
 
 async def test_attach_run_reports_a_run_the_instance_does_not_hold(

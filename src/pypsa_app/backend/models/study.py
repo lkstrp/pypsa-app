@@ -38,6 +38,14 @@ class Study(Base):
         TIMESTAMP, default=utcnow, onupdate=utcnow
     )
     closed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP, default=None)
+    # Set at the first attempt to list them, since a later one would take the
+    # study's own edits for leftovers.
+    leftovers_checked: Mapped[bool] = mapped_column(default=False)
+    # Workflow files that already differed when the study started, null until
+    # listed or when that failed.
+    leftover_edits: Mapped[list[str] | None] = mapped_column(
+        JSON(none_as_null=True), default=None
+    )
     # The run the study closed on, no FK so a deleted run keeps the history.
     result_run_id: Mapped[uuid.UUID | None] = mapped_column(default=None)
 

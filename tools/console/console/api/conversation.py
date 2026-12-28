@@ -41,7 +41,7 @@ _RETRY_SUFFIX = "Fix the errors and try again."
 _GROUP_OVER = 3
 _CHART_TOOLS = ("create_chart", "adjust_chart")
 _REPORT_TOOLS = ("save_document", "edit_report", "create_report")
-_RUN_TOOLS = ("submit_bundle", "close_study")
+_RUN_TOOLS = ("submit_bundle", "run_config", "close_study")
 
 
 def build_conversation(session_id: str, spans: list[SpanRecord]) -> Conversation:

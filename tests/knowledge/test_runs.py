@@ -10,7 +10,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from knowledge import KnowledgeError, Registry
+from knowledge import KnowledgeError, Registry, default_root
 from knowledge.runs import (
     ConfigEntry,
     Estimate,
@@ -162,6 +162,57 @@ def test_a_config_mapping_is_the_roots_with_the_variations_changes_on_top() -> N
     # The mapping is a copy: changing it leaves the entry as written.
     kb.config_mapping("alpha-base")["foresight"] = "overnight"
     assert kb.config("alpha-base").config == {"foresight": "myopic"}
+
+
+def test_a_run_config_mapping_has_the_runs_changes_on_its_configs(
+    tree: Path,
+) -> None:
+    changes = [
+        {"key": "run.name", "value": "later", "why": "own folder"},
+        {"key": "snapshots.start", "value": "2010-01-01 00:00", "why": "weather"},
+    ]
+    doc = {**PROPOSED, "config": "alpha-variant", "id": "later", "changes": changes}
+    _write(tree, "runs/later.yaml", doc)
+    kb = Registry.open(tree).knowledge("alpha")
+
+    assert kb.run_config_mapping("later") == {
+        "foresight": "myopic",
+        "run": {"name": "later"},
+        "snapshots": {"start": "2010-01-01 00:00"},
+    }
+    # A run that changes nothing was solved with its config as it stands.
+    assert kb.run_config_mapping("alpha-base") == {"foresight": "myopic"}
+
+
+@pytest.mark.parametrize(
+    ("name", "year"),
+    [
+        ("eu-power-3h-wy2010", 2010),
+        ("eu-power-3h-wy2019", 2019),
+        ("eu-sector-myopic-wy2010", 2010),
+        ("eu-sector-myopic-wy2019", 2019),
+    ],
+)
+def test_a_weather_year_run_has_its_own_year_and_name(name: str, year: int) -> None:
+    kb = Registry.open(default_root()).knowledge("pypsa-eur")
+
+    config = kb.run_config_mapping(name)
+
+    assert config["run"]["name"] == name
+    assert config["snapshots"]["start"] == f"{year}-01-01 00:00"
+    assert config["snapshots"]["end"] == f"{year}-12-31 23:00"
+    assert config["atlite"]["default_cutout"] == f"europe-{year}-sarah3-era5"
+    assert config["clustering"]["mode"] == "custom_busmap"
+
+
+def test_every_solved_runs_config_is_named_after_it() -> None:
+    kb = Registry.open(default_root()).knowledge("pypsa-eur")
+    solved = [run.id for run in kb.runs() if run.status == "solved"]
+
+    assert solved
+    assert {name: kb.run_config_mapping(name)["run"]["name"] for name in solved} == {
+        name: name for name in solved
+    }
 
 
 def test_without_a_model_there_are_no_configs_or_runs() -> None:

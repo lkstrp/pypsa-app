@@ -106,7 +106,7 @@ def test_run_outcome_text_includes_networks_bundle_and_log_tail(
 
     assert "Networks from this run:" in text
     assert f':network{{id="{net}"}} (base)' in text
-    assert "Bundle verdict: pass" in text
+    assert "Study verdict: pass" in text
     assert "boom: it failed" in text
 
 
@@ -432,8 +432,8 @@ async def test_a_rewritten_verdict_fires_a_delivered_monitor_again(
     assert monitor.outcome["corrected"] is True
     assert queue.open_job(db, "delivery", session.id) is not None
     text = outcomes_module.outcome_text(db, monitor)
-    assert text.startswith(f"The bundle verdict of run {monitor.subject_id} changed")
-    assert "Bundle verdict: pass" in text
+    assert text.startswith(f"The study verdict of run {monitor.subject_id} changed")
+    assert "Study verdict: pass" in text
 
 
 async def test_a_second_rewrite_before_delivery_keeps_the_correction(
@@ -459,7 +459,7 @@ async def test_a_second_rewrite_before_delivery_keeps_the_correction(
     db.refresh(monitor)
     assert monitor.state == MonitorState.FIRED
     assert monitor.outcome["corrected"] is True
-    assert "Bundle verdict: pass" in outcomes_module.outcome_text(db, monitor)
+    assert "Study verdict: pass" in outcomes_module.outcome_text(db, monitor)
 
 
 async def test_an_unchanged_verdict_fires_a_monitor_once(
@@ -822,7 +822,7 @@ async def test_a_rewrite_rendered_before_the_sweep_is_evaluated_again(
     )
     db.commit()
     assert [m.id for m in won] == [monitor.id]
-    assert "Bundle verdict: pass" in notes[0]
+    assert "Study verdict: pass" in notes[0]
 
     # Delivery keeps the evaluated watermark, so the sweep re-evaluates the pass.
     await evaluate_monitors(MemorySessionLog())
@@ -928,7 +928,7 @@ async def test_a_rewrite_before_a_fired_sibling_delivers_keeps_the_notice(
     await evaluate_monitors(MemorySessionLog())
     db.refresh(first)
     db.refresh(second)
-    later = [n for n in notes if "Bundle verdict: pass" in n]
+    later = [n for n in notes if "Study verdict: pass" in n]
     # The sweep re-wakes one sibling on the pass, marked as a replacement.
     renotified = [
         m

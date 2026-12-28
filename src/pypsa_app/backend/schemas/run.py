@@ -52,7 +52,7 @@ class RunSummary(BaseModel):
 
     id: uuid.UUID
     status: RunStatus
-    # Set when the run executes a study's bundle.
+    # Set when the run was started by a study, with a bundle or without.
     study_id: uuid.UUID | None = None
     project_id: uuid.UUID
     # The caller's role on the run's project, stamped by the route/service

@@ -9,18 +9,25 @@ files worth drawing. On a filesystem that shares extents a clone takes no space.
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import os
 import shutil
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+
+import yaml
 
 from pypsa_app.backend.errors import NotFoundError, UnprocessableError
 from pypsa_app.backend.models import ProjectRole
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.networks.scan import queue_record_conversion
+from pypsa_app.backend.services.projects.workdir import (
+    read_workdir_file,
+    write_workdir_file,
+)
 from pypsa_app.backend.services.runs.live import require_workdir_writable
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.networks import conversion_staging_root, record_rel_for
@@ -32,7 +39,7 @@ from pypsa_app.backend.workdir.paths import (
 from pypsa_app.backend.workdir.tree import resolve_visible
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from sqlalchemy.orm import Session
 
@@ -63,6 +70,7 @@ class Attached:
     input_files: list[str] = field(default_factory=list)
     missing_inputs: list[str] = field(default_factory=list)
     already_there: list[str] = field(default_factory=list)
+    config_file: str | None = None
 
 
 def clone_file(source: Path, dest: Path, *, keep_mtime: bool = False) -> None:
@@ -204,12 +212,33 @@ def _attach_inputs(
                 out.already_there.append(rel)
 
 
+def _write_reference_config(
+    db: Session,
+    access: Access,
+    name: str,
+    config: Mapping[str, Any],
+    turn_id: uuid.UUID | None,
+) -> str:
+    """Write the run's config under `config/reference/` and return its path."""
+    rel = f"config/reference/{name}.yaml"
+    text = yaml.safe_dump(dict(config), sort_keys=False)
+    data = text.encode()
+    # An unchanged file is left alone, so a second attach records no write.
+    with contextlib.suppress(NotFoundError):
+        if read_workdir_file(access.project, rel, len(data) + 1) == data:
+            return rel
+    write_workdir_file(db, access, rel, text, turn_id=turn_id)
+    return rel
+
+
 def attach_registered_run(
     db: Session,
     access: Access,
     model: str,
     files: Sequence[SolvedFile],
     input_patterns: Sequence[str] = (),
+    reference: tuple[str, Mapping[str, Any]] | None = None,
+    turn_id: uuid.UUID | None = None,
 ) -> Attached:
     """Clone a registered run's solved files, records and input files into the project.
 
@@ -218,7 +247,10 @@ def attach_registered_run(
     instance's copy at the stated size; one the project already holds at that
     size is left alone. A record that comes along is current, since the source
     keeps its modification time, so nothing is converted. Input files that the
-    instance does not hold are reported, not refused.
+    instance does not hold are reported, not refused. `reference` is the run's
+    name and the config it was solved with: it is written to
+    `config/reference/<name>.yaml`, the file a run of the same setup starts from,
+    as a write of the reply `turn_id`.
     """
     require(access, ProjectRole.EDITOR)
     project = access.project
@@ -240,4 +272,7 @@ def attach_registered_run(
     # and a stale record already there is caught. The scan opens a job only when due.
     if files:
         queue_record_conversion(db, project)
+    # Last, so a refused write does not keep the placed files from converting.
+    if reference is not None:
+        out.config_file = _write_reference_config(db, access, *reference, turn_id)
     return out

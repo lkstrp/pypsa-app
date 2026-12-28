@@ -26,6 +26,8 @@ install_guard()
 # every Settings() the suite builds draws the chart maps without their
 # OpenStreetMap context.
 os.environ["PYPSA_APP_APP_OSM_TILES_URL"] = "none"
+# The study tests walk the bundle stage, which the instance default switches off.
+os.environ["PYPSA_APP_AGENT_STUDY_CONTROLS"] = "1"
 
 import gc
 import sys

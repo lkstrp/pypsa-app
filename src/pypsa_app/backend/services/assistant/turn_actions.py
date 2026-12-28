@@ -11,8 +11,10 @@ from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.errors import UnprocessableError
+from pypsa_app.backend.graph import study_change
 from pypsa_app.backend.models import ProjectRole
 from pypsa_app.backend.services.access.policy import require
+from pypsa_app.backend.services.assistant.graph import current_node
 from pypsa_app.backend.services.assistant.monitors import (
     arm_by_subject,
     arm_monitor,
@@ -37,10 +39,13 @@ from pypsa_app.backend.services.runs.dispatch import (
     resolve_run_target,
 )
 from pypsa_app.backend.services.runs.live import live_run, run_label
+from pypsa_app.backend.services.study.change_run import prepare_change_run
 from pypsa_app.backend.services.study.submit import submit_bundle
+from runner.snakemake_args import SnakemakeArgsError, parse_client_args
 
 if TYPE_CHECKING:
     import uuid
+    from collections.abc import Mapping
 
     from sqlalchemy.orm import Session
 
@@ -54,13 +59,20 @@ CONFIGFILE_MAX = 512
 MONITOR_TIMEOUT_MAX = 7200
 
 
+def _sticky_flags(args: list[str] | None) -> Mapping[str, Mapping[str, str]]:
+    try:
+        return parse_client_args(args).sticky
+    except SnakemakeArgsError as e:
+        raise UnprocessableError(str(e)) from e
+
+
 def _check_text(name: str, value: str, *, longest: int, shortest: int = 0) -> None:
     if not shortest <= len(value) <= longest:
         msg = f"{name} must be {shortest} to {longest} characters, got {len(value)}"
         raise UnprocessableError(msg)
 
 
-async def start_session_run(
+async def start_session_run(  # noqa: PLR0913 the fields of one run request
     db: Session,
     access: Access,
     session: AgentSession,
@@ -69,26 +81,53 @@ async def start_session_run(
     targets: list[str] | None,
     snakemake_args: list[str] | None,
     backend: str | None,
+    reference: str | None = None,
 ) -> AgentRunCreatedResponse:
     """Dispatch a run in the session's project workdir.
 
     The run is in place for a registered project, and the session's monitor is armed
-    over it.
+    over it. From the change stage the run is linked to the open study, and
+    `reference` names the registered run the study starts from.
     """
     require(access, ProjectRole.EDITOR)
     _check_text("configfile", configfile, shortest=1, longest=CONFIGFILE_MAX)
-    # JobCreate has no targets field, so targets ride snakemake_args behind a "--".
-    args = ((snakemake_args or []) + (["--", *targets] if targets else [])) or None
+    changing = current_node(db, session.id) == study_change.node.id
+    if reference is not None and not changing:
+        msg = "reference is only for a study's run from the change stage"
+        raise UnprocessableError(msg)
+    # A `--config` would change the run past the key check and the expected networks.
+    if changing and "--config" in _sticky_flags(snakemake_args):
+        msg = "a study's run takes no --config, put the values in its config file"
+        raise UnprocessableError(msg)
     run_backend, workflow = resolve_run_target(
         db,
         access=access,
         backend_name=backend,
     )
+    change = (
+        await prepare_change_run(
+            db,
+            access,
+            session,
+            configfile=configfile,
+            reference=reference,
+            targets=targets,
+        )
+        if changing
+        else None
+    )
+    if change is not None:
+        targets = change.targets
+    # JobCreate has no targets field, so targets ride snakemake_args behind a "--".
+    args = ((snakemake_args or []) + (["--", *targets] if targets else [])) or None
     params = RunCreateParams(
         workflow=workflow,
         configfile=configfile,
         snakemake_args=args,
         agent_session_id=session.id,
+        run_id=change.run_id if change else None,
+        study_run=change.study_run if change else None,
+        config_text=change.config_text if change else None,
     )
     run = await dispatch_run(db, access=access, backend=run_backend, params=params)
     monitor = arm_monitor(

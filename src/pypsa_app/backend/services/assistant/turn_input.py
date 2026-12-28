@@ -27,6 +27,7 @@ from pypsa_app.backend.schemas.exec import ExecConfig
 from pypsa_app.backend.schemas.turn import (
     BackendInfo,
     HistoryEntry,
+    Leftovers,
     ModelConfig,
     MonitorContext,
     ProjectDirInfo,
@@ -53,6 +54,7 @@ from pypsa_app.backend.services.llm import (
     node_model,
     resolve_connection,
 )
+from pypsa_app.backend.services.study.facts import change_path
 from pypsa_app.backend.services.study.lifecycle import open_study_of
 from pypsa_app.backend.services.study.specs import specs_block
 from pypsa_app.backend.settings import settings
@@ -240,6 +242,12 @@ def build_turn_input(
                 "specs_block": (
                     specs_block((study.specs if study else None) or {}, profile)
                     if study is not None or is_study_node(node_id)
+                    else None
+                ),
+                "change_path": change_path() if node_id == "study_scope" else None,
+                "leftovers": (
+                    Leftovers(paths=study.leftover_edits)
+                    if study is not None and node_id == "study_change"
                     else None
                 ),
             }

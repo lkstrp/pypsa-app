@@ -165,6 +165,8 @@ def test_build_turn_input_project_maps_fields(db: Session) -> None:
         "workdir": str(project_dir(session.project)),
         "networks": [],
         "specs_block": None,
+        "change_path": None,
+        "leftovers": None,
     }
 
 

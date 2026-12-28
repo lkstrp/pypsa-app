@@ -309,5 +309,7 @@ def _copy_studies(
                 updated_at=study.updated_at,
                 closed_at=study.closed_at,
                 result_run_id=study.result_run_id,
+                leftovers_checked=study.leftovers_checked,
+                leftover_edits=study.leftover_edits,
             )
         )

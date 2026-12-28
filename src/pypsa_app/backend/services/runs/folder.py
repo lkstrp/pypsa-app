@@ -19,6 +19,9 @@ from pypsa_app.backend.workflows.config import (
 from pypsa_app.backend.workflows.profile import profile_for_project
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+    from knowledge import RunTemplates
     from pypsa_app.backend.models import Project, Run
 
 logger = logging.getLogger(__name__)
@@ -27,6 +30,14 @@ logger = logging.getLogger(__name__)
 def run_folder_of(run: Run) -> str | None:
     """Return the run folder of `run`, as `run_folder_for` derives it."""
     return run_folder_for(run.project, run.config_snapshot)
+
+
+def writes_many_folders(run: RunTemplates, layers: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether a run of the merged config `layers` writes a folder per scenario."""
+    fan_out = run.fan_out
+    if fan_out and all(layered_get(layers, k) == v for k, v in fan_out.items()):
+        return True
+    return any(isinstance(layered_get(layers, k), list | dict) for k in run.run_dir)
 
 
 def run_folder_for(project: Project, config_text: str | None) -> str | None:
@@ -56,11 +67,9 @@ def run_folder_for(project: Project, config_text: str | None) -> str | None:
         )
         return None
     layers = [*base, overlay or {}]
-    fan_out = profile.run.fan_out
-    fans_out = fan_out and all(layered_get(layers, k) == v for k, v in fan_out.items())
-    values = {key: layered_get(layers, key) for key in profile.run.run_dir}
-    if fans_out or any(isinstance(v, list | dict) for v in values.values()):
+    if writes_many_folders(profile.run, layers):
         return None
+    values = {key: layered_get(layers, key) for key in profile.run.run_dir}
     cfg: dict[str, Any] = {}
     for key, value in values.items():
         if value is not MISSING:
