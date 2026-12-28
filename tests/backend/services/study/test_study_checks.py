@@ -206,6 +206,27 @@ def test_a_change_that_sets_a_whole_map_is_checked_name_by_name(
     assert fail_codes(verdict) == failures
 
 
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("limits", {"DE": 3.0}), ("limits.DE", 3.0)],
+    ids=["block", "dotted"],
+)
+def test_a_change_of_a_whole_map_read_as_data_passes_without_a_schema(
+    tmp_path: Path, key: str, value: Any
+) -> None:
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "solve.py").write_text("sum(c['limits'].values())\n")
+
+    verdict = check_config_static(
+        [make_change(key, value)],
+        schema=None,
+        default_cfg={"limits": {"DE": 1.0, "FR": 2.0}},
+        consumers=WorkflowCode(tmp_path).readers,
+    )
+
+    assert fail_codes(verdict) == []
+
+
 def _check_unlisted(names: list[str], keys: int, root: Path) -> Any:
     """Check `keys` unlisted names in the fixed map `opts`, recording the lookups."""
     (root / "scripts").mkdir()

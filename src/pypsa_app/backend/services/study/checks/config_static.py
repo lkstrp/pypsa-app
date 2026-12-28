@@ -673,6 +673,12 @@ def _check_as_known(
         else:
             name = block.rpartition(".")[2]
             hits = consumers(name)
+    elif not hits and maps.schema is None:
+        parts = key.split(".")
+        path = ".".join(parts[: _map_depth(parts, maps.default_cfg)])
+        if path and maps.reads_as_data(path):
+            name = path.rpartition(".")[2]
+            hits = consumers(name)
     if options:
         entry = key.removeprefix(f"{options}.").partition(".")[0]
         known = maps.listed(entry, options)
