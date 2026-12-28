@@ -3312,7 +3312,7 @@ export interface components {
             bus_carrier?: string | null;
             /**
              * Carrier
-             * @description Keep only these carriers; unset keeps all.
+             * @description Keep only these carriers, at most 200; unset keeps all.
              */
             carrier?: string[] | null;
             /**
@@ -4745,7 +4745,7 @@ export interface components {
         GeometryQuery: {
             /**
              * Bands
-             * @description A band count (2-12) or explicit edges.
+             * @description A band count (2-12) or 2 to 13 explicit edges.
              */
             bands?: number | number[] | null;
             /**
@@ -5093,7 +5093,7 @@ export interface components {
             band?: number | null;
             /**
              * Bands
-             * @description A band count (2-12) or explicit edges.
+             * @description A band count (2-12) or 2 to 13 explicit edges.
              */
             bands?: number | number[] | null;
             /**

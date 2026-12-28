@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { themeForeground, type Bounds } from "@/components/map"
 import { colorScale, MAX_RADIUS_PX, MAX_WIDTH_PX } from "@/lib/chart-style"
 import type { MapGeoResponse } from "@/lib/api/types"
@@ -101,6 +101,36 @@ function inputOf(overrides: Partial<SceneInput> = {}): SceneInput {
     ...overrides,
   }
 }
+
+describe("buildScene colours", () => {
+  it("resolves each carrier once across wedges and branches", () => {
+    const ids = Array.from({ length: 1000 }, (_, i) => i)
+    const carrierOf = (i: number) => (i % 2 ? "wind" : "solar")
+    const column = <T>(value: T) => ids.map(() => value)
+    const wide: MapGeoResponse = {
+      ...geo,
+      edges: {
+        name: ids.map((i) => `K${i}`),
+        component: column("Link"),
+        carrier: ids.map(carrierOf),
+        loc0: column("A"),
+        loc1: column("B"),
+        x0: column(0),
+        y0: column(0),
+        x1: column(10),
+        y1: column(0),
+        length: column(10),
+        geometry: column(null),
+      },
+    }
+    const buses = ids.map((i) => ({ ...bus("A", 0, 1, carrierOf(i)), id: `A${i}` }))
+    const spy = vi.fn(colorFor)
+    const scene = buildScene(inputOf({ geo: wide, glyphs: glyphsOf({ buses }), colorFor: spy }))
+    expect(spy.mock.calls.length).toBeLessThanOrEqual(2)
+    expect(scene.points[1]!.wedges![0]!.color).toEqual([0x11, 0x22, 0x33])
+    expect(scene.lines[0]!.color).toEqual([0x44, 0x55, 0x66])
+  })
+})
 
 describe("buildScene points", () => {
   it("emits one point per location, keyed on the location name at its position", () => {

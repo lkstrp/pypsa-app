@@ -47,6 +47,25 @@ describe("colour maths", () => {
   })
 })
 
+describe("parseColor on untrusted input", () => {
+  it.each([64, 100_000])("refuses a spaced-out non-colour of %i characters in time", (length) => {
+    const gap = " ".repeat(Math.floor((length - "rgb(12none)".length) / 2))
+    const color = `rgb(1${gap}2${gap}none)`.padEnd(length, " ")
+    const start = performance.now()
+    expect(parseColor(color)).toBeNull()
+    expect(performance.now() - start).toBeLessThan(1500)
+  })
+
+  it.each(["rgb(1, 2, 3)", "rgb(1 2 3)", "rgb(1 , 2 , 3)"])("still parses %s", (color) => {
+    expect(parseColor(color)).toEqual([1, 2, 3])
+  })
+
+  it("refuses a colour over the length limit, padding included", () => {
+    expect(parseColor("#fff".padEnd(64, " "))).toEqual([255, 255, 255])
+    expect(parseColor("#fff".padEnd(65, " "))).toBeNull()
+  })
+})
+
 describe("mix", () => {
   it("blends a toward b and leaves a alone when either is unparseable", () => {
     expect(mix("#000000", "#ffffff", 0)).toBe("#000000")

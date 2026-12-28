@@ -47,7 +47,10 @@ GeometryKind = Literal["polygon", "point", "line"]
 Reduction = Literal["mean", "sum", "first"] | int | str  # noqa: PYI051
 Aggregate = Literal["sum", "mean", "first"]
 Filters = dict[str, str | float | list[str | float]]
-Bands = Annotated[int, Field(ge=2, le=12)] | list[float]
+Bands = (
+    Annotated[int, Field(ge=2, le=12)]
+    | Annotated[list[float], Field(min_length=2, max_length=13)]
+)
 
 
 def normalized_path(path: str) -> str:
@@ -186,7 +189,7 @@ class GridQuery(InputChrome):
         default=None, description="A bbox [west, south, east, north] or a file."
     )
     bands: Bands | None = Field(
-        default=None, description="A band count (2-12) or explicit edges."
+        default=None, description="A band count (2-12) or 2 to 13 explicit edges."
     )
     range: tuple[float, float] | None = Field(
         default=None, description="Pin the colour scale to [min, max]."
@@ -232,7 +235,7 @@ class GeometryQuery(InputChrome):
         default=None, description="A bbox [west, south, east, north] or a file."
     )
     bands: Bands | None = Field(
-        default=None, description="A band count (2-12) or explicit edges."
+        default=None, description="A band count (2-12) or 2 to 13 explicit edges."
     )
     range: tuple[float, float] | None = Field(
         default=None, description="Pin the colour scale to [min, max]."

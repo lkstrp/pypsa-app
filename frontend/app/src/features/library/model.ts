@@ -147,9 +147,17 @@ export function buildLibrary(input: LibraryInput): LibrarySection[] {
       orphans.map((g) => ({ id: g, label: g, foldable: false, defaultFolded: false })),
     )
 
+    const byGroup = new Map<string, typeof shown>()
+    for (const r of shown) {
+      if (r.group === undefined) continue
+      const members = byGroup.get(r.group)
+      if (members) members.push(r)
+      else byGroup.set(r.group, [r])
+    }
+
     const groups: LibraryGroup[] = allSpecs.flatMap((g) => {
-      const members = shown.filter((r) => r.group === g.id)
-      if (members.length === 0) return []
+      const members = byGroup.get(g.id)
+      if (!members) return []
       // A search shows every match, otherwise minor rows fold away while a major one remains.
       const split = !searching && g.foldable && members.some((r) => !r.minor)
       return [

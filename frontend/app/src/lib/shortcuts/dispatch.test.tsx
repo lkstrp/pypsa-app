@@ -232,6 +232,7 @@ describe("the default shortcuts", () => {
     ["palette.open", { key: "k", ...mod }, OUTSIDE_OR_COMPOSER],
     ["agent.stop", { key: "Escape" }, OUTSIDE_OR_COMPOSER],
     ["shortcuts.list", { key: "/", ...mod }, ALL],
+    ["page.print", { key: "p", ...mod }, ALL],
     ["chat.new", { key: "O", shiftKey: true, ...mod }, ALL],
     ["composer.focus", { key: "Escape", shiftKey: true }, ALL],
     ["composer.focusSlash", { key: "/" }, OUTSIDE],

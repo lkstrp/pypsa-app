@@ -57,8 +57,18 @@ const amountOf = (p: { value?: unknown }): number => {
   return typeof value === "number" ? value : Number.NaN
 }
 
-/** The width of `text` at `size` px, estimated from its length: the house font averages about half an em a glyph. */
-const textWidth = (text: string, size: number): number => text.length * size * 0.55
+/** The house font averages about half an em a glyph. */
+const GLYPH_EM = 0.55
+
+/** The width of `text` at `size` px, estimated from its length. */
+const textWidth = (text: string, size: number): number => text.length * size * GLYPH_EM
+
+/** `text` cut to the glyphs `room` holds beside an ellipsis, never through a surrogate pair. */
+function ellipsize(text: string, room: number, size: number): string {
+  let end = Math.max(1, Math.floor(room / (size * GLYPH_EM)) - 1)
+  if (text.codePointAt(end - 1)! > 0xffff) end = end > 1 ? end - 1 : end + 1
+  return `${text.slice(0, end).trimEnd()}…`
+}
 
 /**
  * `name` on at most `lines` lines of `room` px: as many words as fit on each, the last line cut
@@ -77,13 +87,8 @@ export function wrapLabel(name: string, room: number, lines: number, size: numbe
     out.push(line)
   }
   if (next < words.length) {
-    let rest = words.slice(next).join(" ")
-    if (textWidth(rest, size) > room) {
-      while (rest.length > 1 && textWidth(`${rest}…`, size) > room)
-        rest = rest.replace(/.$/su, "").trimEnd() // a code point, never half a surrogate pair
-      rest = `${rest}…`
-    }
-    out.push(rest)
+    const rest = words.slice(next).join(" ")
+    out.push(textWidth(rest, size) > room ? ellipsize(rest, room, size) : rest)
   }
   return out.join("\n")
 }

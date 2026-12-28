@@ -91,6 +91,8 @@ function versionedCtx(
 /**
  * Stage 1: each instance's payload (or its failure), by position in `instances`. `versions` holds
  * the record version of a source path; an instance whose path is in it loads with that version.
+ * A hidden instance neither loads nor refetches, and keeps what it already loaded, also when its
+ * query key moves to one not fetched yet.
  */
 export function useLoadStage(
   registry: LayerRegistry,
@@ -98,20 +100,43 @@ export function useLoadStage(
   ctx: LoadContext,
   versions?: Readonly<Record<string, string | null>>,
 ): Loaded {
-  return useQueries({
-    queries: instances.map((instance) => ({
-      ...registry
+  const fetched = useQueries({
+    queries: instances.map((instance) => {
+      const query = registry
         .get(instance.type)
-        .load(instance.source, instance.params, versionedCtx(ctx, versions, instance)),
-      throwOnError: false,
-      refetchInterval: (q: { state: { error: unknown; data: unknown } }) => {
-        const state = fileState(q.state.error)?.state
-        if (state === "live") return POLL_INTERVAL
-        return q.state.data ? READY_REFETCH_INTERVAL : false
-      },
-    })),
+        .load(instance.source, instance.params, versionedCtx(ctx, versions, instance))
+      return {
+        ...query,
+        enabled: instance.visible && (query.enabled ?? true),
+        throwOnError: false,
+        refetchInterval: (q: { state: { error: unknown; data: unknown } }) => {
+          if (!instance.visible) return false
+          const state = fileState(q.state.error)?.state
+          if (state === "live") return POLL_INTERVAL
+          return q.state.data ? READY_REFETCH_INTERVAL : false
+        },
+      }
+    }),
     combine: combineLoaded,
   })
+
+  // The last ready state by instance id, for as long as it belongs to the same layer.
+  const last = useRef(new Map<string, { owner: string; state: LayerState<unknown> }>())
+  const kept: typeof last.current = new Map()
+  const out = instances.map((instance, i) => {
+    const owner = JSON.stringify([ctx.projectId, instance.type, instance.source.path])
+    let state = fetched[i]!
+    const prev = last.current.get(instance.id)
+    const held = prev?.owner === owner ? prev : undefined
+    if (state.kind === "ready") kept.set(instance.id, { owner, state })
+    else if (held && state.kind === "pending") {
+      kept.set(instance.id, held)
+      if (!instance.visible) state = held.state
+    }
+    return state
+  })
+  last.current = kept
+  return out
 }
 
 /**
@@ -124,28 +149,29 @@ export function useFrameStage(
   loaded: Loaded,
   times: Record<string, LayerTime | null>,
 ): Record<string, LayerState<unknown>> {
-  const planned: { index: number; queries: FrameQuery<unknown>[] }[] = []
+  /** The frame queries by position in `instances`. */
+  const planned = new Map<number, FrameQuery<unknown>[]>()
   instances.forEach((instance, index) => {
     const state = loaded[index]!
     const frames = registry.get(instance.type).frames
     if (state.kind !== "ready" || !frames) return
     const queries = frames(state.data, instance.params, { time: times[instance.id] ?? null })
-    if (queries.length) planned.push({ index, queries })
+    if (queries.length) planned.set(index, queries)
   })
 
   // No placeholder data: a new window is a new query, so the previous frame is carried below,
   // where it can be checked against the slot's binding.
   const frames = useQueries({
-    queries: planned.flatMap((p) =>
-      p.queries.map(({ binding: _binding, ...q }) => ({ ...q, throwOnError: false })),
+    queries: [...planned.values()].flatMap((queries) =>
+      queries.map(({ binding: _binding, ...q }) => ({ ...q, throwOnError: false })),
     ),
     combine: (results) => {
       const byIndex = new Map<number, { data: unknown; error: Error | null; waiting: boolean }[]>()
       let at = 0
-      for (const p of planned) {
+      for (const [index, queries] of planned) {
         byIndex.set(
-          p.index,
-          p.queries.map(() => {
+          index,
+          queries.map(() => {
             const r = results[at++]
             // A `skipToken` slot is idle, not waiting.
             return {
@@ -178,7 +204,7 @@ export function useFrameStage(
     if (state.kind === "ready" && own) {
       const failed = own.find((f) => f.data === undefined && f.error)
       const loading = own.some((f) => f.waiting)
-      const bindings = planned.find((p) => p.index === i)!.queries.map((q) => q.binding)
+      const bindings = planned.get(i)!.map((q) => q.binding)
       const prev = last.current.get(instance.id)
       const same = prev && prev.data === state.data
       const before = same ? prev.frames : []

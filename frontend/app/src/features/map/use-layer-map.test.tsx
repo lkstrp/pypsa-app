@@ -236,6 +236,80 @@ describe("useLayerMap", () => {
     expect(result.current.clock.times).toBe(first.clock.times)
   })
 
+  describe("at many layers", () => {
+    const data = dataOf(["A1"], hourly(1, 3))
+    // One build for every layer, so the pipeline's own passes are what is measured.
+    let built: ReturnType<typeof networkType.build> | undefined
+    const light = createRegistry([
+      {
+        ...networkType,
+        frames: undefined,
+        timeAxis: () => null,
+        build: (...args: Parameters<typeof networkType.build>) =>
+          (built ??= networkType.build(...args)),
+      } as never,
+    ])
+
+    function mountMany(count: number, wrap = (layers: LayerInstance[]) => layers) {
+      const layers: LayerInstance[] = Array.from(
+        { length: count },
+        (_, i) => inst(`L${i}`) as never,
+      )
+      const states = Object.fromEntries(
+        layers.map((i): [string, LayerState<unknown>] => [
+          i.id,
+          { kind: "ready", hash: "h", data },
+        ]),
+      )
+      const clock = { value: { step: "all", at: null } as ClockValue, onValue: () => {} }
+      const selection = { value: { active: null, keys: [] } as MapSelection, onValue: () => {} }
+      const ctx = { projectId: "p", version: undefined }
+      const titles = {}
+      const { result, rerender } = renderHook(
+        (p: { instances: LayerInstance[]; isDark: boolean }) =>
+          useLayerMap({ registry: light, ctx, clock, selection, titles, preloaded: states, ...p }),
+        { wrapper, initialProps: { instances: layers, isDark: false } },
+      )
+      const before = result.current.groups
+      return {
+        /** Redraws with new instances and a new theme, so no memo of the pipeline holds. */
+        redraw: () => rerender({ instances: wrap([...layers]), isDark: true }),
+        expectRedrawn: () => {
+          expect(result.current.groups).toHaveLength(count)
+          expect(result.current.groups[0]).not.toBe(before[0])
+        },
+      }
+    }
+
+    // A search of the groups or the layers for each layer takes several times this budget.
+    it("redraws 40,000 layers within budget", () => {
+      const { redraw, expectRedrawn } = mountMany(40_000)
+      const start = performance.now()
+      redraw()
+      const took = performance.now() - start
+      expectRedrawn()
+      expect(took).toBeLessThan(1500)
+    })
+
+    // Counted, since a search by identity is too fast to show in the time above.
+    it("reads each layer a fixed number of times", () => {
+      let reads = 0
+      const { redraw, expectRedrawn } = mountMany(
+        1000,
+        (layers) =>
+          new Proxy(layers, {
+            get(target, key, receiver) {
+              if (typeof key === "string" && /^\d+$/.test(key)) reads++
+              return Reflect.get(target, key, receiver)
+            },
+          }),
+      )
+      redraw()
+      expectRedrawn()
+      expect(reads).toBeLessThan(100_000)
+    })
+  })
+
   describe("while a layer's data is on its way", () => {
     const visible = {}
     const next = (): LayerState<unknown> => ({

@@ -2,6 +2,9 @@
 
 type Rgb = [number, number, number]
 
+/** Longer colour strings are refused unread, so a record or patch cannot stall a pattern. */
+export const MAX_COLOUR_LENGTH = 64
+
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
 function hslToRgb(h: number, s: number, l: number): Rgb {
@@ -72,6 +75,7 @@ const NAMED = new Map(
 
 /** `#rgb`, `#rrggbb`, `rgb()`, `hsl()` and CSS named colours; null for anything else (gradients). */
 export function parseColor(color: string): Rgb | null {
+  if (color.length > MAX_COLOUR_LENGTH) return null
   const lowered = color.trim().toLowerCase()
   const text = NAMED.has(lowered) ? `#${NAMED.get(lowered)}` : lowered
   const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(text)
@@ -79,7 +83,9 @@ export function parseColor(color: string): Rgb | null {
     const digits = hex[1].length === 3 ? [...hex[1]].map((c) => c + c).join("") : hex[1]
     return [0, 2, 4].map((i) => parseInt(digits.slice(i, i + 2), 16)) as Rgb
   }
-  const fn = /^(rgb|hsl)a?\(\s*([\d.]+)\s*[, ]\s*([\d.]+)%?\s*[, ]\s*([\d.]+)%?/.exec(text)
+  const fn = /^(rgb|hsl)a?\(\s*([\d.]+)(?:\s*,\s*|\s+)([\d.]+)%?(?:\s*,\s*|\s+)([\d.]+)%?/.exec(
+    text,
+  )
   if (!fn) return null
   const [a, b, c] = [Number(fn[2]), Number(fn[3]), Number(fn[4])]
   if ([a, b, c].some(Number.isNaN)) return null

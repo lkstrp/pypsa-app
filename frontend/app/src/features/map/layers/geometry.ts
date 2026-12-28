@@ -9,7 +9,7 @@ import { layerLoad } from "./chart-query"
 import { GeometryControls } from "./controls/GeometryControls"
 import { GEOMETRY_EXTENSIONS, hasExtension } from "./source"
 import type { BuiltLayer, LayerType } from "./contract"
-import { emptyScene, geoWindow, hoverValue, legendScale } from "./geo-parts"
+import { emptyScene, geoWindow, hoverValue, legendScale, oncePerKey } from "./geo-parts"
 import type { LayerLegend, LegendItem } from "./presentation"
 import { fileSource } from "./source"
 
@@ -21,7 +21,7 @@ const filters = z.record(
 )
 
 export const geometryQuery = z.strictObject({
-  bands: z.union([z.number(), z.array(z.number())]).nullish(),
+  bands: z.union([z.number(), z.array(z.number()).max(13)]).nullish(),
   category: z.string().nullish(),
   credit: z.string().nullish(),
   filters: filters.optional(),
@@ -116,8 +116,9 @@ function buildGeometry(
     if (data.category) {
       legendItems = { kind: "categories", items: categoriesOf(features, data.category).map(item) }
     }
+    const fillOf = oncePerKey((category) => parseColor(palette.colorFor(category, dimension)))
     shapeOf = (feature, value) => ({
-      fill: parseColor(palette.colorFor(categoryOf(feature) ?? TOTAL, dimension)),
+      fill: fillOf(categoryOf(feature) ?? TOTAL),
       stroke: palette.style.map.outline,
       widthPx: 1,
       radiusPx: sizing.radiusOf(value),

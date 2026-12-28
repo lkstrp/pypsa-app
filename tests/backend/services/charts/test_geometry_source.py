@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from typing import TYPE_CHECKING, Any
 
@@ -162,6 +163,45 @@ def test_points_from_csv(tmp_path: Path) -> None:
     first = data.features[0]
     assert first["geometry"]["coordinates"] == [1.12346, 2.0]
     assert first["properties"] == {"mw": 5, "kind": "wind"}
+
+
+def _sites(tmp_path: Path, kinds: list[str]) -> Path:
+    path = tmp_path / "sites.csv"
+    rows = [f"{i},0,{kind}" for i, kind in enumerate(kinds)]
+    path.write_text("\n".join(["lon,lat,kind", *rows]))
+    return path
+
+
+def test_twenty_four_categories_are_drawn(tmp_path: Path) -> None:
+    path = _sites(tmp_path, [f"k{i}" for i in range(24)])
+    payload = _geometry({"category": "kind"}, {"sites.csv": path}, form="points")
+    assert len(_data(payload).features) == 24
+
+
+@pytest.mark.parametrize("last", ["k24", ""], ids=["value", "empty_cell"])
+def test_a_twenty_fifth_category_is_refused(tmp_path: Path, last: str) -> None:
+    path = _sites(tmp_path, [*(f"k{i}" for i in range(24)), last])
+    with pytest.raises(UnprocessableError) as error:
+        _geometry({"category": "kind"}, {"sites.csv": path}, form="points")
+    assert str(error.value) == (
+        "25 categories on 'kind' exceed the 24 a chart draws; "
+        "filter kind to fewer values"
+    )
+
+
+def test_object_valued_categories_are_counted(tmp_path: Path) -> None:
+    features = [
+        {
+            "type": "Feature",
+            "properties": {"kind": {"a": i}},
+            "geometry": {"type": "Point", "coordinates": [i, 0]},
+        }
+        for i in range(25)
+    ]
+    path = tmp_path / "sites.geojson"
+    path.write_text(json.dumps({"type": "FeatureCollection", "features": features}))
+    with pytest.raises(UnprocessableError, match="25 categories on 'kind'"):
+        _geometry({"category": "kind"}, {"sites.geojson": path}, form="points")
 
 
 def test_lines_from_wkt(tmp_path: Path) -> None:

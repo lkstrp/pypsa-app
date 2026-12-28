@@ -55,6 +55,17 @@ describe("CapacityMapControls", () => {
     expect(screen.getByRole("checkbox", { name: "wind" })).not.toBeChecked()
   })
 
+  it("renders 200 chosen carriers of 255 characters within budget, all checked", () => {
+    const carrier = Array.from({ length: 200 }, (_, i) => String(i).padStart(255, "c"))
+    const params = capacityMapParams.parse({ query: { carrier } })
+    const start = performance.now()
+    render(<CapacityMapControls params={params} data={null} onParams={vi.fn()} />)
+    expect(performance.now() - start).toBeLessThan(1500)
+    const boxes = screen.getAllByRole("checkbox")
+    expect(boxes).toHaveLength(200)
+    expect(boxes.every((b) => b.getAttribute("aria-checked") === "true")).toBe(true)
+  })
+
   it("unticking the last carrier keeps all", async () => {
     const onParams = setup(capacityMapParams.parse({ query: { carrier: ["gas"] } }))
     await userEvent.click(screen.getByRole("checkbox", { name: "Gas" }))

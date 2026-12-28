@@ -50,4 +50,25 @@ describe("compileChart over the gallery fixtures", () => {
     const bad = { ...payload, definition: fixture("sankey.sankey").definition }
     expect(() => compileChart(bad, compileOptions(bad, false))).toThrow(/sankey/)
   })
+
+  it("holds an echarts patch on a category axis to the compiled categories", () => {
+    const base = fixture("statistics.bar")
+    const payload = {
+      ...base,
+      definition: {
+        ...base.definition,
+        echarts: { xAxis: { max: 1e12 }, yAxis: { min: -1e12, max: 1e12 } },
+      },
+    }
+    const { option } = compileChart(payload, compileOptions(payload, false))
+    const axes = [option.xAxis, option.yAxis].flat() as {
+      type: string
+      data?: unknown[]
+      min?: number
+      max?: number
+    }[]
+    const category = axes.find((axis) => axis.type === "category")!
+    expect(category.max).toBe(category.data!.length - 1)
+    expect(axes.find((axis) => axis.type === "value")!.max).toBe(1e12)
+  })
 })

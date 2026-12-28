@@ -2222,15 +2222,17 @@
       "anyOf": [
        {
         "items": {
+         "maxLength": 255,
          "type": "string"
         },
+        "maxItems": 200,
         "type": "array"
        },
        {
         "type": "null"
        }
       ],
-      "description": "Keep only these carriers; unset keeps all.",
+      "description": "Keep only these carriers, at most 200; unset keeps all.",
       "title": "Carrier"
      },
      "metric": {
@@ -5799,13 +5801,15 @@
         "items": {
          "type": "number"
         },
+        "maxItems": 13,
+        "minItems": 2,
         "type": "array"
        },
        {
         "type": "null"
        }
       ],
-      "description": "A band count (2-12) or explicit edges.",
+      "description": "A band count (2-12) or 2 to 13 explicit edges.",
       "title": "Bands"
      },
      "category": {
@@ -6693,13 +6697,15 @@
         "items": {
          "type": "number"
         },
+        "maxItems": 13,
+        "minItems": 2,
         "type": "array"
        },
        {
         "type": "null"
        }
       ],
-      "description": "A band count (2-12) or explicit edges.",
+      "description": "A band count (2-12) or 2 to 13 explicit edges.",
       "title": "Bands"
      },
      "classes": {

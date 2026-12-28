@@ -8,6 +8,7 @@ import { DragHandle } from "@tiptap/extension-drag-handle-react"
 import { Check, CloudOff, GripVertical, Loader2, MoreHorizontal, Trash2 } from "lucide-react"
 import { DetailSkeleton } from "@/components/skeletons"
 import { IconButton } from "@/components/icon-button"
+import { PrintButton } from "@/features/charts"
 import { Toolbar, useKeptScroll, useTabBridge } from "@/workspace"
 import { Button } from "@/components/ui/button"
 import {
@@ -126,6 +127,7 @@ function ReportEditorBody({
               </span>
             )}
 
+            <PrintButton />
             <DropdownMenu>
               <DropdownMenuTrigger render={<IconButton label="More actions" />}>
                 <MoreHorizontal className="size-4" />

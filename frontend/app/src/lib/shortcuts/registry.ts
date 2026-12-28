@@ -5,6 +5,7 @@ export const SHORTCUT_IDS = [
   "palette.open",
   "agent.stop",
   "shortcuts.list",
+  "page.print",
   "chat.new",
   "composer.focus",
   "composer.focusSlash",
@@ -57,6 +58,12 @@ export const DEFS: Record<ShortcutId, ShortcutDef> = {
     label: "Keyboard shortcuts",
     group: "General",
     binding: "Mod+/",
+    contexts: GLOBAL,
+  },
+  "page.print": {
+    label: "Print the report or board",
+    group: "General",
+    binding: "Mod+P",
     contexts: GLOBAL,
   },
   "chat.new": {

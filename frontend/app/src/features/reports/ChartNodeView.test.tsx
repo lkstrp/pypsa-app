@@ -12,6 +12,7 @@ import { fixture, networkDefinition } from "@/test/fixtures/charts/test-fixtures
 import type { ChartRenderResponse } from "@/lib/api/types"
 import { apiRequests, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import { resolvedChart } from "@/test/fixtures/documents"
+import { stubIntersection, stylePanes } from "@/test/intersection"
 import { editorMarkdown, newReportEditor } from "./doc/editor"
 
 const setOption = vi.fn()
@@ -312,5 +313,119 @@ describe("ChartNodeView adjust action", () => {
     selectChart(editor, "One")
     await screen.findByRole("button", { name: "Edit directive" })
     expect(screen.queryByRole("button", { name: "Adjust in chat" })).not.toBeInTheDocument()
+  })
+})
+
+describe("ChartNodeView viewport gate", () => {
+  let io: ReturnType<typeof stubIntersection>
+  let unstyle: () => void
+  beforeEach(() => {
+    io = stubIntersection()
+    unstyle = stylePanes()
+    http.route("/api/v1/charts/render", RENDERED)
+  })
+  afterEach(() => {
+    unstyle()
+    vi.unstubAllGlobals()
+  })
+
+  const renders = () => apiRequests(http).filter((r) => r.path === "/api/v1/charts/render")
+  const second = DIRECTIVE.replace('title="Mine"', 'title="Theirs"').replace(
+    "installed_capacity",
+    "optimal_capacity",
+  )
+
+  function mountInPane(markdown: string) {
+    const editor = newReportEditor({ content: markdown, editable: false, projectId: PROJECT })
+    renderApp(
+      <div data-testid="pane" className="overflow-y-auto">
+        <EditorContent editor={editor} />
+      </div>,
+      { stub: http },
+    )
+    return editor
+  }
+
+  it("renders only the charts near the pane, and keeps them once they have left", async () => {
+    mountInPane(`${DIRECTIVE}\n\n${second}`)
+
+    expect(await screen.findByText("Theirs")).toBeInTheDocument()
+    expect(screen.getByText("Mine")).toBeInTheDocument()
+    await waitFor(() => expect(io.observers.size).toBe(2))
+    expect(renders()).toHaveLength(0)
+    const [first] = document.querySelectorAll("[data-type='chartDirective']")
+    expect([...io.observers][0]!.options.root).toBe(screen.getByTestId("pane"))
+
+    io.enter(first!)
+    await waitFor(() => expect(setOption).toHaveBeenCalled())
+    expect(renders()).toHaveLength(1)
+
+    io.leave()
+    expect(first!.querySelector("[data-slot='skeleton']")).toBeNull()
+    expect(io.observers.size).toBe(1)
+  })
+
+  it("looks a cited chart up only once it nears the pane", async () => {
+    const chart = "chart:4f0c2a1e-9b7d-4c3a-8e21-5a6b7c8d9e0f"
+    const path = `/api/v1/projects/${PROJECT}/charts/by-address`
+    http.route(path, resolvedChart({ definition: networkDefinition("statistics.bar", [NET]) }))
+    const lookups = () => apiRequests(http).filter((r) => r.path === path)
+    mountInPane(`::chart{address="${chart}@1"}\n\n::chart{address="${chart}@2"}`)
+    await waitFor(() => expect(io.observers.size).toBe(2))
+    expect(lookups()).toHaveLength(0)
+
+    io.enter(document.querySelector("[data-type='chartDirective']")!)
+    await waitFor(() => expect(setOption).toHaveBeenCalled())
+    // The pin and its newest version.
+    expect(lookups()).toHaveLength(2)
+    expect(renders()).toHaveLength(1)
+  })
+
+  it("renders every chart for printing", async () => {
+    mountInPane(`${DIRECTIVE}\n\n${second}`)
+    await waitFor(() => expect(io.observers.size).toBe(2))
+
+    act(() => void window.dispatchEvent(new Event("beforeprint")))
+
+    await waitFor(() => expect(renders()).toHaveLength(2))
+  })
+
+  it("holds the charts read before until they near the pane when the report's tab comes back", async () => {
+    const open = () => {
+      const editor = newReportEditor({
+        content: `${DIRECTIVE}\n\n${second}`,
+        editable: false,
+        projectId: PROJECT,
+        getReportId: () => "r-kept",
+      })
+      return renderApp(<EditorContent editor={editor} />, { stub: http })
+    }
+    const { unmount } = open()
+    await waitFor(() => expect(io.observers.size).toBe(2))
+    io.enter(document.querySelector("[data-type='chartDirective']")!)
+    unmount()
+    expect(io.observers.size).toBe(0)
+
+    open()
+    await screen.findByText("Theirs")
+    await waitFor(() => expect(io.observers.size).toBe(2))
+    expect(
+      document.querySelectorAll("[data-type='chartDirective'] [data-slot='skeleton']"),
+    ).toHaveLength(2)
+  })
+
+  it("observes the pane for a chart inserted into an open report", async () => {
+    const editor = mountInPane("Before")
+    await screen.findByText("Before")
+
+    const inserted = newReportEditor({ content: DIRECTIVE, editable: true, projectId: PROJECT })
+    const [node] = inserted.getJSON().content!
+    inserted.destroy()
+    // Outside `act`, which would hold the effects back until the node is in the document.
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false)
+    editor.commands.insertContentAt(editor.state.doc.content.size, node!)
+
+    await waitFor(() => expect(io.observers.size).toBe(1))
+    expect([...io.observers][0]!.options.root).toBe(screen.getByTestId("pane"))
   })
 })

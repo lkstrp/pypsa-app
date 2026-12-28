@@ -225,3 +225,19 @@ describe("buildCarrierMap", () => {
     expect(carrierColor("solar", map, false)).toBe(CARRIER_TOKENS.solar.color)
   })
 })
+
+describe("untrusted record values", () => {
+  it("refuses a colour over the length limit", () => {
+    expect(cssColor("red".padEnd(64, " "))).toBe("red")
+    expect(cssColor("red".padEnd(65, " "))).toBeNull()
+  })
+
+  it("names a carrier by its key when the facets hold a number", () => {
+    const facets = { Foo: { color: 7, nice_name: 42 } } as unknown as Record<string, object>
+    for (const rows of [undefined, table(["color", "nice_name"], ["Foo"], [[null, null]])]) {
+      const records = buildCarrierMap(network(facets), rows)
+      expect(carrierName("Foo", records)).toBe("Foo")
+      expect(records.Foo.color).toBeUndefined()
+    }
+  })
+})

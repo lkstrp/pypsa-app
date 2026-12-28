@@ -110,7 +110,8 @@ While a Map tab is active, its **Layers** button opens a drawer inside the map p
 scrolling. Rows are listed top-first, each with a type icon and the layer
 name. Editors also get an eye to hide or show it and, on hover, a grip to reorder and a **...** menu
 with Rename, Duplicate, Mark as seen or Repair, and Remove; viewers get read-only rows. A hidden
-layer is muted.
+layer is muted and loads only when shown, so a source that changed or went missing is not flagged
+before that. A layer hidden after it loaded keeps its legend and stops refreshing.
 
 The selected row is the map's active layer. Clicking a feature on the canvas picks the topmost
 element and selects its layer. Hovering the map shows one block per layer under the cursor.

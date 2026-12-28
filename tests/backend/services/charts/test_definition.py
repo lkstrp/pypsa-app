@@ -554,6 +554,37 @@ def test_an_absolute_or_escaping_path_is_a_422(path: str) -> None:
         parse_definition(_bad(GRID, query=window))
 
 
+@pytest.mark.parametrize("raw", [GRID, GEOMETRY], ids=["grid", "geometry"])
+def test_band_edges_are_capped_at_thirteen(raw: dict[str, Any]) -> None:
+    def parse(count: int) -> None:
+        query = {**raw["query"], "bands": [float(i) for i in range(count)]}
+        parse_definition(_bad(raw, query=query))
+
+    parse(13)
+    for count in (1, 14):
+        with pytest.raises(UnprocessableError, match="bands"):
+            parse(count)
+
+
+@pytest.mark.parametrize(
+    "carrier",
+    [["solar"] * 200, ["x" * 255]],
+    ids=["200-carriers", "255-characters"],
+)
+def test_a_carrier_list_at_the_cap_parses(carrier: list[str]) -> None:
+    _parse("capacity_map", None, {"carrier": carrier}, ["a"])
+
+
+@pytest.mark.parametrize(
+    "carrier",
+    [["solar"] * 201, ["x" * 256]],
+    ids=["201-carriers", "256-characters"],
+)
+def test_a_carrier_list_over_the_cap_is_refused(carrier: list[str]) -> None:
+    with pytest.raises(UnprocessableError, match="carrier"):
+        _parse("capacity_map", None, {"carrier": carrier}, ["a"])
+
+
 def test_a_category_needs_the_points_form() -> None:
     query = {"category": "kind"}
     raw = {"source": "geometry", "files": ["a.geojson"], "query": query}

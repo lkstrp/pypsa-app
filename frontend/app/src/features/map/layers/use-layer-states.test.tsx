@@ -34,6 +34,7 @@ const type: LayerType<object, string> = {
     ({
       queryKey: ["layer-test", source.path, ...(ctx.version ? [ctx.version] : [])],
       queryFn: async () => {
+        calls.push(source.path)
         const next = responses[source.path]
         if (next instanceof Error) throw next
         if (next !== undefined) return ready(next)
@@ -50,6 +51,7 @@ const type: LayerType<object, string> = {
   },
 }
 const responses: Record<string, string | Error> = {}
+const calls: string[] = []
 const registry = createRegistry([type])
 const inst = (id: string, path: string): LayerInstance => ({
   id,
@@ -90,6 +92,7 @@ function wrapper({ children }: { children: ReactNode }) {
 describe("useLayerStates", () => {
   beforeEach(() => {
     client = new QueryClient()
+    calls.length = 0
     for (const k of Object.keys(responses)) delete responses[k]
   })
 
@@ -387,6 +390,89 @@ describe("useLayerStates", () => {
       currentHash = "h2"
       await vi.advanceTimersByTimeAsync(READY_REFETCH_INTERVAL + 100)
       await waitFor(() => expect(result.current.a).toMatchObject({ kind: "ready", hash: "h2" }))
+    })
+  })
+
+  describe("hidden layers", () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    const mountOne = (visible: boolean) =>
+      renderHook(
+        (p: { visible: boolean }) =>
+          useLayerStates(
+            registry,
+            [{ ...inst("a", "ok"), visible: p.visible }],
+            { projectId: "p", version: undefined },
+            {},
+          ),
+        { wrapper, initialProps: { visible } },
+      )
+
+    it("loads a hidden layer only once it is switched on", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      const { result, rerender } = mountOne(false)
+      await vi.advanceTimersByTimeAsync(5 * 60_000 + 100)
+      expect(calls).toEqual([])
+      expect(result.current.a).toEqual({ kind: "pending" })
+      rerender({ visible: true })
+      await waitFor(() => expect(result.current.a).toMatchObject({ kind: "ready" }))
+      expect(calls).toEqual(["ok"])
+    })
+
+    it("keeps a hidden layer's data and stops polling it", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      const { result, rerender } = mountOne(true)
+      await waitFor(() => expect(result.current.a).toMatchObject({ kind: "ready" }))
+      rerender({ visible: false })
+      await vi.advanceTimersByTimeAsync(5 * 60_000 + 100)
+      expect(calls).toEqual(["ok"])
+      expect(result.current.a).toEqual({ kind: "ready", hash: "h1", data: "data:ok" })
+    })
+
+    it("holds a hidden layer's state across a key change, for the same layer only", async () => {
+      const held = { kind: "ready", hash: "h1", data: "data:ok@v1" }
+      type Props = {
+        visible: boolean
+        version: string
+        path: string
+        projectId: string
+        gone?: true
+      }
+      const first: Props = { visible: true, version: "v1", path: "ok", projectId: "p" }
+      const { result, rerender } = renderHook(
+        (p: Props) =>
+          useLayerStates(
+            registry,
+            p.gone ? [] : [{ ...inst("a", p.path), visible: p.visible }],
+            { projectId: p.projectId, version: undefined },
+            {},
+            { [p.path]: p.version },
+          ),
+        { wrapper, initialProps: first },
+      )
+      await waitFor(() => expect(result.current.a).toEqual(held))
+      const hidden: Props = { ...first, visible: false, version: "v2" }
+      rerender(hidden)
+      expect(result.current.a).toEqual(held)
+      expect(calls).toEqual(["ok"])
+      const pending = { kind: "pending" }
+      for (const other of [
+        { ...hidden, path: "other" },
+        { ...hidden, projectId: "q" },
+        { ...first, version: "v3" },
+      ]) {
+        rerender(first)
+        expect(result.current.a).toEqual(held)
+        rerender(other)
+        expect(result.current.a).toEqual(pending)
+      }
+      rerender(first)
+      expect(result.current.a).toEqual(held)
+      rerender({ ...hidden, gone: true })
+      rerender(hidden)
+      expect(result.current.a).toEqual(pending)
     })
   })
 })

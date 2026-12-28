@@ -2,6 +2,7 @@
 
 import type { EChartsOption } from "echarts"
 import allowlist from "@backend-schemas/echarts_allowlist.json"
+import { MAX_COLOUR_LENGTH } from "@/lib/registry/colour"
 
 type Json = unknown
 type Obj = Record<string, unknown>
@@ -14,14 +15,15 @@ const SINGLE_OR_LIST = new Set<string>(allowlist.single_or_list)
 const PATHS = allowlist.paths as Record<string, Rule>
 const MATCH_KEY = allowlist.match.series
 
-const NUM = String.raw`\s*[+-]?(?:\d+\.?\d*|\.\d+)%?\s*`
+const NUM = String.raw`\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)%?\s*`
 const COLOUR_RE = new RegExp(
   String.raw`^(?:#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|(?:rgb|hsl)a?\(${NUM}(?:,${NUM}){2,3}\))$`,
   "i",
 )
 
 const isObj = (v: Json): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v)
-const isColour = (v: string) => NAMED_COLOURS.has(v.toLowerCase()) || COLOUR_RE.test(v)
+const isColour = (v: string) =>
+  v.length <= MAX_COLOUR_LENGTH && (NAMED_COLOURS.has(v.toLowerCase()) || COLOUR_RE.test(v))
 
 function leafOk(rule: Rule, value: Json): boolean {
   if (typeof rule === "object") return typeof value === "string" && rule.enum.includes(value)
@@ -118,13 +120,36 @@ function merge(target: Obj, patch: Obj): void {
   }
 }
 
+/** Keep a category axis inside its categories. */
+function holdToCategories(axis: Obj): void {
+  // As ECharts, which reads an untyped axis with data as a category axis.
+  if ((axis.type || (axis.data ? "category" : "value")) !== "category") return
+  delete axis.interval
+  const last = Array.isArray(axis.data) ? axis.data.length - 1 : -1
+  for (const key of ["min", "max"]) {
+    const bound = axis[key]
+    if (last < 0) delete axis[key]
+    else if (typeof bound === "number") axis[key] = Math.min(Math.max(bound, 0), last)
+  }
+}
+
 /** Merge `patch` into the entries of an option field that is one object or a list. */
-function mergeEntries(current: Json, patch: Json[], every: boolean): void {
+function mergeEntries(
+  current: Json,
+  patch: Json[],
+  every: boolean,
+  merged?: (target: Obj) => void,
+): void {
   const entries = Array.isArray(current) ? current : [current]
   patch.forEach((entry, i) => {
-    if (!isObj(entry)) return
+    // An empty entry only holds the slot of a refused one.
+    if (!isObj(entry) || Object.keys(entry).length === 0) return
     const targets = every ? entries : [entries[i]]
-    for (const target of targets) if (isObj(target)) merge(target, entry)
+    for (const target of targets) {
+      if (!isObj(target)) continue
+      merge(target, entry)
+      merged?.(target)
+    }
   })
 }
 
@@ -160,7 +185,9 @@ export function applyPatch(
         if (isObj(target)) merge(target, entry)
       }
     } else if (SINGLE_OR_LIST.has(key)) {
-      if (out[key] !== undefined) mergeEntries(out[key], value as Json[], false)
+      if (out[key] !== undefined) {
+        mergeEntries(out[key], value as Json[], false, holdToCategories)
+      }
     } else if (key === "grid") {
       const grid = out.grid
       if (grid === undefined) out.grid = value

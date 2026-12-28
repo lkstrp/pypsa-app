@@ -5,6 +5,16 @@ import type { GeoScale } from "@/lib/chart-style"
 import { formatQuantity, quantityParts } from "@/lib/chart-style"
 import type { HoverValue, LayerLegend } from "./presentation"
 
+/** `resolve` run once per distinct key, a null result included. */
+export function oncePerKey<T>(resolve: (key: string) => T): (key: string) => T {
+  const seen = new Map<string, T>()
+  return (key) => {
+    let value = seen.get(key)
+    if (value === undefined) seen.set(key, (value = resolve(key)))
+    return value
+  }
+}
+
 export const hoverValue = (value: number | null, unit: string | null | undefined): HoverValue =>
   value === null ? { number: "–", unit: "" } : quantityParts(value, unit)
 

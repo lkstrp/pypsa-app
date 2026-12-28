@@ -1,9 +1,10 @@
 /** The `chartDirective` view, a cited or inline chart in a `ChartFrame` with the pill's Edit-directive popover. */
-import { useMemo, useState } from "react"
+import { useCallback, useMemo, useState } from "react"
 import { NodeViewWrapper, type ReactNodeViewProps } from "@tiptap/react"
 import type { ECharts } from "@/components/chart"
 import {
   ChartFrame,
+  ChartGate,
   ChartPill,
   ChartView,
   definitionFromAttrs,
@@ -94,10 +95,15 @@ export function ChartNodeView({
     ],
   )
   const citing = address != null
-  const resolved = useResolvedChart(projectId ?? "", address ?? "")
-  const newest = useNewestVersion(projectId ?? "", address ?? "")
+  // Each lookup is a request of its own, so it waits for the pane with the render.
+  const [near, setNear] = useState(false)
+  const openLookup = useCallback(() => setNear(true), [])
+  const resolved = useResolvedChart(projectId ?? "", address ?? "", near)
+  const newest = useNewestVersion(projectId ?? "", address ?? "", near)
+  // A refusal cached from an earlier visit is asked again behind the gate, not shown in its place.
+  const refusal = near ? resolved.error : null
   const cited = citing ? resolved.data : undefined
-  const missing = citing ? missingReason(resolved.error) : null
+  const missing = citing ? missingReason(refusal) : null
   const definition = citing ? (cited?.definition ?? null) : inline
   const [chart, setChart] = useState<ECharts | null>(null)
   const [payload, setPayload] = useState<ChartRenderResponse | null>(null)
@@ -117,8 +123,8 @@ export function ChartNodeView({
   const editDirective = (text: string) => {
     const parsed = chartAttrsFromLine(text)
     if (!parsed) return "not a ::chart{...} directive"
-    const refusal = directiveProblem(parsed)
-    if (refusal) return refusal
+    const problem = directiveProblem(parsed)
+    if (problem) return problem
     updateAttributes(chartNodeAttrs(parsed))
     return null
   }
@@ -131,7 +137,7 @@ export function ChartNodeView({
   const failure = incomplete
     ? `This chart's definition is incomplete: ${incomplete}`
     : citing && !cited
-      ? resolved.error?.message
+      ? refusal?.message
       : null
 
   if (missing) {
@@ -183,14 +189,16 @@ export function ChartNodeView({
           onFrameChange={(patch) => updateAttributes(patch)}
         >
           {!failure ? (
-            <ChartView
-              projectId={projectId}
-              definition={definition}
-              onChart={(c, res) => {
-                setChart(c)
-                setPayload(res)
-              }}
-            />
+            <ChartGate keep={reportId && `${reportId}:${directive}`} onOpen={openLookup}>
+              <ChartView
+                projectId={projectId}
+                definition={definition}
+                onChart={(c, res) => {
+                  setChart(c)
+                  setPayload(res)
+                }}
+              />
+            </ChartGate>
           ) : (
             <div
               role="alert"

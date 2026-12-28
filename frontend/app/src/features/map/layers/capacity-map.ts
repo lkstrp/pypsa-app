@@ -8,7 +8,7 @@ import { parseColor } from "@/lib/registry/colour"
 import { layerLoad } from "./chart-query"
 import { CapacityMapControls } from "./controls/CapacityMapControls"
 import type { BuiltLayer, LayerType } from "./contract"
-import { emptyScene, hoverValue } from "./geo-parts"
+import { emptyScene, hoverValue, oncePerKey } from "./geo-parts"
 import type { LegendItem } from "./presentation"
 import { networkSource } from "./source"
 
@@ -32,6 +32,7 @@ function buildCapacityMap(payload: GeoPayload, palette: ChartPalette): BuiltLaye
   const { totals, radii, carriers, bbox } = encodeCapacityMap(data.pies)
   const rgb = (color: string): Rgb => parseColor(color) ?? palette.style.map.outline
   const surface = rgb(palette.style.colors.surface)
+  const carrierRgb = oncePerKey((carrier) => rgb(palette.colorFor(carrier, "carrier")))
   const item = (carrier: string): LegendItem => ({
     color: palette.colorFor(carrier, "carrier"),
     label: palette.nameFor(carrier, "carrier"),
@@ -43,7 +44,7 @@ function buildCapacityMap(payload: GeoPayload, palette: ChartPalette): BuiltLaye
     fill: surface,
     wedges: pie.slices.map((slice) => ({
       value: slice.value,
-      color: rgb(palette.colorFor(slice.carrier, "carrier")),
+      color: carrierRgb(slice.carrier),
     })),
     alpha: 1,
     ring: false,

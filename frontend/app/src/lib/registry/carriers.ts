@@ -8,7 +8,7 @@ import type { ComponentDataResponse, NetworkDetail } from "@/lib/api/types"
 import { useComponentData, useNetworkDetail } from "@/lib/api/queries"
 import { useIsDark } from "@/lib/theme"
 import { CARRIER_TOKENS, type CarrierToken } from "./chart-tokens"
-import { liftForDark } from "./colour"
+import { liftForDark, MAX_COLOUR_LENGTH } from "./colour"
 import table from "./carrier-names.json"
 
 /** What a record says about a carrier: the `Carrier` table's `color` and `nice_name`, either possibly missing. */
@@ -49,7 +49,7 @@ const MATPLOTLIB_SHORTHANDS: Record<string, string> = {
  * matplotlib name like `tab:blue` falls back instead of drawing a broken fill).
  */
 export function cssColor(color: unknown): string | null {
-  if (typeof color !== "string") return null
+  if (typeof color !== "string" || color.length > MAX_COLOUR_LENGTH) return null
   const value = color.trim()
   if (value === "" || value === "nan" || value === "None") return null
   const spelled = Object.hasOwn(MATPLOTLIB_SHORTHANDS, value) ? MATPLOTLIB_SHORTHANDS[value] : value
@@ -172,7 +172,11 @@ export function buildCarrierMap(
     ?.carriers
   if (facetCarriers) {
     for (const [name, info] of Object.entries(facetCarriers)) {
-      map[name] = { color: info?.color, nice_name: info?.nice_name }
+      // Facets are unchecked record values, whatever their declared type says.
+      map[name] = {
+        color: typeof info?.color === "string" ? info.color : undefined,
+        nice_name: typeof info?.nice_name === "string" ? info.nice_name : undefined,
+      }
     }
   }
 

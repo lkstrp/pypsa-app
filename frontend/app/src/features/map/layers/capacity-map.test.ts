@@ -66,6 +66,29 @@ describe("capacity map layer", () => {
     })
   })
 
+  it("colours 100,000 buses on 24 carriers within budget", () => {
+    const colours = Array.from({ length: 24 }, (_, i) => `rgb(${i}, 20, 30`.padEnd(63) + ")")
+    const pies = Array.from({ length: 100_000 }, (_, i) => ({
+      bus: `b${i}`,
+      lon: 10,
+      lat: 50,
+      slices: [{ carrier: `c${i % 24}`, value: 1 }],
+    }))
+    const large: GeoPayload = {
+      ...payload,
+      definition: {
+        ...payload.definition,
+        style: { colors: Object.fromEntries(colours.map((c, i) => [`c${i}`, c])) },
+      },
+      data: { ...payload.data, pies },
+    }
+    const start = performance.now()
+    const built = capacityMapType.build(large, capacityMapType.params.parse({}), ctx)
+    expect(performance.now() - start).toBeLessThan(1500)
+    expect(built.scene.points).toHaveLength(pies.length)
+    expect(built.scene.points.every((p, i) => p.wedges![0]!.color[0] === i % 24)).toBe(true)
+  })
+
   it("lists every slice on hover and gives null for an unknown id", () => {
     const pie = payload.data.pies[0]!
     const hover = layer.hover({ kind: "point", id: pie.bus })

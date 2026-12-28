@@ -104,6 +104,17 @@ describe("buildLibrary", () => {
     expect(count("beta")).toBe(1)
   })
 
+  it("groups 10,000 networks in as many folders within budget", () => {
+    const items = Array.from({ length: 10_000 }, (_, i) => net(`f${i}/n.nc`, `N${i}`))
+    const many = input({ lists: [{ kind: "network", items }], kinds: ["network"] })
+    const start = performance.now()
+    const [section] = buildLibrary(many)
+    expect(performance.now() - start).toBeLessThan(1500)
+    const groups = section.body.state === "rows" ? section.body.groups : []
+    expect(groups).toHaveLength(10_000)
+    expect(groups.every((g) => g.rows.length === 1)).toBe(true)
+  })
+
   it("gives a running run its jobs line and a finished one none", () => {
     const jobs = { total_job_count: 12, jobs_finished: 3 }
     const [section] = buildLibrary(
