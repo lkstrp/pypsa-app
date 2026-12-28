@@ -1,7 +1,5 @@
 /**
- * Editing a backend's allowlist: an empty list means every member may use the
- * backend, so this dialog's whole job is turning a checked set of users into
- * that list (or clearing it back to empty) and PUTting it atomically.
+ * Editing a backend's allowlist, a checked set of users saved in one atomic PUT.
  */
 import { useEffect, useState } from "react"
 import { Loader2 } from "lucide-react"
@@ -73,6 +71,7 @@ export function BackendAllowlistDialog({
   const loading = backendsLoading || usersLoading || checked === null
 
   const count = checked?.size ?? 0
+  const closed = backend?.open_to_members === false
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
@@ -80,7 +79,10 @@ export function BackendAllowlistDialog({
         <DialogHeader>
           <DialogTitle>Access to “{label}”</DialogTitle>
           <DialogDescription>
-            Only checked members can run on this backend. With nobody checked, every member can.
+            Only checked members can run on this backend.{" "}
+            {closed
+              ? "With nobody checked, only admins can."
+              : "With nobody checked, every member can."}
           </DialogDescription>
         </DialogHeader>
         {loading ? (
@@ -134,7 +136,7 @@ export function BackendAllowlistDialog({
               Clear all
             </Button>
             <span className="text-xs text-muted-foreground tabular-nums">
-              {count === 0 ? "Everyone" : `${count} selected`}
+              {count > 0 ? `${count} selected` : closed ? "Admins only" : "Everyone"}
             </span>
           </div>
           <DialogClose render={<Button variant="outline" className="min-w-24" />}>

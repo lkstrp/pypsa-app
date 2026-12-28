@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from pypsa_app.backend.settings.common import (
     WORKER_KIND_NAMES,
+    SettingsConflict,
     env_var,
 )
 
@@ -172,7 +173,12 @@ class RunsSettings(BaseModel):
         default=3600,
         ge=0,
         description=("Seconds a run bearer token stays valid after its run finishes."),
-        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+        json_schema_extra={
+            "restricts": True,
+            "scope": "server",
+            "editable": "live",
+            "category": "Runs",
+        },
     )
 
     backends_file: str | None = Field(
@@ -251,23 +257,23 @@ class RunsSettings(BaseModel):
         unknown = sorted(set(self.kinds()) - set(WORKER_KIND_NAMES))
         if unknown or not self.kinds():
             msg = (
-                f"{env_var('runs.worker_kinds')} {self.worker_kinds!r} must name "
-                f"one or more of {', '.join(WORKER_KIND_NAMES)}"
+                f"{env_var('runs.worker_kinds')} must name one or more of "
+                f"{', '.join(WORKER_KIND_NAMES)}"
             )
-            raise ValueError(msg)
+            raise SettingsConflict(msg, "runs.worker_kinds")
         # A worker with backend access (run or task) must also carry the
         # backend stops; a turns-only worker holds no cluster keys and skips io.
         backend_kinds = {"run", "task"} & set(self.kinds())
         if backend_kinds and "io" not in self.kinds():
             msg = (
-                f"{env_var('runs.worker_kinds')} {self.worker_kinds!r} must "
-                "include io when it claims run or task: backend stops ride on it"
+                f"{env_var('runs.worker_kinds')} must include io when it claims "
+                "run or task: backend stops ride on it"
             )
-            raise ValueError(msg)
+            raise SettingsConflict(msg, "runs.worker_kinds")
         if backend_kinds and self.worker_io == 0:
             msg = (
                 f"{env_var('runs.worker_io')} must be above 0 on a worker that "
                 "claims run or task: backend stops ride on it"
             )
-            raise ValueError(msg)
+            raise SettingsConflict(msg, "runs.worker_io", "runs.worker_kinds")
         return self

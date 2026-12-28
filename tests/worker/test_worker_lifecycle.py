@@ -197,7 +197,6 @@ async def test_a_killed_worker_leaves_a_turn_the_reaper_interrupts_with_parts_ke
         kinds=frozenset({"turn"}),
         caps={"turn": 2},
         tick_interval=1000.0,
-        reconcile=False,
         log=a.state.session_log,
         runners=inloop_runners(log=a.state.session_log, exec=None),
         claim_interval=0.05,

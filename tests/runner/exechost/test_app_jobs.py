@@ -2,20 +2,29 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from runner import _control as control
 from runner._errors import RunnerBusyError, TransportError, VmStartError
+from runner.exechost._app import build_surfaces
 from runner.exechost._wire import ERROR_STATUS, ErrorBody, error_body, exception_for
 from tests.runner.exechost.helpers import (
+    SECRET,
     backend,
+    project_with_lock,
+    settings,
     workdir,
 )
+from tests.runner.helpers import prepend_path
 from tests.support.fakes.exec_host import exec_host_http
 from tests.support.fakes.transport import FakeTransport
+from tests.support.pixi import write_fake_pixi
+from tests.support.waiting import async_wait_for
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    import pytest
 
     from runner._models import JobCreate
 
@@ -31,6 +40,27 @@ async def test_put_twice_is_201_then_200(tmp_path: Path) -> None:
     assert second.status_code == 200
     assert first.json()["job_id"] == "job-1"
     assert first.json()["state"] == "queued"
+
+
+async def test_a_run_sees_no_secret_of_the_exec_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("EXEC_HOST_SECRET", SECRET)
+    argv_log = tmp_path / "argv.log"
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    write_fake_pixi(tools, argv_log=argv_log, echo_env=["EXEC_HOST_SECRET", "PATH"])
+    prepend_path(monkeypatch, tools)
+    project = project_with_lock(tmp_path)
+    shell, _, _ = build_surfaces(settings(tmp_path))
+    exitcode = Path(control.control_file(str(project), "job-1", control.EXIT_FILE))
+    async with exec_host_http(shell, projects_root=tmp_path) as http:
+        await http.put("/jobs/job-1", json={"workdir_path": str(project)})
+        await async_wait_for(lambda: exitcode.exists() or None, timeout=30)
+
+    logged = argv_log.read_text().splitlines()
+    assert "EXEC_HOST_SECRET=" in logged
+    assert f"PATH={os.environ['PATH']}" in logged
 
 
 async def test_status_tail_cancel_delete_round_trip(tmp_path: Path) -> None:

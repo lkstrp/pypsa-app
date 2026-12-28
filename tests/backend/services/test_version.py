@@ -10,7 +10,7 @@ from pypsa_app.backend.__version__ import __version__
 from pypsa_app.backend.services.version import version_response
 from tests.support.agent_llm import seed_agent_models
 from tests.support.pixi import write_fake_pixi
-from tests.support.settings import settings_override
+from tests.support.settings import EXEC_HOST_SETTINGS, settings_override
 
 
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
@@ -63,6 +63,26 @@ def test_server_mode_reports_auth_and_sharing_settings(db: Session) -> None:
         ),
         "m1",
     )
+
+
+@pytest.mark.parametrize(
+    ("runtime", "enabled"),
+    [("disabled", False), ("unsafe-process", True), ("microvm", True)],
+)
+def test_exec_enabled_follows_the_runtime(
+    db: Session, runtime: str, *, enabled: bool
+) -> None:
+    settings_override(
+        mode="server",
+        runs={**EXEC_HOST_SETTINGS["runs"], "exec_runtime": runtime},
+    )
+
+    assert version_response(db).exec_enabled is enabled
+
+
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
+def test_exec_is_always_enabled_in_local_mode(db: Session) -> None:
+    assert version_response(db).exec_enabled is True
 
 
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])

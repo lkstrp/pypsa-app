@@ -116,5 +116,4 @@ def test_build_worker_hands_its_factory_its_configuration() -> None:
     assert kwargs["kinds"] == frozenset({"task", "io"})
     assert kwargs["caps"] == settings.worker_caps
     assert kwargs["tick_interval"] == settings.runs.sync_interval
-    assert kwargs["reconcile"] == settings.runs_enabled
     assert kwargs["nudge"] is nudge

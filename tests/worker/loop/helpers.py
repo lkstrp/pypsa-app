@@ -129,7 +129,6 @@ def _worker(
         kinds=kinds,
         caps=caps or {"run": 2, "task": 2},
         tick_interval=tick_interval,
-        reconcile=False,
         log=MemorySessionLog(),
         runners=runners,
         spawner=spawner,

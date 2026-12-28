@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal, Self, cast
 
+import yaml
 from pydantic import Field, PrivateAttr, model_validator
 from pydantic_settings import (
     BaseSettings,
@@ -33,6 +34,7 @@ from pypsa_app.backend.settings.common import (
     WILDCARD_HOSTS,
     Capacity,
     FileHostKey,
+    SettingsConflict,
     env_var,
     ephemeral_file_host_key,
     is_loopback_host,
@@ -50,11 +52,26 @@ from runner import is_store_host
 logger = logging.getLogger(__name__)
 
 
+def backends_declared(path: Path) -> bool:
+    """Whether the backends file names any backend.
+
+    A file that cannot be read or has another shape counts too, so that
+    `load_backends_file` still gets to report it.
+    """
+    try:
+        doc = yaml.safe_load(path.read_text())
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, yaml.YAMLError):
+        return True
+    return not (isinstance(doc, dict) and doc.get("backends") == [])
+
+
 def runs_enabled_for(
-    *, is_local: bool, local_backend_enabled: bool, backends_file_present: bool
+    *, is_local: bool, local_backend_enabled: bool, backends_declared: bool
 ) -> bool:
-    """Local mode always runs, server needs the local backend or a backends file."""
-    return is_local or local_backend_enabled or backends_file_present
+    """Local mode always runs, server needs the local backend or a declared one."""
+    return is_local or local_backend_enabled or backends_declared
 
 
 FEEDBACK_SINK_LOCAL_DEFAULT = "https://feedback.pypsa.org/api/feedback"
@@ -306,6 +323,15 @@ class Settings(BaseSettings):
         return self.mode == "server"
 
     @property
+    def open_signup(self) -> bool:
+        """Anyone can create an account that works without an admin's approval."""
+        return (
+            self.auth_enabled
+            and self.auth.registration_enabled
+            and not self.auth.registration_approval
+        )
+
+    @property
     def local_files_enabled(self) -> bool:
         """The app may browse and register directories on the user's disk."""
         return self.mode == "local"
@@ -491,7 +517,7 @@ class Settings(BaseSettings):
                     f"{env_var(name)} is a {scope}-mode setting and "
                     f"{env_var('mode')}={self.mode}"
                 )
-                raise ValueError(msg)
+                raise SettingsConflict(msg, name)
         self._check_https_urls()
         return self
 
@@ -536,10 +562,10 @@ class Settings(BaseSettings):
                 parsed.scheme == "https" or (parsed.scheme == "http" and loopback)
             ):
                 msg = (
-                    f"{env_var(name)} {url!r} must be an https:// URL "
-                    "with a host, or http:// for a loopback host"
+                    f"{env_var(name)} must be an https:// URL with a host, "
+                    "or http:// for a loopback host"
                 )
-                raise ValueError(msg)
+                raise SettingsConflict(msg, name)
 
     @model_validator(mode="after")
     def validate_file_host(self) -> Self:
@@ -550,13 +576,13 @@ class Settings(BaseSettings):
                 derived = self.app.port + 1
                 if derived > MAX_PORT:
                     msg = (
-                        f"{env_var('app.port')}={self.app.port} leaves no room "
-                        f"for the derived {env_var('store.file_host_port')} "
-                        f"({derived} is above {MAX_PORT}); use a lower "
+                        f"{env_var('app.port')} leaves no room for the derived "
+                        f"{env_var('store.file_host_port')} (at most {MAX_PORT}); "
+                        "use a lower "
                         f"{env_var('app.port')} (--port) or set "
                         f"{env_var('store.file_host_port')} explicitly"
                     )
-                    raise ValueError(msg)
+                    raise SettingsConflict(msg, "app.port", "store.file_host_port")
                 self._derive("store.file_host_port", derived)
             return self
         self._check_server_file_host()
@@ -576,10 +602,10 @@ class Settings(BaseSettings):
         ):
             msg = (
                 f"{env_var('store.file_host_url')} is required when "
-                f"{env_var('app.bind_host')}={bind}, the default file links name "
-                "localhost; set it to a URL that reaches the bind"
+                f"{env_var('app.bind_host')} is not a loopback name, the default file "
+                "links name localhost; set it to a URL that reaches the bind"
             )
-            raise ValueError(msg)
+            raise SettingsConflict(msg, "store.file_host_url", "app.bind_host")
 
     def _check_store_host(self) -> None:
         """Refuse a store host the run launch would reject at the first run."""
@@ -588,27 +614,27 @@ class Settings(BaseSettings):
         name = "store.app_url" if self.store.app_url else "app.base_url"
         msg = (
             f"{env_var(name)} must be a host[:port] URL the store plugin can "
-            f"reach, got host {self.store_host!r}; use a hostname or an IPv4 address"
+            "reach; use a hostname or an IPv4 address"
         )
-        raise ValueError(msg)
+        raise SettingsConflict(msg, name)
 
     def _check_server_file_host(self) -> None:
         store = self.store
         if not self.app.base_url:
             msg = f"{env_var('app.base_url')} is required in {env_var('mode')}=server"
-            raise ValueError(msg)
+            raise SettingsConflict(msg, "app.base_url")
         if not store.file_host_url:
             msg = (
                 f"{env_var('store.file_host_url')} is required in "
                 f"{env_var('mode')}=server"
             )
-            raise ValueError(msg)
+            raise SettingsConflict(msg, "store.file_host_url")
         if not store.file_host_keys:
             msg = (
                 f"{env_var('store.file_host_keys')} is required in "
                 f"{env_var('mode')}=server"
             )
-            raise ValueError(msg)
+            raise SettingsConflict(msg, "store.file_host_keys")
         for key in store.file_host_keys:
             secret = key.secret.get_secret_value()
             if (
@@ -616,37 +642,33 @@ class Settings(BaseSettings):
                 or len(secret) < FILE_HOST_MIN_SECRET_LENGTH
             ):
                 msg = (
-                    f"{env_var('store.file_host_keys')} key {key.kid!r} is a "
+                    f"{env_var('store.file_host_keys')} has a key that is a "
                     f"placeholder or shorter than {FILE_HOST_MIN_SECRET_LENGTH} "
                     "characters; generate one with python -c 'import secrets; "
                     "print(secrets.token_urlsafe(32))'"
                 )
-                raise ValueError(msg)
+                raise SettingsConflict(msg, "store.file_host_keys")
         app_host = (urllib.parse.urlparse(self.app.base_url).hostname or "").lower()
         file_host = (urllib.parse.urlparse(store.file_host_url).hostname or "").lower()
         if not file_host:
-            msg = (
-                f"{env_var('store.file_host_url')} {store.file_host_url!r} has no host"
-            )
-            raise ValueError(msg)
+            msg = f"{env_var('store.file_host_url')} must have a host"
+            raise SettingsConflict(msg, "store.file_host_url")
         if is_loopback_host(app_host) and is_loopback_host(file_host):
             return
         if is_loopback_host(file_host) and not is_loopback_host(app_host):
             msg = (
                 f"{env_var('store.file_host_url')} is required for a public "
-                f"deployment: its host {file_host!r} is loopback, which the "
-                f"browser can not reach beside {env_var('app.base_url')} host "
-                f"{app_host!r}"
+                "deployment: its host is loopback, which the browser can not reach "
+                f"beside the {env_var('app.base_url')} host"
             )
-            raise ValueError(msg)
+            raise SettingsConflict(msg, "store.file_host_url", "app.base_url")
         if file_host == app_host or site_of(file_host) == site_of(app_host):
             msg = (
-                f"{env_var('store.file_host_url')} host {file_host!r} must be on "
-                f"another registrable domain than {env_var('app.base_url')} host "
-                f"{app_host!r}, or a script in a served file could reach the "
-                "app's cookies"
+                f"{env_var('store.file_host_url')} must be on another registrable "
+                f"domain than {env_var('app.base_url')}, or a script in a served "
+                "file could reach the app's cookies"
             )
-            raise ValueError(msg)
+            raise SettingsConflict(msg, "store.file_host_url", "app.base_url")
 
     @model_validator(mode="after")
     def validate_bucket_set(self) -> Self:
@@ -661,7 +683,7 @@ class Settings(BaseSettings):
         missing = [env_var(k) for k, v in parts.items() if not v]
         if missing:
             msg = f"Server mode requires the bucket, missing: {', '.join(missing)}"
-            raise ValueError(msg)
+            raise SettingsConflict(msg, *parts)
         return self
 
     @model_validator(mode="after")
@@ -672,16 +694,36 @@ class Settings(BaseSettings):
             auth.oidc_client_id,
             auth.oidc_client_secret,
         )
-        names = ", ".join(
-            env_var(f"auth.{n}")
-            for n in ("oidc_issuer_url", "oidc_client_id", "oidc_client_secret")
+        oidc_fields = (
+            "auth.oidc_issuer_url",
+            "auth.oidc_client_id",
+            "auth.oidc_client_secret",
         )
+        names = ", ".join(env_var(n) for n in oidc_fields)
         if any(oidc_parts) and not all(oidc_parts):
             msg = f"{names} must all be set together"
-            raise ValueError(msg)
+            raise SettingsConflict(msg, *oidc_fields)
         if auth.oidc_only and not self.oidc_enabled:
             msg = f"{env_var('auth.oidc_only')} requires {names} to be set"
-            raise ValueError(msg)
+            raise SettingsConflict(msg, "auth.oidc_only", *oidc_fields)
+        return self
+
+    @model_validator(mode="after")
+    def refuse_unconfined_open_signup(self) -> Self:
+        """Keep people nobody has approved from running code without isolation."""
+        if self.open_signup and self.runs.exec_runtime == "unsafe-process":
+            msg = (
+                f"{env_var('auth.registration_approval')}=false lets anyone sign up "
+                f"and run code, which {env_var('runs.exec_runtime')}=unsafe-process "
+                "does not isolate; turn approval on, or set the runtime to microvm "
+                "or disabled"
+            )
+            raise SettingsConflict(
+                msg,
+                "auth.registration_approval",
+                "auth.registration_enabled",
+                "runs.exec_runtime",
+            )
         return self
 
     @model_validator(mode="after")
@@ -698,6 +740,6 @@ class Settings(BaseSettings):
         self._runs_enabled = runs_enabled_for(
             is_local=self.is_local,
             local_backend_enabled=self.local_backend_enabled,
-            backends_file_present=self.backends_file_path.exists(),
+            backends_declared=backends_declared(self.backends_file_path),
         )
         return self

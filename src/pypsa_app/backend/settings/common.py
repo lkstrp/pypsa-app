@@ -72,6 +72,17 @@ DB_POOL_TIMEOUT = 30
 DB_POOL_RECYCLE = 3600
 
 
+class SettingsConflict(ValueError):  # noqa: N818 names the clash, not a failure
+    """A refused combination of settings, naming the dotted fields involved.
+
+    The most specific field comes first: the one to change or leave out.
+    """
+
+    def __init__(self, msg: str, *fields: str) -> None:
+        super().__init__(msg)
+        self.fields: tuple[str, ...] = fields
+
+
 class FileHostKey(BaseModel):
     """One HMAC key of the file-host link signer, named by `kid` inside tokens."""
 
@@ -85,7 +96,7 @@ FILE_HOST_DEFAULT_PORT = 8001
 
 def _check_port(port: int) -> int:
     if not MIN_PORT <= port <= MAX_PORT:
-        msg = f"port {port} is outside {MIN_PORT} to {MAX_PORT}"
+        msg = f"port must be from {MIN_PORT} to {MAX_PORT}"
         raise ValueError(msg)
     return port
 

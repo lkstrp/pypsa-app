@@ -85,6 +85,7 @@ def version_response(db: Session, user: User | None = None) -> VersionResponse:
         currency=current().billing.currency,
         auth_enabled=settings.auth_enabled,
         runs_enabled=settings.runs_enabled,
+        exec_enabled=settings.exec_active,
         agent=agent.state,
         node_models=node_models(db, {}),
         agent_models=allowed_models(db),

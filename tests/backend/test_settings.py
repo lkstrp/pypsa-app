@@ -13,6 +13,7 @@ from pypsa_app.backend.settings import (
     FEEDBACK_SINK_LOCAL_DEFAULT,
     FIELDS,
     Settings,
+    SettingsConflict,
     explicit,
     registration_verification_problem,
 )
@@ -538,3 +539,188 @@ def test_dropped_fallback_stays_quiet(
         else:
             monkeypatch.setenv(name, value)
     assert _fallback_warnings(caplog, Settings(mode="local")) == []
+
+
+# --- Open sign-up -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("runtime", ["disabled", "unsafe-process", "microvm"])
+@pytest.mark.parametrize("approval", [False, True], ids=["no-approval", "approval"])
+@pytest.mark.parametrize("registration", [False, True], ids=["closed", "registration"])
+def test_only_open_sign_up_with_unsafe_process_is_refused(
+    runtime: str, *, approval: bool, registration: bool
+) -> None:
+    open_signup = registration and not approval
+    kwargs = _auth_kwargs(
+        auth={
+            "registration_enabled": registration,
+            "registration_approval": approval,
+        },
+        runs={"exec_runtime": runtime},
+    )
+    if not (open_signup and runtime == "unsafe-process"):
+        assert Settings(**kwargs).open_signup is open_signup
+        return
+    with pytest.raises(ValidationError) as exc_info:
+        Settings(**kwargs)
+    message = str(exc_info.value)
+    assert "PYPSA_APP_AUTH_REGISTRATION_APPROVAL" in message
+    assert "PYPSA_APP_RUNS_EXEC_RUNTIME" in message
+
+
+def test_local_mode_never_has_open_sign_up() -> None:
+    assert Settings(mode="local").open_signup is False
+
+
+def test_full_oidc_with_unsafe_process_is_accepted() -> None:
+    """OIDC accounts are vetted by the identity provider, not by this rule."""
+    s = Settings(
+        **_auth_kwargs(auth=FULL_OIDC, runs={"exec_runtime": "unsafe-process"})
+    )
+    assert s.open_signup is False
+
+
+# --- Named conflicts --------------------------------------------------------
+
+
+_OIDC_FIELDS = (
+    "auth.oidc_issuer_url",
+    "auth.oidc_client_id",
+    "auth.oidc_client_secret",
+)
+_BUCKET_FIELDS = (
+    "store.bucket_endpoint",
+    "store.bucket_name",
+    "store.bucket_access_key_id",
+    "store.bucket_secret_access_key",
+)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "fields"),
+    [
+        pytest.param(
+            {"app": {"knowledge_dir": "/nonexistent"}},
+            ("app.knowledge_dir",),
+            id="knowledge-dir",
+        ),
+        pytest.param(
+            {"app": {"osm_tiles_url": "ftp://tiles"}},
+            ("app.osm_tiles_url",),
+            id="osm-tiles-url",
+        ),
+        pytest.param(
+            {"app": {"default_model": "nope"}},
+            ("app.default_model", "app.knowledge_dir"),
+            id="default-model",
+        ),
+        pytest.param(
+            {"runs": {"worker_kinds": "bogus"}},
+            ("runs.worker_kinds",),
+            id="unknown-worker-kind",
+        ),
+        pytest.param(
+            {"runs": {"worker_kinds": "run"}},
+            ("runs.worker_kinds",),
+            id="worker-kinds-without-io",
+        ),
+        pytest.param(
+            {"runs": {"worker_io": 0}},
+            ("runs.worker_io", "runs.worker_kinds"),
+            id="worker-io-zero",
+        ),
+        pytest.param(
+            {"infra": {"telemetry_level": "metadata"}},
+            ("infra.telemetry_level", "infra.telemetry_salt"),
+            id="telemetry-salt",
+        ),
+        pytest.param(
+            {"store": {"app_url": "http://remote.example"}},
+            ("store.app_url",),
+            id="cleartext-url",
+        ),
+        pytest.param(
+            {"store": {"file_host_url": ""}},
+            ("store.file_host_url",),
+            id="no-file-host",
+        ),
+        pytest.param(
+            {"store": {"file_host_keys": []}},
+            ("store.file_host_keys",),
+            id="no-file-host-keys",
+        ),
+        pytest.param({"app": {"base_url": ""}}, ("app.base_url",), id="no-base-url"),
+        pytest.param(
+            {"app": {"base_url": "https://app.example.net"}},
+            ("store.file_host_url", "app.base_url"),
+            id="file-host-on-app-site",
+        ),
+        pytest.param(
+            {
+                "store": {"file_host_url": "http://localhost:8001"},
+                "app": {"base_url": "https://app.example.net"},
+            },
+            ("store.file_host_url", "app.base_url"),
+            id="loopback-file-host",
+        ),
+        pytest.param(
+            {"store": {"app_url": "https://[2001:db8::1]"}},
+            ("store.app_url",),
+            id="unreachable-store-host",
+        ),
+        pytest.param(
+            {"mode": "local", "app": {"bind_host": "0.0.0.0"}},
+            ("store.file_host_url", "app.bind_host"),
+            id="local-bind-without-file-host",
+        ),
+        pytest.param(
+            {"mode": "local", "app": {"port": 65535}},
+            ("app.port", "store.file_host_port"),
+            id="derived-file-host-port",
+        ),
+        pytest.param(
+            {"store": {"bucket_name": ""}}, _BUCKET_FIELDS, id="partial-bucket"
+        ),
+        pytest.param(
+            {"auth": {"oidc_client_id": "client"}}, _OIDC_FIELDS, id="partial-oidc"
+        ),
+        pytest.param(
+            {"auth": {"oidc_only": True}},
+            ("auth.oidc_only", *_OIDC_FIELDS),
+            id="oidc-only",
+        ),
+        pytest.param(
+            {
+                "auth": {
+                    "registration_enabled": True,
+                    "registration_approval": False,
+                },
+                "runs": {"exec_runtime": "unsafe-process"},
+            },
+            (
+                "auth.registration_approval",
+                "auth.registration_enabled",
+                "runs.exec_runtime",
+            ),
+            id="open-sign-up",
+        ),
+        pytest.param(
+            {"mode": "local", "infra": {"redis_url": REDIS_URL}},
+            ("infra.redis_url",),
+            id="out-of-scope",
+        ),
+    ],
+)
+def test_a_conflict_names_its_fields_most_specific_first(
+    overrides: dict[str, Any], fields: tuple[str, ...]
+) -> None:
+    mode = overrides.get("mode")
+    kwargs = overrides if mode == "local" else _auth_kwargs(**overrides)
+
+    with pytest.raises(ValidationError) as exc_info:
+        Settings(**kwargs)
+
+    (error,) = exc_info.value.errors()
+    conflict = error["ctx"]["error"]
+    assert isinstance(conflict, SettingsConflict)
+    assert conflict.fields == fields

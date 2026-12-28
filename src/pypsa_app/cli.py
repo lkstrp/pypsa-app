@@ -270,21 +270,28 @@ def manage() -> None:
     """
 
 
-def _prepare_db() -> None:
+def _prepare_db(*, repair: bool = False) -> None:
     """Create the data dir, upgrade to head and refuse a drifted schema.
 
-    It also installs the stored overrides.
+    It also installs the stored overrides. `repair` leaves out the stored values
+    the app would refuse to start with, so that they can be fixed.
     """
     from pypsa_app.backend.database import new_session  # noqa: PLC0415
     from pypsa_app.backend.migrations import prepare_database  # noqa: PLC0415
     from pypsa_app.backend.observability.bootstrap import bootstrap  # noqa: PLC0415
     from pypsa_app.backend.services import runtime_settings  # noqa: PLC0415
-    from pypsa_app.backend.settings import settings  # noqa: PLC0415
+    from pypsa_app.backend.settings import (  # noqa: PLC0415
+        StoredSettingsRefusedError,
+        settings,
+    )
 
     bootstrap(settings)
     prepare_database()
     with new_session() as db:
-        runtime_settings.reload(db, at_boot=True)
+        try:
+            runtime_settings.reload(db, at_boot=True, repair=repair)
+        except StoredSettingsRefusedError as exc:
+            raise click.ClickException(str(exc)) from exc
 
 
 @manage.group("settings")
@@ -329,7 +336,7 @@ def settings_list() -> None:
     """Print every setting with its value, source and class."""
     from pypsa_app.backend.services import runtime_settings  # noqa: PLC0415
 
-    _prepare_db()
+    _prepare_db(repair=True)
     for v in runtime_settings.describe():
         pinned = " (pinned by the environment)" if v.pinned else ""
         click.echo(
@@ -341,7 +348,7 @@ def settings_list() -> None:
 @click.argument("field")
 def settings_get(field: str) -> None:
     """Print a setting's value, source, default, class and scope."""
-    _prepare_db()
+    _prepare_db(repair=True)
     v = _view(field)
     click.echo(f"value: {_shown(field, v.value)}")
     click.echo(f"source: {v.source}")
@@ -359,7 +366,7 @@ def settings_set(field: str, value: str) -> None:
     from pypsa_app.backend.errors import UnprocessableError  # noqa: PLC0415
     from pypsa_app.backend.services import runtime_settings  # noqa: PLC0415
 
-    _prepare_db()
+    _prepare_db(repair=True)
     parsed: object = value
     if field in _field_names() and not _wants_text(field):
         try:
@@ -384,7 +391,7 @@ def settings_unset(field: str) -> None:
     from pypsa_app.backend.errors import UnprocessableError  # noqa: PLC0415
     from pypsa_app.backend.services import runtime_settings  # noqa: PLC0415
 
-    _prepare_db()
+    _prepare_db(repair=True)
     with new_session() as db:
         try:
             report = runtime_settings.unset(db, field, actor="cli")

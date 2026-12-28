@@ -106,6 +106,7 @@ class StoreSettings(BaseModel):
         ge=1,
         description="Lifetime in seconds of inline and text file links",
         json_schema_extra={
+            "restricts": True,
             "scope": "both",
             "editable": "restart",
             "category": "File host",
@@ -117,6 +118,7 @@ class StoreSettings(BaseModel):
         ge=1,
         description="Lifetime in seconds of download and zip file links",
         json_schema_extra={
+            "restricts": True,
             "scope": "both",
             "editable": "restart",
             "category": "File host",
@@ -143,6 +145,7 @@ class StoreSettings(BaseModel):
             "Hosts a served HTML page may load scripts and styles from, as a JSON list"
         ),
         json_schema_extra={
+            "restricts": True,
             "example": json.dumps(FILE_HOST_CODE_HOSTS),
             "scope": "both",
             "editable": "restart",
@@ -156,6 +159,7 @@ class StoreSettings(BaseModel):
             "Hosts a served HTML page may fetch data and images from, as a JSON list"
         ),
         json_schema_extra={
+            "restricts": True,
             "example": json.dumps(FILE_HOST_DATA_HOSTS),
             "scope": "both",
             "editable": "restart",
@@ -219,6 +223,7 @@ class StoreSettings(BaseModel):
         ge=60,
         description="Lifetime in seconds of presigned bucket URLs.",
         json_schema_extra={
+            "restricts": True,
             "scope": "server",
             "editable": "restart",
             "category": "Runs",
@@ -333,5 +338,6 @@ class StoreSettings(BaseModel):
             "scope": "both",
             "editable": "restart",
             "category": "Runs",
+            "restricts": True,
         },
     )

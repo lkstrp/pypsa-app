@@ -21,6 +21,7 @@ const backend = (id: string, allowlist: string[] = []): BackendResponse => ({
   name: `backend-${id}`,
   is_active: true,
   allowlist_user_ids: allowlist,
+  open_to_members: true,
   created_at: "2026-01-01T00:00:00Z",
 })
 
@@ -63,6 +64,23 @@ describe("BackendAllowlistDialog", () => {
     apiRequests(http).find(
       (r) => r.method === "PUT" && r.path === "/api/v1/admin/backends/b1/allowlist",
     )?.body as { user_ids: string[] } | undefined
+
+  it("says an empty list leaves a closed backend to admins", async () => {
+    http.route("/api/v1/admin/backends", [{ ...backend("b1"), open_to_members: false }])
+    http.route("/api/v1/admin/users", {
+      data: [ALICE],
+      meta: { count: 1, limit: 200, offset: 0, total: 1 },
+    })
+    renderApp(
+      <BackendAllowlistDialog
+        request={{ kind: "backend-allowlist", id: "b1", label: "backend-b1" }}
+        onOpenChange={vi.fn()}
+      />,
+      { stub: http },
+    )
+    expect(await screen.findByText(/With nobody checked, only admins can/)).toBeInTheDocument()
+    expect(await screen.findByText("Admins only")).toBeInTheDocument()
+  })
 
   it("checking a user and saving PUTs the new set", async () => {
     setup(["u1"])

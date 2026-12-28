@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from runner import _control as control
+from runner._env import subprocess_env
 from runner._errors import TransportError
 from runner._transport import CommandResult, Transport
 
@@ -29,8 +30,8 @@ class LocalFiles(Transport):
     def __init__(
         self, launch_timeout: float, *, env: Mapping[str, str] | None = None
     ) -> None:
-        # Environment of every subprocess, None inherits the parent's.
-        self._env = env
+        # Environment of every subprocess, the filtered parent's when not given.
+        self._env = subprocess_env() if env is None else env
         # How long a launched run may lack a pid file before it reads as never started.
         self._launch_timeout = launch_timeout
 

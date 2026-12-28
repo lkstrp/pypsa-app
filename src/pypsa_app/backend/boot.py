@@ -22,6 +22,7 @@ from pypsa_app.backend.infrastructure import (
     check_server_infrastructure,
     redis_address,
     warn_dropped_feedback_bearer_fallback,
+    warn_unsafe_process,
 )
 from pypsa_app.backend.jobs import liveness, nudge
 from pypsa_app.backend.jobs.nudge import build_job_nudge
@@ -29,6 +30,7 @@ from pypsa_app.backend.migrations import prepare_database
 from pypsa_app.backend.observability.health import (
     Check,
     Probe,
+    SettingsProbe,
     SkippedProbe,
     healthy,
     unhealthy,
@@ -54,7 +56,12 @@ from pypsa_app.backend.services.runs.exec_host import (
     ExecHostHealthProbe,
     verify_exec_host_runtime,
 )
-from pypsa_app.backend.settings import Capacity, env_var, settings
+from pypsa_app.backend.settings import (
+    Capacity,
+    dropped_overrides,
+    env_var,
+    settings,
+)
 from pypsa_app.worker.site_sweep import mark_hub_dirs
 from pypsa_app.worker.tick import ReconcileProbe
 
@@ -325,6 +332,7 @@ def install_health_probes(app: FastAPI) -> None:
         exec_host,
         local_executor,
         reconcile,
+        SettingsProbe(dropped_overrides),
     ]
 
 
@@ -338,13 +346,19 @@ async def _stop_worker(app: FastAPI) -> None:
     app.state.worker_task = None
 
 
+def _check_environment() -> None:
+    """Warn about risky settings and refuse a server without its stack."""
+    warn_unsafe_process(settings)
+    check_server_infrastructure(settings)
+    warn_dropped_feedback_bearer_fallback(settings)
+
+
 def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
     """Build the lifespan for the installed settings."""
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-        check_server_infrastructure(settings)
-        warn_dropped_feedback_bearer_fallback(settings)
+        _check_environment()
         logger.info(
             "Starting PyPSA Web App API %s against %s",
             __version__,

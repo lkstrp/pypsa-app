@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from knowledge import KnowledgeError, Registry, default_root
 from pypsa_app.backend.settings.common import (
     Port,
+    SettingsConflict,
     env_var,
 )
 
@@ -187,6 +188,7 @@ class AppSettings(BaseModel):
             "Comma-separated list of allowed CORS origins for the separate frontend"
         ),
         json_schema_extra={
+            "restricts": True,
             "control": "list",
             "scope": "server",
             "editable": "restart",
@@ -201,11 +203,10 @@ class AppSettings(BaseModel):
             (root / "general" / "topics").is_dir() and (root / "models").is_dir()
         ):
             msg = (
-                f"{env_var('app.knowledge_dir')} {self.knowledge_dir!r} has no "
-                "general/topics/ or models/ directory, point it at the root of a "
-                "knowledge checkout"
+                f"{env_var('app.knowledge_dir')} must point at the root of a "
+                "knowledge checkout, with general/topics/ and models/ directories"
             )
-            raise ValueError(msg)
+            raise SettingsConflict(msg, "app.knowledge_dir")
         return self
 
     @model_validator(mode="after")
@@ -221,10 +222,10 @@ class AppSettings(BaseModel):
             parsed = parsed._replace(scheme="")
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
             msg = (
-                f"{env_var('app.osm_tiles_url')} {self.osm_tiles_url!r} must be an "
-                "http(s):// URL with a host, or empty or none"
+                f"{env_var('app.osm_tiles_url')} must be an http(s):// URL with a "
+                "host, or empty or none"
             )
-            raise ValueError(msg)
+            raise SettingsConflict(msg, "app.osm_tiles_url")
         return self
 
     @model_validator(mode="after")
@@ -232,11 +233,11 @@ class AppSettings(BaseModel):
         try:
             known = Registry.open(knowledge_root(self.knowledge_dir)).ids()
         except KnowledgeError as exc:
-            raise ValueError(str(exc)) from exc
+            raise SettingsConflict(str(exc), "app.knowledge_dir") from exc
         if self.default_model in known:
             return self
         msg = (
-            f"{env_var('app.default_model')} {self.default_model!r} is not a "
-            f"registry model id, known models: {', '.join(known) or 'none'}"
+            f"{env_var('app.default_model')} must be a registry model id, known "
+            f"models: {', '.join(known) or 'none'}"
         )
-        raise ValueError(msg)
+        raise SettingsConflict(msg, "app.default_model", "app.knowledge_dir")

@@ -131,7 +131,6 @@ class Worker:
         kinds: frozenset[Capacity],
         caps: Mapping[Capacity, int],
         tick_interval: float,
-        reconcile: bool,
         log: SessionLog,
         runners: Mapping[JobKind, InLoopRunner] | None = None,
         spawner: Spawner | None = None,
@@ -150,7 +149,6 @@ class Worker:
             logger.info("No runner for %s, not claiming them", ", ".join(unserved))
         self._caps = caps
         self._tick_interval = tick_interval
-        self._reconcile = reconcile
         self._log = log
         self._spawner = spawner or spawn_child
         self._claim_interval = claim_interval
@@ -244,12 +242,7 @@ class Worker:
             logger.warning("Paced phases failed", exc_info=True)
 
     async def _tick_once(self) -> None:
-        await tick_once(
-            self.tick_health,
-            log=self._log,
-            reconcile=self._reconcile,
-            phases=self._phases,
-        )
+        await tick_once(self.tick_health, log=self._log, phases=self._phases)
 
     # -- claiming ---------------------------------------------------------
 

@@ -15,6 +15,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
+from runner._env import subprocess_env
 from runner._errors import WorkdirReadonlyError
 from runner.calls._call import Call, ExecResult
 from runner.calls._locks import LEASES, WorkdirLocks
@@ -215,7 +216,7 @@ class LocalExecutor:
             proc = await asyncio.create_subprocess_exec(
                 *argv,
                 cwd=call.cwd,
-                env=self._env,
+                env=subprocess_env() if self._env is None else self._env,
                 stdin=(
                     asyncio.subprocess.DEVNULL
                     if call.stdin is None

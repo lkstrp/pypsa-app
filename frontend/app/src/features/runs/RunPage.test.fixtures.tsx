@@ -153,6 +153,7 @@ function routeDeviations(
 export const setup = ({
   username = "alice",
   runsEnabled = true,
+  execEnabled = true,
   runOverrides = {} as Partial<typeof RUN>,
   runMissing = false,
   runFails = false,
@@ -172,7 +173,7 @@ export const setup = ({
   scratch = {} as Record<string, unknown>,
 } = {}) => {
   routeAuth(http, {
-    version: { mode, runs_enabled: runsEnabled },
+    version: { mode, runs_enabled: runsEnabled, exec_enabled: execEnabled },
     me: { ...ME, username },
   })
   if (authPending) http.route("/api/v1/auth/me", () => new Promise(() => {}))

@@ -6,7 +6,7 @@ Aggregates injected probes, each defined beside what it probes.
 
 import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Literal, Protocol, TypedDict
 
 logger = logging.getLogger(__name__)
@@ -54,6 +54,20 @@ class SkippedProbe:
 
     async def check(self) -> Check:
         return SKIPPED
+
+
+class SettingsProbe:
+    """Whether every stored setting is in force."""
+
+    name = "settings"
+
+    def __init__(self, dropped: Callable[[], Mapping[str, str]]) -> None:
+        self._dropped = dropped
+
+    async def check(self) -> Check:
+        # Names only: `/health` is public.
+        names = ", ".join(sorted(self._dropped()))
+        return unhealthy(names) if names else healthy()
 
 
 def healthy(detail: str = "") -> Check:

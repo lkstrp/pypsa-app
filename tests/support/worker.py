@@ -65,7 +65,6 @@ async def serving_worker(
         kinds=kinds,
         caps=caps or dict.fromkeys(kinds, 2),
         tick_interval=1000.0,
-        reconcile=False,
         log=log,
         runners=inloop_runners(log=log, exec=exec),
         claim_interval=claim_interval,

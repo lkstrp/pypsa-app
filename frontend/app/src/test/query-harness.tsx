@@ -129,6 +129,7 @@ export const VERSION: components["schemas"]["VersionResponse"] = {
   currency: "EUR",
   auth_enabled: true,
   runs_enabled: false,
+  exec_enabled: true,
   agent: "ready" as const,
   node_models: {},
   agent_models: [],
