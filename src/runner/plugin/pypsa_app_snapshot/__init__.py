@@ -33,7 +33,7 @@ from ._materialise import (
     materialise,
     prefetch,
 )
-from ._nofollow import NOT_THERE, open_parent
+from ._nofollow import NOT_THERE, open_parent, open_regular
 from ._publish import GitBase, Producer, PublishResult, publish, upload_blob
 from ._rules import (
     EXCLUDED,
@@ -41,6 +41,8 @@ from ._rules import (
     beneath_link,
     climbs_after_name,
     is_copied,
+    is_excluded,
+    left_out,
     link_destination,
     link_inside,
     matches_any,
@@ -98,6 +100,8 @@ __all__ = [
     "hash_open",
     "head_commit",
     "is_copied",
+    "is_excluded",
+    "left_out",
     "link_destination",
     "link_inside",
     "link_text",
@@ -105,6 +109,7 @@ __all__ = [
     "matches_any",
     "materialise",
     "open_parent",
+    "open_regular",
     "path_problem",
     "prefetch",
     "publish",

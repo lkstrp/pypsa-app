@@ -7,7 +7,7 @@ from datetime import timedelta
 import pytest
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.models import Project, Run, RunStatus
+from pypsa_app.backend.models import Project, Run, RunDelivery, RunStatus
 from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.services.runs.tokens import (
     RunGrant,
@@ -97,10 +97,10 @@ def test_an_unpublished_run_keeps_its_token_past_the_grace(
     db: Session, grace: None
 ) -> None:
     done = utcnow()
-    run = _run(db, RunStatus.COMPLETED, completed_at=done, published=False)
+    run = _run(db, RunStatus.COMPLETED, completed_at=done, delivery=RunDelivery.PENDING)
     token = mint_run_token(db, run.id)
 
     assert resolve_run_token(db, token, now=done + timedelta(seconds=600))
-    run.published = True
+    run.delivery = RunDelivery.DONE
     db.commit()
     assert resolve_run_token(db, token, now=done + timedelta(seconds=600)) is None

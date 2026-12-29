@@ -128,7 +128,7 @@ describe("run context after a refetch", () => {
 describe("run context when the run settles", () => {
   it.each([
     ["ends", { status: "RUNNING" }, { status: "COMPLETED" as const }],
-    ["is published", { published: false }, { published: true }],
+    ["is delivered", { delivery: "pending" }, { delivery: "done" as const }],
   ])("rereads the file once the run %s", async (_, before, after) => {
     const { http, client } = setup({ run: before })
     await screen.findByText("Produced by")

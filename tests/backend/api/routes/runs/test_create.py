@@ -19,6 +19,7 @@ from pypsa_app.backend.models import (
     Project,
     ProjectRole,
     Run,
+    RunDelivery,
     RunStatus,
     User,
 )
@@ -416,7 +417,7 @@ def test_create_is_refused_while_an_earlier_run_is_unpublished(
     project = add_pinned_project(db, owner, str(tmp_path / "no-such-origin"))
     add_local_backend(app, db)
     pending = add_run(db, project)
-    pending.published = False
+    pending.delivery = RunDelivery.PENDING
     editor = add_user(db)
     add_member(db, project, editor, ProjectRole.EDITOR)
     authenticate_as(app, editor)
@@ -426,7 +427,7 @@ def test_create_is_refused_while_an_earlier_run_is_unpublished(
     )
 
     assert res.status_code == 409
-    assert res.json()["code"] == "publish_pending"
+    assert res.json()["code"] == "delivery_pending"
     assert res.json()["run_id"] == str(pending.id)
     assert db.scalar(select(Run).where(Run.id != pending.id)) is None
 

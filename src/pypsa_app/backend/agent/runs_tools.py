@@ -239,7 +239,10 @@ async def get_run_status(
 ) -> dict[str, Any]:
     """Fetch the status of a dispatched run by its id.
 
-    A failed run lists every failed job's exception and traceback. A live run also
+    A failed run lists every failed job's exception and traceback.
+    `files_not_applied` lists files that changed in the project folder while the run
+    was going, so the app kept the local version, null until the run's files are
+    delivered. A live run also
     lists its running and recent jobs. `run_folder` names the run's folder, null
     when it has none, and `board` lists that folder's inputs board as entry_id,
     title, origin. `log_lines` (0-200) adds the console tail. `job` (a snakemake job

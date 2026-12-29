@@ -132,7 +132,7 @@ def post_snapshot(
     caller: Annotated[StoreCaller, Depends(require_run_token_or_session)],
 ) -> SnapshotPublished:
     """Publish the next snapshot of a project, or merge a site's proposal."""
-    # A run_id writes the snapshot under that run and flags it published, so a
+    # A run_id writes the snapshot under that run and flags it delivered, so a
     # session must not pick one: only the run's own token or the hub may.
     if caller.run_id is None and body.run_id is not None:
         raise ForbiddenError(SESSION_RUN_MSG)

@@ -11417,6 +11417,16 @@
     "title": "RunCreate",
     "type": "object"
    },
+   "RunDelivery": {
+    "description": "Whether a run's changes still have to reach the project.",
+    "enum": [
+     "none",
+     "pending",
+     "done"
+    ],
+    "title": "RunDelivery",
+    "type": "string"
+   },
    "RunFileComparison": {
     "description": "A run's kept version of one file against the current file.",
     "properties": {
@@ -12166,6 +12176,20 @@
       "title": "Created At",
       "type": "string"
      },
+     "delivery": {
+      "$ref": "#/components/schemas/RunDelivery"
+     },
+     "delivery_note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Delivery Note"
+     },
      "effective_role": {
       "$ref": "#/components/schemas/ProjectRole"
      },
@@ -12200,6 +12224,20 @@
         "type": "null"
        }
       ]
+     },
+     "files_not_applied": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Files Not Applied"
      },
      "git_sha": {
       "anyOf": [
@@ -12274,17 +12312,6 @@
        }
       ],
       "title": "Publish Conflicts"
-     },
-     "published": {
-      "anyOf": [
-       {
-        "type": "boolean"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Published"
      },
      "run_folder": {
       "anyOf": [
@@ -12376,6 +12403,16 @@
       ],
       "title": "Total Job Count"
      },
+     "transfer": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RunTransfer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "work": {
       "$ref": "#/components/schemas/RunWork"
      },
@@ -12393,6 +12430,7 @@
      "backend",
      "created_at",
      "workflow",
+     "delivery",
      "work"
     ],
     "title": "RunResponse",
@@ -12470,6 +12508,9 @@
       "title": "Created At",
       "type": "string"
      },
+     "delivery": {
+      "$ref": "#/components/schemas/RunDelivery"
+     },
      "effective_role": {
       "$ref": "#/components/schemas/ProjectRole"
      },
@@ -12536,17 +12577,6 @@
       "title": "Project Id",
       "type": "string"
      },
-     "published": {
-      "anyOf": [
-       {
-        "type": "boolean"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Published"
-     },
      "started_at": {
       "anyOf": [
        {
@@ -12607,6 +12637,16 @@
       ],
       "title": "Total Job Count"
      },
+     "transfer": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RunTransfer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "workflow": {
       "title": "Workflow",
       "type": "string"
@@ -12620,10 +12660,21 @@
      "cost",
      "backend",
      "created_at",
-     "workflow"
+     "workflow",
+     "delivery"
     ],
     "title": "RunSummary",
     "type": "object"
+   },
+   "RunTransfer": {
+    "description": "How a run's files reach its backend and its results come back.",
+    "enum": [
+     "in_place",
+     "bucket",
+     "rsync"
+    ],
+    "title": "RunTransfer",
+    "type": "string"
    },
    "RunWork": {
     "description": "What a run did, derived from its job rows.",

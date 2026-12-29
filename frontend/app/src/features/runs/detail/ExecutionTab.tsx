@@ -173,7 +173,7 @@ export function ExecutionTab({
                       runId={run.id}
                       projectId={run.project_id}
                       live={!terminal}
-                      published={run.published}
+                      delivery={run.delivery}
                       now={now}
                       onDetails={() => onChange({ sheet: "summary" })}
                       onClose={dropJob}

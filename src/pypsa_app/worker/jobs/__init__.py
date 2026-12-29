@@ -60,12 +60,12 @@ KINDS: dict[JobKind, Kind] = {
     "settle": Kind(carrier="task", child="settle"),
     "reconcile": Kind(carrier="task", child="reconcile"),
     "publish": Kind(carrier="task", child="publish"),
-    "proposal": Kind(carrier="task", child="proposal"),
+    "delivery": Kind(carrier="task", child="delivery"),
     "stop": Kind(carrier="io", child="stop"),
     "archive_log": Kind(carrier="task", child="archive_log"),
     "meter": Kind(carrier="task", child="meter"),
     "turn": Kind(carrier="turn", inloop="turn"),
-    "delivery": Kind(carrier="turn", inloop="delivery"),
+    "wake": Kind(carrier="turn", inloop="wake"),
     "email": Kind(carrier="io", inloop="mail"),
 }
 CHILD_KINDS: frozenset[JobKind] = frozenset(k for k, v in KINDS.items() if v.child)

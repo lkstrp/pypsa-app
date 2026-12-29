@@ -9,7 +9,7 @@ import {
   workdirPollInterval,
 } from "@/lib/api/queries"
 import { ApiError, isNotFound } from "@/lib/api/errors"
-import type { RunJob, WorkdirEntry } from "@/lib/api/types"
+import type { RunDelivery, RunJob, WorkdirEntry } from "@/lib/api/types"
 import { dirName, fileKind, KIND_LABEL, type FileKind } from "@/lib/file-kind"
 
 /** `gone`: the server no longer keeps the run's version of the files, only the current ones. */
@@ -50,21 +50,21 @@ function stateOf(
 }
 
 /** The cards' data for `paths`: one shared directory query per distinct directory.
- * A path's producer is the job in `jobs` that lists it among its outputs. `published` is the
+ * A path's producer is the job in `jobs` that lists it among its outputs. `delivery` is the
  * run's flag, false while its snapshot is not yet the project's version. */
 export function useDataFiles(
   projectId: string | undefined,
   paths: string[],
-  opts: { jobs: RunJob[]; live: boolean; published?: boolean | null; runId: string },
+  opts: { jobs: RunJob[]; live: boolean; delivery?: RunDelivery; runId: string },
 ): DataFile[] {
-  const { jobs, live, published, runId } = opts
+  const { jobs, live, delivery, runId } = opts
   const at = `run:${runId}`
   const producerOf = useMemo(() => {
     const map = new Map<string, RunJob>()
     for (const j of jobs) for (const path of j.outputs ?? []) map.set(path, j)
     return map
   }, [jobs])
-  useRereadOnSettled(projectId, live, published === false)
+  useRereadOnSettled(projectId, live, delivery === "pending")
   const { data: listing } = useProjectNetworks(projectId)
   const networkPaths = useMemo(
     () => new Set((listing?.data ?? []).filter((n) => n.state === "ready").map((n) => n.path)),

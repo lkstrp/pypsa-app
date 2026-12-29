@@ -257,7 +257,7 @@ async def materialize(
 
     A directory path expands to a state per file beneath it. While a run is live
     nothing is fetched and every path not on the hub is `live`. A tier blob gone
-    from every source raises `BlobGoneError`, an unreachable cluster
+    from every source raises `BlobGoneError`, an unreachable bucket
     `UnavailableError`.
     """
     wanted = [normalize(p) for p in paths]

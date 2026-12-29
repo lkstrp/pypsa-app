@@ -20,6 +20,7 @@ from pypsa_app.backend.models import (
     Project,
     ProjectRole,
     Run,
+    RunDelivery,
     RunStatus,
     StorePendingUpload,
     StoreSnapshot,
@@ -62,7 +63,7 @@ def _token(
     project: Project,
     *,
     status: RunStatus = RunStatus.RUNNING,
-    published: bool | None = None,
+    delivery: RunDelivery = RunDelivery.NONE,
     created_at: datetime | None = None,
     completed_at: datetime | None = None,
 ) -> tuple[dict[str, str], uuid.UUID]:
@@ -71,7 +72,7 @@ def _token(
         project_id=project.id,
         workflow="wf",
         status=status,
-        published=published,
+        delivery=delivery,
         created_at=created_at or utcnow(),
         completed_at=completed_at,
     )
@@ -283,7 +284,7 @@ def test_an_unreachable_bucket_during_blob_checks_is_503(
 
 
 def _run_auth(db: Session, project: Project) -> tuple[dict[str, str], uuid.UUID]:
-    return _token(db, project, published=False)
+    return _token(db, project, delivery=RunDelivery.PENDING)
 
 
 def _proposal(
@@ -311,7 +312,9 @@ def _paths(
 def test_a_running_runs_proposal_on_current_commits_the_rows_as_sent(
     client: TestClient, bkt: Bucket, db: Session, project: Project
 ) -> None:
-    auth, run_id = _token(db, project, status=RunStatus.RUNNING, published=None)
+    auth, run_id = _token(
+        db, project, status=RunStatus.RUNNING, delivery=RunDelivery.NONE
+    )
     files = [_entry("a", b"a")]
 
     res = client.post(_url(project), json=_proposal(0, run_id, files), headers=auth)
@@ -328,7 +331,7 @@ def test_a_running_runs_proposal_on_current_commits_the_rows_as_sent(
     assert (header.base_version, header.run_id) == (0, run_id)
     doc = json.loads(bkt.get_bytes(f"projects/{project.id}/snapshots/0000000001.json"))
     assert (doc["base_version"], doc["run_id"]) == (0, str(run_id))
-    assert db.get(Run, run_id).published is True
+    assert db.get(Run, run_id).delivery == RunDelivery.DONE
 
 
 def test_a_noop_proposal_flips_published_without_a_version(
@@ -345,7 +348,7 @@ def test_a_noop_proposal_flips_published_without_a_version(
     assert res.json()["written"] is False
     assert res.json()["version"] == 1
     db.expire_all()
-    assert db.get(Run, run_id).published is True
+    assert db.get(Run, run_id).delivery == RunDelivery.DONE
     assert client.get(_url(project, "/2"), headers=auth).status_code == 404
 
 
@@ -358,7 +361,7 @@ def test_a_proposal_does_not_flag_a_run_of_another_project(
     foreign = Run(
         id=uuid.uuid4(), project_id=other.id, workflow="wf", status=RunStatus.RUNNING
     )
-    foreign.published = False
+    foreign.delivery = RunDelivery.PENDING
     db.add(foreign)
     db.commit()
     body = SnapshotPublish.model_validate(_proposal(0, foreign.id, [_entry("a", b"a")]))
@@ -366,7 +369,7 @@ def test_a_proposal_does_not_flag_a_run_of_another_project(
     commit_proposal(db, bkt, project.id, body, caller_run_id=None, acknowledge=True)
 
     db.expire_all()
-    assert db.get(Run, foreign.id).published is False
+    assert db.get(Run, foreign.id).delivery == RunDelivery.PENDING
 
 
 REFUSED = "the run token's run is neither live nor pending publish"
@@ -381,7 +384,7 @@ def test_an_older_pending_run_lands_after_a_newer_one(
         db,
         project,
         status=RunStatus.COMPLETED,
-        published=False,
+        delivery=RunDelivery.PENDING,
         created_at=t0,
         completed_at=done,
     )
@@ -389,7 +392,7 @@ def test_an_older_pending_run_lands_after_a_newer_one(
         db,
         project,
         status=RunStatus.COMPLETED,
-        published=False,
+        delivery=RunDelivery.PENDING,
         created_at=t0 + timedelta(minutes=1),
         completed_at=done,
     )
@@ -415,7 +418,11 @@ def test_a_replay_from_a_published_run_answers_not_written(
     client: TestClient, db: Session, project: Project
 ) -> None:
     auth, run_id = _token(
-        db, project, status=RunStatus.RUNNING, published=False, created_at=utcnow()
+        db,
+        project,
+        status=RunStatus.RUNNING,
+        delivery=RunDelivery.PENDING,
+        created_at=utcnow(),
     )
     body = _proposal(0, run_id, [_entry("a", b"a")])
     assert client.post(_url(project), json=body, headers=auth).json()["written"]
@@ -818,9 +825,9 @@ class Env:
         return self
 
     def run(self, **kw: object) -> tuple[dict[str, str], uuid.UUID]:
-        kw.setdefault("published", False)
+        kw.setdefault("delivery", RunDelivery.PENDING)
         auth, run_id = _token(self.db, self.project, **kw)
-        self.runs[run_id] = kw["published"]
+        self.runs[run_id] = kw["delivery"]
         return auth, run_id
 
     def propose(
@@ -833,8 +840,8 @@ class Env:
         self.db.expire_all()
         project = self.db.get(Project, self.project.id)
         assert (project.snapshot_version or 0) == self.version
-        for run_id, published in self.runs.items():
-            assert self.db.get(Run, run_id).published is published
+        for run_id, delivery in self.runs.items():
+            assert self.db.get(Run, run_id).delivery == delivery
 
 
 @pytest.fixture
@@ -849,11 +856,11 @@ def env(
     return Env(client, app, db, project, editor, cap_files)
 
 
-def _grace(status: RunStatus, *, published: bool | None) -> dict[str, object]:
+def _grace(status: RunStatus, *, delivery: RunDelivery) -> dict[str, object]:
     now = utcnow()
     return {
         "status": status,
-        "published": published,
+        "delivery": delivery,
         "created_at": now - timedelta(minutes=5),
         "completed_at": now - timedelta(seconds=60),
     }
@@ -1066,22 +1073,28 @@ def _token_proposal(run: Callable[[], dict]) -> Callable[[Env], Response]:
             id="token-proposal-names-another-run",
         ),
         pytest.param(
-            _token_direct_publish(lambda: {"published": None}),
+            _token_direct_publish(lambda: {"delivery": RunDelivery.NONE}),
             "a run token publishes only by proposal",
             id="token-direct-publish-while-running",
         ),
         pytest.param(
-            _token_direct_publish(lambda: _grace(RunStatus.COMPLETED, published=True)),
+            _token_direct_publish(
+                lambda: _grace(RunStatus.COMPLETED, delivery=RunDelivery.DONE)
+            ),
             "a run token publishes only by proposal",
             id="token-direct-publish-in-grace",
         ),
         pytest.param(
-            _token_proposal(lambda: _grace(RunStatus.COMPLETED, published=True)),
+            _token_proposal(
+                lambda: _grace(RunStatus.COMPLETED, delivery=RunDelivery.DONE)
+            ),
             REFUSED,
-            id="token-proposal-of-a-published-run",
+            id="token-proposal-of-a-delivered-run",
         ),
         pytest.param(
-            _token_proposal(lambda: _grace(RunStatus.FAILED, published=None)),
+            _token_proposal(
+                lambda: _grace(RunStatus.FAILED, delivery=RunDelivery.NONE)
+            ),
             REFUSED,
             id="token-proposal-with-nothing-to-publish",
         ),

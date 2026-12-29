@@ -15,12 +15,36 @@ class TransportError(RuntimeError):
     """
 
 
+class ConnectionLost(TransportError):  # noqa: N818 a kind of TransportError
+    """The connection to the cluster failed or timed out."""
+
+
 class JobNotFoundError(LookupError):
     """No control directory exists for this job id in this workdir."""
 
 
 class LaunchError(RuntimeError):
     """A run failed to launch."""
+
+
+class FolderSendError(RuntimeError):
+    """The project folder cannot be sent as it is, the message tells the user why."""
+
+
+class DeliveryHeld(RuntimeError):  # noqa: N818 an outcome to act on
+    """A run's files could not be brought back yet, `note` says why."""
+
+    def __init__(self, note: str) -> None:
+        super().__init__(note)
+        self.note = note
+
+
+class DeliveryLost(RuntimeError):  # noqa: N818 an outcome to act on
+    """Nothing is left to bring back of a run's files, `note` says why."""
+
+    def __init__(self, note: str) -> None:
+        super().__init__(note)
+        self.note = note
 
 
 class LocalRunsDisabledError(RuntimeError):

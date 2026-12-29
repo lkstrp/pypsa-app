@@ -16,7 +16,10 @@ from typing import TYPE_CHECKING
 
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.jobs import queue
-from pypsa_app.backend.models import Run
+from pypsa_app.backend.models import (
+    Run,
+    RunTransfer,
+)
 from pypsa_app.backend.services.runs.budget import SoftWarning
 from pypsa_app.worker.jobs._metering import _enforce_wallet, _record_usage
 from pypsa_app.worker.jobs._runspec import (
@@ -29,6 +32,8 @@ from pypsa_app.worker.timing import REAL
 
 if TYPE_CHECKING:
     import uuid
+
+    from sqlalchemy.orm import Session
 
     from pypsa_app.worker.jobs._runspec import RunSpec
 
@@ -62,16 +67,29 @@ async def _attempt(spec: RunSpec) -> bool:
             # Ahead of closing the job, so a failed enforcement is retried.
             _enforce_wallet(db, spec.run_id, user_id, SoftWarning())
             if done:
-                queue.mark_done(db, "stop", spec.run_id)
+                _mark_stopped(db, spec.run_id)
                 db.commit()
     finally:
         await backend.stop()
     return done
 
 
+def _mark_stopped(db: Session, run_id: uuid.UUID) -> None:
+    """Close the `stop` job and wake the folder delivery that waits for it."""
+    queue.mark_done(db, "stop", run_id)
+    run = db.get(Run, run_id)
+    if (
+        run is not None
+        and run.transfer is RunTransfer.RSYNC
+        and queue.open_job(db, "delivery", run_id) is not None
+    ):
+        group = f"project:{run.project_id}"
+        queue.enqueue(db, "delivery", run_id, group_key=group, wake=True)
+
+
 def _close(run_id: uuid.UUID) -> int:
     with new_session() as db:
-        queue.mark_done(db, "stop", run_id)
+        _mark_stopped(db, run_id)
         db.commit()
     return queue.Outcome.SETTLED
 

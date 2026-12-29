@@ -176,7 +176,6 @@ def test_fetch_into_tier_without_a_bucket_uses_the_katalog_for_what_it_names(
     sha256, data = publish_alpha(katalog, tmp_path)
 
     assert hub.fetch_into_tier(sha256, len(data)).read_bytes() == data
-    # No cluster is configured, so asking them finds the file gone.
-    with pytest.raises(BlobGoneError, match="cluster"):
+    with pytest.raises(BlobGoneError):
         hub.fetch_into_tier("f" * 64, 1)
     assert katalog.requests == [f"/objects/{sha256}"]

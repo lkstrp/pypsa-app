@@ -16,6 +16,7 @@ from pypsa_app.backend.models import (
     Project,
     Run,
     RunStatus,
+    RunTransfer,
     utcnow,
 )
 from pypsa_app.backend.services.runs import console
@@ -25,7 +26,7 @@ from pypsa_app.backend.services.runs.status import (
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.backend.workdir.record import read_stamp
 from pypsa_app.worker.jobs import run as run_job
-from pypsa_app.worker.jobs.run import _finalize, _launch
+from pypsa_app.worker.jobs.run import _launch, _transfers
 from pypsa_app.worker.timing import REAL
 from runner._models import JobStatusResponse
 from tests.support.fakes.compute import (
@@ -49,7 +50,7 @@ from tests.worker.jobs.run.helpers import (
     _project,
     _queued_run,
     _RouteCancelsAfterFirstTick,
-    _row_at_proposal,
+    _row_at_delivery,
 )
 
 # --- pre-terminal and mid-flight cancellation --------------------------------
@@ -70,7 +71,7 @@ async def test_row_already_cancelled_before_launch_creates_and_pulls_nothing(
 
     assert fake.created == []
     assert fake.cancelled == []
-    assert fake.proposals == []
+    assert fake.deliveries == []
     db.expire_all()
     row = db.get(Run, run.id)
     assert row.status is RunStatus.CANCELLED
@@ -97,7 +98,7 @@ async def test_row_cancelled_by_route_mid_monitor_does_not_double_fire(
     await _execute(run)
 
     assert fake.cancelled == [str(run.id)]
-    assert len(fake.proposals) == 1
+    assert len(fake.deliveries) == 1
     db.expire_all()
     row = db.get(Run, run.id)
     assert row.status is RunStatus.CANCELLED
@@ -163,7 +164,7 @@ async def test_duration_timeout_by_another_writer_stops_the_job_and_keeps_its_re
         await _execute(run)
 
     assert fake.cancelled == [str(run.id)]
-    assert fake.proposals
+    assert fake.deliveries
     db.expire_all()
     row = db.get(Run, run.id)
     assert row.status is RunStatus.FAILED
@@ -284,7 +285,7 @@ async def test_finalize_reconciles_the_outputs_while_running_and_before_the_term
     fake = _WritesOutputs([JobStatusResponse(job_id="x", state="exited", exit_code=0)])
     install_fake_backend(fake)
 
-    real = _finalize.reconcile
+    real = _transfers.reconcile
     seen: list[dict[str, object]] = []
 
     def _probe(proj: Project, **kwargs: object) -> None:
@@ -302,7 +303,7 @@ async def test_finalize_reconciles_the_outputs_while_running_and_before_the_term
             }
         )
 
-    monkeypatch.setattr(_finalize, "reconcile", _probe)
+    monkeypatch.setattr(_transfers, "reconcile", _probe)
 
     await _execute(run)
 
@@ -333,16 +334,16 @@ async def test_failed_run_is_still_running_during_the_pull_and_settles_after(
     order: list[str] = []
     seen: list[dict[str, object]] = []
 
-    def _on_proposal() -> None:
-        order.append("proposal")
-        _row_at_proposal(run.id, seen)
+    def _on_delivery() -> None:
+        order.append("delivery")
+        _row_at_delivery(run.id, seen)
 
-    fake.on_proposal = _on_proposal
+    fake.on_delivery = _on_delivery
 
     with pytest.raises(run_job.WorkflowFailedError):
         await _execute(run)
 
-    assert order == ["proposal"]
+    assert order == ["delivery"]
     assert seen[0]["status"] is RunStatus.RUNNING
     assert seen[0]["completed_at"] is None
     assert seen[0]["job_open"] is True
@@ -371,6 +372,7 @@ async def test_launch_stamps_running_when_the_backend_creates_queued(
         configfile=None,
         snakemake_args=None,
         keep=[],
+        transfer=RunTransfer.IN_PLACE,
     )
 
     await run_job.launch(spec, fake, fast_timing())

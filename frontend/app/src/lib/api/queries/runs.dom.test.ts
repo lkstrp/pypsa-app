@@ -87,7 +87,7 @@ describe("useRunJobs", () => {
 describe("useRun", () => {
   it("keeps polling a terminal run until its publish settles", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    http.route("/api/v1/runs/r1", { ...RUN, status: "COMPLETED", published: false })
+    http.route("/api/v1/runs/r1", { ...RUN, status: "COMPLETED", delivery: "pending" })
     const { result } = renderAppHook(() => useRun("r1"), { stub: http })
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
@@ -104,7 +104,7 @@ describe("useRun", () => {
     http.route("/api/v1/runs/r1", {
       ...RUN,
       status: "COMPLETED",
-      published: false,
+      delivery: "pending",
       log_state: "archived",
     })
     const { result, rerender } = renderAppHook(() => useRun("r1"), { stub: http })
@@ -114,7 +114,7 @@ describe("useRun", () => {
     http.route("/api/v1/runs/r1", {
       ...RUN,
       status: "COMPLETED",
-      published: true,
+      delivery: "done",
       log_state: "archived",
       publish_conflicts: ["results/a.csv"],
     })
@@ -123,7 +123,7 @@ describe("useRun", () => {
     })
     expect(apiRequests(http)).toHaveLength(2)
     rerender()
-    expect(result.current.data?.published).toBe(true)
+    expect(result.current.data?.delivery).toBe("done")
     expect(result.current.data?.publish_conflicts).toEqual(["results/a.csv"])
 
     // Settled: the interval is off, so no further request follows.
@@ -137,7 +137,7 @@ describe("useRun", () => {
     "keeps polling a terminal run while its log state is %s",
     async (log_state) => {
       vi.useFakeTimers({ shouldAdvanceTime: true })
-      http.route("/api/v1/runs/r1", { ...RUN, status: "COMPLETED", published: true, log_state })
+      http.route("/api/v1/runs/r1", { ...RUN, status: "COMPLETED", delivery: "done", log_state })
       const { result } = renderAppHook(() => useRun("r1"), { stub: http })
       await waitFor(() => expect(result.current.isSuccess).toBe(true))
       await act(async () => {

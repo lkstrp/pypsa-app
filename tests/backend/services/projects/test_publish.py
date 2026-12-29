@@ -11,10 +11,11 @@ import pytest
 import sqlalchemy as sa
 
 from pypsa_app.backend.database import get_engine, new_session
-from pypsa_app.backend.errors import PublishPendingError, UnprocessableError
+from pypsa_app.backend.errors import BlobGoneError, UnprocessableError
 from pypsa_app.backend.models import (
     Job,
     Run,
+    RunDelivery,
     RunStatus,
     StorePublishRequest,
     StoreSnapshot,
@@ -26,11 +27,10 @@ from pypsa_app.backend.services.store import snapshots
 from pypsa_app.backend.services.store.snapshots import current_files
 from pypsa_app.backend.services.store.tier import durable_tier
 from pypsa_app.backend.workdir import history
-from pypsa_app.backend.workdir.paths import local_store, project_dir
+from pypsa_app.backend.workdir.paths import project_dir
 from runner.plugin.pypsa_app_snapshot import FileRow, Header
 from tests.support.git import git
 from tests.support.hubstore import hub_bucket
-from tests.support.settings import settings_override
 from tests.support.users import editor_access
 from tests.support.workdir import add_live_run, put_file
 from tests.worker.jobs.run.helpers import _backend, _queued_run
@@ -49,6 +49,14 @@ def world(
     store_env, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[tuple[Session, Project, Bucket]]:
     db, _user, project = store_env
+    yield from ((db, project, bkt) for bkt in hub_bucket(monkeypatch))
+
+
+@pytest.fixture
+def registered_world(
+    registered_env, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[Session, Project, Bucket]]:
+    db, _user, project = registered_env
     yield from ((db, project, bkt) for bkt in hub_bucket(monkeypatch))
 
 
@@ -74,7 +82,7 @@ def test_a_request_marks_its_run_unpublished_and_opens_one_job(world) -> None:
     db.commit()
 
     db.refresh(run)
-    assert run.published is False
+    assert run.delivery == RunDelivery.PENDING
     assert db.scalar(sa.select(sa.func.count(StorePublishRequest.id))) == 2
     (job,) = _open_jobs(db, project)
     assert job.group_key == f"project:{project.id}"
@@ -97,7 +105,7 @@ def test_two_requests_coalesce_into_one_version(world) -> None:
     assert "results/out.csv" in current_files(db, project.id)
     db.expire_all()
     assert db.scalar(sa.select(sa.func.count(StorePublishRequest.id))) == 0
-    assert db.get(Run, run.id).published is True
+    assert db.get(Run, run.id).delivery == RunDelivery.DONE
 
 
 @contextlib.contextmanager
@@ -180,7 +188,7 @@ def test_a_retried_run_publish_with_no_later_request_writes_nothing(world) -> No
     (snap,) = _snapshots(db, project)
     assert (snap.version, snap.run_id) == (1, run.id)
     assert _open_requests(db) == 0
-    assert db.get(Run, run.id).published is True
+    assert db.get(Run, run.id).delivery == RunDelivery.DONE
     assert hub._marker_version(project_dir(project)) == 1
 
 
@@ -385,82 +393,65 @@ def test_a_missing_workdir_consumes_its_requests(world) -> None:
 
     assert result.written is False
     db.expire_all()
-    assert db.get(Run, run.id).published is True
+    assert db.get(Run, run.id).delivery == RunDelivery.DONE
 
 
-@pytest.fixture
-def local_world(store_env) -> tuple[Session, Project]:
-    """The hub with no bucket: the disk tier is the durable one."""
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
+def test_local_mode_writes_no_snapshot_row_for_a_run(store_env) -> None:
     db, _user, project = store_env
-    assert hub.bucket() is None
-    return db, project
+    put_file(project, "a.txt", b"A")
+    run = _ended_run(db, project)
 
-
-def _local_publish(db: Session, project: Project) -> int:
-    hub.request_publish(db, project.id, cause="write")
+    hub.request_publish(db, project.id, cause="run", run_id=run.id)
     db.commit()
-    result = hub.publish_project(project.id)
-    assert result.version is not None
-    return result.version
+
+    assert (_open_requests(db), _open_jobs(db, project)) == (0, [])
+    assert _snapshots(db, project) == []
+    db.refresh(run)
+    assert run.delivery == RunDelivery.NONE
 
 
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
-def test_a_local_first_publish_is_version_one_and_the_tier_holds_copies(
-    local_world,
-) -> None:
-    db, project = local_world
-    path = put_file(project, "a.txt", b"alpha")
+def test_a_local_upload_goes_through_while_a_delivery_is_pending(store_env) -> None:
+    db, _user, project = store_env
+    put_file(project, "a.txt", b"A")
+    run = add_live_run(db, project, RunStatus.COMPLETED)
+    run.delivery = RunDelivery.PENDING
+    db.commit()
 
-    assert _local_publish(db, project) == 1
+    upload_workdir_file(db, editor_access(project), "a.txt", [b"B"])
 
-    digest = hashlib.sha256(b"alpha").hexdigest()
-    blob = local_store().local_path(digest)
-    assert blob.read_bytes() == b"alpha"
-    assert blob.stat().st_ino != path.stat().st_ino
-    path.write_bytes(b"still writable")
-    assert blob.read_bytes() == b"alpha"
+    assert (project_dir(project) / "a.txt").read_bytes() == b"B"
 
 
-@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
-def test_a_local_publish_from_a_marker_carries_only_the_edit(local_world) -> None:
-    db, project = local_world
-    put_file(project, "a.txt", b"alpha")
-    put_file(project, "b.txt", b"beta")
-    assert _local_publish(db, project) == 1
-    put_file(project, "a.txt", b"alpha two")
-
-    assert _local_publish(db, project) == 2
-
-    files = current_files(db, project.id)
-    assert files["a.txt"].hash == hashlib.sha256(b"alpha two").hexdigest()
-    assert files["b.txt"].hash == hashlib.sha256(b"beta").hexdigest()
-    assert local_store().has(hashlib.sha256(b"alpha two").hexdigest())
+def test_without_a_bucket_a_missing_blob_is_gone() -> None:
+    with pytest.raises(BlobGoneError, match="no longer in the store"):
+        hub.fetch_into_tier("0" * 64, None)
 
 
-@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
-def test_a_registered_publish_keeps_an_absent_retrieved_row(
-    registered_env, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    db, _user, project = registered_env
+def test_a_registered_publish_keeps_an_absent_retrieved_row(registered_world) -> None:
+    db, project, bkt = registered_world
     project.model_id = "pypsa-eur"
     db.commit()
     cutout = put_file(project, "cutouts/c.nc", b"cutout")
     put_file(project, "a.txt", b"alpha")
-    assert _local_publish(db, project) == 1
+    _request_write(db, project)
+    assert hub.publish_project(project.id).version == 1
     cutout.unlink()
-    local_store().local_path(hashlib.sha256(b"cutout").hexdigest()).unlink()
+    # A registered folder keeps the row even with its blob gone.
+    bkt.delete_keys([f"objects/{hashlib.sha256(b'cutout').hexdigest()}"])
     put_file(project, "a.txt", b"alpha two")
+    _request_write(db, project)
 
-    assert _local_publish(db, project) == 2
+    assert hub.publish_project(project.id).version == 2
 
     assert "cutouts/c.nc" in current_files(db, project.id)
 
 
-@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_a_registered_publish_records_the_commit_of_the_app_ref(
-    registered_env,
+    registered_world,
 ) -> None:
-    db, _user, project = registered_env
+    db, project, _ = registered_world
     wd = project_dir(project)
     git("init", "-q", "-b", "main", cwd=wd)
     put_file(project, "a.txt", b"mine")
@@ -471,100 +462,17 @@ def test_a_registered_publish_records_the_commit_of_the_app_ref(
     commit = history.commit_paths(
         project, {"b.txt"}, author=history.ASSISTANT, subject="add b", trailers=[]
     )
+    _request_write(db, project)
 
-    _local_publish(db, project)
+    hub.publish_project(project.id)
 
-    snap = db.scalar(
-        sa.select(StoreSnapshot).where(StoreSnapshot.project_id == project.id)
-    )
+    (snap,) = _snapshots(db, project)
     assert snap.git_sha == commit != pin
     files = current_files(db, project.id)
     assert {path: f.tracked for path, f in files.items()} == {
         "a.txt": True,
         "b.txt": True,
     }
-
-
-@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
-def test_a_managed_publish_passes_a_dangling_retrieved_link(local_world) -> None:
-    db, project = local_world
-    settings_override(store={"lazy_min_bytes": 100})
-    project.model_id = "pypsa-eur"
-    db.commit()
-    root = project_dir(project)
-    put_file(project, "cutouts/c.nc", b"c" * 500)
-    put_file(project, "a.txt", b"alpha")
-    assert _local_publish(db, project) == 1
-    local_store().local_path(hashlib.sha256(b"c" * 500).hexdigest()).unlink()
-    shutil.rmtree(root)
-    assert hub.ensure_current(project.id) is not None
-    assert (root / "cutouts" / "c.nc").is_symlink()
-    put_file(project, "a.txt", b"alpha two")
-
-    assert _local_publish(db, project) == 2
-
-    assert "cutouts/c.nc" in current_files(db, project.id)
-
-
-@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
-def test_an_absent_undelivered_retrieved_row_survives_the_next_publish(
-    local_world,
-) -> None:
-    db, project = local_world
-    settings_override(store={"lazy_min_bytes": 100})
-    project.model_id = "pypsa-eur"
-    db.commit()
-    root = project_dir(project)
-    body = b"#!/bin/sh\necho hi\n"
-    put_file(project, "cutouts/helper.sh", body).chmod(0o755)
-    assert _local_publish(db, project) == 1
-    local_store().local_path(hashlib.sha256(body).hexdigest()).unlink()
-    shutil.rmtree(root)
-    assert hub.ensure_current(project.id) is not None
-    assert not (root / "cutouts" / "helper.sh").exists()
-    put_file(project, "notes.txt", b"unrelated edit")
-
-    _local_publish(db, project)
-
-    assert "cutouts/helper.sh" in current_files(db, project.id)
-
-
-@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
-def test_a_deleted_delivered_retrieved_row_leaves_the_next_publish(
-    local_world,
-) -> None:
-    db, project = local_world
-    project.model_id = "pypsa-eur"
-    db.commit()
-    cutout = put_file(project, "cutouts/c.nc", b"cutout")
-    put_file(project, "a.txt", b"alpha")
-    assert _local_publish(db, project) == 1
-    cutout.unlink()
-
-    assert _local_publish(db, project) == 2
-
-    assert "cutouts/c.nc" not in current_files(db, project.id)
-
-
-@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
-def test_a_local_upload_is_refused_while_a_proposal_is_pending_then_allowed(
-    local_world,
-) -> None:
-    db, project = local_world
-    put_file(project, "a.txt", b"A")
-    assert _local_publish(db, project) == 1
-    run = add_live_run(db, project, RunStatus.COMPLETED)
-    run.published = False
-    db.commit()
-
-    with pytest.raises(PublishPendingError):
-        upload_workdir_file(db, editor_access(project), "a.txt", [b"B"])
-
-    assert (project_dir(project) / "a.txt").read_bytes() == b"A"
-    run.published = True
-    db.commit()
-    upload_workdir_file(db, editor_access(project), "a.txt", [b"B"])
-    assert (project_dir(project) / "a.txt").read_bytes() == b"B"
 
 
 def test_a_publish_of_too_many_files_is_refused_with_a_sentence(world) -> None:

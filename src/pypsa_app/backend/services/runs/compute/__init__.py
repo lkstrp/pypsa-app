@@ -14,38 +14,28 @@ a `ComputeBackendRow` becomes one of them.
 
 from __future__ import annotations
 
-import asyncio
 import logging
-from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path, PurePath
-from typing import TYPE_CHECKING, Any, Protocol
+from pathlib import PurePath
+from typing import TYPE_CHECKING, Protocol
 
-from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import (
-    BlobGoneError,
     ErrorCode,
-    NotFoundError,
     UnavailableError,
     UnprocessableError,
 )
-from pypsa_app.backend.models import Project
-from pypsa_app.backend.services.store import read_snapshot
-from pypsa_app.backend.settings import settings
-from pypsa_app.backend.workdir.paths import local_store, read_project_identity
-from pypsa_app.backend.workflows.profile import retrieved_rows
+from pypsa_app.backend.services.runs.transfer import site_transfer
 from runner import (
+    DeliveryAnswer,
+    DeliveryState,
     JobSurface,
     ProfileError,
     ProfileResources,
-    ProposalState,
-    PulledProposal,
     SlurmSshTransport,
     TransportError,
     contained_path,
     open_slurm_site,
 )
 from runner import validate_job_id as _validate_job_id_format
-from runner.plugin.pypsa_app_snapshot import tier_object
 
 if TYPE_CHECKING:
     from pypsa_app.backend.services.runs.compute.kinds.slurm_ssh import (
@@ -55,18 +45,16 @@ if TYPE_CHECKING:
 __all__ = [
     "BackendBusyError",
     "ComputeBackend",
+    "DeliveryAnswer",
+    "DeliveryState",
     "ExecHostMissingError",
     "Mirror",
     "ProfileError",
-    "ProposalState",
-    "PulledProposal",
     "SlurmSshTransport",
     "contained_path",
-    "fetch_from_sites",
     "require_valid_job_id",
     "require_valid_workdir",
     "resolve_profile",
-    "retrieved_roots",
     "slurm_transport",
     "validate_workdir",
 ]
@@ -95,19 +83,8 @@ class ExecHostMissingError(UnavailableError):
 class Mirror(Protocol):
     """How a backend's outputs and workdir paths reach the hub."""
 
-    async def deliver_proposal(
-        self, job_id: str, workdir: str
-    ) -> ProposalState | PulledProposal:
-        """Report where the run's site proposal stands.
-
-        An ssh run's proposal comes back as a `PulledProposal` for the hub to commit.
-        """
-        ...
-
-    async def mark_delivered(
-        self, job_id: str, workdir: str, document: dict[str, Any]
-    ) -> None:
-        """Record on the backend that the hub committed the proposal."""
+    async def deliver_results(self, job_id: str, workdir: str) -> DeliveryAnswer:
+        """Report where the run's results stand."""
         ...
 
     @property
@@ -131,13 +108,8 @@ class ComputeBackend(JobSurface, Mirror, Protocol):
 
     Every `JobSurface` verb, `usage` included, async, plus the `Mirror` verbs
     that reach the run's outputs. `create` answers `(status, created)`, `created`
-    false when the job id already existed. `deliver_proposal` answers a
-    `ProposalState` here: the adapter commits a pulled proposal itself.
+    false when the job id already existed.
     """
-
-    async def deliver_proposal(self, job_id: str, workdir: str) -> ProposalState:
-        """Report where the run's site proposal stands."""
-        ...
 
 
 def validate_workdir(workdir: str) -> None:
@@ -174,37 +146,6 @@ def require_valid_job_id(job_id: str) -> None:
         raise UnprocessableError(str(exc)) from exc
 
 
-def retrieved_roots(workdir: str) -> tuple[str, ...]:
-    """Return the root-anchored dirs the cluster owns, from the project's model profile.
-
-    The workdir's identity stamp names the project. Needs no git listing, so the
-    pull works whatever the hub's git state.
-    """
-    project_id = read_project_identity(Path(workdir))
-    if project_id is None:
-        return ()
-    with new_session() as db:
-        project = db.get(Project, project_id)
-        rows = retrieved_rows(project) if project is not None else ()
-    return tuple(f"/{row}" for row in rows)
-
-
-def current_rows(workdir: str) -> bytes | None:
-    """Return the workdir's project's current snapshot as the store API's JSON.
-
-    None while the project has no version.
-    """
-    project_id = read_project_identity(Path(workdir))
-    if project_id is None:
-        return None
-    with new_session() as db:
-        try:
-            snapshot = read_snapshot(db, project_id, None)
-        except NotFoundError:
-            return None
-    return snapshot.model_dump_json().encode()
-
-
 def slurm_transport(spec: SlurmSshBackendSpec) -> SlurmSshTransport:
     """Return a `SlurmSshTransport` over a fresh `SshSession` for `spec`.
 
@@ -220,56 +161,10 @@ def slurm_transport(spec: SlurmSshBackendSpec) -> SlurmSshTransport:
             known_hosts=spec.known_hosts,
             remote_root=spec.remote_root,
             profile=spec.profile,
-            roots=retrieved_roots,
-            hub_tier=local_store().root,
-            site_tier=f"{spec.remote_root}/.cache",
-            current_rows=current_rows,
+            transfer=site_transfer(),
         )
     except TransportError as exc:
         raise UnavailableError(str(exc)) from exc
-
-
-async def _fetch_from_each(digest: str) -> tuple[bool, bool]:
-    """Ask each ssh backend in turn: (one delivered it, one was unreachable)."""
-    from pypsa_app.backend.services.runs.backends_file import (  # noqa: PLC0415 cycle
-        load_backends_file,
-    )
-
-    unreachable = False
-    for spec in load_backends_file(settings.backends_file_path):
-        transport = slurm_transport(spec)
-        try:
-            if await transport.fetch_object(digest):
-                return True, unreachable
-        except (TransportError, UnavailableError):
-            logger.warning(
-                "Fetching an object from a cluster failed",
-                exc_info=True,
-                extra={"backend": spec.name},
-            )
-            unreachable = True
-    return False, unreachable
-
-
-def fetch_from_sites(digest: str) -> Path:
-    """Fetch a blob from the first slurm-ssh backend that holds it, into the hub tier.
-
-    Raises `BlobGoneError` when every backend answers that it lacks the blob, and
-    `UnavailableError` when none had it and at least one was unreachable.
-    """
-    # Runs on a short-lived thread: the caller may sit in a thread with a loop.
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        found, unreachable = pool.submit(asyncio.run, _fetch_from_each(digest)).result()
-    if found:
-        return tier_object(local_store().root, digest)
-    if unreachable:
-        msg = (
-            "The cluster that holds this file is unreachable; "
-            "open it again once the cluster is back"
-        )
-        raise UnavailableError(msg)
-    msg = "This file is no longer on the cluster; the next run retrieves it again"
-    raise BlobGoneError(msg)
 
 
 async def resolve_profile(transport: SlurmSshTransport) -> ProfileResources:

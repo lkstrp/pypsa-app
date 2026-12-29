@@ -107,6 +107,20 @@ class AgentRunStatusResponse(BaseModel):
     status_reason: str | None = None
     # True for a job-reported terminal run that emitted no events at all.
     telemetry_missing: bool | None = None
+    files_not_applied: list[str] | None = Field(
+        default=None,
+        description=(
+            "Files that changed in the project folder while the run was going. The "
+            "app kept the local version of each. Null when the run sent no folder "
+            "or its files are not delivered. Capped, `files_not_applied_count` has "
+            "the full number."
+        ),
+    )
+    files_not_applied_count: int | None = None
+    delivery_note: str | None = Field(
+        default=None,
+        description="What to know about bringing the run's files back to the folder.",
+    )
     # The first failure's exception line, null unless the run's `error` event fired.
     error: str | None = None
     # The run's earliest failed job, null for a run with no FAILED job row.

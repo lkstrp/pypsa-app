@@ -23,6 +23,7 @@ from pypsa_app.backend.errors import (
 from pypsa_app.backend.models import (
     Project,
     Run,
+    RunDelivery,
     RunStatus,
     SnapshotCause,
     SnapshotEntryKind,
@@ -362,8 +363,8 @@ def publish_snapshot(
 
     First writer wins, a replay answers ``written=False``.
 
-    ``body.run_id`` only attributes the snapshot: an exact-version publish never
-    flags a run published, only a proposal its deliverer commits does.
+    ``body.run_id`` only attributes the snapshot, as an exact-version publish never
+    flags a run delivered, only a proposal its deliverer commits does.
     """
     if body.version is None:
         msg = "publish_snapshot needs a version"
@@ -485,7 +486,7 @@ def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths
 ) -> None:
     """Insert ``version`` with ``files`` and ``entries``.
 
-    Point the project at it, flag ``delivery`` published and write the index. An
+    Point the project at it, flag ``delivery`` delivered and write the index. An
     ``IntegrityError`` means the version was taken.
     """
     _check_blobs(db, tier, files, git.bundle_hash, site_held)
@@ -554,7 +555,7 @@ def _mark_published(
     run_id: uuid.UUID | None,
     conflicts: list[str],
 ) -> None:
-    """Flag ``run_id`` published and keep its ``conflicts``.
+    """Flag ``run_id`` delivered and keep its ``conflicts``.
 
     Only when it belongs to ``project_id``.
     """
@@ -563,7 +564,7 @@ def _mark_published(
     db.execute(
         update(Run)
         .where(Run.id == run_id, Run.project_id == project_id)
-        .values(published=True, publish_conflicts=conflicts)
+        .values(delivery=RunDelivery.DONE, publish_conflicts=conflicts)
     )
 
 
@@ -804,7 +805,8 @@ def _check_run_may_propose(
     """
     run = db.get(Run, run_id)
     if run is None or not (
-        run.status in (RunStatus.QUEUED, RunStatus.RUNNING) or run.published is False
+        run.status in (RunStatus.QUEUED, RunStatus.RUNNING)
+        or run.delivery == RunDelivery.PENDING
     ):
         msg = "the run token's run is neither live nor pending publish"
         raise ForbiddenError(msg)
@@ -861,7 +863,7 @@ def _replay(
     if (
         run is None
         or run.status in (RunStatus.QUEUED, RunStatus.RUNNING)
-        or run.published is not True
+        or run.delivery != RunDelivery.DONE
         or run.publish_conflicts is None
     ):
         return None
@@ -936,9 +938,9 @@ def commit_proposal(
 
     A replay of a run id that already has a version, and a merge that changes
     nothing, answer ``written=False``. ``body.run_id`` attributes the snapshot,
-    while ``acknowledge`` also sets that run's ``published`` flag, on a replay
+    while ``acknowledge`` also sets that run's ``delivery`` to done, on a replay
     too: set by the run's own token or the hub, never by a session. A run token
-    proposes only for a live run or a terminal run whose ``published`` is False.
+    proposes only for a live run or a terminal run whose ``delivery`` is pending.
     Its proposal records the run's verify evidence; a replay records none, a
     no-change retry at the same version keeps it, a no-change acknowledgement at a
     newer version or a written snapshot replaces it.

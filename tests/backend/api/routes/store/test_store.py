@@ -25,6 +25,7 @@ from pypsa_app.backend.bucket.client import Bucket
 from pypsa_app.backend.models import (
     Project,
     Run,
+    RunDelivery,
     RunStatus,
     StorePendingUpload,
     StorePointer,
@@ -727,10 +728,10 @@ def test_pending_rows_expire_with_the_run_token(db: Session, run: Run) -> None:
     run.completed_at = now
     db.commit()
     assert pending_upload_live(db, now) == {"a" * 64}  # inside the grace
-    run.published = False
+    run.delivery = RunDelivery.PENDING
     db.commit()
     assert pending_upload_live(db, now + timedelta(days=9)) == {"a" * 64}
-    run.published = None
+    run.delivery = RunDelivery.NONE
     db.commit()
     assert pending_upload_live(db, now + timedelta(hours=2)) == set()
     assert pending(db) == set()

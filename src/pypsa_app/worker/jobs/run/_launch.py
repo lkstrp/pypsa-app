@@ -11,11 +11,9 @@ from pypsa_app.backend.errors import (
     DomainError,
     NotFoundError,
     UnavailableError,
-    UnprocessableError,
 )
 from pypsa_app.backend.jobs import queue
-from pypsa_app.backend.models import Run, RunStatus
-from pypsa_app.backend.services.projects.history import commit_pending
+from pypsa_app.backend.models import Run, RunStatus, RunTransfer
 from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.compute import BackendBusyError
 from pypsa_app.backend.services.runs.status import (
@@ -24,31 +22,22 @@ from pypsa_app.backend.services.runs.status import (
     transition,
 )
 from pypsa_app.backend.services.runs.tokens import mint_run_token
-from pypsa_app.backend.services.store.snapshots import current_commit
 from pypsa_app.backend.settings import settings
-from pypsa_app.backend.workdir.git import checkout_commit
 from pypsa_app.backend.workdir.paths import (
-    KATALOG_DIR,
     exclude_app_dir,
-    has_workflow,
     is_checkout,
-    run_config_path,
-    run_record_path,
 )
-from pypsa_app.backend.workdir.record import RECORD_SUFFIX
-from pypsa_app.backend.workdir.tree import write_app_text
 from pypsa_app.worker.jobs._runspec import RunNotFoundError, RunSpec, _spec_from
 from pypsa_app.worker.jobs._stopping import _read_stop_request, _StopRequest
 from pypsa_app.worker.jobs.run._outcome import (
-    CommitFailedError,
-    GitUnreadableError,
     PreparationError,
     _CancelledBeforeCreateError,
     _CancelledMaybeLiveError,
     _SettledElsewhereError,
 )
+from pypsa_app.worker.jobs.run._transfers import _checkout_commit, unit_of
 from pypsa_app.worker.timing import REAL, Timing
-from runner import JobCreate, SiteStore
+from runner import JobCreate
 
 if TYPE_CHECKING:
     import uuid
@@ -76,48 +65,10 @@ def _load_spec(run_id: uuid.UUID) -> RunSpec:
     raise RunNotFoundError(msg)
 
 
-def _checkout_commit(spec: RunSpec) -> str | None:
-    """Return the workdir's latest commit, None before its first one."""
-    try:
-        return checkout_commit(spec.workdir, spec.history_ref)
-    except UnprocessableError as exc:
-        raise GitUnreadableError(exc.detail) from exc
-
-
-def _put_run_folder_back(run_id: uuid.UUID) -> None:
-    """Write the run's config and record as dispatched.
-
-    Code in the project's VM can edit or delete them while the run is queued.
-    """
+def _record_transfer(run_id: uuid.UUID, transfer: RunTransfer | None) -> None:
     with new_session() as db:
-        run = db.get(Run, run_id)
-        if run is None or not has_workflow(run.project):
-            return
-        for path, text in (
-            (run_config_path(run_id), run.config_snapshot),
-            (run_record_path(run_id), run.record_snapshot),
-        ):
-            if text is not None:
-                write_app_text(run.project, path, text)
-
-
-def _read_commit(spec: RunSpec) -> str | None:
-    """Return the commit of the tree the run executes.
-
-    In a shared workdir the run's config and record are put back and what changed
-    until now is committed first, so the run is of that commit.
-    """
-    if spec.store_mode:
-        with new_session() as db:
-            return current_commit(db, spec.project_id)
-    # Ahead of the commit, so an unreadable `.git` is named as the reason.
-    _checkout_commit(spec)
-    _put_run_folder_back(spec.run_id)
-    try:
-        commit_pending(spec.project_id, user_id=spec.user_id)
-    except Exception as exc:
-        raise CommitFailedError(exc) from exc
-    return _checkout_commit(spec)
+        db.get_one(Run, run_id).transfer = transfer
+        db.commit()
 
 
 def _job_create(spec: RunSpec, git_sha: str | None) -> JobCreate:
@@ -130,17 +81,7 @@ def _job_create(spec: RunSpec, git_sha: str | None) -> JobCreate:
         keep=spec.keep,
         store_host=settings.store_host,
         store_token=spec.store_token,
-        site_store=(
-            SiteStore(
-                project_id=str(spec.project_id),
-                exclude=settings.store.exclude_patterns,
-                lazy=[f"*{RECORD_SUFFIX}", KATALOG_DIR],
-                courier="bucket" if settings.store_bucket_enabled else "ssh",
-                retrieved=spec.retrieved,
-            )
-            if spec.store_mode
-            else None
-        ),
+        **unit_of(spec.transfer).job_fields(spec),
     )
 
 
@@ -240,6 +181,8 @@ async def launch(
     retries = 0
     launched_at: datetime | None = None
     commit: str | None = None
+    # Ahead of any failure, as delivery and the stop job read it off the row.
+    await asyncio.to_thread(_record_transfer, spec.run_id, spec.transfer)
     while True:
         try:
             # Ahead of `create` so an install of minutes stays out of the billed span.
@@ -247,7 +190,9 @@ async def launch(
             if launched_at is None:
                 # After the install, during which the tree may move on. Kept with the
                 # stamp, as a lost reply may hide a launched job.
-                commit = await asyncio.to_thread(_read_commit, spec)
+                commit = await asyncio.to_thread(
+                    unit_of(spec.transfer).before_launch, spec
+                )
                 launched_at = timing.now()
             status, created = await backend.create(
                 str(spec.run_id), _job_create(spec, commit)

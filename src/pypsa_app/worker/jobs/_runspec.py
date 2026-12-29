@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.models import ComputeBackendRow, Run
+from pypsa_app.backend.models import ComputeBackendRow, Project, Run, RunTransfer
 from pypsa_app.backend.services.runs.compute.resolve import resolve_backend
 from pypsa_app.backend.workdir.history import history_ref
 from pypsa_app.backend.workdir.paths import project_dir, run_config_path
@@ -50,9 +50,9 @@ class RunSpec:
     keep: list[str]
     # The run's plaintext bearer token, None for a run without store writes.
     store_token: str | None = None
-    # The site step proposes the snapshot, which the hub commits.
-    store_mode: bool = False
-    # The project's retrieved roots, handed to an ssh-courier run.
+    # None for a row that has not launched, until the supervisor chooses.
+    transfer: RunTransfer | None = None
+    # The project's retrieved roots, whose files stay on the cluster.
     retrieved: list[str] = dataclasses.field(default_factory=list)
     # The ref holding the project's history in a registered folder, else HEAD does.
     history_ref: str | None = None
@@ -88,7 +88,23 @@ def _spec_from(run: Run) -> RunSpec:
         keep=run.keep or [],
         retrieved=list(retrieved_rows(project)),
         history_ref=history_ref(project),
+        transfer=run.transfer,
     )
+
+
+def follow_folder(spec: RunSpec) -> RunSpec:
+    """Return `spec` at the project's current folder, which the user may move.
+
+    Only a sent folder can move under a run. The path names the run's copy on the
+    cluster, and another project registered at the old one would lend its own.
+    """
+    if spec.transfer is not RunTransfer.RSYNC:
+        return spec
+    with new_session() as db:
+        project = db.get(Project, spec.project_id)
+        if project is None:
+            return spec
+        return dataclasses.replace(spec, workdir=project_dir(project))
 
 
 def _resolve_backend(backend_id: uuid.UUID) -> ComputeBackend:

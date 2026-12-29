@@ -17,6 +17,7 @@ from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.failures import status_failed_jobs
 
 RECENT_JOBS = 10
+MAX_NOT_APPLIED = 20
 LOG_TAIL_WINDOW_BYTES = 64 * 1024
 JOB_LOG_LINES = 200
 
@@ -92,6 +93,7 @@ def build_run_view(
         tagged = console.lines(run.id, job=job, tail=JOB_LOG_LINES)
         job_log = "\n".join(line.text for line in tagged)
     failed_jobs = status_failed_jobs(run)
+    not_applied = run.files_not_applied
     return AgentRunStatusResponse(
         run_id=run.id,
         status=run.status,
@@ -104,6 +106,9 @@ def build_run_view(
         completed_at=run.completed_at,
         status_reason=run.status_reason,
         telemetry_missing=run.telemetry_missing,
+        files_not_applied=not_applied and not_applied[:MAX_NOT_APPLIED],
+        files_not_applied_count=None if not_applied is None else len(not_applied),
+        delivery_note=run.delivery_note,
         error=run.error,
         failed_job=failed_jobs[0] if failed_jobs else None,
         failed_jobs=failed_jobs,

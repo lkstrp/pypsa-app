@@ -125,7 +125,8 @@ def _run_summary_fields(run: Run, role: ProjectRole) -> dict[str, Any]:
         "log_state": run.log_state,
         "has_config_snapshot": run.has_config_snapshot,
         "cancelling": run.cancelling,
-        "published": run.published,
+        "delivery": run.delivery,
+        "transfer": run.transfer,
     }
 
 
@@ -200,6 +201,8 @@ def run_response(
                 )
             )
         ),
+        files_not_applied=run.files_not_applied,
+        delivery_note=run.delivery_note,
         run_folder=run_folder_of(run),
         work=_run_work(db, run),
     )

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from runner._transfer import BucketTransfer
 from runner._transports.slurm_envs import RemoteEnvStore
 from runner._transports.slurm_ssh import (
     SlurmSshTransport,
@@ -63,6 +64,7 @@ def make_transport(
         kwargs: dict[str, object] = {
             "remote_root": str(remote_root),
             "profile": "slurm",
+            "transfer": BucketTransfer(),
         }
         kwargs.update(overrides)
         return SlurmSshTransport(session, **kwargs)

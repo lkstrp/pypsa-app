@@ -69,7 +69,6 @@ GRANDFATHERED: dict[str, int] = {
     "pypsa_app.backend.services.networks.reconcile": 1,  # structural: download deadline
     # structural: blob presence pool
     "pypsa_app.backend.services.projects.file_links": 1,
-    "pypsa_app.backend.services.runs.compute": 1,  # structural: site fetch thread
     "pypsa_app.backend.services.runs.compute.adapter": 1,  # structural: shell start
     "pypsa_app.cli": 1,  # structural: browser opener
     "pypsa_app.worker.__main__": 2,  # structural: heartbeat, settings watch

@@ -234,17 +234,16 @@ describe("undoTurn", () => {
     expect(hasMark()).toBe(false)
   })
 
-  it.each([
-    ["run_in_progress", /run is still holding/i],
-    ["publish_pending", /still being published/i],
-  ])("keeps the turn's mark for a retry, with its own message (%s)", async (code, message) => {
-    http.route(UNDO, { detail: "not yet", code }, 409)
+  it("keeps the turn's mark for a retry while a run holds the files", async () => {
+    http.route(UNDO, { detail: "not yet", code: "run_in_progress" }, 409)
     useLayoutStore.getState().markTurn("p1", TURN)
 
     await undoTurn(new QueryClient(), TURN)
 
     expect(hasMark()).toBe(true)
-    expect(toasts()).toMatchObject([{ kind: "error", message: expect.stringMatching(message) }])
+    expect(toasts()).toMatchObject([
+      { kind: "error", message: expect.stringMatching(/run is still holding/i) },
+    ])
   })
 
   it("keeps the turn's mark and names the file the history refuses", async () => {

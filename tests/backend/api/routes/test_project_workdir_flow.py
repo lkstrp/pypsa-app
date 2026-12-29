@@ -44,7 +44,7 @@ from pypsa_app.backend.services.runs.dispatch import RunCreateParams, dispatch_r
 from pypsa_app.backend.services.runs.live import RunInProgressError
 from pypsa_app.backend.workdir import history
 from pypsa_app.backend.workdir.paths import project_dir
-from pypsa_app.worker.jobs.run import _finalize
+from pypsa_app.worker.jobs.run import _transfers
 from runner._models import JobStatusResponse
 from tests.support.agent_monitors import add_session
 from tests.support.app import LOCAL_BASE_URL
@@ -270,7 +270,7 @@ def test_a_failing_conversion_never_fails_the_run(
         msg = "conversion exploded"
         raise RuntimeError(msg)
 
-    monkeypatch.setattr(_finalize, "reconcile", boom)
+    monkeypatch.setattr(_transfers, "reconcile", boom)
     project_id = create_project_full(local_app)
     run_id = _submit(local_app, project_id)
 

@@ -9,16 +9,19 @@ import pytest
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.jobs import queue
-from pypsa_app.backend.models import Run, RunStatus
+from pypsa_app.backend.models import Run, RunDelivery, RunStatus
 from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.status import (
     REASON_BACKEND_UNREACHABLE,
     REASON_BUDGET,
     REASON_SUBMIT_FAILED,
 )
+from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs.run import LAUNCH_ATTEMPTS, WorkflowFailedError
 from runner._models import JobStatusResponse
+from tests.support.delivery import run_dir
 from tests.support.fakes.compute import install_fake_backend
+from tests.support.hubstore import private_bucket  # noqa: F401
 from tests.support.timing import fast_timing
 from tests.support.users import add_user
 from tests.worker.jobs.run.helpers import (
@@ -392,7 +395,31 @@ async def test_cancel_during_the_last_launch_attempt_ends_cancelled(
     assert len(fake.created) == LAUNCH_ATTEMPTS + 1
 
 
-async def test_cancelled_launch_with_a_lost_reply_settles_its_outputs(
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
+async def test_cancelled_launch_with_a_lost_reply_leaves_its_outputs_to_the_stop(
+    db: Session, run_world: RunWorld
+) -> None:
+    run = _claimed_run(db, run_world)
+    # As the send leaves it, ahead of the launch whose reply is lost.
+    sent = run_dir(project_dir(run_world.project), run.id)
+    sent.mkdir(parents=True)
+    (sent / "sent.json").write_text("{}")
+    fake = _OutageBackend([DOWN], _user_cancel(run.id), shares_storage=False)
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    assert _ending(run) == (RunStatus.CANCELLED, None)
+    # The job may still be writing, so nothing is fetched before its stop.
+    assert fake.deliveries == []
+    assert _stop_job_open(run)
+    with new_session() as session:
+        assert session.get(Run, run.id).delivery == RunDelivery.PENDING
+        assert queue.open_job(session, "delivery", run.id) is not None
+
+
+@pytest.mark.usefixtures("private_bucket")
+async def test_cancelled_launch_with_a_lost_reply_settles_its_proposal(
     db: Session, run_world: RunWorld
 ) -> None:
     run = _claimed_run(db, run_world)
@@ -402,4 +429,4 @@ async def test_cancelled_launch_with_a_lost_reply_settles_its_outputs(
     await _execute(run)
 
     assert _ending(run) == (RunStatus.CANCELLED, None)
-    assert [job_id for job_id, _ in fake.proposals] == [str(run.id)]
+    assert [job_id for job_id, _ in fake.deliveries] == [str(run.id)]

@@ -25,6 +25,7 @@ from pypsa_app.backend.bucket.client import BUCKET_ERRORS
 from pypsa_app.backend.database import get_engine, new_session
 from pypsa_app.backend.errors import (
     BlobCorruptError,
+    BlobGoneError,
     NotFoundError,
     UnavailableError,
 )
@@ -33,6 +34,7 @@ from pypsa_app.backend.models import (
     Job,
     Project,
     Run,
+    RunDelivery,
     RunStatus,
     SnapshotCause,
     StorePublishRequest,
@@ -50,7 +52,6 @@ from pypsa_app.backend.schemas.store import (
 )
 from pypsa_app.backend.services.katalog import blobs as katalog_blobs
 from pypsa_app.backend.services.projects.template import template_holder_ids
-from pypsa_app.backend.services.runs.compute import fetch_from_sites
 from pypsa_app.backend.services.runs.live import live_run
 from pypsa_app.backend.services.store import snapshots, uploads
 from pypsa_app.backend.services.store.tier import BlobTier, durable_tier
@@ -59,7 +60,6 @@ from pypsa_app.backend.workdir import git, history, tree
 from pypsa_app.backend.workdir.paths import (
     content_store,
     is_half_rebuilt,
-    local_store,
     project_dir,
     rebuild_marker,
     snapshot_marker,
@@ -134,10 +134,8 @@ class HubStore:
         hash: str,  # noqa: A002
         size: int,
         *,
-        source: Path | None = None,
+        source: Path | None = None,  # noqa: ARG002 the runner reads it itself
     ) -> Upload:
-        if bucket() is None:
-            return self._upload_local(hash, size, source)
         with self._db() as db:
             got = uploads.request_upload(
                 db, UploadRequest(hash=hash, size=size), self._run_id
@@ -147,18 +145,6 @@ class HubStore:
         if isinstance(got, UploadChunked):
             return Upload("chunked", part_size=got.part_size)
         return Upload("single", url=got.url)
-
-    def _upload_local(self, digest: str, size: int, source: Path | None) -> Upload:
-        local = local_store()
-        if local.size(digest) == size:
-            return Upload("present")
-        if source is None:
-            msg = f"No source for blob {digest}"
-            raise FileNotFoundError(msg)
-        if local.put(source, expect=digest) != digest:
-            msg = f"{source} changed while it was published"
-            raise OSError(msg)
-        return Upload("present")
 
     def request_parts(
         self,
@@ -282,12 +268,13 @@ def fetch_into_tier(digest: str, size: int | None) -> Path:
     """Download a blob into the hub's tier.
 
     The source is the bucket, else the Katalog. Without a bucket it is the Katalog
-    for what it names, else a cluster.
+    alone.
     """
     if bucket() is None:
         if katalog_blobs.names(digest):
             return katalog_blobs.fetch(digest)
-        return fetch_from_sites(digest)
+        msg = "This file is no longer in the store"
+        raise BlobGoneError(msg)
     tier = Path(tier_root(str(store_dir())))
     store = HubStore(new_session, durable_tier(), uuid.UUID(int=0))
     try:
@@ -334,7 +321,9 @@ def request_publish(
         )
     )
     if run_id is not None:
-        db.execute(update(Run).where(Run.id == run_id).values(published=False))
+        db.execute(
+            update(Run).where(Run.id == run_id).values(delivery=RunDelivery.PENDING)
+        )
     db.flush()
     queue.enqueue(
         db, "publish", project_id, group_key=f"project:{project_id}", wake=True
@@ -425,12 +414,13 @@ def _publish_and_mark(
 def undelivered_rows(project: Project) -> list[FileRow]:
     """Return the untracked retrieved rows of the workdir's snapshot not delivered.
 
-    In a provisioned project, an absent row whose blob the tier has was deleted.
+    An absent row whose blob the tier has was deleted.
     """
     workdir = project_dir(project)
     version = _marker_version(workdir)
     retrieved = retrieved_rows(project)
-    if version is None or not retrieved:
+    # Without a bucket a marker is a leftover in the user's folder.
+    if bucket() is None or version is None or not retrieved:
         return []
     snapshot = HubStore(new_session, durable_tier(), project.id).snapshot(version)
     if snapshot is None:
@@ -442,19 +432,21 @@ def undelivered_rows(project: Project) -> list[FileRow]:
         if not row.tracked
         and _under(row.path, retrieved)
         and not os.path.lexists(workdir / row.path)
-        and (project.path is not None or not tier_object(tier, row.hash).exists())
+        and not tier_object(tier, row.hash).exists()
     ]
 
 
 def spend_requests(requests: Sequence[StorePublishRequest]) -> None:
-    """Delete the requests a publish covered and mark their runs published."""
+    """Delete the requests a publish covered and mark their runs delivered."""
     run_ids = [r.run_id for r in requests if r.run_id is not None]
     with new_session() as db:
         db.query(StorePublishRequest).filter(
             StorePublishRequest.id.in_([r.id for r in requests])
         ).delete(synchronize_session=False)
         if run_ids:
-            db.execute(update(Run).where(Run.id.in_(run_ids)).values(published=True))
+            db.execute(
+                update(Run).where(Run.id.in_(run_ids)).values(delivery=RunDelivery.DONE)
+            )
         db.commit()
 
 
@@ -587,19 +579,13 @@ def _write_marker(workdir: Path, version: int, held: Sequence[str] = ()) -> None
     tmp.replace(path)
 
 
-def _has_dangling(workdir: Path, retrieved: Sequence[str]) -> bool:
-    """Return whether the walk state holds a linked row missing from the hub's tier.
-
-    That is a row whose blob is not in the hub's tier. Retrieved rows are left
-    out, which stay dangling until the cluster's files arrive.
-    """
+def _has_dangling(workdir: Path) -> bool:
+    """Return whether the walk state holds a linked row missing from the hub's tier."""
     tier = Path(tier_root(str(store_dir())))
     _written, entries = load_state(workdir)
     return any(
-        len(entry) == _LINK_ENTRY
-        and not _under(path, retrieved)
-        and not tier_object(tier, entry[3]).exists()
-        for path, entry in entries.items()
+        len(entry) == _LINK_ENTRY and not tier_object(tier, entry[3]).exists()
+        for entry in entries.values()
     )
 
 
@@ -643,13 +629,11 @@ def sync_to_snapshot(
             return None, False
         version = project.snapshot_version
         workdir = project_dir(project)
-        # Without a bucket the cluster delivers retrieved rows, so they may dangle.
-        retrieved = () if settings.store_bucket_enabled else retrieved_rows(project)
         unfinished = is_half_rebuilt(project)
     if (
         _marker_version(workdir) == version
         and not unfinished
-        and not (eager and _has_dangling(workdir, retrieved))
+        and not (eager and _has_dangling(workdir))
     ):
         return None, False
     with workdir_lock(project_id):
@@ -678,15 +662,9 @@ class SyncPlan:
     action: Literal["skip", "fill_tier", "materialise"]
     # A hold left the workdir below the snapshot.
     held: bool
-    # A registered project keeps its local files and git state and gets no link.
-    copies_only: bool = False
-    # Retrieved rows may stay absent or dangling.
-    retrieved_optional: bool = False
-    # Retrieved rows become links, and small other rows are copied.
-    retrieved_lazy: bool = False
 
 
-def plan_sync(  # noqa: PLR0913 keyword-only facts of one pure decision
+def plan_sync(
     *,
     marker: int | None,
     version: int,
@@ -694,8 +672,6 @@ def plan_sync(  # noqa: PLR0913 keyword-only facts of one pure decision
     busy: bool,
     pending: bool,
     workdir_exists: bool,
-    registered: bool,
-    bucket_enabled: bool,
 ) -> SyncPlan:
     """Decide a workdir sync.
 
@@ -708,15 +684,8 @@ def plan_sync(  # noqa: PLR0913 keyword-only facts of one pure decision
     if hold and not eager:
         return SyncPlan("skip", held=held)
     if hold or marker == version:
-        return SyncPlan("fill_tier", held=held, retrieved_optional=not bucket_enabled)
-    cluster_delivers = not bucket_enabled and not registered
-    return SyncPlan(
-        "materialise",
-        held=False,
-        copies_only=registered,
-        retrieved_optional=cluster_delivers,
-        retrieved_lazy=cluster_delivers,
-    )
+        return SyncPlan("fill_tier", held=held)
+    return SyncPlan("materialise", held=False)
 
 
 @dataclass(frozen=True)
@@ -725,7 +694,6 @@ class _Sync:
 
     plan: SyncPlan
     version: int
-    retrieved: Sequence[str]
     # Unpublished files and those edited since the last walk stay.
     keep_edits: bool
 
@@ -763,12 +731,8 @@ def _sync_now(
             busy=busy,
             pending=pending is not None and not keep_edits,
             workdir_exists=workdir.is_dir(),
-            registered=project.path is not None,
-            bucket_enabled=settings.store_bucket_enabled,
         )
-        return _Sync(
-            plan, project.snapshot_version, retrieved_rows(project), keep_edits
-        )
+        return _Sync(plan, project.snapshot_version, keep_edits)
 
 
 def _materialise_locked(  # noqa: PLR0913 the options are keyword-only
@@ -831,16 +795,7 @@ def _materialise_locked(  # noqa: PLR0913 the options are keyword-only
     if sync.plan.action == "fill_tier":
         # The tree must not be relinked, so only the tier is filled: a current tree
         # may hold an unpublished edit, and its links resolve once their blobs land.
-        # Without a bucket a retrieved row may stay dangling, any other miss raises.
-        retrieved = sync.retrieved
-        fetched += fetch_lazy(
-            workdir,
-            Path(tier_root(str(store_dir()))),
-            store,
-            optional=(lambda path: _under(path, retrieved))
-            if sync.plan.retrieved_optional
-            else None,
-        )
+        fetched += fetch_lazy(workdir, Path(tier_root(str(store_dir()))), store)
         return (Materialised(0, 0, fetched) if fetched else None), sync.plan.held
     return None, sync.plan.held
 
@@ -852,37 +807,9 @@ def _rows_to_place(
     snap = store.snapshot(sync.version)
     if snap is None:
         return None
-    plan, retrieved = sync.plan, sync.retrieved
-    min_bytes = settings.store.lazy_min_bytes
-    lazy: Callable[[FileRow], bool] | None
-    copy_if: Callable[[FileRow], bool] | None
-    optional: Callable[[FileRow], bool] | None
-    if plan.copies_only:
-        objects = Path(tier_root(str(store_dir())))
-        # A registered folder holds copies only and its git state is the user's.
-        snap = Snapshot(
-            replace(snap.header, bundle_hash=None, tracked_links={}),
-            [
-                row
-                for row in snap.files
-                if not (
-                    _under(row.path, retrieved)
-                    and not tier_object(objects, row.hash).exists()
-                )
-            ],
-        )
-        lazy, copy_if, optional = None, _always, None
-    else:
-        lazy = _lazy(retrieved if plan.retrieved_lazy else (), min_bytes, eager=eager)
-        copy_if = _copy_small(retrieved, min_bytes) if plan.retrieved_lazy else None
-        # A retrieved row the cluster never delivered stays absent, an executable one
-        # included: it is copied, so its missing blob would otherwise fail the fetch.
-        optional = _retrieved_rows(retrieved) if plan.retrieved_optional else None
     return snap, {
-        "lazy": lazy,
-        "copy_if": copy_if,
-        "optional": optional,
-        "keep_local": plan.copies_only or sync.keep_edits,
+        "lazy": _lazy(settings.store.lazy_min_bytes, eager=eager),
+        "keep_local": sync.keep_edits,
     }
 
 
@@ -902,26 +829,25 @@ def _rebuild(
     rebuilding = rebuild_marker(workdir)
     rebuilding.parent.mkdir(parents=True, exist_ok=True)
     rebuilding.touch()
-    prune: Literal["all", "known", "none"] = "known" if sync.keep_edits else "all"
+    prune: Literal["all", "known"] = "known" if sync.keep_edits else "all"
     done = materialise(
         snap,
         workdir,
         Path(tier_root(str(store_dir()))),
         store,
-        prune="none" if sync.plan.copies_only else prune,
+        prune=prune,
         **rules,
     )
     # The rest of the snapshot is in place, so the marker moves on, naming the refused
     # paths for the publish to hold instead of reading them as deleted.
     if done.refused:
         _write_marker(workdir, sync.version, done.refused)
-    if not sync.plan.copies_only:
-        with new_session() as db:
-            project = db.get(Project, project_id)
-            if project is not None:
-                git.note_unrestored_links(
-                    project, {e.path: e.target for e in snap.entries if e.target}
-                )
+    with new_session() as db:
+        project = db.get(Project, project_id)
+        if project is not None:
+            git.note_unrestored_links(
+                project, {e.path: e.target for e in snap.entries if e.target}
+            )
     rebuilding.unlink(missing_ok=True)
     return done
 
@@ -929,19 +855,19 @@ def _rebuild(
 def publish_waits_for_run(db: Session, project: Project) -> bool:
     """Whether the `publish` job must step aside for a run on the project.
 
-    A live run makes it wait, except a queued one an open `proposal` job holds
-    back: that proposal waits for this publish, so waiting on the run deadlocks.
+    A live run makes it wait, except a queued one an open `delivery` job holds
+    back, as that delivery waits for this publish and waiting on the run deadlocks.
     """
-    proposal_open = db.scalar(
+    delivery_open = db.scalar(
         select(Job.id)
         .where(
-            Job.kind == "proposal",
+            Job.kind == "delivery",
             Job.group_key == f"project:{project.id}",
             Job.done_at.is_(None),
         )
         .limit(1)
     )
-    if proposal_open is not None:
+    if delivery_open is not None:
         return _started_run(db, project.id, None) is not None
     return live_run(db, project) is not None
 
@@ -974,29 +900,9 @@ def _started_run(
     )
 
 
-def _retrieved_rows(retrieved: Sequence[str]) -> Callable[[FileRow], bool]:
-    def optional(row: FileRow) -> bool:
-        return _under(row.path, retrieved)
-
-    return optional
-
-
-def _always(_row: FileRow) -> bool:
-    return True
-
-
-def _copy_small(retrieved: Sequence[str], min_bytes: int) -> Callable[[FileRow], bool]:
-    def copy(row: FileRow) -> bool:
-        return row.size < min_bytes and not _under(row.path, retrieved)
-
-    return copy
-
-
-def _lazy(
-    retrieved: Sequence[str], min_bytes: int, *, eager: bool
-) -> Callable[[FileRow], bool]:
+def _lazy(min_bytes: int, *, eager: bool) -> Callable[[FileRow], bool]:
     def lazy(row: FileRow) -> bool:
-        return _under(row.path, retrieved) or (not eager and row.size >= min_bytes)
+        return not eager and row.size >= min_bytes
 
     return lazy
 
