@@ -1,10 +1,11 @@
 """The one project-access ladder: policy, audit trail and resolution.
 
 `policy.effective_role` resolves the role for a `(user, project)` pair in five
-steps. A non-`active` account holds nothing. An explicit `ProjectMember` row wins
-outright. Absent a row, an admin resolves to `owner` through the instance
-capability (`via_admin=True`). Absent both, `Project.instance_visible` opens
-`viewer` to every active user while `auth.sharing_instance_visible_enabled` is on.
+steps. A non-`active` account holds nothing. An admin is always at least `owner`,
+through the instance capability (`via_admin=True`) unless an owner row already
+says so. For everyone else an explicit `ProjectMember` row wins. Absent a row,
+`Project.instance_visible` opens `viewer` to every active user while
+`auth.sharing_instance_visible_enabled` is on.
 Otherwise there is no role. Roles rank by `policy.ROLE_RANK`
 (`viewer < editor < owner`), and `policy.is_admin` is the one admin test, since
 instance administration is the `admin` role alone, separate from project roles.

@@ -4,9 +4,10 @@ Every test mocks smtplib.SMTP so nothing touches the network. The message is
 inspected as the EmailMessage handed to send_message.
 """
 
+import ssl
 from email.message import EmailMessage
 from smtplib import SMTPAuthenticationError, SMTPServerDisconnected
-from unittest.mock import MagicMock
+from unittest.mock import ANY, MagicMock
 
 import pytest
 
@@ -81,8 +82,32 @@ def test_ssl_port_uses_smtp_ssl(monkeypatch: pytest.MonkeyPatch) -> None:
 
     email_module.send("a@example.com", email_module.render_account_approved("alice"))
 
-    ssl_cls.assert_called_once_with("smtp.test", 465, timeout=10)
+    ssl_cls.assert_called_once_with("smtp.test", 465, timeout=10, context=ANY)
     plain_cls.assert_not_called()
+
+
+@pytest.mark.parametrize("port", [465, 587])
+def test_tls_connection_verifies_server_certificate(
+    monkeypatch: pytest.MonkeyPatch, port: int
+) -> None:
+    settings_override(
+        mode="server",
+        auth={"smtp_host": "smtp.test", "smtp_port": port, "smtp_use_tls": True},
+        app={"base_url": "http://app.test"},
+    )
+    ssl_cls = MagicMock()
+    plain_cls = MagicMock()
+    monkeypatch.setattr(email_module.smtplib, "SMTP_SSL", ssl_cls)
+    monkeypatch.setattr(email_module.smtplib, "SMTP", plain_cls)
+
+    email_module.send("a@example.com", email_module.render_account_approved("alice"))
+
+    call = (
+        ssl_cls.call_args if port == 465 else plain_cls.return_value.starttls.call_args
+    )
+    context = call.kwargs["context"]
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname is True
 
 
 def test_login_used_when_credentials_present(

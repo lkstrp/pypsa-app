@@ -36,10 +36,7 @@ def audit_event(
 
 
 def admin_override(actor: "User", project: "Project", action: str) -> None:
-    """Audit an admin resolving project access purely through the admin capability.
-
-    They have no membership row of their own on it.
-    """
+    """Audit an admin resolving project access through the admin capability."""
     audit_event("admin.override", actor=actor, project=project, action=action)
 
 

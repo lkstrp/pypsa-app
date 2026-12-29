@@ -192,3 +192,11 @@ def test_an_invocation_bounds_the_count_and_length_of_its_templates(
         Invocation.model_validate({field: [entry("x" * 513)]})
     with pytest.raises(ValidationError, match="at least 1"):
         Invocation.model_validate({field: [entry("")]})
+
+
+@pytest.mark.parametrize("field", ["targets", "extra_targets"])
+def test_an_invocation_refuses_a_target_that_starts_with_a_dash(field: str) -> None:
+    for target in ("--config=x", "-n"):
+        with pytest.raises(ValidationError, match="may not start with a dash"):
+            Invocation.model_validate({field: [target]})
+    Invocation.model_validate({field: ["results/a-b.nc"]})

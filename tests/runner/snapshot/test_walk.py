@@ -818,3 +818,18 @@ def test_a_guest_pseudo_link_is_read_through_its_folder(tmp_path: Path) -> None:
     result = walk(work, tier)
 
     assert [(e.path, e.target) for e in result.entries] == [("data/link", "a.txt")]
+
+
+def test_walk_reports_permission_bits_only(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    folder = work / "shared"
+    folder.mkdir(parents=True)
+    file = put(work, "run.sh", b"#!/bin/sh\n")
+    # The sticky bit too, macOS can drop setuid and setgid silently.
+    folder.chmod(0o3755)
+    file.chmod(0o7755)
+
+    result = walk(work, tmp_path / "tier")
+
+    assert [(r.path, r.mode) for r in result.files] == [("run.sh", 0o755)]
+    assert [(e.path, e.mode) for e in result.entries] == [("shared", 0o755)]

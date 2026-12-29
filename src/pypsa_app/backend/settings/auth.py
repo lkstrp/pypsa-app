@@ -191,7 +191,11 @@ class AuthSettings(BaseModel):
 
     smtp_use_tls: bool = Field(
         default=True,
-        description="Use TLS/STARTTLS for SMTP connection",
+        description=(
+            "Use TLS/STARTTLS for SMTP connection. The client verifies the server "
+            "certificate on each connection, and you name a private CA through "
+            "SSL_CERT_FILE."
+        ),
         json_schema_extra={
             "scope": "server",
             "editable": "live",

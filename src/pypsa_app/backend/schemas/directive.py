@@ -109,7 +109,7 @@ class ParsedLeaf:
 _FENCE_RE = re.compile(r"^ {0,3}(`{3,}(?=[^`\n]*$)|~{3,})(.*)$", re.MULTILINE)
 
 
-def _fenced_spans(body: str) -> list[range]:
+def fenced_spans(body: str) -> list[range]:
     """Return the offsets each code fence covers, an unclosed one to the end."""
     spans: list[range] = []
     opening: re.Match[str] | None = None
@@ -134,7 +134,7 @@ def parse_leaf_lines(body: str, name: str) -> list[ParsedLeaf]:
         rf"^::{re.escape(name)}(?:\{{(.*)\}})?[ \t]*\r?$", re.MULTILINE
     )
     # Spans and lines both come in document order, so one pass over each is enough.
-    spans = iter(_fenced_spans(body))
+    spans = iter(fenced_spans(body))
     span = next(spans, range(0))
     leaves = []
     for m in line_re.finditer(body):

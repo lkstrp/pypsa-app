@@ -112,19 +112,19 @@ def test_who_may_do_what_on_a_single_project(app: FastAPI, db: Session) -> None:
 def test_the_list_names_what_the_caller_shares_and_their_role(
     app: FastAPI, db: Session
 ) -> None:
-    """The admin bypass widens the role in a listed project, never the list."""
+    """The admin role widens the role in a listed project, never the list."""
     stranger = add_user(db)
     add_project(db, stranger, name="theirs-private")
     add_project(db, stranger, instance_visible=True, name="theirs-public")
     client = TestClient(app)
 
-    for caller, public in ((add_user(db), "viewer"), (admin_user(db), "owner")):
+    for caller, role in ((add_user(db), "viewer"), (admin_user(db), "owner")):
         add_project(db, caller, name="mine")
         add_member(db, add_project(db, stranger, name="joined"), caller)
         authenticate_as(app, caller)
-        own = {"mine": "owner", "joined": "viewer"}
+        own = {"mine": "owner", "joined": role}
         for sharing, expected in (
-            (True, {**own, "theirs-public": public}),
+            (True, {**own, "theirs-public": role}),
             (False, own),
         ):
             settings_override(

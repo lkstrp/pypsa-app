@@ -216,6 +216,7 @@ async def test_submit_dispatches_a_run_with_the_folded_config(
     assert run.configfile == run_config_path(run.id)
     assert run.configfile == f"runs/{run.id}/config.yaml"
     assert run.snakemake_args == [
+        "--",
         COMPOSED_TARGET,
         RENDERED_TARGET,
         "cell_capacity_factors",

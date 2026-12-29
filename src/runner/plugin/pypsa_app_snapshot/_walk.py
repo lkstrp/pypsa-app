@@ -390,7 +390,7 @@ def _holds_git(folder: int) -> bool:
 
 def _dir_row(entry: os.DirEntry[str], rel: str) -> EntryRow:
     st = entry.stat(follow_symlinks=False)
-    return EntryRow(rel, "dir", None, st.st_mtime_ns, stat.S_IMODE(st.st_mode))
+    return EntryRow(rel, "dir", None, st.st_mtime_ns, stat.S_IMODE(st.st_mode) & 0o777)
 
 
 def _lexical_target(link: Path, raw_target: str) -> Path:
@@ -583,7 +583,7 @@ def _file_row(
         digest,
         st.st_size,
         st.st_mtime_ns,
-        stat.S_IMODE(st.st_mode),
+        stat.S_IMODE(st.st_mode) & 0o777,
         source=source,
     )
     return row, [*seen, digest]

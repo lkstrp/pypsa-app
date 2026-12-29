@@ -183,6 +183,11 @@ def _unlink_parents(workdir: Path, paths: set[str]) -> None:
             (workdir / parent).unlink()
 
 
+def _row_mode(row: FileRow) -> int | None:
+    """Return the permission bits of the row, without setuid, setgid and sticky."""
+    return None if row.mode is None else row.mode & 0o777
+
+
 def _place(row: FileRow, workdir: Path, tier: Path, *, copy: bool) -> None:
     dest = workdir / row.path
     if dest.is_symlink() or dest.is_file():
@@ -198,7 +203,8 @@ def _place(row: FileRow, workdir: Path, tier: Path, *, copy: bool) -> None:
         tmp = workdir / STATE_DIR / "copy.tmp"
         tmp.unlink(missing_ok=True)
         shutil.copyfile(blob, tmp)
-        tmp.chmod(row.mode if row.mode is not None else _DEFAULT_MODE)
+        mode = _row_mode(row)
+        tmp.chmod(mode if mode is not None else _DEFAULT_MODE)
         if row.mtime_ns is not None:
             os.utime(tmp, ns=(row.mtime_ns, row.mtime_ns))
         tmp.replace(dest)
@@ -229,6 +235,7 @@ def _is_kept(
         st = (workdir / row.path).lstat()
     except OSError:
         return False
+    mode = _row_mode(row)
     if copy:
         return (
             stat.S_ISREG(st.st_mode)
@@ -236,14 +243,14 @@ def _is_kept(
             and entry[0] != 0
             and entry[:3] == [st.st_ino, st.st_size, st.st_mtime_ns]
             and st.st_mtime_ns < written_ns
-            and (row.mode is None or stat.S_IMODE(st.st_mode) == row.mode)
+            and (mode is None or stat.S_IMODE(st.st_mode) == mode)
         )
     dest = workdir / row.path
     blob = tier_object(tier, row.hash).absolute()
     return (
         stat.S_ISLNK(st.st_mode)
         and len(entry) == _LINK_ENTRY
-        and entry[4] == row.mode
+        and entry[4] == mode
         and entry[2] == st.st_mtime_ns
         and Path(os.path.normpath(dest.absolute().parent / dest.readlink())) == blob
     )
@@ -581,7 +588,7 @@ def _place_plan(
         else:
             linked += 1
             mtime = (workdir / row.path).lstat().st_mtime_ns
-            entries[row.path] = [0, row.size, mtime, row.hash, row.mode]
+            entries[row.path] = [0, row.size, mtime, row.hash, _row_mode(row)]
     return linked, copied, nkept, entries
 
 

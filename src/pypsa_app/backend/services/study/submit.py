@@ -94,7 +94,8 @@ async def submit_bundle(
         configfile=run_config_path(run_id),
         config_text=spec.config_text,
         name=run_folder_for(project, spec.config_text),
-        snakemake_args=spec.targets,
+        # "--" ends the options, so no target is read as one.
+        snakemake_args=["--", *spec.targets] if spec.targets else [],
         agent_session_id=session.id,
         run_id=run_id,
         study_run=study_run,

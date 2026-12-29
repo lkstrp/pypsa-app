@@ -98,6 +98,17 @@ def test_presigned_urls_carry_the_object_key_and_put_signs_the_checksum(
     assert query["X-Amz-SignedHeaders"] == ["host;x-amz-checksum-sha256"]
 
 
+def test_presigned_get_downloads_and_put_sets_no_response_headers(
+    bucket: Bucket,
+) -> None:
+    get = parse_qs(urlsplit(bucket.presign_get(DIGEST)).query)
+    assert get["response-content-type"] == ["application/octet-stream"]
+    assert get["response-content-disposition"] == ["attachment"]
+    put = parse_qs(urlsplit(bucket.presign_put(DIGEST)).query)
+    assert "response-content-type" not in put
+    assert "response-content-disposition" not in put
+
+
 def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 

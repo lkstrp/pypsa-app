@@ -15,6 +15,7 @@ from httpx import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from pypsa_app.backend.bucket import require_bucket
 from pypsa_app.backend.bucket.client import Bucket, BucketUnavailableError
 from pypsa_app.backend.models import (
     Project,
@@ -302,6 +303,13 @@ def _seed(
     assert res.json()["written"] is True
 
 
+def _hub_publishes(db: Session, project: Project, body: dict) -> None:
+    """Publish as the hub does while a run is live, past the session's refusal."""
+    snapshots.publish_snapshot(
+        db, require_bucket(), project.id, SnapshotPublish.model_validate(body)
+    )
+
+
 def _paths(
     client: TestClient, project: Project, auth: dict[str, str]
 ) -> dict[str, str]:
@@ -337,9 +345,9 @@ def test_a_running_runs_proposal_on_current_commits_the_rows_as_sent(
 def test_a_noop_proposal_flips_published_without_a_version(
     client: TestClient, db: Session, project: Project, editor: dict[str, str]
 ) -> None:
-    auth, run_id = _run_auth(db, project)
     a = _entry("a", b"a")
     _seed(client, project, editor, [a])
+    auth, run_id = _run_auth(db, project)
     seeded = db.scalar(select(StoreSnapshot))
     body = _proposal(1, run_id, [a], refs_digest=seeded.refs_digest)
 
@@ -443,6 +451,51 @@ def test_a_replay_from_a_published_run_answers_not_written(
     }
 
 
+@pytest.mark.parametrize("proposal", [False, True], ids=["direct", "proposal"])
+def test_a_session_publish_is_refused_while_a_run_is_live(
+    *,
+    client: TestClient,
+    db: Session,
+    project: Project,
+    editor: dict[str, str],
+    proposal: bool,
+) -> None:
+    first = _body(1, [_entry("a", b"a")])
+    client.post(_url(project), json=first, headers=editor)
+    _, run_id = _token(db, project, status=RunStatus.QUEUED)
+    files = [_entry("b", b"b")]
+    body = _proposal(1, None, files) if proposal else _body(2, files)
+
+    res = client.post(_url(project), json=body, headers=editor)
+    replay = client.post(_url(project), json=first, headers=editor)
+
+    for refused in (res, replay):
+        assert refused.status_code == 409
+        assert refused.json()["code"] == "run_in_progress"
+        assert refused.json()["run_id"] == str(run_id)
+    assert client.get(_url(project, "/2"), headers=editor).status_code == 404
+
+
+def test_an_ended_runs_proposal_lands_while_a_newer_run_is_live(
+    client: TestClient, db: Session, project: Project
+) -> None:
+    auth, run_id = _token(
+        db,
+        project,
+        status=RunStatus.COMPLETED,
+        delivery=RunDelivery.PENDING,
+        completed_at=utcnow(),
+    )
+    _token(db, project)
+
+    res = client.post(
+        _url(project), json=_proposal(0, run_id, [_entry("a", b"a")]), headers=auth
+    )
+
+    assert res.status_code == 200
+    assert res.json()["written"] is True
+
+
 def _dir(path: str) -> dict[str, object]:
     return {"path": path, "kind": "dir", "mtime_ns": 5, "mode": 493}
 
@@ -458,9 +511,9 @@ def _with_entries(body: dict, entries: list[dict[str, object]]) -> dict:
 def _conflict_setup(
     client: TestClient, db: Session, project: Project, editor: dict[str, str]
 ) -> tuple[dict[str, str], uuid.UUID, dict[str, object], dict[str, object]]:
-    auth, run_id = _run_auth(db, project)
     a, b = _entry("a", b"a"), _entry("b", b"b")
     _seed(client, project, editor, [a, b])
+    auth, run_id = _run_auth(db, project)
     return auth, run_id, a, b
 
 
@@ -468,9 +521,7 @@ def test_both_sides_changing_a_path_lists_it_and_the_proposal_wins(
     client: TestClient, db: Session, project: Project, editor: dict[str, str]
 ) -> None:
     auth, run_id, _a, b = _conflict_setup(client, db, project, editor)
-    client.post(
-        _url(project), json=_body(2, [_entry("a", b"hub-a"), b]), headers=editor
-    )
+    _hub_publishes(db, project, _body(2, [_entry("a", b"hub-a"), b]))
     new_a = _entry("a", b"run-a")
 
     res = client.post(
@@ -549,12 +600,12 @@ def test_a_proposal_on_current_is_written_only_for_a_real_change(
     entries: list[dict[str, object]],
     written: bool,
 ) -> None:
-    auth, run_id = _run_auth(db, project)
     a, d = _entry("a", b"a"), _dir("d")
     res = client.post(
         _url(project), json=_with_entries(_body(1, [a]), [d]), headers=editor
     )
     assert res.json()["written"] is True
+    auth, run_id = _run_auth(db, project)
     proposed = [{**d, **e} for e in entries]
 
     res = client.post(
@@ -573,9 +624,7 @@ def _noop_conflict_proposal(
     client: TestClient, db: Session, project: Project, editor: dict[str, str]
 ) -> tuple[dict[str, str], uuid.UUID, dict]:
     auth, run_id, a, _b = _conflict_setup(client, db, project, editor)
-    client.post(
-        _url(project), json=_body(2, [a, _entry("b", b"hub-b")]), headers=editor
-    )
+    _hub_publishes(db, project, _body(2, [a, _entry("b", b"hub-b")]))
     body = _proposal(1, run_id, [a])
     res = client.post(_url(project), json=body, headers=auth)
     assert res.json()["conflicts"] == ["b"]
@@ -676,7 +725,6 @@ def _current_rows(
 def test_a_held_path_keeps_the_hubs_row_on_a_same_version_proposal(
     client: TestClient, db: Session, project: Project, editor: dict[str, str]
 ) -> None:
-    auth, run_id = _run_auth(db, project)
     a = _entry("a", b"a")
     res = client.post(
         _url(project),
@@ -684,6 +732,7 @@ def test_a_held_path_keeps_the_hubs_row_on_a_same_version_proposal(
         headers=editor,
     )
     assert res.json()["written"] is True
+    auth, run_id = _run_auth(db, project)
     local = _entry("latest/untracked.txt", b"u")
 
     res = client.post(
@@ -701,18 +750,14 @@ def test_a_held_path_keeps_the_hubs_row_on_a_same_version_proposal(
 def test_a_held_path_keeps_the_hubs_concurrent_change(
     client: TestClient, db: Session, project: Project, editor: dict[str, str]
 ) -> None:
-    auth, run_id = _run_auth(db, project)
     a, b = _entry("a", b"a"), _entry("b", b"b")
     client.post(
         _url(project),
         json=_with_entries(_body(1, [a, b]), [_link("latest", "a")]),
         headers=editor,
     )
-    client.post(
-        _url(project),
-        json=_with_entries(_body(2, [a, b]), [_link("latest", "b")]),
-        headers=editor,
-    )
+    auth, run_id = _run_auth(db, project)
+    _hub_publishes(db, project, _with_entries(_body(2, [a, b]), [_link("latest", "b")]))
 
     res = client.post(
         _url(project),
@@ -729,7 +774,6 @@ def test_a_held_path_keeps_the_hubs_concurrent_change(
 def test_a_held_descendant_wins_over_a_proposed_file_above_it(
     client: TestClient, db: Session, project: Project, editor: dict[str, str]
 ) -> None:
-    auth, run_id = _run_auth(db, project)
     a = _entry("a", b"a")
     res = client.post(
         _url(project),
@@ -737,6 +781,7 @@ def test_a_held_descendant_wins_over_a_proposed_file_above_it(
         headers=editor,
     )
     assert res.json()["written"] is True
+    auth, run_id = _run_auth(db, project)
 
     res = client.post(
         _url(project),
@@ -751,18 +796,14 @@ def test_a_held_descendant_wins_over_a_proposed_file_above_it(
 def test_a_held_subtree_wins_over_a_proposed_file_above_it_on_a_stale_proposal(
     client: TestClient, db: Session, project: Project, editor: dict[str, str]
 ) -> None:
-    auth, run_id = _run_auth(db, project)
     a, b = _entry("a", b"a"), _entry("b", b"b")
     client.post(
         _url(project),
         json=_with_entries(_body(1, [a]), [_dir("d/empty")]),
         headers=editor,
     )
-    client.post(
-        _url(project),
-        json=_with_entries(_body(2, [a, b]), [_dir("d/empty")]),
-        headers=editor,
-    )
+    auth, run_id = _run_auth(db, project)
+    _hub_publishes(db, project, _with_entries(_body(2, [a, b]), [_dir("d/empty")]))
 
     res = client.post(
         _url(project),
@@ -1320,16 +1361,12 @@ def test_a_run_proposal_merges_files_and_keeps_the_hubs_git_state(
     editor: dict[str, str],
     base: int,
 ) -> None:
-    auth, run_id = _run_auth(db, project)
     a = _entry("a", b"a")
     bundle, _ = _put_blob(b"bundle")
     hub = {**_HUB_GIT, "bundle_hash": bundle}
     client.post(_url(project), json=_body(1, [a], **hub), headers=editor)
-    client.post(
-        _url(project),
-        json=_body(2, [a, _entry("h", b"h")], **hub),
-        headers=editor,
-    )
+    auth, run_id = _run_auth(db, project)
+    _hub_publishes(db, project, _body(2, [a, _entry("h", b"h")], **hub))
     new = _entry("n", b"n")
     files = [a, new] if base == 1 else [a, _entry("h", b"h"), new]
 
@@ -1387,10 +1424,10 @@ def test_a_run_proposal_keeps_edited_files_tracked_and_new_ones_untracked(
     editor: dict[str, str],
     base: int,
 ) -> None:
-    auth, run_id = _run_auth(db, project)
     a = dict(_entry("a", b"a"), tracked=True)
     client.post(_url(project), json=_body(1, [a]), headers=editor)
-    client.post(_url(project), json=_body(2, [a, _entry("h", b"h")]), headers=editor)
+    auth, run_id = _run_auth(db, project)
+    _hub_publishes(db, project, _body(2, [a, _entry("h", b"h")]))
     edited = _entry("a", b"run-a")
     new = dict(_entry("n", b"n"), tracked=True)
 

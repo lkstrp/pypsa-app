@@ -8,9 +8,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from pypsa_app.backend.errors import NotFoundError
-from pypsa_app.backend.models import Project
+from pypsa_app.backend.models import Project, UserStatus
 from pypsa_app.backend.services.access.audit import admin_override
-from pypsa_app.backend.services.access.policy import Access, effective_role
+from pypsa_app.backend.services.access.policy import (
+    Access,
+    effective_role,
+    satisfies,
+)
 from pypsa_app.backend.services.accounts.auth import require_active
 from pypsa_app.backend.settings import settings
 
@@ -19,7 +23,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.models import User
+    from pypsa_app.backend.models import ProjectRole, User
 
 
 def load_project_for_access(db: Session, project_id: UUID) -> Project | None:
@@ -63,4 +67,23 @@ def resolve_access(
     return access
 
 
-__all__ = ["load_project_for_access", "resolve_access"]
+def holds_role(db: Session, user: User, project_id: UUID, minimum: ProjectRole) -> bool:
+    """Whether ``user`` ranks at or above ``minimum`` on the project.
+
+    It refuses and audits nothing, so an action the user asked for goes through
+    ``resolve_access``.
+    """
+    if user.status != UserStatus.ACTIVE:
+        return False
+    project = load_project_for_access(db, project_id)
+    if project is None:
+        return False
+    access = effective_role(
+        user,
+        project,
+        instance_visible_enabled=settings.auth.sharing_instance_visible_enabled,
+    )
+    return satisfies(access, minimum)
+
+
+__all__ = ["holds_role", "load_project_for_access", "resolve_access"]

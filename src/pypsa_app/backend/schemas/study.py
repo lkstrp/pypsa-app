@@ -7,7 +7,13 @@ undeclared keys, so a misplaced block fails at the tool boundary.
 from typing import Annotated, Any, Literal, get_args
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    model_validator,
+)
 
 from contextgraph import Fields
 from knowledge import VerifyStage
@@ -139,6 +145,17 @@ _MAX_TEMPLATE_CHARS = 512
 _Template = Annotated[str, Field(min_length=1, max_length=_MAX_TEMPLATE_CHARS)]
 
 
+def _refuse_dash(target: str) -> str:
+    if target.startswith("-"):
+        msg = "a target may not start with a dash"
+        raise ValueError(msg)
+    return target
+
+
+# A target goes on the snakemake command line, where a dash starts an option.
+_Target = Annotated[_Template, AfterValidator(_refuse_dash)]
+
+
 class VerifyTemplate(VerifyNetwork):
     """A verify network as an invocation names it, its path not yet rendered."""
 
@@ -152,8 +169,8 @@ class Invocation(_Strict):
     other two extend them.
     """
 
-    targets: list[_Template] | None = Field(default=None, max_length=_MAX_TEMPLATES)
-    extra_targets: list[_Template] = Field(
+    targets: list[_Target] | None = Field(default=None, max_length=_MAX_TEMPLATES)
+    extra_targets: list[_Target] = Field(
         default_factory=list, max_length=_MAX_TEMPLATES
     )
     verify_networks: list[VerifyTemplate] = Field(

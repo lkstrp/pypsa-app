@@ -30,8 +30,8 @@ ROLE_RANK: dict[ProjectRole, int] = {
 class Access:
     """The role ``user`` was resolved to hold on ``project``, and how.
 
-    ``via_admin`` is true only when the role came from the instance-admin
-    capability rather than an explicit membership row.
+    ``via_admin`` is true only when the instance-admin capability granted more
+    than the user's membership row, if any.
     """
 
     user: User
@@ -68,18 +68,18 @@ def effective_role(
 ) -> Access:
     """Return the role that actually governs ``user`` on ``project``.
 
-    Callers hand it an active user (see ``require_active``). Precedence, an
-    explicit membership row wins over the admin bypass, and absent both,
-    ``instance_visible`` grants everyone a viewer role, but only while
+    Callers hand it an active user (see ``require_active``). An admin is always
+    at least owner. For everyone else an explicit membership row wins, and absent
+    one, ``instance_visible`` grants a viewer role, but only while
     ``instance_visible_enabled`` (the caller's
     ``settings.auth.sharing_instance_visible_enabled`` read) is true.
     """
     role = membership_role(user, project)
+    if is_admin(user) and role != ProjectRole.OWNER:
+        return Access(user, project, role=ProjectRole.OWNER, via_admin=True)
+
     if role is not None:
         return Access(user, project, role=role)
-
-    if is_admin(user):
-        return Access(user, project, role=ProjectRole.OWNER, via_admin=True)
 
     if instance_visible_enabled and project.instance_visible:
         return Access(user, project, role=ProjectRole.VIEWER)
