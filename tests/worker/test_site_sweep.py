@@ -21,6 +21,7 @@ from pypsa_app.backend.models import (
     MessageStatus,
     Meter,
     Project,
+    RunDelivery,
     RunStatus,
     SnapshotCause,
     StoreGcState,
@@ -155,7 +156,9 @@ def test_only_objects_no_live_work_needs_are_demoted(hub_world) -> None:
     add("idle")
     add_live_run(db, add("settled run"), RunStatus.COMPLETED)
     add_live_run(db, add("running run"), RunStatus.RUNNING)
-    add_live_run(db, add("unpublished run"), RunStatus.COMPLETED, published=False)
+    add_live_run(
+        db, add("unpublished run"), RunStatus.COMPLETED, delivery=RunDelivery.PENDING
+    )
     session = AgentSession(project_id=add("open turn").id, user_id=user.id)
     db.add(session)
     db.flush()
@@ -355,9 +358,15 @@ def test_each_backend_gets_its_live_mirrors_env_keep_set_and_limits(z3) -> None:
         project_dir(p).mkdir(parents=True, exist_ok=True)
     add_live_run(db, project, RunStatus.RUNNING, backend=rows["z3"])
     add_live_run(
-        db, unpublished, RunStatus.COMPLETED, backend=rows["z3"], published=False
+        db,
+        unpublished,
+        RunStatus.COMPLETED,
+        backend=rows["z3"],
+        delivery=RunDelivery.PENDING,
     )
-    add_live_run(db, settled, RunStatus.COMPLETED, backend=rows["z3"], published=True)
+    add_live_run(
+        db, settled, RunStatus.COMPLETED, backend=rows["z3"], delivery=RunDelivery.DONE
+    )
     add_live_run(db, elsewhere, RunStatus.RUNNING, backend=rows["other"])
     (project_dir(project) / "pixi.toml").write_text("[project]\nname='x'\n")
     (project_dir(project) / "pixi.lock").write_text("version: 6\n")

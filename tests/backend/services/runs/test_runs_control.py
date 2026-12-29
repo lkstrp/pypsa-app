@@ -25,6 +25,7 @@ from pypsa_app.backend.models import (
     LedgerEntry,
     Project,
     Run,
+    RunDelivery,
     RunStatus,
 )
 from pypsa_app.backend.services.runs import control, tokens
@@ -503,7 +504,7 @@ async def test_delete_run_revokes_the_store_token_of_a_retained_run(
     install_fake_backend(FakeComputeBackend(delete_error=RuntimeError("cluster down")))
     run = _local_run(db)
     token = tokens.mint_run_token(db, run.id)
-    run.published = False
+    run.delivery = RunDelivery.PENDING
     db.commit()
 
     with pytest.raises(UnavailableError):

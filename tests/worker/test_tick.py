@@ -234,14 +234,14 @@ async def test_tick_recovers_after_failures_resets_counter(
     assert str(failures_before_recovery) in info_records[0].getMessage()
 
 
-# --- end-to-end: reconcile + monitor delivery --------------------------------
+# --- end-to-end: reconcile + monitor wake ------------------------------------
 
 
 async def test_tick_settles_and_delivers_a_run_monitor(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The tick that settles a linked run also evaluates its monitor, fires it and
-    enqueues the delivery, which a drain then carries into the session.
+    enqueues the wake job, which a drain then carries into the session.
     """
     user = add_user(db)
     project = add_project(db, user, name="p")
@@ -271,7 +271,7 @@ async def test_tick_settles_and_delivers_a_run_monitor(
     turn_calls = capture_opened_turns(monkeypatch)
 
     await _ticks()
-    assert drain_jobs(kinds=("delivery",)) == 1
+    assert drain_jobs(kinds=("wake",)) == 1
 
     assert len(turn_calls) == 1
     assert turn_calls[0].session_id == session.id

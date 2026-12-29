@@ -23,6 +23,7 @@ from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import (
     Project,
     Run,
+    RunDelivery,
     RunInput,
     RunStatus,
     SnapshotCause,
@@ -516,7 +517,7 @@ def test_a_cited_runs_input_outlives_its_snapshot_until_the_study_goes(
     plain = _run(db, project)
     # Settled, so neither run holds its base snapshot any more.
     for run in (study_run_row, plain):
-        run.status, run.published = RunStatus.COMPLETED, True
+        run.status, run.delivery = RunStatus.COMPLETED, RunDelivery.DONE
         run.completed_at = utcnow() - timedelta(days=4)
     db.commit()
     _inputs(db, plain, b=uncited)
@@ -649,7 +650,7 @@ def _kept(db: Session, project: Project) -> set[int]:
         ),
         pytest.param(
             {
-                "published": False,
+                "delivery": RunDelivery.PENDING,
                 "status": RunStatus.COMPLETED,
                 "completed_at": utcnow() - timedelta(minutes=1),
             },
@@ -658,12 +659,12 @@ def _kept(db: Session, project: Project) -> set[int]:
         ),
         pytest.param(
             {
-                "published": True,
+                "delivery": RunDelivery.DONE,
                 "status": RunStatus.COMPLETED,
                 "completed_at": utcnow() - timedelta(days=4),
             },
             {6},
-            id="a-settled-published-run-keeps-nothing",
+            id="a-settled-delivered-run-keeps-nothing",
         ),
     ],
 )
@@ -878,7 +879,7 @@ def test_a_hub_upload_for_a_run_keeps_a_present_blob_pending(
     db: Session, bkt: Bucket
 ) -> None:
     project = _project(db)
-    run = _run(db, project, published=False)
+    run = _run(db, project, delivery=RunDelivery.PENDING)
     digest = _blob(bkt, b"an old orphan the run's snapshot reuses")
     store = HubStore(lambda: nullcontext(db), bkt, project.id, str(run.id))
     assert store.request_upload(digest, 39).state == "present"

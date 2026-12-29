@@ -49,13 +49,6 @@ async function undoOnce(qc: QueryClient, turn: TurnRef): Promise<void> {
   try {
     await undoAgentTurn(turn.sessionId, turn.messageId)
   } catch (error) {
-    // The last snapshot is still publishing: the turn stays undoable once it lands.
-    if (error instanceof ApiError && error.code === "publish_pending") {
-      toast.error(
-        "The project's last snapshot is still being published, so this turn can't be undone yet. Try again in a moment.",
-      )
-      return
-    }
     // A run still holds the workdir: the turn stays undoable once it stops.
     if (error instanceof ApiError && error.code === "run_in_progress") {
       toast.error(

@@ -24,7 +24,9 @@ from pypsa_app.backend.models import (
     ComputeBackendRow,
     ProjectRole,
     Run,
+    RunDelivery,
     RunStatus,
+    RunTransfer,
 )
 from pypsa_app.backend.schemas.common import MessageResponse
 from pypsa_app.backend.services.access.policy import require
@@ -33,12 +35,14 @@ from pypsa_app.backend.services.metering.compute import meter_spec
 from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.compute.kinds.base import UsageSource
 from pypsa_app.backend.services.runs.compute.resolve import resolve_backend
+from pypsa_app.backend.services.runs.delivery import drop_records, folder_ready
 from pypsa_app.backend.services.runs.status import TERMINAL_STATUSES, transition
 from pypsa_app.backend.services.runs.usage import sample_run
 from pypsa_app.backend.workdir.paths import project_dir
 
 if TYPE_CHECKING:
     import uuid
+    from pathlib import Path
 
     from sqlalchemy.orm import Session
 
@@ -149,6 +153,7 @@ def settle_and_stop(
     """
     won = transition(db, run_id, to, reason=reason, only_from=only_from)
     if won:
+        _queue_delivery(db, run_id)
         # ``wake`` reuses an open stop job, so a repeated settle adds none.
         queue.enqueue(
             db,
@@ -159,6 +164,19 @@ def settle_and_stop(
             delay=stop_delay,
         )
     return won
+
+
+def _queue_delivery(db: Session, run_id: uuid.UUID) -> None:
+    """Leave a folder run's files to the `delivery` job, no new run starting before."""
+    run = db.get(Run, run_id, populate_existing=True)
+    if (
+        run is None
+        or run.transfer is not RunTransfer.RSYNC
+        or run.delivery != RunDelivery.NONE
+    ):
+        return
+    run.delivery = RunDelivery.PENDING
+    queue.enqueue(db, "delivery", run_id, group_key=f"project:{run.project_id}")
 
 
 def cancel_run(db: Session, access: Access, run: Run) -> CancelOutcome | None:
@@ -321,9 +339,21 @@ def _remove_row(db: Session, run_id: uuid.UUID) -> None:
     run = db.get(Run, run_id, populate_existing=True)
     if run is None:
         return
+    workdir = None if run.project is None else project_dir(run.project)
     drop_board(db, run.project_id, "compare", str(run_id))
     db.delete(run)
     db.commit()
+    if workdir is not None:
+        _drop_transfer(run_id, workdir)
+
+
+def _drop_transfer(run_id: uuid.UUID, workdir: Path) -> None:
+    """Remove what a cluster run still had to deliver, its row being gone."""
+    try:
+        if folder_ready(workdir):
+            drop_records(workdir, run_id)
+    except OSError:
+        logger.warning("Fetched files of run %s left behind", run_id, exc_info=True)
 
 
 async def release_run(db: Session, run: Run) -> None:

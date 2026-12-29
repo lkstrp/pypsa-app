@@ -4,13 +4,14 @@ The login node has no python, so the Task 6 rules of `runner._sitesweep` are
 restated in `sh`: an object's last use is the later of its use record's mtime and its
 ctime, idle objects go first and then the least recently used down to the cap. The
 rules apply to three things under the remote root: the cluster tier's blobs in
-`.cache/objects`, the `<name>-<digest>` mirrors and the pixi envs in `envs/<hash>`.
+`.cache/objects`, the mirrors, named `<name>-<digest>` or by project id, and the pixi
+envs in `envs/<hash>`.
 
 The worker supplies what is live as a plan file, `M <mirror>` per live mirror and
 `E <hash>` per env to keep (`ENVS` marks the env list as known, without it no env is
-touched). The script adds the blobs linked from a live mirror, the blobs named by a
-live mirror's staged `snapshot.json` rows and by each undelivered `proposal.json`
-under a mirror's run control directories, found with `grep -o`.
+touched). The script adds the blobs linked from a live mirror and the blobs named by
+each undelivered `proposal.json` under a mirror's run control directories, found with
+`grep -o`.
 
 One line per outcome on stdout: `D object <hash> <bytes>`, `D mirror <path>`,
 `D env <hash>`, `K <bytes>` for the blob bytes left, `SKIP <reason>`.
@@ -52,6 +53,16 @@ busy() {
     done
     return 1
 }
+is_mirror() {
+    [ -d "$1" ] && [ ! -L "$1" ] || return 1
+    case ${1#./} in
+    ????????-????-????-????-????????????)
+        case ${1#./} in *[!0-9a-f-]*) return 1 ;; esac ;;
+    *-????????)
+        case ${1##*-} in *[!0-9a-f]*) return 1 ;; esac ;;
+    *) return 1 ;;
+    esac
+}
 # Blobs named by an undelivered proposal, in any mirror.
 scan_proposals() {
     for p in ./*/.pypsa-app/runs/*/proposal.json; do
@@ -63,15 +74,12 @@ scan_proposals() {
 started=$now
 cutoff=$((now - idle * 86400))
 : > "$work/protect"
-: > "$work/live"
 sed -n 's/^M //p' "$plan" > "$work/mirrors"
 
 # The plan's mirrors and every busy one: a run the plan lacks still links blobs.
 cp "$work/mirrors" "$work/scan"
-for m in ./*-????????; do
-    [ -d "$m" ] && [ ! -L "$m" ] || continue
-    case ${m##*-} in *[!0-9a-f]*) continue ;; esac
-    busy "$m" && echo "$m" >> "$work/scan"
+for m in ./*; do
+    is_mirror "$m" && busy "$m" && echo "$m" >> "$work/scan"
 done
 
 # Blobs a live mirror links, by objects/ path or through the output cache's pointers. A
@@ -79,7 +87,6 @@ done
 # directory the busy mirror removes mid-walk is no failure.
 while IFS= read -r m; do
     [ -d "$m" ] || continue
-    echo "$m" >> "$work/live"
     find "$m" -ignore_readdir_race -type l -printf '%l\n' 2>/dev/null ||
         : > "$work/unreadable"
 done < "$work/scan" > "$work/targets"
@@ -93,13 +100,6 @@ sed -n 's#.*/output-cache/##p' "$work/targets" | sort -u |
             find ".cache/index/$rel" -type f -exec cat {} +
         fi
     done 2>/dev/null | awk 'NF { print $1 }' >> "$work/protect"
-
-# Blobs a live mirror's staged rows name, pushed before it materialises.
-while IFS= read -r m; do
-    for r in "$m"/.pypsa-app/runs/*/snapshot.json; do
-        [ -f "$r" ] && grep -oE '[0-9a-f]{64}' "$r"
-    done
-done < "$work/live" >> "$work/protect"
 
 scan_proposals
 
@@ -175,10 +175,9 @@ elif [ -d "$tier/objects" ] && within; then
 fi
 
 # Mirrors that are not live, have no live run or undelivered proposal, and are idle.
-for m in ./*-????????; do
-    [ "$idle" -gt 0 ] && [ -d "$m" ] && [ ! -L "$m" ] || continue
+for m in ./*; do
+    [ "$idle" -gt 0 ] && is_mirror "$m" || continue
     within || break
-    case ${m##*-} in *[!0-9a-f]*) continue ;; esac
     full=$(cd "$m" && pwd -P) || continue
     grep -qxF -e "$m" -e "$root/${m#./}" -e "$full" "$work/mirrors" && continue
     busy "$m" && continue

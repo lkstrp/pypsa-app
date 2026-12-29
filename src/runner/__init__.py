@@ -20,10 +20,13 @@ from typing import TYPE_CHECKING
 from runner._checkpoint import checkpoint
 from runner._control import APP_DIR, Stream, contained_path, validate_job_id
 from runner._errors import (
+    DeliveryHeld,
+    DeliveryLost,
     EnvBusyError,
     EnvInstallError,
     ExecBudgetError,
     ExecutorError,
+    FolderSendError,
     HostUnreachableError,
     JobNotFoundError,
     LaunchError,
@@ -38,6 +41,7 @@ from runner._errors import (
     WorkdirBusyError,
 )
 from runner._models import (
+    FolderSend,
     HealthResponse,
     JobCreate,
     JobStatusResponse,
@@ -76,7 +80,14 @@ if TYPE_CHECKING:
         build_job_surface,
         open_slurm_site,
     )
+    from runner._folder import Item, Rules, Sent, apply_one, remove_cleared
     from runner._local import LocalExec
+    from runner._rsync_transfer import (
+        Fetched,
+        RsyncTransfer,
+        retire,
+        was_sent,
+    )
     from runner._sitesweep import (
         control_dirs,
         live_digests,
@@ -86,12 +97,17 @@ if TYPE_CHECKING:
         sweep,
         undelivered,
     )
+    from runner._transfer import (
+        BucketTransfer,
+        DeliveryAnswer,
+        DeliveryState,
+        Site,
+        SiteTransfer,
+    )
     from runner._transports.slurm_envs import RemoteEnvStore
     from runner._transports.slurm_ssh import (
         ProfileError,
         ProfileResources,
-        ProposalState,
-        PulledProposal,
         SlurmSshTransport,
     )
 
@@ -127,12 +143,27 @@ _LAZY: dict[str, str] = {
             "SlurmSshTransport",
             "ProfileError",
             "ProfileResources",
-            "ProposalState",
-            "PulledProposal",
         ),
         "runner._transports.slurm_ssh",
     ),
     "RemoteEnvStore": "runner._transports.slurm_envs",
+    **dict.fromkeys(
+        (
+            "BucketTransfer",
+            "DeliveryAnswer",
+            "DeliveryState",
+            "Site",
+            "SiteTransfer",
+        ),
+        "runner._transfer",
+    ),
+    **dict.fromkeys(
+        ("Item", "Rules", "Sent", "apply_one", "remove_cleared"), "runner._folder"
+    ),
+    **dict.fromkeys(
+        ("Fetched", "RsyncTransfer", "retire", "was_sent"),
+        "runner._rsync_transfer",
+    ),
     **dict.fromkeys(
         (
             "control_dirs",
@@ -164,13 +195,22 @@ __all__ = [
     "MAX_JOB_ROWS",
     "SCHEMA_VERSION",
     "Benchmark",
+    "BucketTransfer",
+    "DeliveryAnswer",
+    "DeliveryHeld",
+    "DeliveryLost",
+    "DeliveryState",
     "EnvBusyError",
     "EnvInstallError",
     "Error",
     "ExecBudgetError",
     "ExecutorError",
+    "Fetched",
+    "FolderSend",
+    "FolderSendError",
     "HealthResponse",
     "HostUnreachableError",
+    "Item",
     "JobCreate",
     "JobError",
     "JobFinished",
@@ -188,15 +228,18 @@ __all__ = [
     "ProfileError",
     "ProfileResources",
     "Progress",
-    "ProposalState",
-    "PulledProposal",
     "RemoteEnvStore",
+    "RsyncTransfer",
     "Rulegraph",
+    "Rules",
     "RunEvent",
     "RunnerBusyError",
     "Runtime",
     "RuntimeUnavailableError",
+    "Sent",
+    "Site",
     "SiteStore",
+    "SiteTransfer",
     "SlurmSpec",
     "SlurmSshTransport",
     "Stream",
@@ -208,6 +251,7 @@ __all__ = [
     "VmImageError",
     "WorkdirBusyError",
     "WorkflowStarted",
+    "apply_one",
     "build_job_surface",
     "checkpoint",
     "contained_path",
@@ -221,9 +265,12 @@ __all__ = [
     "parse_events",
     "pending_proposal_digests",
     "prune_envs",
+    "remove_cleared",
+    "retire",
     "subprocess_env",
     "sweep",
     "undelivered",
     "validate_job_id",
     "vm_headroom_mib",
+    "was_sent",
 ]

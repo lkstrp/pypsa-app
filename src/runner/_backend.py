@@ -200,7 +200,8 @@ class ShellBackend:
         control_dir = str(control.control_dir(workdir, job_id))
         launched = False
         try:
-            await self._transport.stage(job_id, workdir, spec)
+            staged = await self._transport.stage(job_id, workdir, spec)
+            git_sha = staged or spec.git_sha
 
             env = await self.ensure_env(workdir)
 
@@ -214,10 +215,10 @@ class ShellBackend:
             except SnakemakeArgsError as exc:
                 raise LaunchError(str(exc)) from exc
 
-            if spec.git_sha is not None:
+            if git_sha is not None:
                 await self._transport.write_file(
                     str(control.control_file(workdir, job_id, control.GIT_FILE)),
-                    json.dumps({"sha": spec.git_sha}),
+                    json.dumps({"sha": git_sha}),
                 )
 
             packages = [
@@ -233,9 +234,7 @@ class ShellBackend:
                     )
                     await self._transport.write_file(plugin_path, text)
 
-            if spec.store_token is not None and not (
-                spec.site_store is not None and spec.site_store.courier == "ssh"
-            ):
+            if spec.store_token is not None:
                 await self._transport.write_file(
                     str(
                         control.control_file(workdir, job_id, control.STORE_TOKEN_FILE)
@@ -278,7 +277,7 @@ class ShellBackend:
             JobStatusResponse(
                 job_id=job_id,
                 state="queued",
-                git_sha=spec.git_sha,
+                git_sha=git_sha,
                 store_token_digest=_token_digest(spec.store_token),
                 vm_cpus=self._vm_cpus(),
             ),

@@ -5,7 +5,7 @@ evaluate phase is the only evaluator, calling ``evaluate_armed`` once per pass,
 deciding monitors from the ``runs`` table (a study run also waits for its settled
 verdict). A run monitor fired on a study verdict that settlement later
 rewrites is re-armed, so the corrected verdict wakes the session again. The same pass
-enqueues one ``delivery`` job per session with a pending wake, which
+enqueues one ``wake`` job per session with a pending wake, which
 ``services/assistant/resume.py`` carries into the session as a turn.
 """
 
@@ -534,7 +534,7 @@ def _rearm_corrected(db: Session) -> set[uuid.UUID]:
 
     Only monitors whose study run settled again after they fired are re-armed.
 
-    A provisional verdict (the infra-error of a proposal still undelivered) fires the
+    A provisional verdict (the infra-error of results still undelivered) fires the
     monitor, and the settle job later overwrites it. Re-armed, the monitor fires again
     on the corrected verdict in the same pass. Of several such monitors of a session
     on one run, only the latest armed is re-armed, so one correction wakes the session
@@ -592,23 +592,23 @@ def _rearm_corrected(db: Session) -> set[uuid.UUID]:
 
 
 def _enqueue_deliveries(db: Session) -> None:
-    """Enqueue one ``delivery`` job per session with a pending wake and none open.
+    """Enqueue one ``wake`` job per session with a pending wake and none open.
 
-    State-based, so a wake settled while a delivery was already running reaches the
+    State-based, so a wake settled while a wake job was already running reaches the
     session on the next tick. The caller commits.
     """
-    open_delivery = exists().where(
-        Job.kind == "delivery",
+    open_wake = exists().where(
+        Job.kind == "wake",
         Job.ref_id == AgentMonitor.session_id,
         Job.done_at.is_(None),
     )
     session_ids = db.scalars(
         select(distinct(AgentMonitor.session_id)).where(
-            or_(_SETTLED_PENDING, _EARLY_PENDING), ~open_delivery
+            or_(_SETTLED_PENDING, _EARLY_PENDING), ~open_wake
         )
     ).all()
     for session_id in session_ids:
-        queue.enqueue(db, "delivery", session_id, group_key=f"session:{session_id}")
+        queue.enqueue(db, "wake", session_id, group_key=f"session:{session_id}")
 
 
 def live_entries(db: Session, project: Project) -> list[NetworkEntry]:

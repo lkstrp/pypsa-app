@@ -3,7 +3,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { DetailSkeleton } from "@/components/skeletons"
 import { useRunJobs } from "@/lib/api/queries"
-import type { RunJob } from "@/lib/api/types"
+import type { RunDelivery, RunJob } from "@/lib/api/types"
 import { DataCard } from "./DataCard"
 import { useDataFiles } from "./data-card-model"
 import { buildRows, producedFiles } from "./timeline-model"
@@ -16,20 +16,20 @@ export function OutputsTab({
   projectId,
   runId,
   live,
-  published,
+  delivery,
   onOpenJob,
 }: {
   projectId: string
   runId: string
   live: boolean
-  published?: boolean | null
+  delivery?: RunDelivery
   onOpenJob: (snakemakeJobId: number) => void
 }) {
   const { data, isPending } = useRunJobs(runId, live)
   const jobs: RunJob[] = useMemo(() => data?.jobs ?? [], [data])
   const stages = useMemo(() => producedFiles(jobs), [jobs])
   const paths = useMemo(() => stages.flatMap((s) => s.paths.map((p) => p.path)), [stages])
-  const files = useDataFiles(projectId, paths, { jobs, live, published, runId })
+  const files = useDataFiles(projectId, paths, { jobs, live, delivery, runId })
   const fileByPath = useMemo(() => new Map(files.map((f) => [f.path, f])), [files])
   const labels = useMemo(() => new Map(buildRows(jobs).map((r) => [r.depth, r.label])), [jobs])
 

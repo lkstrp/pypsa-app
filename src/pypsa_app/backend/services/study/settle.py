@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend.models import (
     Run,
+    RunDelivery,
     RunJobCauseClass,
     RunStatus,
     StudyRun,
@@ -170,15 +171,15 @@ def settle_given_up(db: Session, run_id: UUID, attempts: int) -> None:
 
 
 def settle_undelivered(db: Session, run_id: UUID, attempts: int) -> None:
-    """Settle `infra-error` for an unsettled run whose proposal is still undelivered.
+    """Settle `infra-error` for an unsettled run whose results are still undelivered.
 
     A later landing queues the `settle` job, which overwrites this verdict. Only a
-    pending proposal (`published is False`) gets it: a delivered one whose hub sync
-    is held is not undelivered, and a run with none (`None`) has nothing to deliver.
+    pending delivery (`delivery` pending) gets it, as a delivered one whose hub sync
+    is held is not undelivered, and a run with `none` has nothing to deliver.
     """
     run = db.get(Run, run_id)
     study_run = db.get(StudyRun, run_id)
-    if run is None or run.published is not False:
+    if run is None or run.delivery != RunDelivery.PENDING:
         return
     if study_run is not None and study_run.verdict is not None:
         return

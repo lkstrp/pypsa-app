@@ -94,7 +94,7 @@ def test_a_delayed_enqueue_is_not_claimable_before_it_is_due(engine_db) -> None:
     assert _claim(engine_db) is not None
 
 
-_LEASES = {**dict.fromkeys(JOB_KINDS, 60), "turn": 30, "delivery": 30}
+_LEASES = {**dict.fromkeys(JOB_KINDS, 60), "turn": 30, "wake": 30}
 
 
 def test_a_claim_takes_every_listed_kind_and_leases_it_for_its_duration(
@@ -338,14 +338,14 @@ def test_one_open_turn_per_session_refuses_a_second_insert(
     engine_db.rollback()
 
 
-def test_a_delivery_waits_for_the_running_turn_of_its_session(engine_db) -> None:
+def test_a_wake_waits_for_the_running_turn_of_its_session(engine_db) -> None:
     turn = _enqueue(engine_db, "turn", group="session:s", age=10)
     assert _claim(engine_db, kinds=("turn",)).id == turn.id
-    delivery = _enqueue(engine_db, "delivery", group="session:s", age=5)
-    assert _claim(engine_db, OTHER, kinds=("delivery",)) is None
+    wake = _enqueue(engine_db, "wake", group="session:s", age=5)
+    assert _claim(engine_db, OTHER, kinds=("wake",)) is None
     assert queue.mark_done(engine_db, "turn", turn.ref_id)
     engine_db.commit()
-    assert _claim(engine_db, OTHER, kinds=("delivery",)).id == delivery.id
+    assert _claim(engine_db, OTHER, kinds=("wake",)).id == wake.id
 
 
 def _row(db: Session, job_id: uuid.UUID) -> Job:
@@ -454,25 +454,25 @@ def test_wake_of_a_claimed_open_job_is_kept_when_the_claim_steps_aside(
 
 def test_a_run_waits_for_its_groups_proposal_until_that_is_done(engine_db) -> None:
     run = _enqueue(engine_db, "run", group="g", age=10)
-    proposal = _enqueue(engine_db, "proposal", group="g", age=1)
+    delivery = _enqueue(engine_db, "delivery", group="g", age=1)
 
     def hold_back(by: timedelta) -> None:
         engine_db.execute(
-            update(Job).where(Job.id == proposal.id).values(run_after=db_now(by))
+            update(Job).where(Job.id == delivery.id).values(run_after=db_now(by))
         )
         engine_db.commit()
 
     hold_back(timedelta(minutes=5))  # in its backoff
-    assert _claim(engine_db, kinds=("run", "proposal")) is None
+    assert _claim(engine_db, kinds=("run", "delivery")) is None
     hold_back(timedelta(seconds=-1))
-    assert _claim(engine_db, kinds=("run", "proposal")).id == proposal.id
-    assert queue.mark_done(engine_db, "proposal", proposal.ref_id)
+    assert _claim(engine_db, kinds=("run", "delivery")).id == delivery.id
+    assert queue.mark_done(engine_db, "delivery", delivery.ref_id)
     engine_db.commit()
-    assert _claim(engine_db, kinds=("run", "proposal")).id == run.id
+    assert _claim(engine_db, kinds=("run", "delivery")).id == run.id
 
 
-def test_a_run_of_another_group_or_none_ignores_a_proposal(engine_db) -> None:
-    _enqueue(engine_db, "proposal", group="g", age=10)
+def test_a_run_of_another_group_or_none_ignores_a_delivery(engine_db) -> None:
+    _enqueue(engine_db, "delivery", group="g", age=10)
     other = _enqueue(engine_db, "run", group="h", age=5)
     free = _enqueue(engine_db, "run", group=None, age=1)
     first = _claim(engine_db, kinds=("run",))

@@ -1,5 +1,9 @@
+import { useState } from "react"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { DetailSkeleton } from "@/components/skeletons"
 import { isTerminalRun, useRunJobs } from "@/lib/api/queries"
 import type { RunResponse } from "@/lib/api/types"
@@ -59,6 +63,16 @@ export function OverviewTab({
             </div>
           </div>
         )}
+        {run.delivery_note && (
+          <Alert variant="warning">
+            <AlertDescription>
+              {run.delivery_note.charAt(0).toUpperCase() + run.delivery_note.slice(1)}
+            </AlertDescription>
+          </Alert>
+        )}
+        {run.files_not_applied && run.files_not_applied.length > 0 && (
+          <FilesNotApplied paths={run.files_not_applied} />
+        )}
         {failed && (
           <FailureBanner run={run} job={job} onOpenLogs={onOpenSection} onShowJob={onShowJob} />
         )}
@@ -66,6 +80,50 @@ export function OverviewTab({
         <StatTiles run={run} jobs={jobs} />
       </div>
     </ScrollArea>
+  )
+}
+
+const FILES_SHOWN = 5
+
+function FilesNotApplied({ paths }: { paths: string[] }) {
+  const rest = paths.slice(FILES_SHOWN)
+  const [open, setOpen] = useState(false)
+  return (
+    <div>
+      <div className="flex gap-1.5 text-sm font-medium">
+        <span>Files not applied</span>
+        <span className="text-muted-foreground">{paths.length}</span>
+      </div>
+      <div className="mb-2 text-sm text-muted-foreground">
+        These files changed in your folder while the run was going, so your version was kept. The
+        run&apos;s version stays on the cluster until the next run.
+      </div>
+      <PathList paths={paths.slice(0, FILES_SHOWN)} />
+      {rest.length > 0 && (
+        <Collapsible open={open} onOpenChange={setOpen}>
+          <CollapsibleContent>
+            <PathList paths={rest} />
+          </CollapsibleContent>
+          <CollapsibleTrigger
+            render={<Button variant="ghost" size="xs" className="mt-1 -ml-1.25 px-1" />}
+          >
+            {open
+              ? "Show fewer files"
+              : `Show ${rest.length} more ${rest.length === 1 ? "file" : "files"}`}
+          </CollapsibleTrigger>
+        </Collapsible>
+      )}
+    </div>
+  )
+}
+
+function PathList({ paths }: { paths: string[] }) {
+  return (
+    <ul className="font-mono text-xs break-all">
+      {paths.map((path) => (
+        <li key={path}>{path}</li>
+      ))}
+    </ul>
   )
 }
 

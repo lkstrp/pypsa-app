@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 from pypsa_app.backend.bucket import bucket
 from pypsa_app.backend.bucket.tiered import TieredStore
-from pypsa_app.backend.errors import ConflictError, ErrorCode
+from pypsa_app.backend.errors import ConflictError, ErrorCode, NotFoundError
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.record import (
     RECORD_SUFFIX,
@@ -281,6 +281,7 @@ def app_dir(project: Project) -> Path:
 
 
 _IDENTITY_NAME = "project.json"
+IDENTITY_PATH = f"{APP_DIR}/{_IDENTITY_NAME}"
 
 
 def read_project_identity(path: Path) -> uuid.UUID | None:
@@ -296,17 +297,26 @@ def read_project_identity(path: Path) -> uuid.UUID | None:
         return None
 
 
+def _make_app_dir(project: Project) -> Path:
+    """Create the app-owned dir, never a registered project's folder itself."""
+    path = app_dir(project)
+    try:
+        path.mkdir(parents=project.path is None, exist_ok=True)
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        msg = "the project folder is missing"
+        raise NotFoundError(msg) from exc
+    return path
+
+
 def write_project_identity(project: Project) -> None:
     """Stamp the directory with the project it belongs to, overwriting a stale id."""
-    path = app_dir(project)
-    path.mkdir(parents=True, exist_ok=True)
+    path = _make_app_dir(project)
     (path / _IDENTITY_NAME).write_text(json.dumps({"project_id": str(project.id)}))
 
 
 def ensure_app_dir(project: Project) -> Path:
     """Create the app-owned dir with its identity file and return it."""
-    path = app_dir(project)
-    path.mkdir(parents=True, exist_ok=True)
+    path = _make_app_dir(project)
     if not (path / _IDENTITY_NAME).exists():
         write_project_identity(project)
     return path

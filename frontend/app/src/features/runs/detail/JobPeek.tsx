@@ -3,7 +3,7 @@ import { ArrowRight, X } from "lucide-react"
 import { RunStatusBadge } from "@/components/run-status"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
-import type { RunJob } from "@/lib/api/types"
+import type { RunDelivery, RunJob } from "@/lib/api/types"
 import { formatMb, formatSeconds } from "@/lib/format"
 import { DataCard } from "./DataCard"
 import { useDataFiles, type DataFile } from "./data-card-model"
@@ -47,7 +47,7 @@ export function JobPeek({
   runId,
   projectId,
   live,
-  published,
+  delivery,
   now,
   onDetails,
   onClose,
@@ -57,7 +57,7 @@ export function JobPeek({
   runId: string
   projectId: string
   live: boolean
-  published?: boolean | null
+  delivery?: RunDelivery
   now: number
   onDetails(): void
   onClose(): void
@@ -65,7 +65,7 @@ export function JobPeek({
   const inputs = useMemo(() => job.inputs ?? [], [job])
   const outputs = useMemo(() => job.outputs ?? [], [job])
   const paths = useMemo(() => [...inputs, ...outputs], [inputs, outputs])
-  const files = useDataFiles(projectId, paths, { jobs, live, published, runId })
+  const files = useDataFiles(projectId, paths, { jobs, live, delivery, runId })
 
   const wildcards = formatWildcards(job.wildcards)
   const wall = jobDuration(job, now)

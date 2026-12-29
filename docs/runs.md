@@ -195,8 +195,10 @@ job's sheet on the Execution tab. The project's full file tree lives on the proj
 
 Server mode requires the bucket (`PYPSA_APP_STORE_BUCKET_*`) and each project is published to it after
 every change, see [workdirs.md](workdirs.md#snapshots). A finished run reports
-`published: false` until its changes are in the snapshot, and a new run on that project answers
-409 `publish_pending` until then. `work` on a run says what it did: `up_to_date` (it succeeded with
+`delivery: pending` until its changes are in the snapshot, and a new run on that project answers
+409 `delivery_pending` until then. In local mode a cluster run stays `delivery: pending` until
+its files are back in the project folder, and `files_not_applied` lists those a local change kept
+out (see [backends.md](backends.md#without-a-bucket-the-project-folder)). `work` on a run says what it did: `up_to_date` (it succeeded with
 no job to execute), `jobs_computed` and `cache_hits`. The compose `projects` and `store` volumes
 are a cache of the bucket until #790. The dev and test stacks bring their own Garage.
 

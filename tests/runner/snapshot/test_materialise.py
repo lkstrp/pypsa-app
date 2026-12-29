@@ -604,8 +604,8 @@ def test_a_workdir_that_already_shares_an_inode_is_split_again(
 def _two_versions(
     tmp_path: Path, store: HttpStore, files: dict[str, bytes]
 ) -> tuple[Path, Path, Path, object]:
-    """Publish `files` as a first version, materialise it with the registered
-    arguments, and return the source, workdir, tier and first snapshot."""
+    """Publish `files` as a first version, materialise it keeping local
+    edits, and return the source, workdir, tier and first snapshot."""
     src = tmp_path / "src"
     for rel, data in files.items():
         put(src, rel, data, 1_600_000_001)
@@ -613,14 +613,14 @@ def _two_versions(
     first = store.snapshot(None)
     assert first is not None
     work, tier = tmp_path / "dst", tmp_path / "dst-tier"
-    materialise(first, work, tier, store, copy_if=lambda _r: True, **REGISTERED)
+    materialise(first, work, tier, store, **KEEP_EDITS)
     return src, work, tier, first
 
 
-REGISTERED = {"prune": "none", "keep_local": True}
+KEEP_EDITS = {"prune": "known", "keep_local": True}
 
 
-def test_a_registered_file_edited_after_the_walk_survives_settlement(
+def test_a_file_edited_after_the_walk_survives_settlement(
     tmp_path: Path, store: HttpStore
 ) -> None:
     src, work, tier, first = _two_versions(
@@ -631,11 +631,10 @@ def test_a_registered_file_edited_after_the_walk_survives_settlement(
     publish(src, tmp_path / "src-tier", store, base=first, producer=Producer("run"))
     second = store.snapshot(None)
     assert second is not None
+    (work / "config.yaml").unlink()
     (work / "config.yaml").write_bytes(b"scenario: edited\n")
 
-    result = materialise(
-        second, work, tier, store, copy_if=lambda _r: True, **REGISTERED
-    )
+    result = materialise(second, work, tier, store, **KEEP_EDITS)
 
     assert (work / "results/out.csv").read_bytes() == b"result"
     assert (work / "config.yaml").read_bytes() == b"scenario: edited\n"
@@ -701,22 +700,6 @@ def test_finishing_a_rebuild_keeps_a_file_where_the_snapshot_has_a_folder(
     assert result.refused == ()
 
 
-def test_a_registered_file_the_run_dropped_is_not_deleted_locally(
-    tmp_path: Path, store: HttpStore
-) -> None:
-    src, work, tier, first = _two_versions(
-        tmp_path, store, {"results/old.csv": b"old", "config.yaml": b"c"}
-    )
-    (src / "results/old.csv").unlink()
-    publish(src, tmp_path / "src-tier", store, base=first, producer=Producer("run"))
-    second = store.snapshot(None)
-    assert second is not None
-
-    materialise(second, work, tier, store, copy_if=lambda _r: True, **REGISTERED)
-
-    assert (work / "results/old.csv").read_bytes() == b"old"
-
-
 def test_a_local_file_created_after_the_walk_survives_settlement(
     tmp_path: Path, store: HttpStore
 ) -> None:
@@ -728,9 +711,7 @@ def test_a_local_file_created_after_the_walk_survives_settlement(
     (work / "results").mkdir()
     (work / "results/new.csv").write_bytes(b"user's own")
 
-    result = materialise(
-        second, work, tier, store, copy_if=lambda _r: True, **REGISTERED
-    )
+    result = materialise(second, work, tier, store, **KEEP_EDITS)
 
     assert (work / "results/new.csv").read_bytes() == b"user's own"
     assert result.skipped == 1
@@ -746,9 +727,7 @@ def test_a_local_file_with_the_rows_bytes_is_adopted_at_settlement(
     assert second is not None
     put(work, "results/new.csv", b"remote", 1_600_000_009)
 
-    result = materialise(
-        second, work, tier, store, copy_if=lambda _r: True, **REGISTERED
-    )
+    result = materialise(second, work, tier, store, **KEEP_EDITS)
 
     assert (work / "results/new.csv").read_bytes() == b"remote"
     assert result.skipped == 0
@@ -768,20 +747,9 @@ def test_a_walked_file_replaced_by_a_directory_survives_settlement(
     (work / "results/x").mkdir()
     (work / "results/x/user.csv").write_bytes(b"mine")
 
-    materialise(second, work, tier, store, copy_if=lambda _r: True, **REGISTERED)
+    materialise(second, work, tier, store, **KEEP_EDITS)
 
     assert (work / "results/x/user.csv").read_bytes() == b"mine"
-
-
-def test_registered_copies_are_not_hardlinked_to_each_other(
-    tmp_path: Path, store: HttpStore
-) -> None:
-    _src, work, _tier, _first = _two_versions(
-        tmp_path, store, {"a/__init__.py": b"", "b/__init__.py": b""}
-    )
-
-    a, b = work / "a/__init__.py", work / "b/__init__.py"
-    assert a.lstat().st_ino != b.lstat().st_ino
 
 
 def test_a_failed_copy_materialise_leaves_the_users_file_alone(
@@ -790,13 +758,22 @@ def test_a_failed_copy_materialise_leaves_the_users_file_alone(
     work, tier = tmp_path / "dst", tmp_path / "dst-tier"
     put(work, "mine.txt", b"user bytes", 1_600_000_100)
     rows = [
-        FileRow("mine.txt", sha(b"user bytes"), 10, 1_600_000_100 * SECOND, 0o644),
-        FileRow("zz.txt", sha(b"nowhere"), 7, 1_600_000_101 * SECOND, 0o644),
+        FileRow(
+            "mine.txt",
+            sha(b"user bytes"),
+            10,
+            1_600_000_100 * SECOND,
+            0o644,
+            tracked=True,
+        ),
+        FileRow(
+            "zz.txt", sha(b"nowhere"), 7, 1_600_000_101 * SECOND, 0o644, tracked=True
+        ),
     ]
     snap = Snapshot(Header(version=1, base_version=0), rows)
 
     with pytest.raises(StoreError):
-        materialise(snap, work, tier, store, copy_if=lambda _row: True)
+        materialise(snap, work, tier, store)
 
     st = (work / "mine.txt").stat()
     assert st.st_nlink == 1

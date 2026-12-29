@@ -17,7 +17,6 @@ from pypsa_app.backend.schemas.store import (
     SnapshotPublished,
 )
 from pypsa_app.backend.services.store.snapshots import commit_proposal, current_files
-from pypsa_app.backend.services.store.tier import DiskTier
 from pypsa_app.backend.services.store.verify_evidence import (
     proposal_evidence,
     workdir_evidence,
@@ -244,6 +243,16 @@ def _put(store: DirectoryStore, data: bytes) -> str:
     return digest
 
 
+class _Tier:
+    """The blob tier of a commit over a directory, in place of the bucket."""
+
+    def __init__(self, store: DirectoryStore) -> None:
+        self.head_blob = store.size
+
+    def put_bytes(self, key: str, data: bytes) -> None:
+        del key, data  # nothing here reads the index back
+
+
 class Proposals:
     """A running study run that declares `solved`, and proposals to its project."""
 
@@ -268,7 +277,7 @@ class Proposals:
         """Commit a proposal by the run's token, by the hub for it, or by a session."""
         published = commit_proposal(
             self.db,
-            DiskTier(self.store),
+            _Tier(self.store),
             self.run.project_id,
             SnapshotPublish(
                 **{"base_version": 0, "refs_digest": "a" * 64, **body},

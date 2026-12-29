@@ -143,7 +143,7 @@ async def test_dropping_a_revoked_owners_monitors_cancels_their_branches(
     db.commit()
 
     await evaluate_monitors(MemorySessionLog())
-    assert drain_jobs(kinds=("delivery",)) == 1
+    assert drain_jobs(kinds=("wake",)) == 1
 
     report = report_of(db, session, branch_id)
     assert report is not None

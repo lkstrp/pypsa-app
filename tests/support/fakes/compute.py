@@ -15,26 +15,20 @@ from typing import TYPE_CHECKING, Any
 from pypsa_app.backend.database import get_engine, new_session
 from pypsa_app.backend.models import Run
 from pypsa_app.backend.services.runs.compute import (
-    ProposalState,
-    PulledProposal,
+    DeliveryState,
     contained_path,
 )
 from pypsa_app.backend.services.runs.compute.adapter import (
     ComputeAdapter,
     in_process_surface,
 )
-from pypsa_app.backend.services.runs.compute.mirror import HubMirror
 from pypsa_app.backend.services.runs.compute.resolve import resolver
-from runner._backend import ShellBackend
-from runner._config import RunnerConfig
-from runner._errors import TransportError
 from runner._models import (
     HealthResponse,
     JobStatusResponse,
     TailResponse,
     UsageSample,
 )
-from tests.support.fakes.transport import FakeTransport
 
 if TYPE_CHECKING:
     import uuid
@@ -45,7 +39,6 @@ if TYPE_CHECKING:
 
 __all__ = [
     "FakeComputeBackend",
-    "FakePullMirror",
     "LockProbeBackend",
     "delete_run",
     "install_fake_backend",
@@ -65,42 +58,6 @@ def usage_answer(seconds: float) -> list[UsageSample]:
             job_id="j1", unit="core_second", quantity=seconds, watermark=seconds
         )
     ]
-
-
-class FakePullMirror(HubMirror):
-    """A cluster that holds one proposal the hub pulls, then marks delivered.
-
-    `mark_fails` makes the marking fail the way an unreachable login node does.
-    """
-
-    def __init__(
-        self,
-        document: dict[str, Any],
-        site_held: dict[str, int] | None = None,
-        *,
-        mark_fails: bool = False,
-    ) -> None:
-        self.document = document
-        self.site_held = site_held or {}
-        self.mark_fails = mark_fails
-        self.delivered = False
-        self.pulls = 0
-
-    async def deliver_proposal(
-        self, job_id: str, workdir: str
-    ) -> ProposalState | PulledProposal:
-        if self.delivered:
-            return "delivered"
-        self.pulls += 1
-        return PulledProposal(document=self.document, site_held=self.site_held)
-
-    async def mark_delivered(
-        self, job_id: str, workdir: str, document: dict[str, Any]
-    ) -> None:
-        if self.mark_fails:
-            msg = "login node unreachable"
-            raise TransportError(msg)
-        self.delivered = True
 
 
 class FakeComputeBackend:
@@ -137,9 +94,9 @@ class FakeComputeBackend:
 
     ``delete()`` raises ``delete_error`` while it is set and records nothing then.
 
-    ``deliver_proposal()`` records the call, runs ``on_proposal`` when set (so a
+    ``deliver_results()`` records the call, runs ``on_delivery`` when set (so a
     test can sleep or inspect the database mid-settle), then answers
-    ``proposal_state`` or raises it.
+    ``delivery_answer`` or raises it.
     """
 
     def __init__(
@@ -161,7 +118,7 @@ class FakeComputeBackend:
         self._console = list(console)
         self._events = list(events)
         self.health_response = health_response
-        self.on_proposal: Callable[[], None] | None = None
+        self.on_delivery: Callable[[], None] | None = None
         self.on_usage: Callable[[bool], None] | None = None
         self._position = 0
         self._console_calls = 0
@@ -177,11 +134,9 @@ class FakeComputeBackend:
         self.deleted: list[str] = []
         self.delete_error = delete_error
         self.created_keep: list[list[str]] = []
-        # What `deliver_proposal` answers or raises, and the calls it recorded.
-        self.proposal_state: ProposalState | Exception = "none"
-        # When set, `deliver_proposal` runs the real adapter over this mirror.
-        self.pull_mirror: FakePullMirror | None = None
-        self.proposals: list[tuple[str, str]] = []
+        # What `deliver_results` answers or raises, and the calls it recorded.
+        self.delivery_answer: DeliveryState | Exception = "none"
+        self.deliveries: list[tuple[str, str]] = []
         # Every (stream, offset) a tail call was made with, in order, so a
         # test can assert an offset actually carried forward across ticks.
         self.tail_calls: list[tuple[Stream, int]] = []
@@ -299,21 +254,13 @@ class FakeComputeBackend:
     def shares_storage(self) -> bool:
         return self._shares_storage
 
-    async def deliver_proposal(self, job_id: str, workdir: str) -> ProposalState:
-        self.proposals.append((job_id, workdir))
-        if self.on_proposal is not None:
-            self.on_proposal()
-        if self.pull_mirror is not None:
-            adapter = ComputeAdapter(
-                ShellBackend(
-                    FakeTransport(), RunnerConfig(local_runtime="unsafe-process")
-                ),
-                mirror=self.pull_mirror,
-            )
-            return await adapter.deliver_proposal(job_id, workdir)
-        if isinstance(self.proposal_state, Exception):
-            raise self.proposal_state
-        return self.proposal_state
+    async def deliver_results(self, job_id: str, workdir: str) -> DeliveryState:
+        self.deliveries.append((job_id, workdir))
+        if self.on_delivery is not None:
+            self.on_delivery()
+        if isinstance(self.delivery_answer, Exception):
+            raise self.delivery_answer
+        return self.delivery_answer
 
 
 class LockProbeBackend(FakeComputeBackend):

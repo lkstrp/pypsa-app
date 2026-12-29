@@ -111,13 +111,15 @@ const polledRunQuery = (id: string | undefined) =>
   queryOptions({
     ...runQuery(id),
     // A finished run keeps polling until the worker settles its publish
-    // (`published` false while a proposal is pending), so conflicts show up.
+    // (`delivery` pending until the results land), so conflicts show up.
     refetchInterval: (q) => {
       const run = q.state.data
       if (!run) return false
       // The archive job settles the log state after the run is terminal.
       const logSettling = !NON_TERMINAL.has(run.status) && isLogSettling(run.log_state)
-      return NON_TERMINAL.has(run.status) || run.published === false || logSettling ? 5000 : false
+      return NON_TERMINAL.has(run.status) || run.delivery === "pending" || logSettling
+        ? 5000
+        : false
     },
   })
 

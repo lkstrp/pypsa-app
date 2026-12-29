@@ -40,6 +40,16 @@ describe("RunMetaLine badges", () => {
   })
 })
 
+describe("RunMetaLine pending badge", () => {
+  it.each([
+    { transfer: "rsync" as const, text: "files not fetched yet" },
+    { transfer: "bucket" as const, text: "outputs not yet published" },
+  ])("reads $text for a $transfer run", ({ transfer, text }) => {
+    render(<RunMetaLine run={{ ...RUN, delivery: "pending", transfer }} projectName={undefined} />)
+    expect(screen.getByText(text)).toBeInTheDocument()
+  })
+})
+
 describe("RunMetaLine narrow widths", () => {
   it("is one truncating line, not a wrapping row", () => {
     const { container } = render(<RunMetaLine run={RUN} projectName={undefined} />)

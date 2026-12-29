@@ -1,5 +1,6 @@
 /** The overview tab: a skeleton until the jobs list resolves. */
 import { screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { describe, expect, it } from "vitest"
 import { RUN_ID, http, loaded, setup, installRunPageLifecycle } from "../RunPage.test.fixtures"
 
@@ -47,14 +48,14 @@ describe("RunPage overview tab", () => {
     expect(screen.queryByText(/Nothing to do/)).not.toBeInTheDocument()
   })
 
-  it("shows the unpublished badge only for published false", async () => {
-    setup({ runOverrides: { status: "COMPLETED", published: false } })
+  it("shows the unpublished badge only for a pending delivery", async () => {
+    setup({ runOverrides: { status: "COMPLETED", delivery: "pending" } })
     await loaded()
     expect(await screen.findByText("outputs not yet published")).toBeInTheDocument()
   })
 
-  it.each([true, null, undefined])("hides the unpublished badge for published %s", async (v) => {
-    setup({ runOverrides: { status: "COMPLETED", published: v } })
+  it.each(["done", "none"] as const)("hides the unpublished badge for delivery %s", async (v) => {
+    setup({ runOverrides: { status: "COMPLETED", delivery: v } })
     await loaded()
     await screen.findByText("pypsa-eur")
     expect(screen.queryByText("outputs not yet published")).not.toBeInTheDocument()
@@ -79,5 +80,76 @@ describe("RunPage overview tab", () => {
     expect(
       screen.queryByText(/link whose target the merge removed was dropped/i),
     ).not.toBeInTheDocument()
+  })
+
+  it("lists the files that were not applied", async () => {
+    setup({
+      runOverrides: { status: "COMPLETED", files_not_applied: ["results/a.csv", "config/b.yaml"] },
+    })
+    await loaded()
+    expect(await screen.findByText("Files not applied")).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        "These files changed in your folder while the run was going, so your version was kept. The run's version stays on the cluster until the next run.",
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByText("results/a.csv")).toBeInTheDocument()
+    expect(screen.getByText("config/b.yaml")).toBeInTheDocument()
+  })
+
+  it.each([[[]], [null]])("shows no files-not-applied list for %j", async (files_not_applied) => {
+    setup({ runOverrides: { status: "COMPLETED", files_not_applied } })
+    await loaded()
+    expect(await screen.findByText("pypsa-eur")).toBeInTheDocument()
+    expect(screen.queryByText("Files not applied")).not.toBeInTheDocument()
+  })
+
+  const paths = (n: number) => Array.from({ length: n }, (_, i) => `results/file-${i + 1}.csv`)
+
+  it("shows five paths without a toggle", async () => {
+    setup({ runOverrides: { status: "COMPLETED", files_not_applied: paths(5) } })
+    await loaded()
+    expect(await screen.findAllByRole("listitem")).toHaveLength(5)
+    expect(screen.getByText("5")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /more file/ })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    [6, "Show 1 more file"],
+    [12, "Show 7 more files"],
+  ])("folds %i paths after the first five", async (total, trigger) => {
+    setup({ runOverrides: { status: "COMPLETED", files_not_applied: paths(total) } })
+    await loaded()
+    expect(await screen.findByText(String(total))).toBeInTheDocument()
+    expect(screen.getByText("results/file-5.csv")).toBeInTheDocument()
+    expect(screen.queryByText("results/file-6.csv")).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole("button", { name: trigger }))
+    expect(await screen.findByText(`results/file-${total}.csv`)).toBeInTheDocument()
+    expect(screen.getAllByRole("listitem")).toHaveLength(total)
+
+    await userEvent.click(screen.getByRole("button", { name: "Show fewer files" }))
+    expect(screen.getByRole("button", { name: trigger })).toBeInTheDocument()
+  })
+
+  it("shows the delivery note", async () => {
+    setup({
+      runOverrides: { status: "COMPLETED", delivery_note: "The project folder is missing." },
+    })
+    await loaded()
+    expect(await screen.findByRole("alert")).toHaveTextContent("The project folder is missing.")
+  })
+
+  it("capitalises the first letter of a delivery note", async () => {
+    setup({ runOverrides: { status: "COMPLETED", delivery_note: "the files were not sent" } })
+    await loaded()
+    expect(await screen.findByRole("alert")).toHaveTextContent("The files were not sent")
+  })
+
+  it("shows no notice without a delivery note", async () => {
+    setup({ runOverrides: { status: "COMPLETED", delivery_note: null } })
+    await loaded()
+    expect(await screen.findByText("pypsa-eur")).toBeInTheDocument()
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
   })
 })

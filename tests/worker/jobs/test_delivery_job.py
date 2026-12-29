@@ -1,8 +1,7 @@
-"""The `proposal` job: a run's undelivered proposal, retried until it lands."""
+"""The `delivery` job: a run's undelivered results, retried until it lands."""
 
 from __future__ import annotations
 
-import hashlib
 import uuid
 from typing import TYPE_CHECKING
 
@@ -11,12 +10,11 @@ import sqlalchemy as sa
 
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import TASK_ATTEMPTS_CAP, Outcome
-from pypsa_app.backend.models import Job, Project, Run, RunStatus, StudyRun
+from pypsa_app.backend.models import Job, Project, Run, RunDelivery, RunStatus, StudyRun
 from pypsa_app.backend.services.networks.reconcile import settle_run_version
 from pypsa_app.backend.services.projects import publish as hub
-from pypsa_app.backend.services.store.snapshots import current_files
-from pypsa_app.backend.workdir.paths import local_store, project_dir
-from pypsa_app.worker.jobs import proposal as job
+from pypsa_app.backend.workdir.paths import project_dir
+from pypsa_app.worker.jobs import delivery as job
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.hubstore import hub_bucket
 from tests.support.study import study_of
@@ -41,9 +39,9 @@ def world(
 
 def _unpublished(db: Session, project: Project, state: object, **kwargs: object):
     fake = install_fake_backend(FakeComputeBackend(shares_storage=False))
-    fake.proposal_state = state
+    fake.delivery_answer = state
     run = _queued_run(db, project, _backend(db), **kwargs)
-    run.published = False
+    run.delivery = RunDelivery.PENDING
     db.commit()
     return fake, run
 
@@ -55,17 +53,17 @@ def test_none_clears_the_flag(world) -> None:
     assert job.entry(run.id) == Outcome.SETTLED
 
     db.expire_all()
-    assert db.get(Run, run.id).published is None
+    assert db.get(Run, run.id).delivery == RunDelivery.NONE
 
 
 def test_a_published_run_is_settled_without_delivery(world) -> None:
     db, project, _bkt = world
     fake, run = _unpublished(db, project, "delivered")
-    run.published = True
+    run.delivery = RunDelivery.DONE
     db.commit()
 
     assert job.entry(run.id) == Outcome.SETTLED
-    assert fake.proposals == []
+    assert fake.deliveries == []
     assert _open_settles(db, run) == 0  # it has no study
 
 
@@ -79,9 +77,12 @@ def _open_settles(db: Session, run: Run) -> int:
 
 
 # The fake delivers nothing, so only `none` touches the flag.
-@pytest.mark.parametrize(("state", "published"), [("delivered", False), ("none", None)])
+@pytest.mark.parametrize(
+    ("state", "delivery"),
+    [("delivered", RunDelivery.PENDING), ("none", RunDelivery.NONE)],
+)
 def test_closing_the_job_queues_the_deferred_study_settlement(
-    *, world, state: str, published: bool | None
+    *, world, state: str, delivery: RunDelivery
 ) -> None:
     db, project, _bkt = world
     fake, run = _unpublished(db, project, "pending", study_id=study_of(db, project).id)
@@ -89,19 +90,19 @@ def test_closing_the_job_queues_the_deferred_study_settlement(
     assert job.entry(run.id) == Outcome.FAILED
     assert _open_settles(db, run) == 0
 
-    fake.proposal_state = state
+    fake.delivery_answer = state
     assert job.entry(run.id) == Outcome.SETTLED
     assert _open_settles(db, run) == 1
-    assert [p[0] for p in fake.proposals] == [str(run.id)] * 2
-    assert db.get(Run, run.id).published is published
+    assert [p[0] for p in fake.deliveries] == [str(run.id)] * 2
+    assert db.get(Run, run.id).delivery == delivery
 
 
-def _open_proposal(db: Session, run: Run, attempts: int) -> None:
-    queue.enqueue(db, "proposal", run.id, group_key=f"project:{run.project_id}")
+def _open_delivery(db: Session, run: Run, attempts: int) -> None:
+    queue.enqueue(db, "delivery", run.id, group_key=f"project:{run.project_id}")
     db.flush()
     db.execute(
         sa.update(Job)
-        .where(Job.kind == "proposal", Job.ref_id == run.id)
+        .where(Job.kind == "delivery", Job.ref_id == run.id)
         .values(attempts=attempts)
     )
     db.commit()
@@ -118,7 +119,7 @@ def test_a_proposal_past_the_cap_settles_the_study_as_infra_error(
 ) -> None:
     db, project, _bkt = world
     fake, run = _unpublished(db, project, state, study_id=study_of(db, project).id)
-    _open_proposal(db, run, TASK_ATTEMPTS_CAP + 1)
+    _open_delivery(db, run, TASK_ATTEMPTS_CAP + 1)
 
     assert job.entry(run.id) == Outcome.FAILED
 
@@ -129,7 +130,7 @@ def test_a_proposal_past_the_cap_settles_the_study_as_infra_error(
     assert _open_settles(db, run) == 0
 
     # Delivery keeps retrying, and a late landing re-settles the study.
-    fake.proposal_state = "delivered"
+    fake.delivery_answer = "delivered"
     assert job.entry(run.id) == Outcome.SETTLED
     assert _open_settles(db, run) == 1
 
@@ -137,12 +138,12 @@ def test_a_proposal_past_the_cap_settles_the_study_as_infra_error(
 def test_past_the_cap_the_verdict_is_written_before_delivery(world) -> None:
     db, project, _bkt = world
     fake, run = _unpublished(db, project, "pending", study_id=study_of(db, project).id)
-    _open_proposal(db, run, TASK_ATTEMPTS_CAP + 1)
+    _open_delivery(db, run, TASK_ATTEMPTS_CAP + 1)
 
     def crash() -> None:
         raise SystemExit(1)
 
-    fake.on_proposal = crash
+    fake.on_delivery = crash
     with pytest.raises(SystemExit):
         job.entry(run.id)
 
@@ -158,9 +159,9 @@ def test_a_delivered_proposal_whose_sync_is_held_gets_no_undelivered_verdict(
     _fake, run, _other, _workdir = _held_by_a_queued_run(
         db, project, study_id=study_of(db, project).id
     )
-    run.published = True
+    run.delivery = RunDelivery.DONE
     db.commit()
-    _open_proposal(db, run, TASK_ATTEMPTS_CAP + 1)
+    _open_delivery(db, run, TASK_ATTEMPTS_CAP + 1)
 
     assert job.entry(run.id) == Outcome.FAILED
     row = _verdict(db, run)
@@ -170,7 +171,7 @@ def test_a_delivered_proposal_whose_sync_is_held_gets_no_undelivered_verdict(
 def test_a_proposal_under_the_cap_leaves_the_study_unsettled(world) -> None:
     db, project, _bkt = world
     _fake, run = _unpublished(db, project, "pending", study_id=study_of(db, project).id)
-    _open_proposal(db, run, TASK_ATTEMPTS_CAP)
+    _open_delivery(db, run, TASK_ATTEMPTS_CAP)
 
     assert job.entry(run.id) == Outcome.FAILED
     row = _verdict(db, run)
@@ -184,10 +185,10 @@ def test_a_backendless_run_closes_the_job_and_queues_the_settlement(world) -> No
     db.commit()
 
     assert job.entry(run.id) == Outcome.SETTLED
-    assert fake.proposals == []
+    assert fake.deliveries == []
     assert _open_settles(db, run) == 1
     db.expire_all()
-    assert db.get(Run, run.id).published is None
+    assert db.get(Run, run.id).delivery == RunDelivery.NONE
 
 
 def _behind_a_queued_run(db: Session, project: Project, **kwargs: object):
@@ -237,108 +238,11 @@ def test_a_held_sync_defers_the_study_settlement_until_it_frees(world) -> None:
     assert (workdir / "results/out.csv").read_bytes() == b"1\n"
 
 
-def _pulled(db: Session, project: Project, *, mark_fails: bool = False):
-    """A run whose cluster holds a one-file proposal, its blob in the hub tier."""
-    from runner.plugin.pypsa_app_snapshot._walk import tier_object
-    from tests.support.fakes.compute import FakePullMirror
-
-    data = b"1,2\n"
-    digest = hashlib.sha256(data).hexdigest()
-    blob = tier_object(local_store().root, digest)
-    blob.parent.mkdir(parents=True, exist_ok=True)
-    blob.write_bytes(data)
-    fake = install_fake_backend(FakeComputeBackend(shares_storage=False))
-    run = _queued_run(db, project, _backend(db))
-    run.published = False
-    db.commit()
-    fake.pull_mirror = FakePullMirror(
-        {
-            "project_id": str(project.id),
-            "run_id": str(run.id),
-            "base_version": 0,
-            "files": [
-                {
-                    "path": "results/out.csv",
-                    "hash": digest,
-                    "size": len(data),
-                    "mtime_ns": None,
-                    "mode": None,
-                }
-            ],
-            "blobs": [{"hash": digest, "size": len(data)}],
-        },
-        mark_fails=mark_fails,
-    )
-    return fake, run
-
-
-@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
-@pytest.mark.parametrize("mark_fails", [False, True])
-def test_a_pulled_proposal_settles_its_run_even_when_the_marking_fails(
-    *, store_env, mark_fails: bool
-) -> None:
-    db, _user, project = store_env
-    fake, run = _pulled(db, project, mark_fails=mark_fails)
-
-    assert job.entry(run.id) == Outcome.SETTLED
-
-    db.expire_all()
-    assert db.get(Run, run.id).published is True
-    assert fake.pull_mirror.delivered is not mark_fails
-    assert "results/out.csv" in current_files(db, project.id)
-    assert (
-        hub._marker_version(project_dir(project))
-        == db.get(Project, project.id).snapshot_version
-        == 1
-    )
-
-
-@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
-def test_a_second_delivery_commits_nothing_new(store_env) -> None:
-    db, _user, project = store_env
-    fake, run = _pulled(db, project)
-    assert job.entry(run.id) == Outcome.SETTLED
-    version = db.scalar(
-        sa.select(Project.snapshot_version).where(Project.id == project.id)
-    )
-    db.expire_all()
-    db.get(Run, run.id).published = False
-    db.commit()
-    fake.pull_mirror.delivered = False
-
-    assert job.entry(run.id) == Outcome.SETTLED
-
-    db.expire_all()
-    assert db.get(Project, project.id).snapshot_version == version
-    assert db.get(Run, run.id).published is True
-
-
-@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
-async def test_a_failed_marking_answers_delivered_and_a_replay_commits_nothing(
-    store_env,
-) -> None:
-    db, _user, project = store_env
-    fake, run = _pulled(db, project, mark_fails=True)
-    workdir = str(project_dir(project))
-
-    assert await fake.deliver_proposal(str(run.id), workdir) == "delivered"
-    assert not fake.pull_mirror.delivered
-    version = db.scalar(
-        sa.select(Project.snapshot_version).where(Project.id == project.id)
-    )
-
-    fake.pull_mirror.mark_fails = False
-    assert await fake.deliver_proposal(str(run.id), workdir) == "delivered"
-    assert fake.pull_mirror.delivered
-    db.expire_all()
-    assert db.get(Project, project.id).snapshot_version == version
-
-
 def test_an_unclaimed_queued_run_does_not_hold_the_sync(world) -> None:
     db, project, _bkt = world
     _fake, run, other, workdir = _behind_a_queued_run(db, project)
-    run.published = True
-    queue.enqueue(db, "proposal", run.id, group_key=f"project:{project.id}")
+    run.delivery = RunDelivery.DONE
+    queue.enqueue(db, "delivery", run.id, group_key=f"project:{project.id}")
     db.commit()
 
     assert job.entry(run.id) == Outcome.SETTLED
@@ -355,8 +259,8 @@ def test_a_pending_edit_does_not_deadlock_a_delivered_proposal(world) -> None:
 
     db, project, _bkt = world
     _fake, run, _other, _workdir = _behind_a_queued_run(db, project)
-    run.published = True
-    queue.enqueue(db, "proposal", run.id, group_key=f"project:{project.id}")
+    run.delivery = RunDelivery.DONE
+    queue.enqueue(db, "delivery", run.id, group_key=f"project:{project.id}")
     hub.request_publish(db, project.id, cause="write")
     db.commit()
 

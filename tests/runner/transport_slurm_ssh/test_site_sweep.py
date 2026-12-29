@@ -128,6 +128,34 @@ def test_a_recent_mirror_is_kept(root: Path) -> None:
     assert mirror.is_dir()
 
 
+def test_an_idle_project_id_mirror_is_pruned_and_a_planned_one_kept(
+    root: Path,
+) -> None:
+    idle = root / "0f8fad5b-d9cb-469f-a165-70867728950e"
+    undelivered = root / "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+    for m in (idle, undelivered):
+        (m / ".pypsa-app/runs/r1").mkdir(parents=True)
+        (m / ".pypsa-app/runs/r1/exitcode").write_text("0")
+
+    report = _run(root, mirrors=[str(undelivered)])
+
+    assert not idle.exists()
+    assert undelivered.is_dir()
+    assert report.mirrors == 1
+
+
+def test_a_busy_project_id_mirror_the_plan_lacks_keeps_its_links(root: Path) -> None:
+    mirror = root / "0f8fad5b-d9cb-469f-a165-70867728950e"
+    (mirror / ".pypsa-app/runs/r1").mkdir(parents=True)
+    linked = tier_blob(root, b"linked")
+    (mirror / "in.nc").symlink_to(linked)
+
+    _run(root)
+
+    assert mirror.is_dir()
+    assert linked.exists()
+
+
 def test_idle_blobs_go_and_a_proposal_named_blob_survives(root: Path) -> None:
     idle = tier_blob(root, b"idle")
     named = tier_blob(root, b"proposed")
@@ -168,22 +196,6 @@ def test_a_blob_linked_from_a_live_mirror_survives(root: Path) -> None:
     _run(root, mirrors=[str(mirror)])
 
     assert linked.exists()
-    assert not other.exists()
-
-
-def test_a_blob_named_by_a_live_mirrors_staged_rows_survives(root: Path) -> None:
-    mirror = root / "proj-bbbbbbbb"
-    ctl = mirror / ".pypsa-app/runs/job-1"
-    ctl.mkdir(parents=True)
-    staged = tier_blob(root, b"staged")
-    (ctl / "snapshot.json").write_text(
-        json.dumps({"files": [{"path": "a.nc", "hash": sha(b"staged"), "size": 6}]})
-    )
-    other = tier_blob(root, b"other")
-
-    _run(root, mirrors=[str(mirror)])
-
-    assert staged.exists()
     assert not other.exists()
 
 

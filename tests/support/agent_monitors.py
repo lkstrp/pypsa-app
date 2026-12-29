@@ -142,7 +142,7 @@ def session_rows(db: Session, session: AgentSession) -> list[AgentMessage]:
 
 def complete_open_rows(db: Session, session: AgentSession) -> None:
     """Finish the session's queued reply and close its turn job, so the next
-    delivery can open."""
+    wake job can open."""
     for row in session_rows(db, session):
         if row.status == "queued":
             row.status = "complete"

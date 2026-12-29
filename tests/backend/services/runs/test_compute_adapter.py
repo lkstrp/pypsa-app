@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import httpx
 import pytest
@@ -24,9 +23,8 @@ from pypsa_app.backend.errors import (
 from pypsa_app.backend.models import ComputeBackendRow
 from pypsa_app.backend.services.runs.compute import (
     BackendBusyError,
+    DeliveryState,
     ExecHostMissingError,
-    ProposalState,
-    adapter,
 )
 from pypsa_app.backend.services.runs.compute.adapter import (
     ComputeAdapter,
@@ -51,9 +49,6 @@ from runner.exechost._wire import ErrorBody
 from runner.exechost.client import ExecHostClient
 from tests.support.fakes.transport import FakeTransport
 from tests.support.settings import settings_override
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 WORKDIR = "/work/project"
 JOB_ID = "job-1"
@@ -514,9 +509,9 @@ async def test_read_workdir_tail_surfaces_a_permission_error(
         await backend.read_workdir_tail(str(tmp_path), "a.log", 10)
 
 
-async def test_deliver_proposal_asks_the_mirror_and_a_hub_run_has_none() -> None:
+async def test_deliver_results_asks_the_mirror_and_a_hub_run_has_none() -> None:
     class _Mirror(HubMirror):
-        async def deliver_proposal(self, job_id: str, workdir: str) -> ProposalState:
+        async def deliver_results(self, job_id: str, workdir: str) -> DeliveryState:
             return "pending" if (job_id, workdir) == (JOB_ID, WORKDIR) else "none"
 
     shell = ShellBackend(
@@ -524,12 +519,12 @@ async def test_deliver_proposal_asks_the_mirror_and_a_hub_run_has_none() -> None
     )
     backend = ComputeAdapter(shell, mirror=_Mirror())
     backend._started = True
-    assert await backend.deliver_proposal(JOB_ID, WORKDIR) == "pending"
-    assert await backend.deliver_proposal("other", WORKDIR) == "none"
+    assert await backend.deliver_results(JOB_ID, WORKDIR) == "pending"
+    assert await backend.deliver_results("other", WORKDIR) == "none"
 
     hub = ComputeAdapter(shell)
     hub._started = True
-    assert await hub.deliver_proposal(JOB_ID, WORKDIR) == "none"
+    assert await hub.deliver_results(JOB_ID, WORKDIR) == "none"
 
 
 async def test_a_runtime_mismatch_still_lets_a_fresh_adapter_cancel() -> None:
@@ -566,40 +561,3 @@ async def test_a_runtime_mismatch_still_lets_a_fresh_adapter_cancel() -> None:
     assert status.job_id == JOB_ID
     assert status.state == "exited"
     assert status.reason == "cancelled"
-
-
-@pytest.mark.parametrize(
-    ("extra", "check"),
-    [
-        ({"held": ["d/empty"]}, lambda body: body.held == ["d/empty"]),
-        (
-            {
-                "files": [{"path": "actual.nc", "hash": "a" * 64, "size": 1}],
-                "entries": [
-                    {
-                        "path": "results/networks/solved.nc",
-                        "kind": "link",
-                        "target": "../../actual.nc",
-                    }
-                ],
-            },
-            lambda body: (
-                [(e.path, e.target) for e in body.entries]
-                == [("results/networks/solved.nc", "../../actual.nc")]
-            ),
-        ),
-    ],
-    ids=["held-paths", "link-entries"],
-)
-def test_a_pulled_proposal_carries_its_held_paths_and_link_entries(
-    extra: dict[str, object], check: Callable[[object], bool]
-) -> None:
-    document = {
-        "base_version": 1,
-        "run_id": "00000000-0000-0000-0000-000000000001",
-        "project_id": "00000000-0000-0000-0000-000000000002",
-        "files": [],
-        **extra,
-    }
-
-    assert check(adapter._pulled_body(document))

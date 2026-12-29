@@ -18,9 +18,7 @@ services:
       SLURM_FIXTURE_USER: hpc
       # Bound to 0.0.0.0, so local mode needs the file host's public URL.
       PYPSA_APP_STORE_FILE_HOST_URL: http://localhost:${FILE_HOST_PORT:-8001}
-      # A placeholder upstream the courier does not rely on: the hub serves no
-      # store routes in local mode, so the cluster's lookups miss and it falls
-      # back to its own tier.
+      # A placeholder upstream, as the hub serves no store routes in local mode.
       PYPSA_APP_APP_UPSTREAM_URL: http://localhost:${APP_PORT:-8000}
     # A writable checkout of the fixture commit, registered by the suite.
     volumes:

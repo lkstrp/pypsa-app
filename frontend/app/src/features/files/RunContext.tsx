@@ -27,7 +27,7 @@ export function RunContext({
 }) {
   const run = useRun(runId || undefined, QUIET)
   const live = !!run.data && !isTerminalRun(run.data.status)
-  useRereadOnSettled(projectId, live, run.data?.published === false)
+  useRereadOnSettled(projectId, live, run.data?.delivery === "pending")
   const jobs = useRunJobs(runId || undefined, live, QUIET)
   const { data: comparison, error } = useRunFileComparison(projectId, path, runId, QUIET)
   // The run id comes from the address, so it may name nothing or another project's run.

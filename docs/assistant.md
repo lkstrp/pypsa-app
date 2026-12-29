@@ -113,7 +113,8 @@ with its caption. The same line in a chat reply displays the image the same way.
 
 Files that live only on a compute cluster are visible to the assistant. It reads one
 without asking, fetching it to the hub on the way. Whole directories it fetches on purpose
-with `fetch_files`.
+with `fetch_files`. Both need a bucket: in local mode retrieved inputs stay on the cluster (see
+[backends.md](backends.md#without-a-bucket-the-project-folder)).
 
 ### Tables and item tabs
 

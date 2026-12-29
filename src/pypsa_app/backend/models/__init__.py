@@ -48,6 +48,7 @@ from pypsa_app.backend.models.projects import (
 from pypsa_app.backend.models.runs import (
     ComputeBackendRow,
     Run,
+    RunDelivery,
     RunInput,
     RunJob,
     RunJobCache,
@@ -56,6 +57,7 @@ from pypsa_app.backend.models.runs import (
     RunLogSegment,
     RunLogState,
     RunStatus,
+    RunTransfer,
     backend_allowlist,
 )
 from pypsa_app.backend.models.store import (
@@ -109,6 +111,7 @@ __all__ = [
     "ProjectMember",
     "ProjectRole",
     "Run",
+    "RunDelivery",
     "RunInput",
     "RunJob",
     "RunJobCache",
@@ -117,6 +120,7 @@ __all__ = [
     "RunLogSegment",
     "RunLogState",
     "RunStatus",
+    "RunTransfer",
     "RuntimeSetting",
     "SnapshotCause",
     "SnapshotEntryKind",

@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.bucket.client import Bucket
 from pypsa_app.backend.models import (
     Run,
+    RunDelivery,
     RunStatus,
     StoreGcCandidate,
     StorePendingUpload,
@@ -133,12 +134,12 @@ def may_commit(
     completed_at: datetime | None,
     now: datetime,
     *,
-    published: bool | None,
+    delivery: RunDelivery,
 ) -> bool:
-    """Whether a run can still commit: unpublished, live, or in the token grace."""
+    """Whether a run can still commit: delivery pending, live, or in the token grace."""
     grace = timedelta(seconds=settings.runs.token_grace)
     return (
-        published is False
+        delivery == RunDelivery.PENDING
         or status not in _TERMINAL
         or (completed_at is not None and completed_at + grace >= now)
     )
@@ -147,19 +148,20 @@ def may_commit(
 def digest_pending_live(db: Session, digest: str, now: datetime) -> bool:
     """Whether a live pending row names ``digest``, deleting nothing."""
     rows = db.execute(
-        select(Run.status, Run.published, Run.completed_at)
+        select(Run.status, Run.delivery, Run.completed_at)
         .join(StorePendingUpload, Run.id == StorePendingUpload.run_id)
         .where(StorePendingUpload.digest == digest)
     ).all()
     return any(
-        may_commit(status, done, now, published=pub) for status, pub, done in rows
+        may_commit(status, done, now, delivery=delivery)
+        for status, delivery, done in rows
     )
 
 
 def pending_upload_live(db: Session, now: datetime) -> set[str]:
     """Return the digests the collector must keep, deleting the expired rows.
 
-    A row is live while its run has an unpublished snapshot, is not terminal, or
+    A row is live while its run has a pending delivery, is not terminal, or
     completed within ``runs.token_grace`` seconds (the token rule).
     """
     rows = db.execute(
@@ -167,14 +169,14 @@ def pending_upload_live(db: Session, now: datetime) -> set[str]:
             StorePendingUpload.id,
             StorePendingUpload.digest,
             Run.status,
-            Run.published,
+            Run.delivery,
             Run.completed_at,
         ).join(Run, Run.id == StorePendingUpload.run_id)
     ).all()
     live: set[str] = set()
     expired: list[uuid.UUID] = []
-    for row_id, digest, status, published, completed_at in rows:
-        if may_commit(status, completed_at, now, published=published):
+    for row_id, digest, status, delivery, completed_at in rows:
+        if may_commit(status, completed_at, now, delivery=delivery):
             live.add(digest)
         else:
             expired.append(row_id)

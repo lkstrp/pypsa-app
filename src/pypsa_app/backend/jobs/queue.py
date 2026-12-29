@@ -30,10 +30,10 @@ LEASE: dict[JobKind, timedelta] = {
     "turn": timedelta(seconds=30),
     "run": timedelta(seconds=60),
     "settle": timedelta(seconds=60),
-    "delivery": timedelta(seconds=30),
+    "wake": timedelta(seconds=30),
     "reconcile": timedelta(seconds=60),
     "publish": timedelta(seconds=60),
-    "proposal": timedelta(seconds=60),
+    "delivery": timedelta(seconds=60),
     "stop": timedelta(seconds=60),
     "archive_log": timedelta(seconds=60),
     "meter": timedelta(seconds=60),
@@ -321,8 +321,8 @@ def _next_job(
 ) -> Select[tuple[uuid.UUID]]:
     """Oldest due open job of ``kinds``, not in ``exclude``, with a free group.
 
-    A run job also waits while its group has an open proposal job, so the run
-    starts from the snapshot that proposal commits.
+    A run job also waits while its group has an open delivery job, so the run
+    starts from the snapshot that delivery commits.
     """
     held = aliased(Job)
     group_busy = exists().where(
@@ -331,19 +331,19 @@ def _next_job(
         held.done_at.is_(None),
         held.id != Job.id,
     )
-    proposal = aliased(Job)
-    proposal_open = exists().where(
+    delivery = aliased(Job)
+    delivery_open = exists().where(
         Job.kind == "run",
-        proposal.kind == "proposal",
-        proposal.group_key == Job.group_key,
-        proposal.done_at.is_(None),
+        delivery.kind == "delivery",
+        delivery.group_key == Job.group_key,
+        delivery.done_at.is_(None),
     )
     return (
         select(Job.id)
         .where(
             Job.done_at.is_(None),
             Job.kind.in_(kinds),
-            ~proposal_open,
+            ~delivery_open,
             or_(Job.lease_until.is_(None), Job.lease_until <= db_now()),
             or_(Job.run_after.is_(None), Job.run_after <= db_now()),
             ~group_busy,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from fnmatch import fnmatchcase
 from posixpath import basename, dirname, isabs, join, normpath
 from typing import TYPE_CHECKING, Literal
@@ -60,6 +61,21 @@ def matches_any(path: str, patterns: Sequence[str]) -> bool:
         for pattern in patterns
         for i in range(1, len(parts) + 1)
     )
+
+
+# The config and record the app writes into a run's folder, and the folders above.
+_RUN_FILE = re.compile(
+    r"runs(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}(/(config|record)\.yaml)?)?"
+)
+
+
+def left_out(path: str, patterns: Sequence[str]) -> bool:
+    """Whether an exclude pattern keeps `path` from travelling.
+
+    None does so for the app's own run files, which a run reads its config from, or
+    for a folder that leads to them.
+    """
+    return matches_any(path, patterns) and not _RUN_FILE.fullmatch(path)
 
 
 def is_copied(path: str, tracked: set[str]) -> bool:

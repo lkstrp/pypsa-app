@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { act, waitFor } from "@testing-library/react"
 import { useQueryClient } from "@tanstack/react-query"
 import { renderAppHook, stubFetch } from "@/test/query-harness"
-import type { RunJob } from "@/lib/api/types"
+import type { RunDelivery, RunJob } from "@/lib/api/types"
 import { baseName } from "@/lib/file-kind"
 import { useDataFiles } from "./data-card-model"
 
@@ -181,20 +181,20 @@ describe("useDataFiles across the live-to-terminal transition", () => {
 })
 
 describe("useDataFiles when a terminal run's publication settles", () => {
-  it("rereads the listing when the run's published flag turns true", async () => {
+  it("rereads the listing when the run's delivery is done", async () => {
     const http = stubFetch()
     let source = "current"
     http.route(`/api/v1/projects/${PID}/networks`, { data: [] })
     http.route(`/api/v1/projects/${PID}/files`, () => dirListing("a", [entry("a/x.csv")], source))
     const hook = renderAppHook(
-      ({ published }: { published: boolean }) =>
-        useDataFiles(PID, ["a/x.csv"], { jobs: [], live: false, published, runId: "r1" }),
-      { stub: http, initialProps: { published: false } },
+      ({ delivery }: { delivery: RunDelivery }) =>
+        useDataFiles(PID, ["a/x.csv"], { jobs: [], live: false, delivery, runId: "r1" }),
+      { stub: http, initialProps: { delivery: "pending" as RunDelivery } },
     )
     await waitFor(() => expect(hook.result.current[0].current).toBe(true))
-    // The run's snapshot is published: the server now answers from the version.
+    // The run's snapshot landed, so the server now answers from the version.
     source = "version"
-    act(() => hook.rerender({ published: true }))
+    act(() => hook.rerender({ delivery: "done" }))
     await waitFor(() => expect(hook.result.current[0].current).toBe(false))
   })
 })

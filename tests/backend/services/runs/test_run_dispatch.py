@@ -12,7 +12,7 @@ import yaml
 from sqlalchemy import select
 
 from pypsa_app.backend.errors import (
-    PublishPendingError,
+    DeliveryPendingError,
     UnavailableError,
     UnprocessableError,
 )
@@ -20,6 +20,7 @@ from pypsa_app.backend.models import (
     AgentMessage,
     MessageStatus,
     Run,
+    RunDelivery,
     RunInput,
     Study,
 )
@@ -127,6 +128,21 @@ async def _dispatch(db: Session, user: User, project: Project, **params) -> Run:
         backend=add_backend(db),
         params=RunCreateParams(workflow=project.path, **params),
     )
+
+
+async def test_a_leftover_snapshot_marker_does_not_stop_a_local_run(
+    db: Session, tmp_path: Path
+) -> None:
+    user, project, repo = _registered(db, tmp_path)
+    project.model_id = "pypsa-eur"
+    db.commit()
+    marker = repo / ".pypsa-app" / "state" / "snapshot.json"
+    marker.parent.mkdir(parents=True)
+    marker.write_text('{"version": 3}')
+
+    run = await _dispatch(db, user, project)
+
+    assert db.get(Run, run.id).project_id == project.id
 
 
 async def test_a_dispatch_commits_pending_changes_and_runs_that_commit(
@@ -321,14 +337,14 @@ async def test_a_run_left_unpublished_meanwhile_refuses_before_the_run_commit(
 
     class _EndsARunUnpublished(FakeComputeBackend):
         async def health(self) -> HealthResponse:
-            add_run(db, project=project).published = False
+            add_run(db, project=project).delivery = RunDelivery.PENDING
             db.commit()
             return await super().health()
 
     settings_override(mode="server", runs={"exec_runtime": "microvm"})
     install_fake_backend(_EndsARunUnpublished([]))
 
-    with pytest.raises(PublishPendingError):
+    with pytest.raises(DeliveryPendingError):
         await _dispatch(db, user, project)
 
     assert not (repo / "runs").exists()

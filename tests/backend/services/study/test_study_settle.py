@@ -10,6 +10,7 @@ import pytest
 from pypsa_app.backend.models import (
     AgentSession,
     Run,
+    RunDelivery,
     RunJob,
     RunJobCauseClass,
     RunJobStatus,
@@ -366,7 +367,7 @@ def test_settle_undelivered_leaves_a_settled_verdict_alone(
 ) -> None:
     _project, study = _study(db, tmp_path)
     run = study_run(db, study=study)
-    run.published = False
+    run.delivery = RunDelivery.PENDING
     db.commit()
 
     settle_undelivered(db, run.id, 4)
@@ -388,7 +389,7 @@ def test_settle_undelivered_skips_a_run_without_a_proposal(
 ) -> None:
     _project, study = _study(db, tmp_path)
     run = study_run(db, study=study)
-    run.published = None
+    run.delivery = RunDelivery.NONE
     db.commit()
 
     settle_undelivered(db, run.id, 4)

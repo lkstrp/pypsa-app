@@ -193,11 +193,13 @@ class Transport(ABC):
         """
         return path
 
-    async def stage(self, job_id: str, workdir: str, spec: JobCreate) -> None:  # noqa: B027 deliberately concrete, see `start`
+    async def stage(self, job_id: str, workdir: str, spec: JobCreate) -> str | None:  # noqa: ARG002 deliberately concrete, see `start`
         """Put whatever this run needs on the target before its wrapper is written.
 
+        Returns the commit of what was put there, None where `spec.git_sha` names it.
         A no-op by default.
         """
+        return None
 
     async def start(self) -> None:  # noqa: B027 deliberately concrete, most transports need no startup
         """Prepare whatever this transport needs before it runs anything.

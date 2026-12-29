@@ -17,6 +17,7 @@ from pypsa_app.backend.settings import current
 from pypsa_app.backend.workdir.paths import project_dir
 from tests.backend.api.routes.projects.helpers import BIG
 from tests.support.hubstore import hub_bucket
+from tests.support.katalog import katalog  # noqa: F401
 from tests.support.settings import settings_override
 from tests.support.workdir import put_file
 

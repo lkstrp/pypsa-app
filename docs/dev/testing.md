@@ -144,7 +144,8 @@ Garage resolves by its service name.
 **Slurm behind a local-mode hub.** `STACK=slurm-local make test-stack-up` boots the same cluster
 behind an api running `PYPSA_APP_MODE=local` on SQLite (`compose/compose.slurm-local.yaml`): no
 Garage, Postgres, Redis, OIDC, server worker or exec host, and no sign-in.
-`STACK=slurm-local make test-integration` runs the `slurm_local` test. `PYPSA_APP_TEST_REQUIRE_SLURM=1`
+`STACK=slurm-local make test-integration` runs the `slurm_local` tests, which send the
+registered checkout to the cluster and check the files that come back. `PYPSA_APP_TEST_REQUIRE_SLURM=1`
 makes a stack that is not a local-mode hub a failure, and the CI leg sets it.
 
 **Bootstrap credentials.** Both stack suites create the first admin through

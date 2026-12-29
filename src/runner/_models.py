@@ -47,10 +47,16 @@ class SiteStore(BaseModel):
     project_id: str
     exclude: list[str] = []
     lazy: list[str] = []
-    # "bucket": the cluster talks to the hub's bucket. "ssh": the hub pushes
-    # objects and a rows file, and pulls the proposal back over SSH.
-    courier: Literal["bucket", "ssh"] = "bucket"
-    # The project's retrieved roots as relative path prefixes, for an ssh courier.
+
+
+class FolderSend(BaseModel):
+    """What travels when a run's project folder itself is sent to the cluster."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Patterns of paths that are never sent or fetched.
+    exclude: list[str] = []
+    # Patterns of the run's outputs that stay on the cluster.
     retrieved: list[str] = []
 
 
@@ -74,6 +80,8 @@ class JobCreate(BaseModel):
     site_store: SiteStore | None = None
     # The workdir's commit, None when it has none.
     git_sha: str | None = None
+    # Set when the transfer sends the folder itself.
+    folder: FolderSend | None = None
 
     @field_validator("store_host")
     @classmethod
