@@ -25,6 +25,7 @@ export function RunMetaLine({
   const { authEnabled } = useAuth()
   const setActiveSession = useActiveSessions((s) => s.setActiveSession)
   const terminal = isTerminalRun(run.status)
+  const folderRun = run.transfer === "rsync"
 
   // Reopen the chat that dispatched this run on the session that owns it. The
   // tab already sits in the run's project, so there is nowhere to navigate.
@@ -53,12 +54,16 @@ export function RunMetaLine({
           Study
         </Badge>
       )}
-      {run.published === false && (
+      {run.delivery === "pending" && (
         <Badge
           variant="warning"
-          title="this run's changes are not in the project snapshot yet; the publish is pending"
+          title={
+            folderRun
+              ? "this run's files are not in your folder yet"
+              : "this run's changes are not in the project snapshot yet; the publish is pending"
+          }
         >
-          outputs not yet published
+          {folderRun ? "files not fetched yet" : "outputs not yet published"}
         </Badge>
       )}
       {run.telemetry_missing && (

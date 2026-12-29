@@ -12,8 +12,16 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pypsa_app.backend.errors import NotFoundError
-from pypsa_app.backend.models import Project, Run, RunJob, RunJobStatus, RunStatus
+from pypsa_app.backend.models import (
+    Project,
+    Run,
+    RunDelivery,
+    RunJob,
+    RunJobStatus,
+    RunStatus,
+)
 from pypsa_app.backend.services.assistant.run_view import (
+    MAX_NOT_APPLIED,
     build_run_view,
     get_project_run,
 )
@@ -88,6 +96,9 @@ def test_the_view_reads_the_row(engine_db: Session) -> None:
         "completed_at": None,
         "status_reason": None,
         "telemetry_missing": True,
+        "files_not_applied": None,
+        "files_not_applied_count": None,
+        "delivery_note": None,
         "error": None,
         "failed_job": None,
         "failed_jobs": [],
@@ -98,6 +109,42 @@ def test_the_view_reads_the_row(engine_db: Session) -> None:
         "dispatched_by_session": True,
         "ref": f':run{{id="{run.id}"}}',
     }
+
+
+def test_the_view_carries_what_the_delivery_left_out(engine_db: Session) -> None:
+    session, project = _setup(engine_db)
+    run = _run(
+        engine_db,
+        session,
+        project,
+        status=RunStatus.COMPLETED,
+        delivery=RunDelivery.DONE,
+        files_not_applied=["results/a.csv"],
+        delivery_note="1 link stays on the cluster.",
+    )
+
+    body = _view(run, session)
+
+    assert body["files_not_applied"] == ["results/a.csv"]
+    assert body["delivery_note"] == "1 link stays on the cluster."
+
+
+def test_the_view_caps_the_files_not_applied(engine_db: Session) -> None:
+    session, project = _setup(engine_db)
+    paths = [f"results/{n:03}.csv" for n in range(MAX_NOT_APPLIED + 1)]
+    run = _run(
+        engine_db,
+        session,
+        project,
+        status=RunStatus.COMPLETED,
+        delivery=RunDelivery.DONE,
+        files_not_applied=paths,
+    )
+
+    body = _view(run, session)
+
+    assert body["files_not_applied"] == paths[:-1]
+    assert body["files_not_applied_count"] == len(paths)
 
 
 def test_the_view_carries_status_reason_error_and_failed_job(

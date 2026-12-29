@@ -191,6 +191,7 @@ export const RUN: components["schemas"]["RunResponse"] = {
   effective_role: "editor",
   has_config_snapshot: false,
   cancelling: false,
+  delivery: "none",
   monitored: false,
   keep: [],
   cost: { amount: 0, currency: "EUR", unpriced: [] },

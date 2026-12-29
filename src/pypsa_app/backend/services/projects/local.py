@@ -15,7 +15,8 @@ from pypsa_app.backend.errors import (
     NotFoundError,
     UnprocessableError,
 )
-from pypsa_app.backend.models import Project
+from pypsa_app.backend.jobs import queue
+from pypsa_app.backend.models import Project, Run, RunDelivery
 from pypsa_app.backend.schemas.project import DirectoryEntry, DirectoryListingResponse
 from pypsa_app.backend.services.networks.scan import enqueue_reconcile
 from pypsa_app.backend.services.projects.delete import drop_project
@@ -138,6 +139,7 @@ def _reattach(db: Session, path: Path, user: User) -> Project | None:
     project = db.get(Project, project_id) if project_id is not None else None
     if project is not None:
         project.path = str(path)
+        _wake_deliveries(db, project)
     else:
         project = db.scalar(select(Project).where(Project.path == str(path)))
         if project is None:
@@ -148,6 +150,20 @@ def _reattach(db: Session, path: Path, user: User) -> Project | None:
     db.commit()
     db.refresh(project)
     return project
+
+
+def _wake_deliveries(db: Session, project: Project) -> None:
+    """Try the project's waiting deliveries now that its folder is here."""
+    waiting = db.scalars(
+        select(Run.id).where(
+            Run.project_id == project.id, Run.delivery == RunDelivery.PENDING
+        )
+    )
+    for run_id in waiting:
+        if queue.open_job(db, "delivery", run_id) is not None:
+            queue.enqueue(
+                db, "delivery", run_id, group_key=f"project:{project.id}", wake=True
+            )
 
 
 def open_network_file(db: Session, path: str | Path, user: User) -> Project:

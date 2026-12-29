@@ -337,6 +337,6 @@ async def test_the_worker_boots_with_the_delivery_runner_registered(
     engine_db,
 ) -> None:
     log = MemorySessionLog()
-    assert {"turn", "delivery"} <= set(inloop_runners(log=log, exec=None))
+    assert {"turn", "wake"} <= set(inloop_runners(log=log, exec=None))
     async with serving_worker(kinds=frozenset({"turn"}), log=log, exec=None) as worker:
-        assert {"turn", "delivery"} <= worker.kinds
+        assert {"turn", "wake"} <= worker.kinds

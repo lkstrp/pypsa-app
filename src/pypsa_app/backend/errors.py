@@ -22,6 +22,7 @@ __all__ = [
     "BlobCorruptError",
     "BudgetExhaustedError",
     "ConflictError",
+    "DeliveryPendingError",
     "DomainError",
     "ErrorCode",
     "ForbiddenError",
@@ -29,7 +30,6 @@ __all__ = [
     "NotFoundError",
     "PayloadTooLargeError",
     "PaymentRequiredError",
-    "PublishPendingError",
     "RunVersionGoneError",
     "TooManyRequestsError",
     "TreeError",
@@ -55,7 +55,7 @@ class ErrorCode(StrEnum):
     SIGNUP_CONFLICT = "signup_conflict"
     SIGNUP_PASSWORD_MISMATCH = "signup_password_mismatch"  # noqa: S105
     SNAPSHOT_CONFLICT = "snapshot_conflict"
-    PUBLISH_PENDING = "publish_pending"
+    DELIVERY_PENDING = "delivery_pending"
     BUDGET_EXHAUSTED = "budget_exhausted"
     BLOB_GONE = "blob_gone"
     BLOB_CORRUPT = "blob_corrupt"
@@ -221,10 +221,10 @@ class BlobCorruptError(BadGatewayError):
         return {"digest": self.digest}
 
 
-class PublishPendingError(ConflictError):
+class DeliveryPendingError(ConflictError):
     """A finished run's changes are not in the project snapshot yet."""
 
-    code = ErrorCode.PUBLISH_PENDING
+    code = ErrorCode.DELIVERY_PENDING
 
     def __init__(self, detail: str, run_id: uuid.UUID) -> None:
         super().__init__(detail)

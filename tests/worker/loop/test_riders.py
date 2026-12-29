@@ -1,4 +1,4 @@
-"""The worker loop's riders: settle under task, stop under io, delivery under turn."""
+"""The worker loop's riders: settle under task, stop under io, wake under turn."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ from tests.worker.loop.helpers import (
     _worker,
 )
 
-# -- riders, settle under task, delivery under turn ----------------------------
+# -- riders, settle under task, wake under turn ----------------------------
 
 
 async def test_a_settle_job_waits_for_a_task_child_under_the_task_cap(
@@ -102,7 +102,7 @@ async def test_a_stop_job_is_claimed_while_the_task_cap_is_full(engine_db) -> No
                 "settle",
                 "reconcile",
                 "publish",
-                "proposal",
+                "delivery",
                 "archive_log",
                 "meter",
             },
@@ -111,7 +111,7 @@ async def test_a_stop_job_is_claimed_while_the_task_cap_is_full(engine_db) -> No
         ("io", ("email",), {"stop", "email"}),
         ("turn", (), set()),
         ("turn", ("turn",), {"turn"}),
-        ("turn", ("turn", "delivery"), {"turn", "delivery"}),
+        ("turn", ("turn", "wake"), {"turn", "wake"}),
     ],
     ids=lambda v: "+".join(v) or "none" if isinstance(v, tuple) else None,
 )
@@ -131,17 +131,17 @@ def test_a_worker_serves_the_job_kinds_its_capacity_carries(
     assert worker.kinds == served
 
 
-async def test_a_delivery_waits_for_a_running_turn_under_the_turn_cap(
+async def test_a_wake_waits_for_a_running_turn_under_the_turn_cap(
     engine_db,
 ) -> None:
     turn_runner = FakeRunner()
-    delivery_runner = FakeRunner()
-    delivery_runner.release.set()
+    wake_runner = FakeRunner()
+    wake_runner.release.set()
     worker = _worker(
         FakeSpawner(),
         kinds=frozenset({"turn"}),
         caps={"turn": 1},
-        runners={"turn": turn_runner, "delivery": delivery_runner},
+        runners={"turn": turn_runner, "wake": wake_runner},
     )
     _enqueue("turn")
 
@@ -152,17 +152,17 @@ async def test_a_delivery_waits_for_a_running_turn_under_the_turn_cap(
             interval=0.02,
             message="the turn is claimed",
         )
-        delivery_ref = _enqueue("delivery")
+        wake_ref = _enqueue("wake")
         await _passes(worker, 6)
-        assert delivery_runner.calls == []
-        assert _job(delivery_ref, "delivery").claimed_by is None
+        assert wake_runner.calls == []
+        assert _job(wake_ref, "wake").claimed_by is None
         assert worker.held == {"turn": 1}
 
         turn_runner.release.set()
         await async_wait_for(
-            lambda: delivery_runner.calls or None,
+            lambda: wake_runner.calls or None,
             timeout=5.0,
             interval=0.02,
-            message="the delivery after the turn ends",
+            message="the wake after the turn ends",
         )
-        assert delivery_runner.calls[0][0].ref_id == delivery_ref
+        assert wake_runner.calls[0][0].ref_id == wake_ref

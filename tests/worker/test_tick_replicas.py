@@ -2,7 +2,7 @@
 
 Two simulated instances (``as_instance``) run full tick passes concurrently over
 one DB, sqlite and postgres alike. Job control and the
-delivery jobs are real rows, so each test counts the side effects the passes
+wake jobs are real rows, so each test counts the side effects the passes
 would have fired.
 """
 
@@ -107,7 +107,7 @@ def _running(db: Session, project: Any, *, age: dict[str, int], **extra: Any) ->
     return run
 
 
-def test_the_sweep_stops_each_run_once_and_each_session_gets_one_delivery(
+def test_the_sweep_stops_each_run_once_and_each_session_gets_one_wake_job(
     engine_db: Session,
 ) -> None:
     settings_override(mode="server", runs={"max_duration": 60})
@@ -178,11 +178,11 @@ def test_the_sweep_stops_each_run_once_and_each_session_gets_one_delivery(
     ).one()
     assert early_monitor.state == MonitorState.ARMED
     assert early_monitor.early_fired_at is not None
-    delivery_jobs = engine_db.scalars(select(Job).where(Job.kind == "delivery")).all()
+    wake_jobs = engine_db.scalars(select(Job).where(Job.kind == "wake")).all()
     watching = {
         engine_db.get(AgentMonitor, monitor_id).session_id for monitor_id in settled_ids
     }
-    assert Counter(job.ref_id for job in delivery_jobs) == dict.fromkeys(
+    assert Counter(job.ref_id for job in wake_jobs) == dict.fromkeys(
         [*watching, early_id], 1
     )
 
@@ -289,14 +289,14 @@ def test_a_held_monitors_lock_makes_the_evaluate_pass_a_no_op(
             await evaluate_monitors(MemorySessionLog())
             engine_db.expire_all()
             assert engine_db.get(AgentMonitor, monitor_id).state == MonitorState.ARMED
-            assert queue.open_job(engine_db, "delivery", session_id) is None
+            assert queue.open_job(engine_db, "wake", session_id) is None
         await evaluate_monitors(MemorySessionLog())
 
     asyncio.run(_passes())
 
     engine_db.expire_all()
     assert engine_db.get(AgentMonitor, monitor_id).state == MonitorState.FIRED
-    assert queue.open_job(engine_db, "delivery", session_id) is not None
+    assert queue.open_job(engine_db, "wake", session_id) is not None
 
 
 def test_two_replicas_topping_up_write_one_row_per_wallet(engine_db: Session) -> None:

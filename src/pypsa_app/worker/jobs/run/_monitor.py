@@ -20,7 +20,12 @@ from pypsa_app.backend.services.runs.status import (
 )
 from pypsa_app.backend.settings import settings
 from pypsa_app.worker.jobs._metering import _meter_tick, _MeterState
-from pypsa_app.worker.jobs._runspec import RunNotFoundError, RunSpec, _tail_of
+from pypsa_app.worker.jobs._runspec import (
+    RunNotFoundError,
+    RunSpec,
+    _tail_of,
+    follow_folder,
+)
 from pypsa_app.worker.jobs._stopping import (
     _cancel_and_stamp,
     _commit_stop,
@@ -313,6 +318,7 @@ async def _poll(
     stop = _Stop()
     status: JobStatusResponse | None = None
     while True:
+        spec = follow_folder(spec)
         try:
             status = await backend.status(str(spec.run_id), str(spec.workdir))
             if status.state == "exited":

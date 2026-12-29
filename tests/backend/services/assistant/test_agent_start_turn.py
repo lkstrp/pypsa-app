@@ -1,4 +1,4 @@
-"""`start_turn`, the one way a chat turn starts, and the delivery job's turn: the
+"""`start_turn`, the one way a chat turn starts, and the wake job's turn: the
 queued row and its `turn` job commit together and the worker takes it from there.
 """
 

@@ -16,7 +16,6 @@ from runner._wrapper import (
     REASON_LOGGER_UNAVAILABLE,
     REASON_MATERIALISE_FAILED,
     REASON_PIXI_INSTALL_FAILED,
-    REASON_PROPOSE_FAILED,
     build_wrapper_script,
 )
 from tests.runner.helpers import prepend_path, write_executable
@@ -651,63 +650,19 @@ class TestSiteStepScript:
         assert with_tier == (GOLDEN / "wrapper_no_site_store.sh").read_text()
         assert bare == (GOLDEN / "wrapper_no_site_store_no_tier.sh").read_text()
 
-    def _ssh(self, **overrides):
-        store = SiteStore(
-            project_id="proj",
-            exclude=["tmp/*"],
-            lazy=["big/*"],
-            courier="ssh",
-            retrieved=["data", "cutouts"],
-        )
-        return self._site(site_store=store, store_host="", **overrides)
-
-    def test_the_ssh_courier_matches_its_golden(self):
-        assert self._ssh() == (GOLDEN / "wrapper_site_store_ssh.sh").read_text()
+    def test_the_bucket_script_matches_its_golden(self):
+        assert self._site() == (GOLDEN / "wrapper_site_store.sh").read_text()
 
     def test_the_site_step_runs_no_git(self):
         # A materialised mirror has no checkout, so `create` writes the commit.
-        for script in (self._ssh(), self._site()):
-            assert not re.search(r"\bgit\b", script)
+        assert not re.search(r"\bgit\b", self._site())
 
     def test_the_tmpdir_outlives_every_pixi_call(self):
         # pixi activation writes a temp file under $TMPDIR, so the propose
         # after snakemake fails once the run's TMPDIR is gone.
-        for script in (self._ssh(), self._site()):
-            removed = script.index('rm -rf "$TMPDIR"')
-            assert script.rindex("/opt/pixi") < removed
-
-    def test_a_failed_propose_after_a_clean_snakemake_settles_failed(self, tmp_path):
-        workdir = tmp_path / "work"
-        control_dir = workdir / ".pypsa-app" / "runs" / "job-1"
-        control_dir.mkdir(parents=True)
-        snap = write_executable(
-            tmp_path,
-            "snap.sh",
-            '#!/bin/bash\ncase "$3" in propose) echo "propose: disk full" >&2; '
-            "exit 1;; *) exit 0;; esac\n",
-        )
-        pixi_home = tmp_path / "pixi_home"
-        pixi_home.mkdir()
-        pixi = write_fake_pixi(pixi_home, snapshot_python=str(snap))
-        script = build_wrapper_script(
-            pixi_path=str(pixi),
-            control_dir=str(control_dir),
-            configfile=None,
-            snakemake_args=[],
-            job_id="job-1",
-            heartbeat_interval=1,
-            site_tier=str(tmp_path / "tier"),
-            store_host="",
-            site_store=SiteStore(project_id="proj", courier="ssh"),
-        )
-        script_path = write_executable(control_dir, "run.sh", script)
-
-        subprocess.run([str(script_path)], cwd=workdir, check=False, timeout=30)
-
-        assert "propose: disk full" in (control_dir / "stdout.log").read_text()
-        assert not (control_dir / "proposal.json").exists()
-        assert (control_dir / "exitcode").read_text().strip() != "0"
-        assert (control_dir / "reason").read_text().strip() == REASON_PROPOSE_FAILED
+        script = self._site()
+        removed = script.index('rm -rf "$TMPDIR"')
+        assert script.rindex("/opt/pixi") < removed
 
     def test_materialises_between_the_probe_and_snakemake(self):
         script = self._site()

@@ -8,36 +8,31 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import uuid
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
-from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import (
     ConflictError,
     NotFoundError,
     UnavailableError,
     UnprocessableError,
 )
-from pypsa_app.backend.schemas.store import SnapshotPublish
 from pypsa_app.backend.services.runs.compute import (
     BackendBusyError,
     ExecHostMissingError,
     ProfileError,
-    PulledProposal,
     require_valid_job_id,
     require_valid_workdir,
 )
 from pypsa_app.backend.services.runs.compute.local import build_local_exec
 from pypsa_app.backend.services.runs.compute.mirror import HubMirror
-from pypsa_app.backend.services.store.snapshots import commit_proposal
-from pypsa_app.backend.services.store.tier import durable_tier
 from pypsa_app.backend.settings import env_var, settings
 from pypsa_app.backend.workdir.paths import pixi_store_dir, store_dir
 from runner import (
     EnvBusyError,
     EnvInstallError,
     ExecutorError,
+    FolderSendError,
     HealthResponse,
     LaunchError,
     LocalRunsDisabledError,
@@ -63,8 +58,8 @@ if TYPE_CHECKING:
 
     from pypsa_app.backend.services.runs.compute import (
         ComputeBackend,
+        DeliveryAnswer,
         Mirror,
-        ProposalState,
     )
     from pypsa_app.backend.services.runs.compute.kinds.slurm_ssh import (
         SlurmSshBackendSpec,
@@ -109,38 +104,6 @@ def slurm_backend(
     return ComputeAdapter(surface, mirror=transport)
 
 
-def _pulled_body(document: dict[str, Any]) -> SnapshotPublish:
-    """Return the publish body of a pulled proposal document.
-
-    Links and held paths are included.
-    """
-    return SnapshotPublish(
-        base_version=document["base_version"],
-        run_id=document["run_id"],
-        cause="run",
-        files=document["files"],
-        entries=document.get("entries", []),
-        held=document.get("held", []),
-    )
-
-
-def _commit_pulled(job_id: str, pulled: PulledProposal) -> None:
-    """Commit a pulled proposal in-process, the way the proposal route does."""
-    document = pulled.document
-    body = _pulled_body(document)
-    with new_session() as db:
-        commit_proposal(
-            db,
-            durable_tier(),
-            uuid.UUID(document["project_id"]),
-            body,
-            caller_run_id=uuid.UUID(job_id),
-            acknowledge=True,
-            site_held=pulled.site_held,
-        )
-        db.commit()
-
-
 @contextmanager
 def _map_errors() -> Generator[None]:
     """Translate runner's own exceptions to the error kinds.
@@ -171,7 +134,12 @@ def _map_errors() -> Generator[None]:
         raise UnavailableError(str(exc)) from exc
     except EnvBusyError as exc:
         raise UnavailableError(str(exc)) from exc
-    except (ProfileError, NoLockfileError, EnvInstallError) as exc:
+    except (
+        ProfileError,
+        NoLockfileError,
+        EnvInstallError,
+        FolderSendError,
+    ) as exc:
         # Refusals a retry cannot fix, their detail is the run's reason.
         raise UnprocessableError(str(exc)) from exc
     except (ValueError, ExecutorError) as exc:
@@ -351,33 +319,9 @@ class ComputeAdapter:
                 detail=str(exc),
             )
 
-    async def deliver_proposal(self, job_id: str, workdir: str) -> ProposalState:
+    async def deliver_results(self, job_id: str, workdir: str) -> DeliveryAnswer:
         with _map_errors():
-            pulled = await self._mirror.deliver_proposal(job_id, workdir)
-        if not isinstance(pulled, PulledProposal):
-            return pulled
-        try:
-            await asyncio.to_thread(_commit_pulled, job_id, pulled)
-        except UnprocessableError:
-            logger.warning(
-                "The hub refused the pulled proposal, the job retries",
-                exc_info=True,
-            )
-            return "pending"
-        try:
-            await self._mirror.mark_delivered(job_id, workdir, pulled.document)
-        except TransportError:
-            logger.warning(
-                "Marking the proposal delivered failed after the hub committed it",
-                exc_info=True,
-            )
-        return "delivered"
-
-    async def mark_delivered(
-        self, job_id: str, workdir: str, document: dict[str, Any]
-    ) -> None:
-        with _map_errors():
-            await self._mirror.mark_delivered(job_id, workdir, document)
+            return await self._mirror.deliver_results(job_id, workdir)
 
     @property
     def shares_storage(self) -> bool:

@@ -22,11 +22,14 @@ from pypsa_app.backend.workdir.paths import project_dir, store_dir
 from runner.plugin.pypsa_app_snapshot._walk import tier_object
 from runner.sitetier import tier_root
 from tests.support.git import git
+from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
 from tests.support.sweep import sha
 from tests.support.workdir import link_cached_output, put_file
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import Project
@@ -42,6 +45,13 @@ def world(registered_env) -> tuple[Session, Project]:
     project.model_id = "pypsa-eur"
     db.commit()
     return db, project
+
+
+@pytest.fixture
+def bucket(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Server mode, the only one with snapshots."""
+    for _ in hub_bucket(monkeypatch):
+        yield
 
 
 def _commit(project: Project, *paths: str) -> None:
@@ -166,7 +176,7 @@ def test_a_name_that_is_not_utf8_is_listed_as_invalid(world) -> None:
     ]
 
 
-@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
+@pytest.mark.usefixtures("bucket")
 def test_a_retrieved_row_the_cluster_never_delivered_is_listed(world) -> None:
     db, project = world
     cutout = put_file(project, "cutouts/europe.nc", b"cutout")
@@ -184,7 +194,7 @@ def test_a_retrieved_row_the_cluster_never_delivered_is_listed(world) -> None:
     ]
 
 
-@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
+@pytest.mark.usefixtures("bucket")
 def test_a_deleted_retrieved_file_of_a_provisioned_project_is_not_listed(
     store_env,
 ) -> None:
@@ -197,13 +207,13 @@ def test_a_deleted_retrieved_file_of_a_provisioned_project_is_not_listed(
     hub.publish_project(project.id)
     deleted.unlink()
     absent.unlink()
-    # A rebuild leaves a row absent when the tier lacks its blob.
-    tier_object(Path(tier_root(str(store_dir()))), sha(b"absent")).unlink()
+    # The hub's tier holds what a rebuild placed, so not the absent row's blob.
+    hub.fetch_into_tier(sha(b"deleted"), None)
 
     assert collect_inputs(project, None) == [_file("cutouts/absent.nc", b"absent")]
 
 
-@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
+@pytest.mark.usefixtures("bucket")
 def test_a_retrieved_file_delivered_during_the_walk_is_listed(
     world, monkeypatch: pytest.MonkeyPatch
 ) -> None:

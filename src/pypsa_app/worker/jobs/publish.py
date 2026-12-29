@@ -48,7 +48,7 @@ def _waiting_for_live_run(project_id: uuid.UUID) -> bool:
     """Snooze, open and unclaimed, while a run is live or queued.
 
     So the job neither starves the run nor strands requests. A queued run an open
-    proposal job holds back does not count: the proposal waits for this publish.
+    delivery job holds back does not count, as the delivery waits for this publish.
     """
     with new_session() as db:
         project = db.scalar(

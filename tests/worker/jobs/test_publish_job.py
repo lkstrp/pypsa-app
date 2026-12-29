@@ -12,13 +12,14 @@ import sqlalchemy as sa
 
 from pypsa_app.backend.bucket.client import BucketUnavailableError
 from pypsa_app.backend.database import db_now, new_session
-from pypsa_app.backend.errors import NotFoundError, PublishPendingError
+from pypsa_app.backend.errors import DeliveryPendingError, NotFoundError
 from pypsa_app.backend.jobs.liveness import current_instance_id
 from pypsa_app.backend.jobs.queue import Outcome, claim_job, fail, snooze
 from pypsa_app.backend.models import (
     Job,
     ProjectRole,
     Run,
+    RunDelivery,
     RunStatus,
     StorePublishRequest,
     User,
@@ -133,9 +134,9 @@ async def test_an_unreachable_bucket_keeps_the_run_and_blocks_the_next_until_it_
 
     db.expire_all()
     row = db.get(Run, run.id)
-    assert (row.status, row.published) == (RunStatus.COMPLETED, False)
+    assert (row.status, row.delivery) == (RunStatus.COMPLETED, RunDelivery.PENDING)
     assert _job(db, project).done_at is None
-    with pytest.raises(PublishPendingError) as err:
+    with pytest.raises(DeliveryPendingError) as err:
         resolve_run_target(
             db,
             access=Access(user=_user(db), project=project, role=ProjectRole.OWNER),
@@ -146,7 +147,7 @@ async def test_an_unreachable_bucket_keeps_the_run_and_blocks_the_next_until_it_
     assert job.entry(project.id) == Outcome.SETTLED
 
     db.expire_all()
-    assert db.get(Run, run.id).published is True
+    assert db.get(Run, run.id).delivery == RunDelivery.DONE
     assert read_snapshot(db, project.id, None).run_id == run.id
     assert "results/out.csv" in current_files(db, project.id)
     assert _job(db, project).done_at is not None
@@ -156,10 +157,10 @@ def test_the_insert_refuses_an_unpublished_run_under_the_project_lock(world) -> 
     db, project, _bkt = world
     backend = _backend(db)
     earlier = _queued_run(db, project, backend)
-    earlier.published = False
+    earlier.delivery = RunDelivery.PENDING
     db.commit()
 
-    with pytest.raises(PublishPendingError) as err:
+    with pytest.raises(DeliveryPendingError) as err:
         _insert_run(
             db,
             user=_user(db),

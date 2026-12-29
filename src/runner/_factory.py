@@ -12,12 +12,10 @@ from runner._transports.slurm_ssh import SlurmSshTransport
 from runner._transports.ssh import SshSession, SshTarget, ssh_control_root
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-    from pathlib import Path
-
     from runner._local import LocalExec
     from runner._models import Runtime
     from runner._protocols import JobSurface
+    from runner._transfer import SiteTransfer
     from runner.pixi import PixiLayout
 
 __all__ = ["LocalSpec", "SlurmSpec", "build_job_surface", "open_slurm_site"]
@@ -78,10 +76,7 @@ def open_slurm_site(  # noqa: PLR0913 every knob is a distinct deployment settin
     known_hosts: str | None,
     remote_root: str,
     profile: str,
-    roots: Callable[[str], tuple[str, ...]] | None,
-    hub_tier: Path | None,
-    site_tier: str | None,
-    current_rows: Callable[[str], bytes | None] | None,
+    transfer: SiteTransfer,
 ) -> SlurmSshTransport:
     """Return a `SlurmSshTransport` over a fresh `SshSession`."""
     target = SshTarget(
@@ -92,8 +87,5 @@ def open_slurm_site(  # noqa: PLR0913 every knob is a distinct deployment settin
         SshSession(target, control_root),
         remote_root=remote_root,
         profile=profile,
-        roots=roots,
-        hub_tier=hub_tier,
-        site_tier=site_tier,
-        current_rows=current_rows,
+        transfer=transfer,
     )

@@ -303,12 +303,14 @@ def _convert_source(
     source: ScannedSource,
     claim: NetworkSourceVerdict,
     run: Run | None,
+    not_applied: frozenset[str],
 ) -> None:
     """Convert one claimed source into its record, or record why it failed."""
     rel = source.path
     path = workdir_tree.resolve_workdir_file(project, rel)
     started = _started_ns(run)
-    run_id = run.id if run and source.mtime_ns >= (started or 0) else None
+    written = source.mtime_ns >= (started or 0) and rel not in not_applied
+    run_id = run.id if run and written else None
     profile = profile_for_project(project)
     currency = profile.currency if profile else None
     try:
@@ -340,6 +342,7 @@ def _convert_due(
     project: Project,
     listing: NetworkListing,
     run: Run | None,
+    not_applied: frozenset[str],
     retry_delays: Sequence[float],
 ) -> None:
     networks, changed = _sniff_pass(project, listing)
@@ -367,7 +370,7 @@ def _convert_due(
             )
             if claim is None:
                 continue
-            _convert_source(project, source, claim, run)
+            _convert_source(project, source, claim, run, not_applied)
         except Exception:  # noqa: BLE001 one source never stops the rest
             _log_failure(project, "Network reconcile failed", source_path=source.path)
 
@@ -645,13 +648,15 @@ def reconcile(
     project: Project,
     *,
     run: Run | None = None,
+    not_applied: frozenset[str] = frozenset(),
     retry_delays: Sequence[float] = CONVERSION_RETRY_DELAYS,
 ) -> frozenset[str] | None:
     """Bring the networks in line with the workdir, a no-op while a run is live.
 
     Returns the work keys (see `NetworkListing.work_keys`) the pass saw, or None when
     it did nothing. ``retry_delays`` is the wait before each further conversion
-    attempt, indexed by the attempts made so far.
+    attempt, indexed by the attempts made so far. A source in ``not_applied`` is the
+    user's version, so its record does not name ``run``.
     """
     if run is None:
         with new_session() as db:
@@ -664,7 +669,7 @@ def reconcile(
     except Exception:  # noqa: BLE001 a failed step never stops the next
         _log_failure(project, "Network scan failed")
         return None
-    _convert_due(project, listing, run, retry_delays)
+    _convert_due(project, listing, run, not_applied, retry_delays)
     if run is None:
         # A run's finalize pass holds the workdir, an upload would burn an attempt.
         _convert_uploads(project, listing, retry_delays)
@@ -680,8 +685,8 @@ def settle_run_version(run_id: uuid.UUID, *, started_only: bool = False) -> bool
 
     Returns False when the sync is held, by another live run or a pending publish,
     and the workdir still lags the snapshot; the networks are then left unconverted.
-    With `started_only` a queued run holds it only once its run job is claimed: the
-    open `proposal` job keeps an unclaimed one from starting.
+    With `started_only` a queued run holds it only once its run job is claimed, as the
+    open `delivery` job keeps an unclaimed one from starting.
     """
     with new_session() as db:
         run = db.get(Run, run_id)

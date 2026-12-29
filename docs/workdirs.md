@@ -27,9 +27,11 @@ writes are:
 - the idempotent `.pypsa-app/`, `*.record/`, `/katalog/`, `.script-*` and run folder lines in
   `.git/info/exclude`;
 - the [history](#history) on `refs/pypsa-app/history`, with the git objects it needs;
-- after a run on a remote backend, the files that run produced, pulled newer-local-wins and never
-  deleting anything local. This is the local-mode path: with a bucket configured, a cluster run
-  proposes its tree to the hub instead (see [backends.md](backends.md#with-a-bucket-configured)).
+- after a run on a remote backend, the files that run created or changed, never over a local edit
+  or deletion and never deleting a file. This is the local-mode path (see
+  [backends.md](backends.md#without-a-bucket-the-project-folder)). With a bucket configured, a
+  cluster run proposes its tree to the hub instead (see
+  [backends.md](backends.md#with-a-bucket-configured)).
 
 Delete removes the rows and the `.pypsa-app/` dir inside a registered directory, nothing else.
 Identity lives in `.pypsa-app/project.json`, so a moved directory reattaches to the same project
@@ -81,9 +83,11 @@ user makes there are not part of the app's history beyond being its starting poi
   that is still going counts for what changed since it started. A file written through the app after
   a running turn last changed it belongs here, not to the turn, also while a tool call runs.
 - **Runs.** A dispatch commits pending changes first, then the [run folder](#run-folder) alone,
-  authored by the dispatching user with the subject `Run <name>` and a `Run` trailer. Each attempt
-  to launch the run, which may have waited for a free slot, commits pending changes again. The run
-  records the commit it ran, which is the run folder's commit or a later one that contains it.
+  authored by the dispatching user with the subject `Run <name>` and a `Run` trailer. A run may
+  have waited for a free slot, so pending changes are committed again when its job starts. They are
+  committed once more for edits made meanwhile: at the launch for a run in place, during the send
+  for a run whose folder is sent to a cluster. The run records the commit it ran, which is the run
+  folder's commit or a later one that contains it.
 - **Undo.** Undo of the last turn adds a commit that reverts the turn's and restores its files. A
   file changed since is kept, and so is a link that leads out of the project or could together with
   another link. History is never rewritten.
@@ -197,29 +201,26 @@ input leaves the old content in the bucket. A failed publish fails the run. The 
 library in-process; the HTTP routes under `/api/v1/store/projects/<id>/snapshots`
 exist for phase 2 and #790.
 
-**Local mode.** With no bucket the hub runs the same code over the plain directory store under
-`store.local_dir`. A publish copies each blob into that tier (never a hardlink, so the workdir file stays
-writable), and `ensure_current` brings a workdir to the current version: rows of at least
-`store.lazy_min_bytes` are links into the tier, smaller rows are copies. A registered folder
-gets copies only, and no file for a retrieved-root row whose blob the tier lacks; its publish
-carries such an absent row into the next version unchanged. `request_publish` stays a no-op in
-local mode, so edits between cluster runs stay unversioned.
+**Local mode.** With no bucket there are no snapshots and no versions. Nothing is published or
+rebuilt, and the workdir on disk is the only copy of the project. A cluster run sends the folder
+and brings back its changes (see
+[backends.md](backends.md#without-a-bucket-the-project-folder)).
 
-**Pending.** A change not yet published is pending. `Run.published` is `false` for a run whose
-publish is pending, `true` once it is in the snapshot, and null for a run that never touched the
-workdir, which never blocks. While a project's latest run is unpublished, creating a new run
-answers 409 `publish_pending`, and the response carries that run's id. Publish never gives up:
+**Pending.** A change not yet published is pending. `Run.delivery` is `pending` for a run whose
+publish is pending, `done` once it is in the snapshot, and `none` for a run with nothing to
+deliver, which never blocks. While a project's latest run is pending, creating a new run
+answers 409 `delivery_pending`, and the response carries that run's id. Publish never gives up:
 it backs off from 30 s doubling to 10 min with no attempts cap, because a bucket outage must never
 cost the results of a run that has launched. Only the publish ahead of a launch fails its run, which
 has computed nothing yet. It snoozes instead while a run is live on the project, and a new request
 wakes a waiting job at once.
 
-**Cluster runs.** A `slurm-ssh` run proposes its own tree. The hub merges the proposal by path
+**Cluster runs.** With a bucket, a `slurm-ssh` run proposes its own tree. The hub merges the proposal by path
 ownership: the run's paths win, every other path keeps the hub's current content. Rows for blobs of
 at least `PYPSA_APP_STORE_LAZY_MIN_BYTES` (16 MiB) stay lazy on the hub, and the files API fetches the blob
 from the bucket when one is opened. A run whose proposal is not yet delivered has
-`Run.published` `false`, blocks a new run on the project like any pending publish, and a
-`proposal` worker job retries the delivery with the same backoff.
+`Run.delivery` `pending`, blocks a new run on the project like any pending publish, and a
+`delivery` worker job retries the delivery with the same backoff.
 
 **Rebuilding.** Before a run or a turn, and at worker boot, a cold or stale workdir is rebuilt
 from its snapshot (`ensure_current`): `.git` is restored from the bundle, tracked symlinks are
@@ -310,11 +311,11 @@ says which answered in `source`: `version` or `current`. A redirect reports it i
   uses `zip`. A file that resolves to a stored version carries `Cache-Control: private,
   max-age=<seconds to the end of the current link window>`; a current workdir file is
   `private, no-store`, and so are errors. Errors: 404 missing or `run_version_gone`, 403, 409 for
-  a path that is not on the hub during a live run, 503 when the cluster is unreachable.
+  a path that is not on the hub during a live run, 503 when the bucket is unreachable.
 
 - `GET /api/v1/projects/{id}/run-file?path=&run_id=` compares the version of one file that a run
-  kept with the current file and answers `{kept, differs}`. `kept` is false for a live or
-  unpublished run, in local mode, for a dropped snapshot, for a path not in it and for a blob no
+  kept with the current file and answers `{kept, differs}`. `kept` is false for a live run
+  or one with a pending delivery, in local mode, for a dropped snapshot, for a path not in it and for a blob no
   longer stored, and `differs` is then false too. A missing current file or another size differs,
   except that a file not on the hub during a live run does not, since its content is unknown.
   Equal sizes compare digests, which reads the file when neither a store link nor a fresh

@@ -16,7 +16,13 @@ from sqlalchemy import select
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import RUN_ATTEMPTS_CAP
-from pypsa_app.backend.models import Project, Run, RunStatus, StorePublishRequest
+from pypsa_app.backend.models import (
+    Project,
+    Run,
+    RunStatus,
+    RunTransfer,
+    StorePublishRequest,
+)
 from pypsa_app.backend.services.projects.history import commit_pending
 from pypsa_app.backend.services.projects.publish import ensure_current, publish_project
 from pypsa_app.backend.services.runs import console
@@ -29,6 +35,7 @@ from pypsa_app.backend.services.runs.status import (
     TERMINAL_STATUSES,
     transition,
 )
+from pypsa_app.backend.services.runs.transfer import site_transfer
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import is_half_rebuilt
 from pypsa_app.worker.jobs._metering import _MeterState
@@ -44,7 +51,6 @@ from pypsa_app.worker.jobs.run._finalize import _epilogue
 from pypsa_app.worker.jobs.run._launch import (
     _load_spec,
     _mint_store_token,
-    _put_run_folder_back,
     _stop_requested,
     launch,
     prepare,
@@ -57,6 +63,7 @@ from pypsa_app.worker.jobs.run._outcome import (
     _outcome_for,
     _Phase,
 )
+from pypsa_app.worker.jobs.run._transfers import _put_run_folder_back
 from pypsa_app.worker.scope import job_scope
 from pypsa_app.worker.timing import REAL, Timing
 from runner import Progress
@@ -69,9 +76,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _store_mode(*, shares_storage: bool) -> bool:
-    """Whether the run's outputs reach the hub as a proposal from its site."""
-    return not shares_storage
+def _choose_transfer(*, shares_storage: bool) -> RunTransfer:
+    """How the run's files reach a backend and its results come back."""
+    if shares_storage:
+        return RunTransfer.IN_PLACE
+    return RunTransfer(site_transfer().kind)
 
 
 async def _supervise(
@@ -89,8 +98,11 @@ async def _supervise(
     phase = _Phase.MONITOR if adoption else _Phase.PREPARE
     exc: BaseException | None = None
     meter = _MeterState()
+    # An adopted job was launched with the kind on its row.
+    transfer = spec.transfer if adoption else None
     spec = dataclasses.replace(
-        spec, store_mode=_store_mode(shares_storage=backend.shares_storage)
+        spec,
+        transfer=transfer or _choose_transfer(shares_storage=backend.shares_storage),
     )
     try:
         if adoption:
@@ -201,8 +213,10 @@ def _unpublished(project_id: uuid.UUID) -> bool:
         )
 
 
-def _restore_workdir(run_id: uuid.UUID, *, eager: bool, store_mode: bool) -> bool:
+def _restore_workdir(run_id: uuid.UUID, *, eager: bool) -> bool:
     """Commit what changed while queued, then rebuild a cold or stale workdir.
+
+    Without a bucket there are no snapshots, so nothing is published or rebuilt.
 
     The rebuild reports its progress as run events. False when the commit failed or
     the store could not be read.
@@ -212,7 +226,7 @@ def _restore_workdir(run_id: uuid.UUID, *, eager: bool, store_mode: bool) -> boo
         if run is None:
             return True
         project_id, user_id = run.project_id, run.user_id
-        unfinished = is_half_rebuilt(run.project)
+        unfinished = settings.store_bucket_enabled and is_half_rebuilt(run.project)
     last = 0.0
     reported = False
 
@@ -243,12 +257,9 @@ def _restore_workdir(run_id: uuid.UUID, *, eager: bool, store_mode: bool) -> boo
         # The bucket must hold an input before the run overwrites it, and a cluster
         # materialises what this publishes.
         if settings.store_bucket_enabled:
-            publish = _unpublished(project_id)
-        else:
-            publish = store_mode
-        if publish:
-            publish_project(project_id)
-        ensure_current(project_id, progress=progress, own_run=run_id, eager=eager)
+            if _unpublished(project_id):
+                publish_project(project_id)
+            ensure_current(project_id, progress=progress, own_run=run_id, eager=eager)
     except Exception as exc:
         logger.exception("Restoring the workdir failed", extra={"run_id": str(run_id)})
         committing = isinstance(exc, CommitFailedError)
@@ -322,11 +333,7 @@ def entry(run_id: uuid.UUID) -> int:
         except ExecHostMissingError as exc:
             _fail_without_exec_host(run_id, exc)
             return 0
-        if not _restore_workdir(
-            run_id,
-            eager=shares_storage,
-            store_mode=_store_mode(shares_storage=shares_storage),
-        ):
+        if not _restore_workdir(run_id, eager=shares_storage):
             return 0
     # A FAILED or CRASHED row is settled, which is this job's outcome.
     with contextlib.suppress(WorkflowFailedError):

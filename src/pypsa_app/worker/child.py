@@ -49,7 +49,7 @@ def _load_stored_settings() -> None:
 
 def _dispatch(kind: JobKind, ref_id: uuid.UUID) -> int:
     child = child_entry(kind)
-    if kind in ("run", "settle", "proposal", "stop", "meter", "archive_log"):
+    if kind in ("run", "settle", "delivery", "stop", "meter", "archive_log"):
         with job_scope(run_id=ref_id):
             _load_stored_settings()
             return child(ref_id)

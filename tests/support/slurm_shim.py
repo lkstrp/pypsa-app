@@ -15,13 +15,21 @@ real local `rsync --server`, giving genuine rsync semantics in tests.
 from __future__ import annotations
 
 import shlex
+import shutil
 import stat
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
+    from typing import Literal
 
-__all__ = ["write_slurm_profile", "write_slurm_shims"]
+__all__ = [
+    "cut_rsync",
+    "record_sends",
+    "write_slurm_profile",
+    "write_slurm_shims",
+]
 
 # Drops "-o X" / "-i X" / "-l X" / "-p X" / "-F X" pairs, any other "-flag",
 # and the first remaining bare word (the ssh target), then execs the rest as
@@ -115,6 +123,15 @@ find() {
                 if [ -d "$p" ]; then t=d; else t=f; fi
                 printf "%s\\0%s\\0%s\\0%s\\0" "$t" "$(command stat -L -f %z "$p")" \\
                     "$(command stat -L -f %m "$p")" "$p"
+            done
+            ;;
+        "%P\\0%y\\0%s\\0%T@\\0%C@\\0%i\\0%l\\0%Y\\0")
+            command find "${args[@]}" -print0 | while IFS= read -r -d "" p; do
+                if [ -L "$p" ]; then t=l; l=$(readlink "$p"); else t=f; l=""; fi
+                if [ -e "$p" ]; then to=f; else to=N; fi
+                read -r s m c i <<< "$(command stat -f "%z %Fm %Fc %i" "$p")"
+                printf "%s\\0%s\\0%s\\0%s\\0%s\\0%s\\0%s\\0%s\\0" \\
+                    "${p#./}" "$t" "$s" "$m" "$c" "$i" "$l" "$to"
             done
             ;;
         "%l\\0%p\\0")
@@ -277,6 +294,90 @@ def write_slurm_shims(directory: Path) -> Path:
     _write_executable(directory / "srun", _srun_script(directory))
     _write_executable(directory / "timeout", _TIMEOUT_SCRIPT)
     return directory
+
+
+# Copies at most argv[1] bytes as they come, over openrsync's non-blocking pipes.
+_PASS = (
+    "perl -e '$n=shift; while ($n > 0) "
+    '{ vec($v="", 0, 1)=1; select($v, undef, undef, undef); '
+    "$r=sysread(STDIN, $b, $n); next if !defined $r and $!{EAGAIN}; last unless $r; "
+    "for ($o=0; $o < $r; $o += $w || 0) "
+    "{ $w=syswrite(STDOUT, $b, $r-$o, $o) or select(undef, undef, undef, 0.01) } "
+    "$n -= $r }'"
+)
+
+
+def cut_rsync(
+    shim_dir: Path,
+    cut: Path,
+    after: int,
+    *,
+    only: Literal["send", "fetch"] | None = None,
+    once: bool = False,
+) -> None:
+    """Drop rsync connections after `after` bytes while the file `cut` exists.
+
+    `only` cuts one direction, `once` removes `cut` with the first drop.
+    """
+    ssh = shim_dir / "ssh"
+    real = shim_dir / "ssh.real"
+    if not real.exists():
+        ssh.rename(real)
+    direction = {
+        None: "true",
+        "send": '[[ "$*" != *"--sender"* ]]',
+        "fetch": '[[ "$*" == *"--sender"* ]]',
+    }[only]
+    drop = f'rm -f "{cut}"' if once else ":"
+    _write_executable(
+        ssh,
+        "#!/bin/bash\n"
+        f'if [ -f "{cut}" ] && [[ "$*" == *"--server"* ]] && {direction}; then\n'
+        f'    n=$(cat "{cut}")\n'
+        f"    {drop}\n"
+        '    if [[ "$*" == *"--sender"* ]]; then\n'
+        f'        "{real}" "$@" | {_PASS} "$n"\n'
+        "    else\n"
+        f'        {_PASS} "$n" | "{real}" "$@"\n'
+        "    fi\n"
+        "    exit 255\n"
+        "fi\n"
+        f'exec "{real}" "$@"\n',
+    )
+    cut.write_text(str(after))
+
+
+def record_sends(shim_dir: Path) -> Callable[[], list[set[str]]]:
+    """Note the file list of each rsync toward the cluster, and return the reader.
+
+    `shim_dir` must be on `PATH` ahead of the real rsync.
+    """
+    real = shutil.which("rsync")
+    assert real is not None
+    sends = shim_dir / "sends"
+    sends.mkdir()
+    _write_executable(
+        shim_dir / "rsync",
+        f"""#!/bin/sh
+for arg in "$@"; do last=$arg; done
+case "$last" in *:*)
+  for arg in "$@"; do
+    case "$arg" in --files-from=*)
+      cp "${{arg#--files-from=}}" "$(mktemp {shlex.quote(str(sends))}/XXXXXX)" ;;
+    esac
+  done ;;
+esac
+exec {shlex.quote(real)} "$@"
+""",
+    )
+
+    def read() -> list[set[str]]:
+        lists = [file.read_bytes().split(b"\0") for file in sends.iterdir()]
+        for file in sends.iterdir():
+            file.unlink()
+        return [{n.decode().removeprefix("/") for n in ns if n} for ns in lists]
+
+    return read
 
 
 def write_slurm_profile(

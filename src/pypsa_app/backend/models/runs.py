@@ -100,6 +100,23 @@ class RunStatus(enum.StrEnum):
     CRASHED = "CRASHED"
 
 
+class RunTransfer(enum.StrEnum):
+    """How a run's files reach its backend and its results come back."""
+
+    IN_PLACE = "in_place"
+    BUCKET = "bucket"
+    RSYNC = "rsync"
+
+
+class RunDelivery(enum.StrEnum):
+    """Whether a run's changes still have to reach the project."""
+
+    # Nothing to deliver.
+    NONE = "none"
+    PENDING = "pending"
+    DONE = "done"
+
+
 class RunLogState(enum.StrEnum):
     """Where a run's console log stands, NULL until its first byte or archive job."""
 
@@ -320,11 +337,16 @@ class Run(Base):
 
     # Job metadata (synced from the backend)
     git_sha: Mapped[str | None] = mapped_column(String(64))
-    # Whether the checked-out workflow tree had uncommitted changes at run time.
-    # None when there is nothing to publish, False while pending, True once the
-    # snapshot landed.
-    published: Mapped[bool | None] = mapped_column(Boolean)
+    delivery: Mapped[RunDelivery] = mapped_column(
+        str_enum(RunDelivery), default=RunDelivery.NONE, nullable=False
+    )
     publish_conflicts: Mapped[list[str] | None] = mapped_column(JSON)
+    # Null until the run launches.
+    transfer: Mapped[RunTransfer | None] = mapped_column(str_enum(RunTransfer))
+    # Null until a delivery settles.
+    files_not_applied: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
+    # Why a delivery is waiting, or what it left out.
+    delivery_note: Mapped[str | None] = mapped_column(Text)
     status: Mapped[RunStatus] = mapped_column(
         str_enum(RunStatus),
         default=RunStatus.QUEUED,

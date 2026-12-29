@@ -43,6 +43,7 @@ from tests.worker.jobs.run.helpers import (
     _execute,
     _project,
     _queued_run,
+    bucket_mode,  # noqa: F401 fixture
 )
 
 # --- the job row: terminal write, cancel flag, worker stop -------------------
@@ -114,7 +115,7 @@ async def test_cancel_flag_mid_monitor_stops_the_job_pulls_and_settles_cancelled
 
     assert settled is RunStatus.CANCELLED
     assert fake.cancelled == [str(run.id)]
-    assert len(fake.proposals) == 1
+    assert len(fake.deliveries) == 1
     db.expire_all()
     row = db.get(Run, run.id)
     assert row.status is RunStatus.CANCELLED
@@ -142,7 +143,7 @@ async def test_cancel_flag_during_the_busy_poll_settles_cancelled_without_stop_o
     assert settled is RunStatus.CANCELLED
     assert len(fake.created) == 1
     assert fake.cancelled == []
-    assert fake.proposals == []
+    assert fake.deliveries == []
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.CANCELLED
     assert queue.open_job(db, "run", run.id) is None
@@ -164,7 +165,7 @@ async def test_cancel_flag_between_claim_and_launch_settles_cancelled_creating_n
     assert settled is RunStatus.CANCELLED
     assert fake.created == []
     assert fake.cancelled == []
-    assert fake.proposals == []
+    assert fake.deliveries == []
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.CANCELLED
     assert queue.open_job(db, "run", run.id) is None
@@ -177,7 +178,7 @@ def _assert_untouched_after_worker_stopping(
     status: RunStatus,
 ) -> None:
     assert fake.cancelled == []
-    assert fake.proposals == []
+    assert fake.deliveries == []
     db.expire_all()
     row = db.get(Run, run.id)
     assert row.status is status
@@ -241,16 +242,16 @@ async def test_keyboard_interrupt_mid_monitor_settles_cancelled_cancelling_befor
             order.append("cancel")
             return await super().cancel(job_id, workdir)
 
-        async def deliver_proposal(self, job_id, workdir):
-            order.append("proposal")
-            return await super().deliver_proposal(job_id, workdir)
+        async def deliver_results(self, job_id, workdir):
+            order.append("delivery")
+            return await super().deliver_results(job_id, workdir)
 
     install_fake_backend(_Interrupted(stop_after=3, shares_storage=False))
 
     with pytest.raises(KeyboardInterrupt):
         await _execute(run)
 
-    assert order == ["cancel", "proposal"]
+    assert order == ["cancel", "delivery"]
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.CANCELLED
     assert queue.open_job(db, "run", run.id) is None
@@ -291,12 +292,12 @@ async def test_a_stop_cancel_during_the_epilogue_proposal_becomes_worker_stoppin
     project, backend_row = run_world
     run = _queued_run(db, project, backend_row)
 
-    class _CancelledInProposal(FakeComputeBackend):
-        async def deliver_proposal(self, job_id, workdir):
-            self.proposals.append((job_id, workdir))
+    class _CancelledInDelivery(FakeComputeBackend):
+        async def deliver_results(self, job_id, workdir):
+            self.deliveries.append((job_id, workdir))
             await _cancel_with_stop_set()
 
-    fake = _CancelledInProposal(
+    fake = _CancelledInDelivery(
         [JobStatusResponse(job_id="x", state="exited", exit_code=0)],
         shares_storage=False,
     )
@@ -351,6 +352,7 @@ async def test_a_fourth_transient_launch_failure_settles_failed_submit_failed(
     assert queue.open_job(db, "run", run.id) is None
 
 
+@pytest.mark.usefixtures("bucket_mode")
 def test_a_workdir_that_cannot_be_restored_fails_the_run_at_entry(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:

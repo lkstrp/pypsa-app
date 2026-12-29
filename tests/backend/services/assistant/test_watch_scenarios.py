@@ -132,7 +132,7 @@ async def test_a_fired_run_reports_done_on_the_holder_and_queues_one_turn(
     _move(db, run.id, RunStatus.COMPLETED, exit_code=0)
 
     await evaluate_monitors(MemorySessionLog())
-    assert drain_jobs(kinds=("delivery",)) == 1
+    assert drain_jobs(kinds=("wake",)) == 1
 
     _assert_delivered(db, session, branch_id, "fired")
     assert landing_of(db, session, branch_id) == current_step(db, session.id)
@@ -148,7 +148,7 @@ async def test_an_expired_deadline_reports_expired_and_queues_a_turn(
     db.commit()
 
     await evaluate_monitors(MemorySessionLog())
-    assert drain_jobs(kinds=("delivery",)) == 1
+    assert drain_jobs(kinds=("wake",)) == 1
 
     db.refresh(monitor)
     assert monitor.state == MonitorState.EXPIRED
@@ -164,7 +164,7 @@ async def test_an_early_wake_re_arms_and_the_fire_reports_on_the_new_branch(
     fail_job(db, run)
 
     await evaluate_monitors(MemorySessionLog())
-    assert drain_jobs(kinds=("delivery",)) == 1
+    assert drain_jobs(kinds=("wake",)) == 1
 
     _assert_delivered(db, session, first, "early")
     db.refresh(monitor)
@@ -177,7 +177,7 @@ async def test_an_early_wake_re_arms_and_the_fire_reports_on_the_new_branch(
     complete_open_rows(db, session)
     _move(db, run.id, RunStatus.FAILED, exit_code=1)
     await evaluate_monitors(MemorySessionLog())
-    assert drain_jobs(kinds=("delivery",)) == 1
+    assert drain_jobs(kinds=("wake",)) == 1
 
     report = report_of(db, session, second)
     assert report is not None
@@ -200,7 +200,7 @@ async def test_a_cancelled_run_cancels_the_watch_and_queues_no_turn(
     _move(db, run.id, RunStatus.CANCELLED)
 
     await evaluate_monitors(MemorySessionLog())
-    drain_jobs(kinds=("delivery",))
+    drain_jobs(kinds=("wake",))
 
     db.refresh(monitor)
     assert monitor.state == MonitorState.CLEARED
@@ -238,13 +238,13 @@ async def test_a_watch_survives_a_handover_and_reports_on_the_new_step(
 
     _move(db, run.id, RunStatus.COMPLETED, exit_code=0)
     await evaluate_monitors(MemorySessionLog())
-    assert drain_jobs(kinds=("delivery",)) == 1
+    assert drain_jobs(kinds=("wake",)) == 1
 
     event = _assert_delivered(db, session, branch_id, "fired")
     assert event.step_id == scope_step
 
 
-async def test_the_fold_reports_the_wake_and_the_delivery_job_reports_nothing_twice(
+async def test_the_fold_reports_the_wake_and_the_wake_job_reports_nothing_twice(
     app: FastAPI, db: Session
 ) -> None:
     make_ready(db)
@@ -268,7 +268,7 @@ async def test_the_fold_reports_the_wake_and_the_delivery_job_reports_nothing_tw
     turns_before = turn_jobs(db)
 
     complete_open_rows(db, session)
-    assert drain_jobs(kinds=("delivery",)) == 1
+    assert drain_jobs(kinds=("wake",)) == 1
 
     assert not [r for r in session_rows(db, session) if r.role == "event"]
     assert report_of(db, session, branch_id) == report
@@ -287,7 +287,7 @@ async def test_a_fired_watch_exports_its_arming_and_its_end(
     _move(db, run.id, RunStatus.COMPLETED, exit_code=0)
 
     await evaluate_monitors(MemorySessionLog())
-    assert drain_jobs(kinds=("delivery",)) == 1
+    assert drain_jobs(kinds=("wake",)) == 1
 
     _, ended = _watch_spans(exporter)
     _assert_ended(ended, armed, "done")
@@ -303,7 +303,7 @@ async def test_an_early_wake_exports_the_end_and_then_the_new_branch(
     fail_job(db, run)
 
     await evaluate_monitors(MemorySessionLog())
-    assert drain_jobs(kinds=("delivery",)) == 1
+    assert drain_jobs(kinds=("wake",)) == 1
 
     armed, ended, again = _watch_spans(exporter)
     _assert_ended(ended, armed, "done")

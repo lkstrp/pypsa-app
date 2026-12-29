@@ -163,14 +163,14 @@ async def test_the_final_sample_is_taken_before_finalize(db: Session) -> None:
     fake = FakeComputeBackend(
         [EXITED], usage_samples=[[_sample(7)]], shares_storage=False
     )
-    at_proposal: list[list[str]] = []
-    fake.on_proposal = lambda: at_proposal.append(list(fake.events))
+    at_delivery: list[list[str]] = []
+    fake.on_delivery = lambda: at_delivery.append(list(fake.events))
     install_fake_backend(fake)
 
     await _execute(run)
 
     assert fake.usage_calls[-1][2] is True
-    assert at_proposal == [["usage", "usage-final"]]
+    assert at_delivery == [["usage", "usage-final"]]
     assert not _meter_job_open(run)
 
 
@@ -439,7 +439,7 @@ async def test_the_first_stop_wins_and_fixes_the_usage(db: Session) -> None:
     clock = FakeClock()
     start = clock.wall
     fake = FakeComputeBackend([_created(2), RUNNING, EXITED], shares_storage=False)
-    fake.on_proposal = lambda: clock.advance(1000)
+    fake.on_delivery = lambda: clock.advance(1000)
     install_fake_backend(fake)
     with new_session() as session:
         session.get(Run, run.id).stopped_at = start + timedelta(seconds=5)
@@ -543,13 +543,6 @@ async def test_a_failed_cancel_does_not_freeze_the_bill(db: Session) -> None:
         raise UnavailableError("exec host unreachable")
 
     fake.cancel = unreachable_cancel
-    seen: list[object] = []
-
-    def at_proposal() -> None:
-        with new_session() as session:
-            seen.append(session.get(Run, run.id).stopped_at)
-
-    fake.on_proposal = at_proposal
     install_fake_backend(fake)
 
     await _execute(run, fast_timing(clock, monitor_interval=10.0))
@@ -557,7 +550,7 @@ async def test_a_failed_cancel_does_not_freeze_the_bill(db: Session) -> None:
     assert (
         fake.cancelled
     )  # every cancel attempt failed, the VM was never confirmed down
-    assert seen == [None]  # a worker crash here leaves this cutoff for the adopter
+    assert _reload(db, run).stopped_at is None  # no cutoff the stop job cannot move
 
 
 async def test_a_drain_failure_after_exit_keeps_the_first_exit_stamp(
@@ -613,11 +606,11 @@ def _unreachable_monitor_fake(run: Run) -> tuple[FakeComputeBackend, list[object
     )
     seen: list[object] = []
 
-    def at_proposal() -> None:
+    def at_delivery() -> None:
         with new_session() as session:
             seen.append(session.get(Run, run.id).stopped_at)
 
-    fake.on_proposal = at_proposal
+    fake.on_delivery = at_delivery
     install_fake_backend(fake)
     return fake, seen
 
@@ -625,7 +618,7 @@ def _unreachable_monitor_fake(run: Run) -> tuple[FakeComputeBackend, list[object
 async def test_an_unreachable_backend_does_not_freeze_the_bill(db: Session) -> None:
     run = _run(db, backend_type="local")
     clock = FakeClock()
-    fake, seen = _unreachable_monitor_fake(run)
+    fake, _ = _unreachable_monitor_fake(run)
 
     async def unreachable_cancel(job_id: str, workdir: str) -> JobStatusResponse:
         raise UnavailableError("exec host unreachable")
@@ -638,13 +631,13 @@ async def test_an_unreachable_backend_does_not_freeze_the_bill(db: Session) -> N
         )
 
     # the exec host never confirmed the VM down, so no cutoff an adopter cannot move
-    assert seen == [None]
     row = _reload(db, run)
+    assert row.stopped_at is None
     assert row.status is RunStatus.CRASHED
     assert row.status_reason == REASON_BACKEND_UNREACHABLE
 
 
-async def test_a_recovered_backend_confirms_the_stop_at_proposal(db: Session) -> None:
+async def test_a_recovered_backend_confirms_the_stop_at_delivery(db: Session) -> None:
     run = _run(db, backend_type="local")
     clock = FakeClock()
     _, seen = _unreachable_monitor_fake(run)

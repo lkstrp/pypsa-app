@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from datetime import timedelta
 from typing import TYPE_CHECKING, NamedTuple
 
+import pytest
 from sqlalchemy import event
 
 from pypsa_app.backend.database import db_now, get_engine, new_session
@@ -21,12 +22,13 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.services.runs import control
 from pypsa_app.backend.services.runs.budget import cancel_for_budget
-from pypsa_app.backend.workdir.paths import project_dir
+from pypsa_app.backend.workdir.paths import project_dir, write_project_identity
 from pypsa_app.worker.jobs.run import execute_run
 from tests.support.fakes.compute import (
     FakeComputeBackend,
 )
 from tests.support.git import mark_checkout
+from tests.support.hubstore import hub_bucket
 from tests.support.timing import fast_timing
 from tests.support.users import editor_access
 
@@ -42,6 +44,13 @@ if TYPE_CHECKING:
 WORKFLOW_URL = "https://example.invalid/workflow.git"
 
 
+@pytest.fixture
+def bucket_mode(monkeypatch: pytest.MonkeyPatch) -> Generator[None]:
+    """Server mode with a store bucket, where the hub publishes snapshots."""
+    for _client in hub_bucket(monkeypatch):
+        yield
+
+
 class RunWorld(NamedTuple):
     project: Project
     backend: ComputeBackendRow
@@ -55,8 +64,9 @@ def _project(db: Session, **kwargs: object) -> Project:
 
 
 def _make_checkout_dir(project: Project) -> None:
-    """A `.git` marker, all `prepare` checks for; no real git repo needed."""
+    """A `.git` marker, all `prepare` checks for, and the identity a delivery does."""
     mark_checkout(project_dir(project))
+    write_project_identity(project)
 
 
 def _backend(db: Session) -> ComputeBackendRow:
@@ -139,8 +149,8 @@ class _CancelsThenReports(FakeComputeBackend):
         return await super().status(job_id, workdir)
 
 
-def _row_at_proposal(run_id: uuid.UUID, seen: list[dict[str, object]]) -> None:
-    """Snapshot the row (status, completed_at, job) as `deliver_proposal` sees it."""
+def _row_at_delivery(run_id: uuid.UUID, seen: list[dict[str, object]]) -> None:
+    """Snapshot the row (status, completed_at, job) as `deliver_results` sees it."""
     with new_session() as peek:
         row = peek.get(Run, run_id)
         seen.append(

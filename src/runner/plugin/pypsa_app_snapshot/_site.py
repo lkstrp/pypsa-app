@@ -53,14 +53,11 @@ def materialise_site(
     store: SnapshotStore,
     *,
     lazy: Sequence[str] = (),
-    retrieved: Sequence[str] = (),
     jobs: int = 8,
 ) -> int:
     """Bring `workdir` to the project's current snapshot and return its version.
 
-    No `.git` is restored on a site. The version is 0 when there is no snapshot. A row
-    under a `retrieved` prefix whose blob the store lacks stays absent for the workflow
-    to rebuild.
+    No `.git` is restored on a site. The version is 0 when there is no snapshot.
     """
     snapshot = store.snapshot(None)
     if snapshot is None:
@@ -79,7 +76,6 @@ def materialise_site(
         progress=progress,
         jobs=jobs,
         lazy=lambda r: matches_any(r.path, lazy),
-        optional=lambda r: matches_any(r.path, retrieved),
         prune="known",
     )
     # The proposal names the refused entries as held, so the hub keeps its rows there

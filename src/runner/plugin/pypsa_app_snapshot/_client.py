@@ -16,7 +16,7 @@ import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass, field
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any, BinaryIO, Literal, NoReturn, Protocol
+from typing import TYPE_CHECKING, Any, BinaryIO, Literal, Protocol
 
 from ._rules import beneath_link, link_destination, link_inside
 
@@ -248,71 +248,6 @@ def parse_snapshot(resp: dict[str, Any]) -> Snapshot:
         msg = "malformed snapshot response"
         raise StoreError(msg) from e
     return Snapshot(header, files, entries)
-
-
-class RowsFileStore:
-    """The current snapshot read from a rows file the hub wrote beside the run.
-
-    It has no blob source: a missing blob is missing, and nothing uploads.
-    """
-
-    def __init__(self, path: Path) -> None:
-        self.path = path
-
-    def snapshot(self, version: int | None) -> Snapshot | None:  # noqa: ARG002
-        try:
-            resp = json.loads(self.path.read_text())
-        except json.JSONDecodeError as e:
-            msg = f"rows file {self.path} is not JSON"
-            raise StoreError(msg) from e
-        if not isinstance(resp, dict):
-            msg = "malformed snapshot response"
-            raise StoreError(msg)
-        return parse_snapshot(resp)
-
-    def fetch(self, digest: str, dest: Path) -> None:  # noqa: ARG002
-        msg = f"blob {digest} is not in the site tier"
-        raise BlobMissing(msg)
-
-    def request_upload(
-        self,
-        hash: str,  # noqa: A002, ARG002
-        size: int,  # noqa: ARG002
-        *,
-        source: Path | None = None,  # noqa: ARG002
-    ) -> Upload:
-        return self._refuse()
-
-    def request_parts(
-        self,
-        hash: str,  # noqa: A002, ARG002
-        size: int,  # noqa: ARG002
-        parts: list[str],  # noqa: ARG002
-    ) -> list[str | None]:
-        return self._refuse()
-
-    def complete_upload(
-        self,
-        hash: str,  # noqa: A002, ARG002
-        size: int,  # noqa: ARG002
-        parts: list[str] | None,  # noqa: ARG002
-    ) -> None:
-        self._refuse()
-
-    def publish(
-        self,
-        header: Header,  # noqa: ARG002
-        files: list[FileRow],  # noqa: ARG002
-        entries: list[EntryRow],  # noqa: ARG002
-        *,
-        held: Sequence[str] = (),  # noqa: ARG002
-    ) -> Published:
-        return self._refuse()
-
-    @staticmethod
-    def _refuse() -> NoReturn:
-        msg = "a rows file store cannot upload or publish"
-        raise StoreError(msg)
 
 
 class _PartReader(io.BufferedIOBase):

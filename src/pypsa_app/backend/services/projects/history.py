@@ -21,6 +21,7 @@ from pypsa_app.backend.models import (
     Project,
     Run,
     RunStatus,
+    RunTransfer,
     User,
     WorkdirWrite,
     utcnow,
@@ -31,11 +32,13 @@ from pypsa_app.backend.services.projects.template import is_unfilled
 from pypsa_app.backend.services.runs.live import run_label
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir import git, history
+from pypsa_app.backend.workdir.delivery import holds, read_journal
 from pypsa_app.backend.workdir.git import ProjectFileError
 from pypsa_app.backend.workdir.paths import (
     RUNS_DIR,
     has_workflow,
     is_half_rebuilt,
+    project_dir,
     run_folder,
 )
 from pypsa_app.backend.workdir.tree import (
@@ -234,6 +237,42 @@ def commit_run(
         return head
 
 
+def commit_delivered(project_id: uuid.UUID, run_id: uuid.UUID, paths: set[str]) -> None:
+    """Commit, as the run's, those of `paths` that still hold what it delivered.
+
+    The caller holds the history lock, so no other commit takes them in between.
+    """
+    with new_session() as db:
+        project = db.get(Project, project_id)
+        run = db.get(Run, run_id)
+        if project is None or run is None or not has_workflow(project):
+            return
+        author = _author(db, run.user_id)
+        subject = f"Files written by run {run_label(run)}"
+    refuse_half_rebuilt(project)
+    head = history.tip(project)
+    if head is None:
+        return
+    # Read ahead of the check, so an edit made after it is not committed.
+    tree = git.snapshot_tree(project, head)
+    workdir = project_dir(project)
+    done = read_journal(workdir, run_id).done
+    own = {
+        path
+        for path in paths
+        if (row := done.get(path))
+        and holds(workdir, path, row["kind"], row["digest"], row["target"])
+    }
+    if not own:
+        return
+    with new_session() as db:
+        request_publish(db, project_id, cause="write")
+        db.commit()
+    history.commit_paths(
+        project, own, author=author, subject=subject, trailers=[], tree=tree
+    )
+
+
 def _writes(db: Session, project_id: uuid.UUID) -> list[WorkdirWrite]:
     """Return the writes through the app that no pass has dropped yet, oldest first."""
     return list(
@@ -320,6 +359,8 @@ def _plan(
                 Run.project_id == project.id,
                 Run.started_at.is_not(None),
                 Run.completed_at > since,
+                # A run elsewhere writes nothing here until it is delivered.
+                Run.transfer.is_distinct_from(RunTransfer.RSYNC),
             )
             .order_by(Run.completed_at.desc())
             .limit(1)
@@ -330,6 +371,7 @@ def _plan(
                 Run.project_id == project.id,
                 Run.status == RunStatus.RUNNING,
                 Run.started_at.is_not(None),
+                Run.transfer.is_distinct_from(RunTransfer.RSYNC),
             )
             .order_by(Run.started_at)
             .limit(1)

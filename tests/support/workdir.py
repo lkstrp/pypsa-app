@@ -7,7 +7,7 @@ import stat
 import uuid
 from typing import TYPE_CHECKING
 
-from pypsa_app.backend.models import Project, Run, RunStatus
+from pypsa_app.backend.models import Project, Run, RunDelivery, RunStatus
 from pypsa_app.backend.workdir.paths import project_dir
 from tests.support.git import mark_checkout
 from tests.support.jobs import drain_jobs
@@ -67,16 +67,16 @@ def add_live_run(
     status: RunStatus = RunStatus.RUNNING,
     *,
     backend=None,
-    published: bool | None = None,
+    delivery: RunDelivery = RunDelivery.NONE,
 ) -> Run:
-    """A committed run of `project`, optionally on `backend` and with `published`."""
+    """A committed run of `project`, optionally on `backend` and with `delivery`."""
     run = Run(
         id=uuid.uuid4(),
         project_id=project.id,
         backend_id=backend.id if backend is not None else None,
         workflow="wf",
         status=status,
-        published=published,
+        delivery=delivery,
     )
     db.add(run)
     db.commit()

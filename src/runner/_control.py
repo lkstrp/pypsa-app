@@ -32,7 +32,6 @@ HEARTBEAT_FILE = "heartbeat"
 CANCELLED_FILE = "cancelled"
 STORE_TOKEN_FILE = "store-token"  # noqa: S105 a file name
 SNAPSHOT_DIR = "snapshot"
-SNAPSHOT_ROWS_FILE = "snapshot.json"
 PROPOSAL_SCRIPT = "proposal.sh"
 PROPOSAL_FILE = "proposal.json"
 DELIVERED_FILE = "delivered.json"

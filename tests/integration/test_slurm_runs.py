@@ -123,7 +123,7 @@ def test_round_trip_and_rerun_are_both_clean(
     assert finished.status_code == 200, finished.text
     body = finished.json()
 
-    assert body["published"] is True, body
+    assert body["delivery"] == "done", body
     # The cluster has no checkout, so this is the hub's commit: the run folder's,
     # on top of the template's.
     assert body["git_sha"], body

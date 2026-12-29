@@ -46,6 +46,7 @@ from tests.support.fakes.exec_host import exec_host_over_asgi, exec_host_setting
 from tests.support.git import git
 from tests.support.pixi import write_fake_pixi
 from tests.support.runner import build_slurm_transport, wait_for_state
+from tests.support.settings import settings_override
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
@@ -104,6 +105,8 @@ def job(kind: str, workdir: Path) -> JobCreate:
 def _build_slurm_backend(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> ComputeBackend:
+    # Its jobs name a store the cluster reads itself, which is server mode.
+    settings_override(mode="server")
     transport, spec = build_slurm_transport(tmp_path, monkeypatch)
     return slurm_backend(transport, spec, "slurm")
 

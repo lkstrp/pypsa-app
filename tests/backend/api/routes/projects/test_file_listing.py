@@ -14,7 +14,7 @@ from pypsa_app.backend.api.routes.project_files import router
 from pypsa_app.backend.api.routes.projects import router as projects_router
 from pypsa_app.backend.api.routes.runs import router as runs_router
 from pypsa_app.backend.bucket.client import BucketUnavailableError
-from pypsa_app.backend.models import RunStatus
+from pypsa_app.backend.models import RunDelivery, RunStatus
 from pypsa_app.backend.workdir.paths import local_store, project_dir
 from runner.plugin.pypsa_app_snapshot._walk import save_state
 from tests.support.bucket import evict_local
@@ -389,8 +389,8 @@ def test_a_run_without_a_kept_version_does_not_differ(local, case: str) -> None:
         settings_override(mode="server")
     put_file(project, "out.csv", b"now")
     status = RunStatus.RUNNING if case == "live" else RunStatus.COMPLETED
-    published = False if case == "unpublished" else None
-    run = add_live_run(db, project, status, published=published)
+    delivery = RunDelivery.PENDING if case == "unpublished" else RunDelivery.NONE
+    run = add_live_run(db, project, status, delivery=delivery)
     if case != "dropped":
         path = "else.csv" if case == "other-path" else "out.csv"
         add_snapshot(db, project, {path: b"kept"}, version=1, run=run)

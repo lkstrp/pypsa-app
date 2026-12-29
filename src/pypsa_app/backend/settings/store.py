@@ -329,10 +329,12 @@ class StoreSettings(BaseModel):
     exclude_patterns: list[str] = Field(
         default=[],
         description=(
-            "Workdir path patterns excluded from every snapshot, as a JSON list "
-            "of fnmatch patterns. A pattern also excludes everything under a "
-            "matching directory, so `results` covers a whole directory. This is "
-            "the one way to keep paths out of the store."
+            "Workdir path patterns excluded from every snapshot and from what a "
+            "Slurm run sends and fetches, as a JSON list of fnmatch patterns. A "
+            "pattern also excludes everything under a matching directory, so "
+            "`results` covers a whole directory. This is "
+            "the one way to keep paths out of the store. The config and record the "
+            "app writes into a run's folder are never excluded."
         ),
         json_schema_extra={
             "scope": "both",

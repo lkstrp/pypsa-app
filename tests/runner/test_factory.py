@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from runner import (
+    BucketTransfer,
     LocalSpec,
     SlurmSpec,
     TransportError,
@@ -22,8 +23,10 @@ from runner.pixi import PixiLayout
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from runner import SiteTransfer
 
-def _site(tmp_path: Path):
+
+def _site(tmp_path: Path, transfer: SiteTransfer | None = None):
     return open_slurm_site(
         name="cluster",
         host="cluster.invalid",
@@ -32,10 +35,7 @@ def _site(tmp_path: Path):
         known_hosts=None,
         remote_root="/scratch/app",
         profile="fast",
-        roots=None,
-        hub_tier=None,
-        site_tier=None,
-        current_rows=None,
+        transfer=transfer or BucketTransfer(),
     )
 
 
@@ -85,3 +85,17 @@ def test_open_slurm_site_passes_a_refused_control_root_through(
 
     with pytest.raises(TransportError, match="refusing"):
         _site(tmp_path)
+
+
+async def test_open_slurm_site_names_the_mirror_as_the_transfer_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Named(BucketTransfer):
+        def mirror_name(self, workdir: str) -> str:
+            return f"named-{workdir.rsplit('/', 1)[-1]}"
+
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+
+    transport = _site(tmp_path, Named())
+
+    assert await transport.mirror("/hub/project") == "/scratch/app/named-project"

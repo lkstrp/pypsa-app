@@ -11,11 +11,9 @@ import asyncio
 import os
 import posixpath
 from pathlib import Path
-from typing import Any
 
 from pypsa_app.backend.services.runs.compute import (
-    ProposalState,
-    PulledProposal,
+    DeliveryAnswer,
     contained_path,
     require_valid_workdir,
 )
@@ -37,21 +35,13 @@ def _read_tail(resolved: str, limit: int) -> str | None:
 class HubMirror:
     """The execution root is the hub workdir itself."""
 
-    async def deliver_proposal(
+    async def deliver_results(
         self,
         job_id: str,  # noqa: ARG002 matches Mirror interface
         workdir: str,  # noqa: ARG002 matches Mirror interface
-    ) -> ProposalState | PulledProposal:
+    ) -> DeliveryAnswer:
         """Return 'none', since a hub run has no cluster to propose from."""
         return "none"
-
-    async def mark_delivered(
-        self,
-        job_id: str,
-        workdir: str,
-        document: dict[str, Any],
-    ) -> None:
-        """Mark nothing: a hub run has no cluster-side proposal to mark."""
 
     @property
     def shares_storage(self) -> bool:
