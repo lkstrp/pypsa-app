@@ -11,7 +11,12 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from recordstats.limits import MAX_PATTERN_LENGTH
+from recordstats.limits import (
+    MAX_BUS_CARRIERS,
+    MAX_FILTER_VALUES,
+    MAX_OPTION_VALUES,
+    MAX_PATTERN_LENGTH,
+)
 
 type Step = Literal["all", "M", "W", "D", "snapshot"]
 
@@ -49,19 +54,27 @@ CostType = Literal[
 ]
 
 
+_Value = Annotated[str, Field(max_length=MAX_PATTERN_LENGTH)]
+_Values = Annotated[list[_Value], Field(max_length=MAX_FILTER_VALUES)]
+_Options = Annotated[list[_Value], Field(max_length=MAX_OPTION_VALUES)]
+
+
 class StatisticsFilters(BaseModel):
     """Which assets a statistic counts."""
 
     model_config = ConfigDict(extra="forbid")
 
-    carrier: str | list[str] | None = None
+    carrier: _Value | _Values | None = None
     bus_carrier: (
-        Annotated[str, Field(max_length=MAX_PATTERN_LENGTH)]
-        | list[Annotated[str, Field(max_length=MAX_PATTERN_LENGTH)]]
+        _Value | Annotated[list[_Value], Field(max_length=MAX_BUS_CARRIERS)] | None
+    ) = None
+    at_port: (
+        int
+        | Annotated[list[int], Field(max_length=MAX_OPTION_VALUES)]
+        | Literal["all"]
         | None
     ) = None
-    at_port: int | list[int] | Literal["all"] | None = None
-    components: list[str] | None = None
+    components: _Options | None = None
 
 
 class SnapshotWindow(BaseModel):
@@ -82,7 +95,7 @@ class StatisticsParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     metric: Metric = Field(description="The statistic to compute.")
-    groupby: list[str] | Literal[False] | None = Field(
+    groupby: _Options | Literal[False] | None = Field(
         default=None,
         description=(
             "Grouping columns from bus, bus_carrier, carrier, country, location, "
@@ -109,7 +122,9 @@ class StatisticsParams(BaseModel):
         default=False, description="Capacity metrics only: count storage units."
     )
     cost_types: list[CostType] | None = Field(
-        default=None, description="opex and system_cost only: cost types to count."
+        default=None,
+        max_length=MAX_OPTION_VALUES,
+        description="opex and system_cost only: cost types to count.",
     )
     direction: Literal["supply", "withdrawal", "both", "input", "output"] | None = (
         Field(

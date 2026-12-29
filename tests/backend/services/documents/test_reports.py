@@ -11,10 +11,10 @@ from pypsa_app.backend.errors import ForbiddenError, UnprocessableError
 from pypsa_app.backend.models import ProjectRole
 from pypsa_app.backend.schemas.directive import cite_directive
 from pypsa_app.backend.schemas.documents import (
-    REPORT_TEXT_MAX,
     ChartBody,
     ReportBody,
 )
+from pypsa_app.backend.schemas.limits import DOCUMENT_TEXT_MAX
 from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.services.documents import reports, service
 from tests.support.users import add_project, add_user, editor_access
@@ -102,7 +102,7 @@ def test_an_edit_that_changes_nothing_adds_no_version(
         ("aa aa", "aa", r"not unique in the report \(2 matches\)"),
         ("aaa", "aa", r"not unique in the report \(2 matches\)"),
         ("alpha", "", "not found"),
-        ("alpha", "x" * (REPORT_TEXT_MAX + 1), "characters"),
+        ("alpha", "x" * (DOCUMENT_TEXT_MAX + 1), "characters"),
     ],
     ids=["absent", "twice", "overlapping", "empty-on-text", "too-long"],
 )
@@ -128,12 +128,12 @@ def test_an_empty_old_writes_into_an_empty_report(db: Session, access: Access) -
 def test_an_edit_that_grows_past_the_limit_is_refused(
     db: Session, access: Access
 ) -> None:
-    doc = make(db, access, "R", "x" + "a" * (REPORT_TEXT_MAX - 1))
+    doc = make(db, access, "R", "x" + "a" * (DOCUMENT_TEXT_MAX - 1))
 
     with pytest.raises(UnprocessableError, match="markdown"):
         reports.edit_text(db, access, doc, "x", "bb")
 
-    assert len(text_of(db, access, doc)) == REPORT_TEXT_MAX
+    assert len(text_of(db, access, doc)) == DOCUMENT_TEXT_MAX
 
 
 def test_edit_text_needs_an_editor(db: Session, access: Access) -> None:

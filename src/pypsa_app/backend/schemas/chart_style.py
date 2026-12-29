@@ -4,7 +4,7 @@ import json
 import math
 import re
 from pathlib import Path
-from typing import Any, Literal, Self, cast
+from typing import Annotated, Any, Literal, Self, cast
 
 from pydantic import (
     BaseModel,
@@ -19,6 +19,7 @@ from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema
 
 from pypsa_app.backend.schemas.json_value import JsonValue
+from pypsa_app.backend.schemas.limits import LIST_MAX, Name, json_bytes
 
 __all__ = [
     "AxesStyle",
@@ -78,7 +79,7 @@ class StyleLine(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    value: float | str = Field(
+    value: float | Name = Field(
         description="Where the line sits; a string (a category or timestamp) "
         "only on axis `x`."
     )
@@ -95,7 +96,7 @@ class ChartStyle(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    colors: dict[str, str] = Field(
+    colors: dict[Name, Annotated[str, Field(max_length=64)]] = Field(
         default_factory=dict,
         max_length=24,
         description="Series name to colour: a CSS name, #hex, rgb() or hsl().",
@@ -106,7 +107,7 @@ class ChartStyle(BaseModel):
     sort: Literal["asc", "desc", "alpha"] | None = Field(
         default=None, description="Order of the categories: by value or by name."
     )
-    series_order: list[str] = Field(
+    series_order: list[Name] = Field(
         default_factory=list,
         max_length=24,
         description="Series names in the order to draw them; others follow.",
@@ -145,8 +146,9 @@ class Presentation(BaseModel):
         description="Presentation knobs: colours, axis range or log scale, sort, "
         "series order, legend, height and reference lines.",
     )
-    echarts: dict[str, JsonValue] | None = Field(
+    echarts: dict[Name, JsonValue] | None = Field(
         default=None,
+        max_length=LIST_MAX,
         description="An ECharts option patch merged over the drawn chart, for what "
         "`style` cannot say. Only allowlisted paths (series styling by series name, "
         "axis names and bounds, grid margins, animation); anything else is refused "
@@ -257,9 +259,7 @@ def _leaf_error(rule: Any, value: Any) -> str | None:
 
 def check_patch(patch: dict[str, Any]) -> None:
     """Raise `ValueError` naming the first path of `patch` the allowlist refuses."""
-    size = len(
-        json.dumps(patch, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    )
+    size = json_bytes(patch)
     if size > _ALLOWLIST["max_bytes"]:
         msg = f"echarts: patch is {size} bytes, the cap is {_ALLOWLIST['max_bytes']}"
         raise ValueError(msg)

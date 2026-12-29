@@ -15,7 +15,12 @@ from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.documents import service as documents
 from pypsa_app.backend.services.documents import store
-from pypsa_app.backend.services.documents.kinds import KINDS, NAME_MAX, name_after
+from pypsa_app.backend.services.documents.kinds import (
+    KINDS,
+    NAME_MAX,
+    checked_body,
+    name_after,
+)
 from pypsa_app.backend.services.documents.report_uses import report_uses
 from pypsa_app.backend.services.pointers.resolve import resolve_chart
 from pypsa_app.backend.services.pointers.uses import uses_of
@@ -236,8 +241,10 @@ def _add(
     """Add a chart document holding `body`, named after the chart it stands in for."""
     project_id = access.project.id
     name = source.title
-    before = ChartBody(definition=source.definition, caption=source.caption)
-    if source.document_id is not None:
+    if source.document_id is None:
+        # Unchecked, as a line being repaired may fail the check and this only names it.
+        before = ChartBody(definition=source.definition)
+    else:
         # The name follows the newest version, which a pin may be behind.
         name = store.get(db, project_id, source.document_id, "chart").name
         newest = store.current(db, [source.document_id])[source.document_id]
@@ -277,8 +284,7 @@ def _repoint(  # noqa: PLR0913 - one keyword per part of the rewrite
             markdown = recite(
                 markdown, directive_id, address, frame=frame, recaption=recaption
             )
-        body = ReportBody(markdown=markdown)
-        KINDS["report"].check(body)
+        body = checked_body("report", {"markdown": markdown})
         documents.write_version(db, access, report, body, message_id=message_id)
         written.setdefault(report_id, "edited")
 
@@ -294,7 +300,12 @@ def _move_off_slot(
     shown = plan.shown
     document_id = shown.document_id
     if document_id is None:
-        before = ChartBody(definition=shown.definition, caption=shown.caption)
+        before = cast(
+            "ChartBody",
+            checked_body(
+                "chart", {"definition": shown.definition, "caption": shown.caption}
+            ),
+        )
         document_id = _add(
             db, access, shown, before, written=written, message_id=message_id
         ).id

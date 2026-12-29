@@ -17,6 +17,7 @@ from pypsa_app.backend.schemas.directive import chart_directive
 from pypsa_app.backend.schemas.documents import ReportDocumentResponse
 from tests.backend.api.routes.projects.helpers import add_run, add_session
 from tests.support.documents import add_report
+from tests.support.statements import captured_statements
 from tests.support.users import (
     add_project,
     add_user,
@@ -166,3 +167,14 @@ REPORT_NETWORKS: list[tuple[str, list[str]]] = [
         ["inline.record", "figured.record"],
     ),
 ]
+
+
+def test_contents_leaves_the_run_arguments_unread(app: FastAPI, db: Session) -> None:
+    project = add_project(db, admin_user(db))
+    run = add_run(db, project)
+
+    with captured_statements() as statements:
+        res = TestClient(app).get(f"/projects/{project.id}/contents")
+
+    assert [r["id"] for r in res.json()["runs"]] == [str(run.id)]
+    assert statements.touching("snakemake_args") == []

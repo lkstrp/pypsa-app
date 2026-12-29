@@ -10,6 +10,10 @@ from pypsa_app.backend.models import ProjectRole, RunStatus
 from pypsa_app.backend.schemas.agent import AgentSessionSummary
 from pypsa_app.backend.schemas.auth import UserPublicResponse
 from pypsa_app.backend.schemas.common import ListMeta, name_not_blank
+from pypsa_app.backend.schemas.limits import Name, Note
+
+# A directory on the local disk, an absolute path can exceed ``PATH_MAX``.
+LOCAL_PATH_MAX = 4_096
 
 
 class ProjectResponse(BaseModel):
@@ -52,9 +56,9 @@ class ProjectCreate(BaseModel):
     null binds none (a general-only project).
     """
 
-    name: str | None = Field(default=None, min_length=1, max_length=255)
-    description: str | None = None
-    model: str | None = None
+    name: Name | None = Field(default=None, min_length=1)
+    description: Note | None = None
+    model: Name | None = None
 
     _name_not_blank = field_validator("name")(name_not_blank)
 
@@ -66,8 +70,8 @@ class ProjectUpdate(BaseModel):
     model_fields_set rather than testing for None.
     """
 
-    name: str | None = Field(default=None, min_length=1, max_length=255)
-    description: str | None = None
+    name: Name | None = Field(default=None, min_length=1)
+    description: Note | None = None
     instance_visible: bool | None = None
 
     _name_not_blank = field_validator("name")(name_not_blank)
@@ -134,7 +138,7 @@ class ProjectOpenFileRequest(BaseModel):
     Synchronous, the file must be an existing `.nc`, `.h5` or `.xlsx`.
     """
 
-    path: str = Field(min_length=1)
+    path: str = Field(min_length=1, max_length=LOCAL_PATH_MAX)
 
 
 class ProjectRegisterRequest(BaseModel):
@@ -143,7 +147,7 @@ class ProjectRegisterRequest(BaseModel):
     Synchronous, the directory must already be a git checkout.
     """
 
-    path: str = Field(min_length=1)
+    path: str = Field(min_length=1, max_length=LOCAL_PATH_MAX)
 
 
 class DirectoryEntry(BaseModel):

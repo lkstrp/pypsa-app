@@ -809,3 +809,29 @@ def test_unrelated_live_edit_is_not_refused_over_missing_smtp(app: FastAPI, db) 
     res = client.put(f"{url}/runs.worker_runs", json={"value": 5})
 
     assert res.status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("field", "limit"), [("api_key", 4096), ("base_url", 2048)], ids=["key", "url"]
+)
+def test_a_connection_value_over_its_limit_is_422(
+    local_app: TestClient, endpoint: FakeEndpoint, field: str, limit: int
+) -> None:
+    head = f"{endpoint.url}/" if field == "base_url" else "sk-"
+    value = head + "k" * (limit - len(head))
+    url = f"{API}/settings/agent-llm"
+
+    assert local_app.put(url, json={field: value}).status_code == 200
+    assert local_app.put(url, json={field: value + "k"}).status_code == 422
+    assert local_app.post(f"{url}/test", json={field: value + "k"}).status_code == 422
+
+
+@pytest.mark.parametrize(("length", "status"), [(512, 200), (513, 422)])
+def test_a_model_id_takes_at_most_512_characters(
+    env_app: TestClient, length: int, status: int
+) -> None:
+    res = env_app.patch(
+        f"{API}/settings/agent-models", json={"id": "m" * length, "enabled": True}
+    )
+
+    assert res.status_code == status, res.text

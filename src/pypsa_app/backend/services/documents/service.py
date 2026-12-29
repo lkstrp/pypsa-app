@@ -6,7 +6,6 @@ import logging
 import uuid
 from typing import TYPE_CHECKING, Any, cast
 
-from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 
 from pypsa_app.backend.errors import (
@@ -32,12 +31,18 @@ from pypsa_app.backend.services.boards.undo import take_back
 from pypsa_app.backend.services.documents import reports, responses, store
 from pypsa_app.backend.services.documents.citations import settle
 from pypsa_app.backend.services.documents.holders import HOLDERS
-from pypsa_app.backend.services.documents.kinds import KINDS, NAME_MAX, name_after
+from pypsa_app.backend.services.documents.kinds import (
+    KINDS,
+    NAME_MAX,
+    checked_body,
+    name_after,
+)
 from pypsa_app.backend.services.documents.report_uses import report_uses
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
 
+    from pydantic import BaseModel
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.schemas.address import Address
@@ -92,19 +97,6 @@ def _checked_name(name: str) -> str:
     return name
 
 
-def _checked_body(kind: DocumentKind, body: BaseModel | Mapping[str, Any]) -> BaseModel:
-    """Return ``body`` as the kind's model, after the kind's check."""
-    spec = KINDS[kind]
-    if not isinstance(body, spec.body):
-        try:
-            body = spec.body.model_validate(body)
-        except ValidationError as exc:
-            msg = f"Invalid {kind} body: {exc.errors(include_url=False)[0]['msg']}"
-            raise UnprocessableError(msg) from exc
-    spec.check(body)
-    return body
-
-
 def _current(db: Session, document: Document) -> DocumentVersion:
     return store.current(db, [document.id])[document.id]
 
@@ -131,24 +123,29 @@ def create(
             msg = f"A {kind} needs a body."
             raise UnprocessableError(msg)
         body = empty()
-    checked = _checked_body(kind, body)
+    checked = checked_body(kind, body)
     if name is None and (name := KINDS[kind].derived_name(checked)) is None:
         msg = f"A {kind} needs a name."
         raise UnprocessableError(msg)
     _checked_name(name)
     store.hold_message(db, message_id)
-    if isinstance(checked, ReportBody):
-        checked = settle(db, access, checked, previous=None, message_id=message_id)
-    document = store.add(
-        db,
-        access.project.id,
-        kind,
-        name,
-        checked,
-        author_id=access.user.id,
-        message_id=message_id,
-        listed=listed,
-    )
+    try:
+        if isinstance(checked, ReportBody):
+            checked = settle(db, access, checked, previous=None, message_id=message_id)
+        document = store.add(
+            db,
+            access.project.id,
+            kind,
+            name,
+            checked,
+            author_id=access.user.id,
+            message_id=message_id,
+            listed=listed,
+        )
+    except Exception:
+        # The charts a report's lines added go with it.
+        db.rollback()
+        raise
     db.commit()
     logger.info(
         "Document created",
@@ -230,7 +227,7 @@ def list_documents(
             )
         )
     )
-    newest = store.current(db, [d.id for d in found])
+    newest = store.current(db, [d.id for d in found], bodies=False)
     found.sort(key=lambda d: (newest[d.id].created_at, d.created_at), reverse=True)
     return responses.list_items(db, access, found, newest)
 
@@ -264,7 +261,7 @@ def save(  # noqa: PLR0913 - one keyword per thing a save can carry
     kind = stored
     if name is not None:
         _checked_name(name)
-    checked = None if body is None else _checked_body(kind, body)
+    checked = None if body is None else checked_body(kind, body)
     store.hold_message(db, message_id)
     document = store.lock(db, document_id)
     newest = _current(db, document)
@@ -384,18 +381,18 @@ def restore(
             previous=ReportBody.model_validate(newest.body),
             message_id=None,
         )
+    saved = newest
     try:
         for holder in HOLDERS:
             holder.check(db, access, document.id, restored)
+        if store.dump(restored) != newest.body:
+            document.name = name_after(
+                kind, document.name, spec.model_validate(newest.body), restored
+            )
+            saved = store.append(db, document, restored, author_id=access.user.id)
     except Exception:
         db.rollback()
         raise
-    saved = newest
-    if store.dump(restored) != newest.body:
-        document.name = name_after(
-            kind, document.name, spec.model_validate(newest.body), restored
-        )
-        saved = store.append(db, document, restored, author_id=access.user.id)
     db.commit()
     return responses.response(db, access, document, saved)
 

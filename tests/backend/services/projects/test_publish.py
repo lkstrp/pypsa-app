@@ -11,7 +11,7 @@ import pytest
 import sqlalchemy as sa
 
 from pypsa_app.backend.database import get_engine, new_session
-from pypsa_app.backend.errors import BlobGoneError
+from pypsa_app.backend.errors import BlobGoneError, UnprocessableError
 from pypsa_app.backend.models import (
     Job,
     Run,
@@ -25,8 +25,10 @@ from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.projects.workdir import upload_workdir_file
 from pypsa_app.backend.services.store import snapshots
 from pypsa_app.backend.services.store.snapshots import current_files
+from pypsa_app.backend.services.store.tier import durable_tier
 from pypsa_app.backend.workdir import history
 from pypsa_app.backend.workdir.paths import project_dir
+from runner.plugin.pypsa_app_snapshot import FileRow, Header
 from tests.support.git import git
 from tests.support.hubstore import hub_bucket
 from tests.support.users import editor_access
@@ -471,3 +473,21 @@ def test_a_registered_publish_records_the_commit_of_the_app_ref(
         "a.txt": True,
         "b.txt": True,
     }
+
+
+def test_a_publish_of_too_many_files_is_refused_with_a_sentence(world) -> None:
+    db, project, _ = world
+    store = hub.HubStore(lambda: contextlib.nullcontext(db), durable_tier(), project.id)
+    row = FileRow(path="a", hash="a" * 64, size=0, mtime_ns=0, mode=0o644)
+    files = [row] * 100_001
+
+    with pytest.raises(UnprocessableError, match=r"invalid snapshot files: .*100000"):
+        store.publish(Header(version=None, base_version=0), files, [])
+
+
+def test_a_publish_refused_as_a_whole_says_why(world) -> None:
+    db, project, _ = world
+    store = hub.HubStore(lambda: contextlib.nullcontext(db), durable_tier(), project.id)
+
+    with pytest.raises(UnprocessableError, match=r"^invalid snapshot: .*base_version"):
+        store.publish(Header(version=None, base_version=None), [], [])

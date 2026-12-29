@@ -10,8 +10,9 @@ from sqlalchemy import false, func, or_, select, tuple_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import defer
 
-from pypsa_app.backend.errors import NotFoundError
+from pypsa_app.backend.errors import NotFoundError, UnprocessableError
 from pypsa_app.backend.models import AgentMessage, Document, DocumentVersion, utcnow
+from pypsa_app.backend.schemas.limits import json_bytes
 from pypsa_app.backend.services.documents.kinds import KINDS
 
 if TYPE_CHECKING:
@@ -38,6 +39,8 @@ __all__ = [
     "versions_of",
 ]
 
+# The stored JSON of one version, whatever the kind.
+DOCUMENT_BYTES_MAX = 1024 * 1024
 # An autosave replaces the autosave before it while both sit inside this window.
 THIN_WINDOW = timedelta(minutes=10)
 _SLUG_MAX = 240
@@ -49,6 +52,15 @@ _NUMBER_MAX = 2**31 - 1
 def dump(body: BaseModel) -> dict[str, Any]:
     """Return the JSON form of a body, as stored."""
     return body.model_dump(mode="json")
+
+
+def _sized(kind: str, body: BaseModel) -> dict[str, Any]:
+    """Return the body to store, refusing one over the size cap."""
+    stored = dump(body)
+    if json_bytes(stored) > DOCUMENT_BYTES_MAX:
+        msg = f"A {kind} can be at most 1 MiB as JSON."
+        raise UnprocessableError(msg)
+    return stored
 
 
 def _slug_base(name: str) -> str:
@@ -91,6 +103,7 @@ def add(  # noqa: PLR0913 - one keyword per column a new document takes
 
     A report's slug derives from its name, suffixed on a collision in the project.
     """
+    stored = _sized(kind, body)
     base = _slug_base(name) if KINDS[kind].slugged else None
     # pysqlite begins a transaction only before a write, and a savepoint that opens
     # one itself commits on release, out of reach of the caller's rollback.
@@ -115,7 +128,7 @@ def add(  # noqa: PLR0913 - one keyword per column a new document takes
                 DocumentVersion(
                     document_id=document.id,
                     number=1,
-                    body=dump(body),
+                    body=stored,
                     author_id=author_id,
                     by_assistant=message_id is not None,
                     message_id=message_id,
@@ -164,8 +177,13 @@ def set_listed(
     )
 
 
-def current(db: Session, ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, DocumentVersion]:
-    """Return the highest version of each document in ``ids``."""
+def current(
+    db: Session, ids: Sequence[uuid.UUID], *, bodies: bool = True
+) -> dict[uuid.UUID, DocumentVersion]:
+    """Return the highest version of each document in ``ids``.
+
+    Without ``bodies`` they stay unread, and reading one raises.
+    """
     if not ids:
         return {}
     newest = (
@@ -174,13 +192,14 @@ def current(db: Session, ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, DocumentVe
         .group_by(DocumentVersion.document_id)
         .subquery()
     )
-    rows = db.scalars(
-        select(DocumentVersion).join(
-            newest,
-            (DocumentVersion.document_id == newest.c.document_id)
-            & (DocumentVersion.number == newest.c.n),
-        )
+    query = select(DocumentVersion).join(
+        newest,
+        (DocumentVersion.document_id == newest.c.document_id)
+        & (DocumentVersion.number == newest.c.n),
     )
+    if not bodies:
+        query = query.options(defer(DocumentVersion.body, raiseload=True))
+    rows = db.scalars(query)
     return {v.document_id: v for v in rows}
 
 
@@ -324,6 +343,7 @@ def append(
 
     A message marks the version as made by the assistant. Numbers are never reused.
     """
+    stored = _sized(document.kind, body)
     newest = db.scalars(
         select(DocumentVersion)
         .where(DocumentVersion.document_id == document.id)
@@ -335,7 +355,7 @@ def append(
     version = DocumentVersion(
         document_id=document.id,
         number=newest.number + 1,
-        body=dump(body),
+        body=stored,
         author_id=author_id,
         by_assistant=message_id is not None,
         message_id=message_id,

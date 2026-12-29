@@ -1430,3 +1430,40 @@ def test_a_stale_session_proposal_with_new_refs_moves_the_git_state(
         "k": True,
         "n": True,
     }
+
+
+@pytest.mark.parametrize(
+    ("fields", "status"),
+    [
+        ({"pinned_ref": "r" * 255}, 200),
+        ({"pinned_ref": "r" * 256}, 422),
+        ({"origin_url": "u" * 2048}, 200),
+        ({"origin_url": "u" * 2049}, 422),
+        ({"tracked_links": {"k" * 512: "t"}}, 200),
+        ({"tracked_links": {"k" * 513: "t"}}, 422),
+        ({"tracked_links": {"k": "t" * 1025}}, 422),
+        ({"held": ["h" * 513]}, 422),
+    ],
+    ids=[
+        "ref-at",
+        "ref-over",
+        "origin-at",
+        "origin-over",
+        "link-path-at",
+        "link-path-over",
+        "link-target-over",
+        "held-over",
+    ],
+)
+def test_snapshot_git_fields_have_size_limits(
+    client: TestClient,
+    project: Project,
+    editor: dict[str, str],
+    fields: dict[str, object],
+    status: int,
+) -> None:
+    body = _body(1, [_entry("a", b"a")], **fields)
+
+    res = client.post(_url(project), json=body, headers=editor)
+
+    assert res.status_code == status, res.text[:500]

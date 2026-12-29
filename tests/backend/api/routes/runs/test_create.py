@@ -527,6 +527,45 @@ def test_allowed_snakemake_args_are_stored_raw(
     assert _stored_run(res.json()["id"]).snakemake_args == args
 
 
+def test_snakemake_args_at_the_limits_are_stored(
+    app: FastAPI, db: Session, tmp_path: Path
+) -> None:
+    project, client = _layout_project(app, db, tmp_path, None)
+    args = ["a" * 1000] * 100
+
+    res = client.post(
+        "/runs/",
+        headers=JSON,
+        json={"project_id": str(project.id), "snakemake_args": args},
+    )
+
+    assert res.status_code == 201, res.text
+    assert _stored_run(res.json()["id"]).snakemake_args == args
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"snakemake_args": ["a"] * 101},
+        {"snakemake_args": ["a" * 1001]},
+        {"configfile": "c" * 513},
+    ],
+    ids=["101 args", "arg of 1001", "configfile of 513"],
+)
+def test_a_run_body_over_a_limit_is_refused(
+    app: FastAPI, db: Session, tmp_path: Path, extra: dict
+) -> None:
+    project, client = _layout_project(app, db, tmp_path, None)
+
+    res = client.post(
+        "/runs/", headers=JSON, json={"project_id": str(project.id), **extra}
+    )
+
+    assert res.status_code == 422, res.text
+    assert res.json()["detail"][0]["type"] in {"too_long", "string_too_long"}
+    assert db.scalars(select(Run).where(Run.project_id == project.id)).all() == []
+
+
 def test_create_in_unknown_project_is_404(app: FastAPI, db: Session) -> None:
     authenticate_as(app, add_user(db))
 

@@ -5,10 +5,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.main import create_app
-from pypsa_app.backend.settings import API_V1_PREFIX
+from pypsa_app.backend.settings import API_V1_PREFIX, Settings
 from tests.support.settings import merged, settings_override
+from tests.support.worker import IdleWorker
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from fastapi import FastAPI
 
 # Server mode needs both URLs, but nothing connects until lifespan.
@@ -45,6 +48,34 @@ def build_authenticated(**overrides: object) -> FastAPI:
             overrides,
         )
     )
+
+
+def build_both_modes(root: Path) -> dict[str, FastAPI]:
+    """The app of each mode with its optional routes on, so its schema is whole.
+
+    `root` receives the backends file the server's run routes need.
+    """
+    backends = root / "backends.yaml"
+    backends.write_text(
+        "backends:\n"
+        "  - name: cluster\n"
+        "    type: slurm-ssh\n"
+        "    host: cluster.invalid\n"
+        "    user: runner\n"
+        "    key_path: /keys/id_ed25519\n"
+        "    known_hosts: /keys/known_hosts\n"
+        "    remote_root: /scratch/pypsa-app\n"
+    )
+    server = build_authenticated(
+        auth={
+            "oidc_issuer_url": "https://idp.example.com",
+            "oidc_client_id": "client",
+            "oidc_client_secret": "secret",
+        },
+        runs={"backends_file": str(backends)},
+    )
+    local = create_app(Settings(mode="local"), worker_factory=IdleWorker)
+    return {"server": server, "local": local}
 
 
 def paths(app: FastAPI) -> set[str]:

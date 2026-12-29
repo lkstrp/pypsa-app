@@ -346,3 +346,13 @@ def test_an_oversized_sankey_is_a_422(
     res = TestClient(app).post("/charts/render", json=body)
     assert res.status_code == 422, res.text
     assert "limit" in res.text
+
+
+def test_a_network_id_over_512_characters_is_422(app: FastAPI, db: Session) -> None:
+    owner = add_user(db)
+    project = add_project(db, owner)
+    authenticate_as(app, owner)
+
+    res = TestClient(app).post("/charts/render", json=_body(project, ["a" * 513]))
+
+    assert res.status_code == 422, res.text

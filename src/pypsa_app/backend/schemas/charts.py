@@ -28,7 +28,15 @@ from pypsa_app.backend.schemas.chart_inputs import (
 )
 from pypsa_app.backend.schemas.chart_style import Presentation, refuse_off_form
 from pypsa_app.backend.schemas.compare_rules import check_compare_rules
-from recordstats import MAX_PATTERN_LENGTH, Metric, SnapshotWindow, StatisticsParams
+from pypsa_app.backend.schemas.limits import Items, Name, PathText
+from recordstats import (
+    MAX_BUS_CARRIERS,
+    MAX_FILTER_VALUES,
+    MAX_PATTERN_LENGTH,
+    Metric,
+    SnapshotWindow,
+    StatisticsParams,
+)
 
 MAX_NETWORKS = 8
 MAX_MEMBERS = 12
@@ -89,15 +97,19 @@ __all__ = [
 ]
 
 
+_Carrier = Annotated[str, Field(max_length=MAX_PATTERN_LENGTH)]
+_Carriers = Annotated[list[_Carrier], Field(max_length=MAX_FILTER_VALUES)]
+
+
 class AttributeQuery(BaseModel):
     """A component attribute, over members (bar) or time (line, heatmap)."""
 
     model_config = ConfigDict(extra="forbid")
 
-    component: str = Field(
+    component: Name = Field(
         min_length=1, description="Component type, e.g. Generator, Link, Bus."
     )
-    attribute: str = Field(
+    attribute: Name = Field(
         min_length=1,
         description="A numeric attribute of the component: static, input or output.",
     )
@@ -116,7 +128,7 @@ class DispatchQuery(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    carrier: str | None = Field(
+    carrier: Name | None = Field(
         default=None,
         description="The carrier to draw. Unset, storage picks the one that cycles "
         "most and generator draws every technology that feeds the power buses.",
@@ -141,10 +153,7 @@ class CapacityMapQuery(BaseModel):
         default="optimal_capacity",
         description="optimal_capacity needs a solved network.",
     )
-    carrier: (
-        Annotated[list[Annotated[str, Field(max_length=255)]], Field(max_length=200)]
-        | None
-    ) = Field(
+    carrier: Annotated[list[Name], Field(max_length=200)] | None = Field(
         default=None,
         description="Keep only these carriers, at most 200; unset keeps all.",
     )
@@ -286,8 +295,8 @@ class StatisticsChart(Presentation):
     source: Literal["statistics"]
     form: StatisticsForm = "bar"
     query: StatisticsParams
-    networks: list[str] = Field(min_length=1, max_length=MAX_NETWORKS)
-    facet: str | None = Field(
+    networks: list[PathText] = Field(min_length=1, max_length=MAX_NETWORKS)
+    facet: Name | None = Field(
         default=None,
         description="Split into small multiples, one panel per value of `network` "
         "or a groupby column; `sector` reads bus_carrier as its sector, one "
@@ -336,17 +345,15 @@ class CompareQuery(BaseModel):
         "`system_cost`.",
     )
     bus_carrier: (
-        Annotated[str, Field(max_length=MAX_PATTERN_LENGTH)]
-        | list[Annotated[str, Field(max_length=MAX_PATTERN_LENGTH)]]
-        | None
+        _Carrier | Annotated[list[_Carrier], Field(max_length=MAX_BUS_CARRIERS)] | None
     ) = Field(default=None, description="Keep only these bus carriers.")
-    carrier: str | list[str] | None = Field(
+    carrier: _Carrier | _Carriers | None = Field(
         default=None, description="Keep only these carriers."
     )
-    sector: list[Sector] | None = Field(
+    sector: Items[Sector] | None = Field(
         default=None, description="Keep only these sectors."
     )
-    components: list[str] | None = Field(
+    components: Items[Name] | None = Field(
         default=None, description="Keep only these component types."
     )
     direction: Literal["supply", "withdrawal", "both"] | None = Field(
@@ -362,7 +369,7 @@ class CompareQuery(BaseModel):
         "`percent_change` against the reference (delta and dots only), the "
         "percentage taken of the reference's net total.",
     )
-    reference: str | None = Field(
+    reference: PathText | None = Field(
         default=None,
         description="The member's record path that changes are measured "
         "against; the first member by default.",
@@ -412,9 +419,10 @@ class CompareChart(Presentation):
     source: Literal["compare"]
     form: CompareForm = "stacked"
     query: CompareQuery = Field(default_factory=CompareQuery)
-    networks: list[str] = Field(min_length=2, max_length=MAX_MEMBERS)
-    labels: dict[str, str] | None = Field(
+    networks: list[PathText] = Field(min_length=2, max_length=MAX_MEMBERS)
+    labels: dict[PathText, Name] | None = Field(
         default=None,
+        max_length=MAX_MEMBERS,
         description="Display names of members by network id; a member missing "
         "here keeps its record name.",
     )
@@ -466,7 +474,7 @@ class AttributeChart(Presentation):
     source: Literal["attribute"]
     form: Literal["bar", "line", "heatmap"] = "bar"
     query: AttributeQuery
-    networks: list[str] = Field(min_length=1, max_length=1)
+    networks: list[PathText] = Field(min_length=1, max_length=1)
 
 
 class DispatchChart(Presentation):
@@ -499,7 +507,7 @@ class DispatchChart(Presentation):
     source: Literal["dispatch"]
     form: DispatchForm = "storage"
     query: DispatchQuery
-    networks: list[str] = Field(min_length=1, max_length=1)
+    networks: list[PathText] = Field(min_length=1, max_length=1)
 
     @model_validator(mode="after")
     def _check_layout(self) -> Self:
@@ -528,7 +536,7 @@ class SankeyChart(Presentation):
     source: Literal["sankey"]
     form: Literal["sankey"] = "sankey"
     query: SankeyQuery = SankeyQuery()
-    networks: list[str] = Field(min_length=1, max_length=1)
+    networks: list[PathText] = Field(min_length=1, max_length=1)
 
 
 class CostTreemapChart(Presentation):
@@ -550,7 +558,7 @@ class CostTreemapChart(Presentation):
     source: Literal["cost_treemap"]
     form: Literal["cost_treemap"] = "cost_treemap"
     query: CostTreemapQuery = CostTreemapQuery()
-    networks: list[str] = Field(min_length=1, max_length=1)
+    networks: list[PathText] = Field(min_length=1, max_length=1)
 
 
 class CapacityMapChart(Presentation):
@@ -574,7 +582,7 @@ class CapacityMapChart(Presentation):
     source: Literal["capacity_map"]
     form: Literal["capacity_map"] = "capacity_map"
     query: CapacityMapQuery = CapacityMapQuery()
-    networks: list[str] = Field(min_length=1, max_length=1)
+    networks: list[PathText] = Field(min_length=1, max_length=1)
 
 
 class ConversionGraphChart(Presentation):
@@ -597,7 +605,7 @@ class ConversionGraphChart(Presentation):
     source: Literal["conversion_graph"]
     form: Literal["conversion_graph"] = "conversion_graph"
     query: ConversionGraphQuery = ConversionGraphQuery()
-    networks: list[str] = Field(min_length=1, max_length=1)
+    networks: list[PathText] = Field(min_length=1, max_length=1)
 
 
 class GridChart(Presentation):
@@ -706,7 +714,7 @@ class TableChart(Presentation):
     files: list[ProjectPath] = Field(min_length=1, max_length=1)
 
     _distinct_files = field_validator("files")(refuse_duplicate_files)
-    facet: str | None = Field(
+    facet: Name | None = Field(
         default=None,
         description="Split into small multiples, one panel per value of a column.",
     )

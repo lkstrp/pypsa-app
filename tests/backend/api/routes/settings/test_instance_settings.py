@@ -260,3 +260,34 @@ class TestAuthorization:
 
         anonymous(app)
         assert TestClient(app).request(method, path, json=body).status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "status"),
+    [
+        ("app.map_style_url", "https://" + "a" * (32_000 - 8), 200),
+        ("app.map_style_url", "https://" + "a" * (32_001 - 8), 422),
+        ("store.file_host_code_hosts", ["example.org"] * 1000, 200),
+        ("store.file_host_code_hosts", ["example.org"] * 1001, 422),
+        ("billing.backend_core_hour_rates", {f"b{i}": 1 for i in range(1000)}, 200),
+        ("billing.backend_core_hour_rates", {f"b{i}": 1 for i in range(1001)}, 422),
+        ("billing.backend_core_hour_rates", {"b" * 255: 1}, 200),
+        ("billing.backend_core_hour_rates", {"b" * 256: 1}, 422),
+    ],
+    ids=[
+        "string-at",
+        "string-over",
+        "list-at",
+        "list-over",
+        "map-at",
+        "map-over",
+        "key-at",
+        "key-over",
+    ],
+)
+def test_a_setting_value_has_size_limits(
+    client: TestClient, name: str, value: object, status: int
+) -> None:
+    res = client.put(f"{URL}/{name}", json={"value": value})
+
+    assert res.status_code == status, res.text[:500]

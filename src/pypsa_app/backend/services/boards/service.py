@@ -10,7 +10,7 @@ import contextlib
 import hashlib
 import json
 import uuid
-from typing import TYPE_CHECKING, Literal, NamedTuple
+from typing import TYPE_CHECKING, Literal, NamedTuple, cast
 
 from sqlalchemy import func, select
 
@@ -19,6 +19,8 @@ from pypsa_app.backend.models import BoardEntry, ProjectRole
 from pypsa_app.backend.models.boards import EntryOrigin
 from pypsa_app.backend.schemas.address import Address
 from pypsa_app.backend.schemas.boards import (
+    MAX_BOARD_ENTRIES,
+    MAX_PLACED,
     AddEntry,
     Board,
     PlaceAddress,
@@ -50,8 +52,8 @@ from pypsa_app.backend.services.boards.stored import (
 from pypsa_app.backend.services.charts.bind import bind_all
 from pypsa_app.backend.services.charts.registry import title_of
 from pypsa_app.backend.services.documents import responses, store
-from pypsa_app.backend.services.documents.kinds import KINDS as DOCUMENT_KINDS
-from pypsa_app.backend.services.documents.kinds import NAME_MAX
+from pypsa_app.backend.services.documents.kinds import NAME_MAX, checked_body
+from pypsa_app.backend.services.store.snapshots import lock_project
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -129,6 +131,15 @@ class _Scope:
         return 0 if top is None else top + 1
 
     def new_row(self, **fields: object) -> BoardEntry:
+        # A slot's row is uncounted, so a full board can still hide a default.
+        if fields.get("slug") is None and (
+            sum(r.slug is None for r in self.rows()) >= MAX_BOARD_ENTRIES
+        ):
+            msg = (
+                f"A board holds at most {MAX_BOARD_ENTRIES} added figures; "
+                "remove one first."
+            )
+            raise UnprocessableError(msg)
         row = BoardEntry(
             project_id=self.project_id,
             scope_kind=self.kind,
@@ -459,8 +470,10 @@ def _place_one(
             _set_shown(scope, slot.slug, shown=True)
             return _placed(scope, _figure(scope, slot.slug), existing=True)
 
-    body = ChartBody(definition=item.definition, caption=item.caption)
-    DOCUMENT_KINDS["chart"].check(body)
+    body = cast(
+        "ChartBody",
+        checked_body("chart", {"definition": item.definition, "caption": item.caption}),
+    )
     document = _create(scope, title or title_of(item.definition), body, message_id)
     row = scope.new_row(origin=origin, document_id=document.id)
     change = RowChange(entry_id=row.id, before=None, after=document.id, made=True)
@@ -518,11 +531,17 @@ def place_charts(
 ) -> list[PlacedEntry]:
     """Put `items` on the board in order, all or none, and say what each became."""
     require(access, ProjectRole.EDITOR)
+    if len(items) > MAX_PLACED:
+        msg = f"One placement takes at most {MAX_PLACED} figures."
+        raise UnprocessableError(msg)
     scope = _Scope(db, access, kind, scope_id)
     try:
         store.hold_message(db, message_id)
         _lock_charts(scope, items)
         _validate(scope, access, items)
+        # Held for the count in `new_row`, and taken before any insert: an insert
+        # share-locks the project row, so two adds locking later could deadlock.
+        lock_project(db, scope.project_id)
         placed = [
             _place_one(scope, item, message_id, origin=EntryOrigin.ASKED, title=None)
             for item in items
@@ -550,6 +569,7 @@ def add_entry(
     try:
         _lock_charts(scope, [place])
         _validate(scope, access, [place])
+        lock_project(db, scope.project_id)  # as in `place_charts`
         _place_one(scope, place, None, origin=EntryOrigin.ADDED, title=item.title)
     except Exception:
         db.rollback()

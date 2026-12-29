@@ -6,7 +6,7 @@ import re
 import secrets
 import uuid
 from collections import defaultdict
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import ProjectRole
@@ -25,7 +25,12 @@ from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.boards.merge import fingerprint
 from pypsa_app.backend.services.charts.registry import check_definition
 from pypsa_app.backend.services.documents import responses, store
-from pypsa_app.backend.services.documents.kinds import KINDS, NAME_MAX, name_after
+from pypsa_app.backend.services.documents.kinds import (
+    KINDS,
+    NAME_MAX,
+    checked_body,
+    name_after,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Hashable, Iterable, Mapping, Sequence
@@ -199,7 +204,9 @@ def _add_chart(
     message_id: uuid.UUID | None,
 ) -> str:
     """Add a listed chart document for an inline definition and return its address."""
-    body = ChartBody(definition=definition, caption=frame.get("caption"))
+    body = checked_body(
+        "chart", {"definition": definition, "caption": frame.get("caption")}
+    )
     name = frame.get("title", "").strip()[:NAME_MAX]
     document = store.add(
         db,
@@ -264,44 +271,45 @@ def settle(
             if key[0] == "chart" and old.address:
                 known[key].append(old.attrs["address"])
 
-    lines = body.markdown.split("\n")
-    shown: list[Address] = []
-    for chart, place in zip(charts, _assign_ids(charts, before, cited), strict=True):
-        line = lines[chart.number]
-        keys = _keys(chart, cited)
-        if chart.definition is None:
-            if chart.address in cited:
-                known[keys[-1]].append(chart.attrs["address"])
-                shown.append(chart.address)
-            if chart.attrs.get("id") != place:
-                lines[chart.number] = set_directive_id(line, place)
-            continue
-        frame = frame_attrs(chart.attrs)
-        address = next(
-            (
-                a
-                for a in dict.fromkeys(known[keys[0]])
-                if _keeps_frame(db, access.project.id, a, frame)
-            ),
-            None,
-        )
-        if address is None:
-            address = _add_chart(db, access, chart.definition, frame, message_id)
-            known[keys[0]].append(address)
-        else:
-            shown.append(Address.parse(address))
-        ending = "\r" if line.endswith("\r") else ""
-        lines[chart.number] = cite_directive(address, place, frame) + ending
-
-    tables = cited_tables(db, access.project.id, table_citations(body.markdown))
-    found = [*(cited[a] for a in shown if a in cited), *tables.values()]
-    # sorted, so two writes take the row locks in one order
-    for document_id in sorted({c.document_id for c in found if not c.listed}):
-        store.set_listed(db, document_id, message_id=message_id)
-    settled = ReportBody(markdown="\n".join(lines))
     try:
-        KINDS["report"].check(settled)
+        lines = body.markdown.split("\n")
+        shown: list[Address] = []
+        for chart, place in zip(
+            charts, _assign_ids(charts, before, cited), strict=True
+        ):
+            line = lines[chart.number]
+            keys = _keys(chart, cited)
+            if chart.definition is None:
+                if chart.address in cited:
+                    known[keys[-1]].append(chart.attrs["address"])
+                    shown.append(chart.address)
+                if chart.attrs.get("id") != place:
+                    lines[chart.number] = set_directive_id(line, place)
+                continue
+            frame = frame_attrs(chart.attrs)
+            address = next(
+                (
+                    a
+                    for a in dict.fromkeys(known[keys[0]])
+                    if _keeps_frame(db, access.project.id, a, frame)
+                ),
+                None,
+            )
+            if address is None:
+                address = _add_chart(db, access, chart.definition, frame, message_id)
+                known[keys[0]].append(address)
+            else:
+                shown.append(Address.parse(address))
+            ending = "\r" if line.endswith("\r") else ""
+            lines[chart.number] = cite_directive(address, place, frame) + ending
+
+        tables = cited_tables(db, access.project.id, table_citations(body.markdown))
+        found = [*(cited[a] for a in shown if a in cited), *tables.values()]
+        # sorted, so two writes take the row locks in one order
+        for document_id in sorted({c.document_id for c in found if not c.listed}):
+            store.set_listed(db, document_id, message_id=message_id)
+        settled = checked_body("report", {"markdown": "\n".join(lines)})
     except UnprocessableError:
         db.rollback()
         raise
-    return settled
+    return cast("ReportBody", settled)

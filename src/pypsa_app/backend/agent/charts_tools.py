@@ -10,9 +10,9 @@ refusal did. `create_table` types its definition: a table has two small shapes.
 """
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import Field, TypeAdapter, ValidationError
 from pydantic_ai import ModelRetry, RunContext
 from pydantic_ai.toolsets import FunctionToolset
 
@@ -25,6 +25,7 @@ from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.address import Address
 from pypsa_app.backend.schemas.agent import ChartPart, ChartRefPart, TablePart
 from pypsa_app.backend.schemas.boards import (
+    MAX_PLACED,
     PlaceAddress,
     PlaceDefinition,
     PlacedEntry,
@@ -41,6 +42,7 @@ from pypsa_app.backend.schemas.charts import (
 )
 from pypsa_app.backend.schemas.directive import cite_directive, definition_payload
 from pypsa_app.backend.schemas.documents import ChartBody, TableBody
+from pypsa_app.backend.schemas.limits import Note
 from pypsa_app.backend.schemas.tables import TableDefinition
 from pypsa_app.backend.services import boards, pointers
 from pypsa_app.backend.services.assistant import chart_readback
@@ -375,7 +377,7 @@ async def create_table(
     ctx: RunContext[TurnDeps],
     definition: TableDefinition,
     title: str | None = None,
-    caption: str | None = None,
+    caption: Note | None = None,
 ) -> dict[str, Any]:
     """Run a table's query, show the rows in the chat and store the table.
 
@@ -422,7 +424,7 @@ async def adjust_chart(
     ctx: RunContext[TurnDeps],
     address: str,
     definition: dict[str, Any],
-    caption: str | None = None,
+    caption: Note | None = None,
     scope: str = "everywhere",
 ) -> dict[str, Any]:
     """Change the chart an address shows and draw the result in the chat.
@@ -604,7 +606,7 @@ def _capped_description(described: dict[str, Any]) -> dict[str, Any]:
 @effects.tool(toolset, touches=frozenset({"boards", "documents"}), part=ChartRefPart)
 async def place_charts(
     ctx: RunContext[TurnDeps],
-    items: list[dict[str, Any]],
+    items: Annotated[list[dict[str, Any]], Field(max_length=MAX_PLACED)],
     network: str | None = None,
     compare: str | None = None,
     inputs: str | None = None,
@@ -624,7 +626,8 @@ async def place_charts(
     definitions only. Its entries are the `entry_id`s `get_run_status` lists
     under `compare`. `file` is a project path: its board takes file-bound
     definitions that draw this file; a window or join may read another.
-    Each item is an object: a definition, an entry or an address. A definition
+    Each item is an object: a definition, an entry or an address, at most 20 in
+    one call. A definition
     item carries a `definition` (as for create_chart) and an optional `caption`.
     An address item is `{"address": "chart:<uuid>"}` and places an existing
     chart: the board shows that same chart and follows its newest version,

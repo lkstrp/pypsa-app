@@ -3,18 +3,28 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from pypsa_app.backend.api.routes.project_charts import router as charts_router
 from pypsa_app.backend.api.routes.project_documents import router
-from pypsa_app.backend.models import AgentMessage, ProjectRole
-from pypsa_app.backend.schemas.documents import ReportBody
+from pypsa_app.backend.models import (
+    AgentMessage,
+    Document,
+    DocumentVersion,
+    ProjectRole,
+)
+from pypsa_app.backend.schemas.directive import chart_directive
+from pypsa_app.backend.schemas.documents import ChartBody, ReportBody, TableBody
+from pypsa_app.backend.schemas.limits import json_bytes
 from pypsa_app.backend.services.documents import service
 from tests.support.agent_monitors import add_session
 from tests.support.documents import compare_body, table_body
 from tests.support.maps import map_layer_json
+from tests.support.statements import captured_statements
 from tests.support.users import (
     add_member,
     add_project,
@@ -24,6 +34,8 @@ from tests.support.users import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from fastapi import APIRouter, FastAPI
     from sqlalchemy.orm import Session
 
@@ -336,3 +348,170 @@ def test_an_unlisted_document_is_read_by_address_and_kept(setup: Setup) -> None:
     assert res.json()["listed"] is True
     [item] = setup.client.get(setup.url(), params={"kind": "chart"}).json()
     assert (item["id"], item["listed"]) == (str(doc.id), True)
+
+
+def _create(setup: Setup, kind: str, body: dict[str, Any]) -> int:
+    res = setup.client.post(
+        setup.url(), json={"kind": kind, "name": uuid4().hex, "body": body}
+    )
+    return res.status_code
+
+
+def test_a_map_holds_at_most_50_layers(setup: Setup) -> None:
+    layers = [{**map_layer_json(), "id": f"l{i}"} for i in range(51)]
+
+    assert _create(setup, "map", {"version": 1, "layers": layers}) == 422
+    assert _create(setup, "map", {"version": 1, "layers": layers[:50]}) == 201
+
+
+@pytest.mark.parametrize("make", [compare_body, table_body], ids=["chart", "table"])
+def test_a_caption_holds_at_most_4000_characters(
+    setup: Setup, make: Callable[[], ChartBody | TableBody]
+) -> None:
+    body = make().model_dump(mode="json")
+    kind = "chart" if make is compare_body else "table"
+
+    assert _create(setup, kind, {**body, "caption": "c" * 4001}) == 422
+    assert _create(setup, kind, {**body, "caption": "c" * 4000}) == 201
+
+
+def test_a_report_holds_at_most_200_000_characters(setup: Setup) -> None:
+    assert _create(setup, "report", {"markdown": "x" * 200_001}) == 422
+    assert _create(setup, "report", {"markdown": "x" * 200_000}) == 201
+
+
+def test_a_compare_chart_takes_at_most_12_labels(setup: Setup) -> None:
+    body = compare_body().model_dump(mode="json")
+    definition = body["definition"]
+    definition["networks"] = [f"n{i}.nc" for i in range(12)]
+    labels = dict.fromkeys(definition["networks"], "L")
+
+    definition["labels"] = {**labels, "./n0.nc": "L"}
+    assert _create(setup, "chart", body) == 422
+    definition["labels"] = labels
+    assert _create(setup, "chart", body) == 201
+
+
+def _heavy_map(size: int = 220_000) -> dict[str, Any]:
+    """Five layers, each under its own 256 KiB, together about five times ``size``."""
+    params = {"hiddenCarriers": ["x" * size]}
+    layer = map_layer_json("network", kind="network", path="n.nc", params=params)
+    return {"version": 1, "layers": [{**layer, "id": f"l{i}"} for i in range(5)]}
+
+
+def _ids(setup: Setup, kind: str) -> list[str]:
+    listed = setup.client.get(setup.url(), params={"kind": kind}).json()
+    return [item["id"] for item in listed]
+
+
+def test_a_document_over_1_mib_is_422_on_create_and_save(setup: Setup) -> None:
+    body = _heavy_map()
+
+    res = setup.client.post(
+        setup.url(), json={"kind": "map", "name": "M", "body": body}
+    )
+
+    assert res.status_code == 422, res.text
+    assert "map" in res.json()["detail"]
+    assert "1 MiB" in res.json()["detail"]
+    assert _ids(setup, "map") == []
+
+    made = setup.client.post(setup.url(), json={"kind": "map", "name": "M"}).json()
+    res = setup.client.put(
+        setup.url(f"/{made['id']}"),
+        json={"kind": "map", "version": made["version"]["number"], "body": body},
+    )
+
+    assert res.status_code == 422, res.text
+    assert "1 MiB" in res.json()["detail"]
+    assert setup.client.get(setup.url(f"/{made['id']}")).json() == made
+
+
+def test_a_map_just_under_1_mib_is_stored(setup: Setup) -> None:
+    body = _heavy_map(209_000)
+
+    assert 1_000_000 < json_bytes(body) < 1024 * 1024
+    assert _create(setup, "map", body) == 201
+
+
+def test_duplicating_a_document_over_1_mib_is_422(setup: Setup) -> None:
+    made = setup.client.post(setup.url(), json={"kind": "map", "name": "M"}).json()
+    row = setup.db.get(DocumentVersion, (UUID(made["id"]), 1))
+    row.body = _heavy_map()
+    setup.db.commit()
+
+    res = setup.client.post(setup.url(f"/{made['id']}/duplicate"))
+
+    assert res.status_code == 422, res.text
+    assert "1 MiB" in res.json()["detail"]
+    assert _ids(setup, "map") == [made["id"]]
+
+
+@pytest.mark.parametrize("write", ["create", "save"])
+def test_a_report_line_with_a_long_caption_is_422_and_adds_no_chart(
+    setup: Setup, write: str
+) -> None:
+    definition = compare_body().definition
+    lines = "\n".join(
+        [
+            chart_directive(definition, {"caption": "fine"}),
+            # Another definition, so it needs a chart document of its own.
+            chart_directive(
+                definition.model_copy(update={"networks": ["c.nc", "d.nc"]}),
+                {"caption": "c" * 4001},
+            ),
+        ]
+    )
+    body = {"markdown": lines}
+    if write == "create":
+        res = setup.client.post(
+            setup.url(), json={"kind": "report", "name": "R", "body": body}
+        )
+    else:
+        made = setup.report()
+        res = setup.client.put(
+            setup.url(f"/{made['id']}"),
+            json={"kind": "report", "version": 1, "body": body},
+        )
+
+    assert res.status_code == 422, res.text
+    assert "caption" in res.json()["detail"]
+    assert setup.db.scalars(select(Document.kind)).all() == (
+        [] if write == "create" else ["report"]
+    )
+
+
+def test_a_report_that_citing_pushes_past_the_limit_is_422(setup: Setup) -> None:
+    # Citing gives the line an id, which there is no room for.
+    line = '::chart{address="chart:x"}\n'
+    markdown = line + "a" * (200_000 - len(line))
+
+    assert _create(setup, "report", {"markdown": markdown}) == 422
+    assert setup.db.scalars(select(Document.kind)).all() == []
+
+
+def test_a_report_over_1_mib_leaves_no_cited_chart(setup: Setup) -> None:
+    # A control character takes six bytes as JSON.
+    markdown = chart_directive(compare_body().definition) + "\n" + "\x01" * 180_000
+    made = setup.report()
+
+    assert _create(setup, "report", {"markdown": markdown}) == 422
+    res = setup.client.put(
+        setup.url(f"/{made['id']}"),
+        json={"kind": "report", "version": 1, "body": {"markdown": markdown}},
+    )
+
+    assert res.status_code == 422, res.text
+    assert "1 MiB" in res.json()["detail"]
+    assert setup.db.scalars(select(Document.kind)).all() == ["report"]
+
+
+def test_listing_documents_leaves_their_bodies_unread(setup: Setup) -> None:
+    assert _create(setup, "map", {"version": 1}) == 201
+
+    with captured_statements() as statements:
+        res = setup.client.get(setup.url(), params={"kind": "map"})
+
+    assert len(res.json()) == 1
+    assert statements.touching("document_versions")
+    assert statements.touching("document_versions.body") == []

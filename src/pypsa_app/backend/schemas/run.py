@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -19,6 +19,7 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.schemas.backend import BackendPublicResponse
 from pypsa_app.backend.schemas.common import ListMeta
 from pypsa_app.backend.schemas.cost import CostBlock
+from pypsa_app.backend.schemas.limits import Items, PathText
 
 
 class RunCreate(BaseModel):
@@ -28,11 +29,11 @@ class RunCreate(BaseModel):
         ...,
         description="Project the run belongs to and executes inside.",
     )
-    configfile: str | None = Field(
+    configfile: PathText | None = Field(
         default=None,
         description="Path to a Snakemake config file in the workflow repo.",
     )
-    snakemake_args: list[str] | None = Field(
+    snakemake_args: Items[Annotated[str, Field(max_length=1_000)]] | None = Field(
         default=None,
         description=(
             "Additional snakemake arguments appended to the backend's execution "

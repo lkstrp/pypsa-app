@@ -27,13 +27,13 @@ from tests.backend.api.routes.runs.helpers import (
     _add_hpc_backend,
     add_local_backend,
     add_run,
-    captured_statements,
 )
 from tests.support.fakes.compute import (
     FakeComputeBackend,
     install_fake_backend,
     install_in_process_backend,
 )
+from tests.support.statements import captured_statements
 from tests.support.users import (
     add_project,
     admin_user,

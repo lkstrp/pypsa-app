@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import delete, event, select
+from sqlalchemy.dialects import postgresql
 
 from pypsa_app.backend.errors import (
     ConflictError,
@@ -32,6 +33,7 @@ from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.services.charts.recipes import recipes
 from pypsa_app.backend.services.documents import service as documents
 from pypsa_app.backend.workdir.paths import project_dir
+from tests.support.boards import seed_added_rows
 from tests.support.networks import (
     add_example_project,
     add_example_record,
@@ -40,7 +42,7 @@ from tests.support.networks import (
 from tests.support.users import admin_user, editor_access
 
 if TYPE_CHECKING:
-    from sqlalchemy.orm import Session
+    from sqlalchemy.orm import ORMExecuteState, Session
 
     from pypsa_app.backend.schemas.boards import Board, BoardFigure
     from pypsa_app.backend.schemas.charts import ChartDefinition
@@ -852,3 +854,65 @@ def test_an_item_is_either_a_definition_or_an_entry() -> None:
         with pytest.raises(ValidationError):
             adapter.validate_python(item)
     assert adapter.validate_python({"definition": definition})
+
+
+def variants(scope: Scope, count: int) -> list[PlaceDefinition]:
+    """Return `count` items the board does not draw yet."""
+    drawn = fold(scope.figure(FOLDED))
+    folds = [n for n in range(1, 24) if n != drawn][:count]
+    return [PlaceDefinition(definition=variant(scope, fold=n)) for n in folds]
+
+
+def fill(scope: Scope, count: int) -> None:
+    seed_added_rows(scope.db, scope.project.id, scope.board().scope_id, count)
+
+
+def test_one_placement_holds_at_most_20_figures(scope: Scope) -> None:
+    with pytest.raises(UnprocessableError, match="at most 20"):
+        scope.place(*variants(scope, 21))
+    assert (scope.rows(), scope.documents()) == ([], [])
+
+    assert len(scope.place(*variants(scope, 20))) == 20
+    assert len(scope.rows()) == 20
+
+
+def test_a_batch_crossing_200_added_figures_places_nothing(scope: Scope) -> None:
+    fill(scope, 199)
+
+    with pytest.raises(UnprocessableError, match="at most 200"):
+        scope.place(*variants(scope, 2))
+
+    assert (len(scope.rows()), scope.documents()) == (199, [])
+
+
+def test_figures_added_while_waiting_for_the_board_count(scope: Scope) -> None:
+    [item] = variants(scope, 1)
+
+    # Another request fills the board before this one gets the project's lock.
+    def fill_first(state: ORMExecuteState) -> None:
+        sql = str(state.statement.compile(dialect=postgresql.dialect()))
+        if "FROM projects" in sql and "FOR UPDATE" in sql:
+            fill(scope, 200)
+
+    event.listen(scope.db, "do_orm_execute", fill_first)
+
+    with pytest.raises(UnprocessableError, match="at most 200"):
+        scope.place(item)
+    assert scope.documents() == []
+
+
+def test_a_full_board_still_shows_and_hides_what_it_has(scope: Scope) -> None:
+    fill(scope, 199)
+    [item] = variants(scope, 1)
+    [last] = scope.place(item)
+    assert len(scope.rows()) == 200
+
+    assert SHOWN in hidden(scope.remove(SHOWN))
+    assert SHOWN not in hidden(scope.restore(SHOWN))
+    assert "emissions" not in hidden(scope.restore("emissions"))
+
+    address = f"chart:{last.document_id}"
+    [by_chart, by_definition] = scope.place(PlaceAddress(address=address), item)
+    assert [(p.entry_id, p.existing) for p in (by_chart, by_definition)] == [
+        (last.entry_id, True)
+    ] * 2

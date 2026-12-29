@@ -45,7 +45,13 @@ if TYPE_CHECKING:
         StatisticsQueryError,
     )
     from recordstats.groupers import known_groupers
-    from recordstats.limits import MAX_PATTERN_LENGTH, require_within_cell_budget
+    from recordstats.limits import (
+        MAX_BUS_CARRIERS,
+        MAX_FILTER_VALUES,
+        MAX_OPTION_VALUES,
+        MAX_PATTERN_LENGTH,
+        require_within_cell_budget,
+    )
     from recordstats.pin import private_dir, set_record_pin_dir
     from recordstats.query import (
         CAPACITY_METRICS,
@@ -114,6 +120,9 @@ _EXPORTS: dict[str, str] = {
     "known_groupers": "recordstats.groupers",
     "load_network": "recordstats.record",
     "open_record": "recordstats.cache",
+    "MAX_BUS_CARRIERS": "recordstats.limits",
+    "MAX_FILTER_VALUES": "recordstats.limits",
+    "MAX_OPTION_VALUES": "recordstats.limits",
     "MAX_PATTERN_LENGTH": "recordstats.limits",
     "require_within_cell_budget": "recordstats.limits",
     "parse_query": "recordstats.query",
@@ -129,6 +138,9 @@ _EXPORTS: dict[str, str] = {
 __all__ = [
     "CAPACITY_METRICS",
     "COMPONENTS",
+    "MAX_BUS_CARRIERS",
+    "MAX_FILTER_VALUES",
+    "MAX_OPTION_VALUES",
     "MAX_PATTERN_LENGTH",
     "METRICS",
     "STATIC_METRICS",

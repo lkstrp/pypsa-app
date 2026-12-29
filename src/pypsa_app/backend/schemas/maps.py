@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, RootModel
 
 from pypsa_app.backend.schemas.charts import ChartRenderResponse
+from pypsa_app.backend.schemas.limits import PATH_MAX, Name, json_object
 
 
 class _Strict(BaseModel):
@@ -25,18 +26,18 @@ class MapCamera(_Strict):
 class MapSource(_Strict):
     kind: Literal["file", "network"]
     # Project-relative, as chart definitions are.
-    path: str = Field(min_length=1)
+    path: str = Field(min_length=1, max_length=PATH_MAX)
     # The source hash the layer last rendered against.
-    hash: str | None = None
+    hash: Name | None = None
 
 
 class MapLayer(_Strict):
-    id: str = Field(min_length=1, pattern=r"^[^/]+$")
-    type: str
-    name: str | None = None
+    id: Name = Field(min_length=1, pattern=r"^[^/]+$")
+    type: Name
+    name: Name | None = None
     source: MapSource
     # Chart params: a subset of form, query, style and echarts.
-    params: dict[str, Any]
+    params: Annotated[dict[Name, Any], *json_object(256 * 1024)]
     visible: bool = True
     opacity: float | None = Field(default=None, ge=0, le=1)
 
@@ -46,8 +47,8 @@ class MapSpec(_Strict):
     camera: MapCamera | None = None
     # In the tab's `t` format, and a tab's own `t` overrides it.
     clock: str | None = Field(default=None, max_length=64)
-    basemap: str | None = None
-    layers: list[MapLayer] = Field(default_factory=list)
+    basemap: Name | None = None
+    layers: list[MapLayer] = Field(default_factory=list, max_length=50)
 
 
 class MapLayerRenderRequest(_Strict):

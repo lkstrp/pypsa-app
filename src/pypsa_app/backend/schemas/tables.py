@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from pypsa_app.backend.schemas.chart_inputs import Filters, ProjectPath, Reduction
 from pypsa_app.backend.schemas.charts import MAX_NETWORKS, ChartNetwork
+from pypsa_app.backend.schemas.limits import LIST_MAX, Name, PathText
 from recordstats import StatisticsParams
 
 MAX_TABLE_ROWS = 1000
@@ -20,7 +21,7 @@ class StatisticsTable(BaseModel):
 
     source: Literal["statistics"]
     query: StatisticsParams
-    networks: list[str] = Field(min_length=1, max_length=MAX_NETWORKS)
+    networks: list[PathText] = Field(min_length=1, max_length=MAX_NETWORKS)
 
 
 class FileRowsQuery(BaseModel):
@@ -28,19 +29,21 @@ class FileRowsQuery(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    variable: str | None = Field(
+    variable: Name | None = Field(
         default=None,
         min_length=1,
         description="The NetCDF variable; optional when the file has only one.",
     )
-    reduce: dict[str, Reduction] = Field(
+    reduce: dict[Name, Reduction] = Field(
         default_factory=dict,
+        max_length=LIST_MAX,
         description="Per NetCDF dimension to drop: mean, sum, first, a position "
         "or a label. The other dimensions are columns.",
     )
-    columns: list[str] | None = Field(
+    columns: list[Name] | None = Field(
         default=None,
         min_length=1,
+        max_length=MAX_TABLE_COLUMNS,
         description="The columns to show, in this order; all of them if unset.",
     )
     filters: Filters = Field(

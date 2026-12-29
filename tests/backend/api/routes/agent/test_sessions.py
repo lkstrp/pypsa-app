@@ -1891,3 +1891,60 @@ def test_the_message_frame_carries_the_step_of_the_view(
     (message,) = _session_row(agent_client, session_id)["messages"]
     assert frame["step"]["node"]["title"] == "Scope"
     assert frame["step"] == message["step"]
+
+
+def test_an_answer_value_of_32000_characters_is_stored(
+    agent_client, db: Session
+) -> None:
+    session_id = _asked_session(agent_client, db)
+    answers = _full_answers()
+    answers[0]["values"] = ["h" * 32_000]
+
+    r = _post_answers(agent_client, session_id, answers)
+
+    assert r.status_code == 200, r.text
+    user = _session_row(agent_client, session_id)["messages"][-2]
+    assert user["parts"]["parts"][0]["values"] == ["h" * 32_000]
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        [{"question_id": "q-solver", "values": ["h" * 32_001]}],
+        [{"question_id": "q-solver", "values": ["h"] * 21}],
+        [{"question_id": "q-solver", "values": ["h"]}] * 21,
+        [{"question_id": "q" * 256, "values": ["h"]}],
+    ],
+    ids=["value of 32001", "21 values", "21 answers", "question id of 256"],
+)
+def test_an_answer_over_a_limit_is_refused(
+    agent_client, db: Session, answers: list[dict]
+) -> None:
+    session_id = _asked_session(agent_client, db)
+
+    r = _post_answers(agent_client, session_id, answers)
+
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["type"] in {"too_long", "string_too_long"}
+    assert len(_session_row(agent_client, session_id)["messages"]) == 2
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"chat": "m" * 513},
+        {"n" * 256: "default-model"},
+        {f"node-{i}": "default-model" for i in range(101)},
+    ],
+    ids=["model id of 513", "node id of 256", "101 overrides"],
+)
+def test_session_create_refuses_model_overrides_over_a_limit(
+    agent_client, db: Session, project, overrides: dict[str, str]
+) -> None:
+    r = agent_client.post(
+        f"{AGENT_PREFIX}/sessions/",
+        json={"model_overrides": overrides, "project_id": str(project.id)},
+    )
+
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["type"] in {"too_long", "string_too_long"}

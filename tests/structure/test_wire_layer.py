@@ -9,12 +9,9 @@ from pathlib import Path
 import pandas as pd
 from pydantic import BaseModel
 
-from pypsa_app.backend.main import create_app
 from pypsa_app.backend.schemas.charts import Encoding
 from pypsa_app.backend.services.charts.encoding import table_data
-from pypsa_app.backend.settings import Settings
-from tests.support.app import build_authenticated
-from tests.support.worker import IdleWorker
+from tests.support.app import build_both_modes
 
 
 def test_agent_and_chart_schemas_import_neither_pandas_nor_pypsa() -> None:
@@ -82,29 +79,10 @@ def _alias_names() -> set[str]:
 def test_every_openapi_component_originates_in_the_wire_layer(
     tmp_path: Path,
 ) -> None:
-    backends = tmp_path / "backends.yaml"
-    backends.write_text(
-        "backends:\n"
-        "  - name: cluster\n"
-        "    type: slurm-ssh\n"
-        "    host: cluster.invalid\n"
-        "    user: runner\n"
-        "    key_path: /keys/id_ed25519\n"
-        "    known_hosts: /keys/known_hosts\n"
-        "    remote_root: /scratch/pypsa-app\n"
-    )
-    server = build_authenticated(
-        auth={
-            "oidc_issuer_url": "https://idp.example.com",
-            "oidc_client_id": "client",
-            "oidc_client_secret": "secret",
-        },
-        runs={"backends_file": str(backends)},
-    )
-    local = create_app(Settings(mode="local"), worker_factory=IdleWorker)
+    apps = build_both_modes(tmp_path)
     names = {
         name
-        for app in (server, local)
+        for app in apps.values()
         for name in app.openapi()["components"]["schemas"]
         if name not in {"HTTPValidationError", "ValidationError"}
         and not name.startswith("Body_")

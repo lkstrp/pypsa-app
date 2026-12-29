@@ -1,9 +1,9 @@
 """Instance-wide assistant connection and curated-model schemas."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from pypsa_app.backend.schemas.json_value import JsonValue
 
@@ -12,6 +12,9 @@ from pypsa_app.backend.schemas.json_value import JsonValue
 Control = Literal[
     "boolean", "integer", "number", "string", "enumeration", "list", "json", "secret"
 ]
+
+BaseUrl = Annotated[str, Field(max_length=2048)]
+ApiKey = Annotated[str, Field(max_length=4096)]
 
 
 class AgentLLMSettingsResponse(BaseModel):
@@ -25,14 +28,14 @@ class AgentLLMSettingsResponse(BaseModel):
 class AgentLLMSettingsUpdate(BaseModel):
     # An omitted field stays unchanged, a null or blank field clears that
     # override back to the env default.
-    base_url: str | None = None
-    api_key: str | None = None
+    base_url: BaseUrl | None = None
+    api_key: ApiKey | None = None
 
 
 class AgentConnectionTestRequest(BaseModel):
     # A blank or missing field falls back to the saved (or env) value.
-    base_url: str | None = None
-    api_key: str | None = None
+    base_url: BaseUrl | None = None
+    api_key: ApiKey | None = None
 
 
 class AgentConnectionTestResult(BaseModel):
@@ -72,7 +75,7 @@ class AgentModelsResponse(BaseModel):
 
 class AgentModelUpdate(BaseModel):
     # The id travels in the body, since provider ids contain slashes.
-    id: str
+    id: str = Field(max_length=512)
     enabled: bool | None = None
 
 

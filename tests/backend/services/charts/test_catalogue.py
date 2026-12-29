@@ -337,6 +337,17 @@ def test_balances_stay_within_the_area_limit() -> None:
     assert (horizon.form, horizon.query.groupby_time) == ("bar", "sum")
 
 
+def test_a_network_with_many_bus_carriers_keeps_its_charts() -> None:
+    zones = [bus("AC"), *(bus(f"zone {i}") for i in range(500))]
+
+    entries = by_slug(catalogue(make(bus_carriers=zones)))
+
+    prices = entries["commodity-prices"].definition
+    assert len(prices.query.filters.bus_carrier) == 501
+    # The client sends the definition back to render it.
+    assert parse_definition(prices.model_dump(mode="json")) == prices
+
+
 def test_a_recipe_is_found_by_slug() -> None:
     assert recipe("energy-flows").title == "Energy flows"
     assert recipe("scorecard").subject == "run"

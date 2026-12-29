@@ -1,10 +1,11 @@
 """Feedback relay schemas, mirroring the console's `POST /api/feedback` contract."""
 
-import json
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field
+
+from pypsa_app.backend.schemas.limits import Name, cut_to, json_object
 
 # Base64 length of the dialog's 2 MiB image cap (images.ts MAX_IMAGE_BYTES).
 _IMAGE_B64_MAX = 4 * -(-2 * 1024 * 1024 // 3)
@@ -34,14 +35,9 @@ class FeedbackReportContext(_Strict):
     """Where the report came from, as the client states it."""
 
     route: str = Field(max_length=_URL_MAX)
-    user_agent: str
+    # The dialog sends `navigator.userAgent` uncut, so cut rather than refuse.
+    user_agent: Annotated[str, *cut_to(_USER_AGENT_MAX)]
     session_id: UUID | None = None
-
-    @field_validator("user_agent")
-    @classmethod
-    def _cut_user_agent(cls, v: str) -> str:
-        """Cut, not refused: the dialog sends `navigator.userAgent` uncut."""
-        return v[:_USER_AGENT_MAX]
 
 
 class ClientError(_Strict):
@@ -66,25 +62,15 @@ class FeedbackViewport(_Strict):
 
 class FeedbackWebgl(_Strict):
     webgl2: bool
-    renderer: str | None
-
-    @field_validator("renderer")
-    @classmethod
-    def _cut_renderer(cls, v: str | None) -> str | None:
-        """Cut, not refused, like `user_agent`."""
-        return None if v is None else v[:_RENDERER_MAX]
+    # Cut, not refused, like `user_agent`.
+    renderer: Annotated[str, *cut_to(_RENDERER_MAX)] | None
 
 
 class FeedbackMapLayer(_Strict):
-    id: str
+    # A map layer id has no length cap of its own, so cut rather than refuse.
+    id: Annotated[str, *cut_to(_LAYER_ID_MAX)]
     type: str = Field(max_length=64)
     visible: bool
-
-    @field_validator("id")
-    @classmethod
-    def _cut_id(cls, v: str) -> str:
-        """Cut, not refused: a map layer id has no length cap of its own."""
-        return v[:_LAYER_ID_MAX]
 
 
 class FeedbackMap(_Strict):
@@ -102,33 +88,19 @@ class FeedbackEnvironment(_Strict):
     project_id: str | None = Field(max_length=_URL_MAX)
     network_id: str | None = Field(max_length=_URL_MAX)
     map: FeedbackMap | None = None
-    recent_routes: list[str] = Field(default_factory=list, max_length=10)
-
-    @field_validator("recent_routes")
-    @classmethod
-    def _cut_recent_routes(cls, v: list[str]) -> list[str]:
-        """Cut, not refused: one overlong past route must not block the report."""
-        return [route[:_URL_MAX] for route in v]
+    # Cut, so one overlong past route does not block the report.
+    recent_routes: list[Annotated[str, *cut_to(_URL_MAX)]] = Field(
+        default_factory=list, max_length=10
+    )
 
 
 class FeedbackToolCall(_Strict):
     """One assistant tool call; `args` and `error` are serialized JSON or text."""
 
     name: str = Field(max_length=_TOOL_NAME_MAX)
-    args: str
-    error: str | None = None
-
-    @field_validator("args")
-    @classmethod
-    def _cut_args(cls, v: str) -> str:
-        """Cut, not refused: tool arguments have no length cap of their own."""
-        return v[:_TOOL_TEXT_MAX]
-
-    @field_validator("error")
-    @classmethod
-    def _cut_error(cls, v: str | None) -> str | None:
-        """Cut, not refused, like `args`."""
-        return None if v is None else v[:_TOOL_TEXT_MAX]
+    # Tool arguments have no length cap of their own, so cut rather than refuse.
+    args: Annotated[str, *cut_to(_TOOL_TEXT_MAX)]
+    error: Annotated[str, *cut_to(_TOOL_TEXT_MAX)] | None = None
 
 
 class FeedbackAssistantContext(_Strict):
@@ -143,21 +115,11 @@ class FeedbackDiagnostics(_Strict):
     client_warnings: list[ClientError] = Field(default_factory=list, max_length=50)
     environment: FeedbackEnvironment | None = None
     api_failures: list[ApiFailure] = Field(default_factory=list, max_length=50)
-    snapshot: dict[str, Any] | None = None
+    # Measured as compact UTF-8 JSON, the way the dialog counts its budget.
+    snapshot: Annotated[dict[Name, Any], *json_object(_SNAPSHOT_MAX_BYTES)] | None = (
+        None
+    )
     assistant: FeedbackAssistantContext | None = None
-
-    @field_validator("snapshot")
-    @classmethod
-    def _cap_snapshot(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
-        """Measured as compact UTF-8 JSON, the way the dialog counts its budget."""
-        if v is not None:
-            size = len(
-                json.dumps(v, separators=(",", ":"), ensure_ascii=False).encode()
-            )
-            if size > _SNAPSHOT_MAX_BYTES:
-                msg = f"snapshot is over {_SNAPSHOT_MAX_BYTES} bytes"
-                raise ValueError(msg)
-        return v
 
 
 class FeedbackImage(_Strict):

@@ -9,7 +9,7 @@ from pypsa_app.backend.agent import calls, effects, family
 from pypsa_app.backend.agent.calls import CallError
 from pypsa_app.backend.agent.deps import Gate, TurnDeps
 from pypsa_app.backend.agent.tree import TREE
-from pypsa_app.backend.schemas.study import JsonValue
+from pypsa_app.backend.schemas.json_value import JsonValue
 from pypsa_app.backend.services.study import edit
 
 toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="study_specs")

@@ -317,6 +317,9 @@ def restore(
 
 
 _LINK_MODE = "120000"
+# The hub's limits on a link, `PathText` and `LinkTarget` of its publish body.
+_MAX_LINK_PATH = 512
+_MAX_LINK_TARGET = 1024
 
 
 @dataclass(frozen=True)
@@ -333,6 +336,8 @@ def _sendable(path: str, target: str) -> bool:
     try:
         f"{path}{target}".encode()
     except UnicodeEncodeError:
+        return False
+    if len(path) > _MAX_LINK_PATH or len(target) > _MAX_LINK_TARGET:
         return False
     return path_problem(path) is None
 
