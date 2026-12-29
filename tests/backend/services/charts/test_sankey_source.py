@@ -19,6 +19,7 @@ from pypsa_app.backend.services.charts.sources.sankey import (
     break_cycles,
     find_cycle,
 )
+from pypsa_app.backend.workdir.record import write_network_record
 from recordstats import (
     StatisticsFrame,
     StatisticsQuery,
@@ -31,6 +32,7 @@ from tests.backend.services.charts.helpers import (
     sankey_unit_record,
 )
 from tests.recordstats.fixtures import group_of
+from tests.recordstats.networks import timed_network
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -879,6 +881,61 @@ def test_many_independent_two_cycles_break_quickly() -> None:
     assert time.perf_counter() - start < 2.0
     assert find_cycle(kept) is None
     assert len(returns) == len(notes) == pairs
+
+
+def side_buses_notes(path: Path, side: list[tuple[str, str]]) -> list[str]:
+    """Notes over an AC flow of 100 beside a flow of 1 per `(carrier, unit)` bus."""
+    n = timed_network()
+    for i, (carrier, unit) in enumerate([("AC", "MWh"), *side]):
+        p = 1.0 if i else 100.0
+        n.add("Bus", f"bus{i}", carrier=carrier, unit=unit)
+        n.add("Generator", f"gen{i}", bus=f"bus{i}", carrier="wind", p_set=p)
+        n.add("Load", f"load{i}", bus=f"bus{i}", carrier="demand", p_set=p)
+        n.generators_t.p[f"gen{i}"] = p
+    write_network_record(n, path)
+    return render_payload("sankey", {"threshold": 0.05}, [path], ["n"]).notes
+
+
+def mass_note(notes: list[str]) -> str:
+    return next(n for n in notes if n.startswith("mass carriers"))
+
+
+def test_mass_note_lists_six_carriers_and_counts_the_rest(tmp_path: Path) -> None:
+    side = [(f"co{i}", "t_co2") for i in range(8)]
+    assert mass_note(side_buses_notes(tmp_path / "n.record", side)) == (
+        "mass carriers left out, not energy: "
+        "{bus_carrier:co0} (t_co2), {bus_carrier:co1} (t_co2), "
+        "{bus_carrier:co2} (t_co2), {bus_carrier:co3} (t_co2), "
+        "{bus_carrier:co4} (t_co2), {bus_carrier:co5} (t_co2) and 2 more"
+    )
+
+
+def test_mass_note_of_six_carriers_has_no_suffix(tmp_path: Path) -> None:
+    side = [(f"co{i}", "t_co2") for i in range(6)]
+    note = mass_note(side_buses_notes(tmp_path / "n.record", side))
+    assert note.count("{bus_carrier:") == 6
+    assert note.endswith("{bus_carrier:co5} (t_co2)")
+
+
+def test_mass_note_cuts_the_carrier_and_the_unit(tmp_path: Path) -> None:
+    side = [("c" * 80, "t_" + "u" * 80)]
+    assert mass_note(side_buses_notes(tmp_path / "n.record", side)) == (
+        "mass carriers left out, not energy: "
+        f"{{bus_carrier:{'c' * 59}…}} (t_{'u' * 57}…)"
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "quoted"), [("heat", "heat"), ("c" * 80, "c" * 59 + "…")]
+)
+def test_small_carrier_note_cuts_a_long_name_only(
+    tmp_path: Path, name: str, quoted: str
+) -> None:
+    notes = side_buses_notes(tmp_path / "n.record", [(name, "MWh")])
+    assert (
+        "1 small carrier, each under 5% of the largest, folded into their "
+        f"neighbours' other: {{bus_carrier:{quoted}}}"
+    ) in notes
 
 
 def test_a_graph_over_the_edge_cap_is_refused(

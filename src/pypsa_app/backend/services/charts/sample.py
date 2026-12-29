@@ -13,8 +13,10 @@ from pypsa_app.backend.schemas.charts import (
     TreeData,
     TreeNode,
 )
+from pypsa_app.backend.utils.text import cut
 
 SAMPLE_ROWS = 10
+CELL_CHARS = 200
 
 type Cell = str | float | None
 
@@ -73,10 +75,21 @@ def _flat(data: ChartData) -> tuple[list[str], list[list[Cell]]]:
     return flat
 
 
+def _cell(value: Any) -> Cell:
+    """Cut a long text cell, and turn a nested GeoJSON value into text."""
+    if isinstance(value, str | list | dict):
+        return cut(value, CELL_CHARS)
+    return value
+
+
 def row_sample(data: ChartData, cap: int = SAMPLE_ROWS) -> dict[str, Any]:
     """Return the first `cap` rows of the chart's data as one flat table.
 
     The row count before the cut comes with it.
     """
     columns, rows = _flat(data)
-    return {"columns": columns, "rows": rows[:cap], "total": len(rows)}
+    return {
+        "columns": [cut(c, CELL_CHARS) for c in columns],
+        "rows": [[_cell(v) for v in row] for row in rows[:cap]],
+        "total": len(rows),
+    }

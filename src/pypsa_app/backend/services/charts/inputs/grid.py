@@ -32,6 +32,7 @@ from pypsa_app.backend.services.charts.inputs.readers import (
     open_raster,
     raster_crs,
     reduce_dim,
+    shown_names,
 )
 from pypsa_app.backend.services.charts.inputs.window import resolve_window
 from pypsa_app.backend.services.charts.lint import grid_lint
@@ -67,7 +68,7 @@ def _variable(ds: xr.Dataset, query: GridQuery) -> tuple[xr.DataArray, str, str,
         if name not in ds.data_vars:
             msg = (
                 f"unknown variable {name!r}. "
-                f"Variables: {', '.join(map(str, ds.data_vars))}"
+                f"Variables: {shown_names(list(ds.data_vars))}"
             )
             raise UnprocessableError(msg)
         da = ds[name]
@@ -76,7 +77,7 @@ def _variable(ds: xr.Dataset, query: GridQuery) -> tuple[xr.DataArray, str, str,
         if x is None or y is None:
             msg = (
                 f"cannot tell the x and y dimensions of {name!r}. "
-                f"Dimensions: {', '.join(map(str, da.dims))}"
+                f"Dimensions: {shown_names(da.dims)}"
             )
             raise UnprocessableError(msg)
         return da, str(name), x, y
@@ -86,7 +87,7 @@ def _variable(ds: xr.Dataset, query: GridQuery) -> tuple[xr.DataArray, str, str,
         if (x := _dim(v.dims, query.x, X_DIMS)) and (y := _dim(v.dims, query.y, Y_DIMS))
     ]
     if len(matches) != 1:
-        shown = ", ".join(n for n, _, _ in matches) or ", ".join(map(str, ds.data_vars))
+        shown = shown_names([n for n, _, _ in matches] or list(ds.data_vars))
         msg = (
             "set `variable`: the file has "
             f"{'no' if not matches else 'several'} variables with x and y "
@@ -104,7 +105,7 @@ def _reduce(
         if dim not in da.dims or dim in (x, y):
             msg = (
                 f"unknown dimension {dim!r} to reduce. "
-                f"Dimensions: {', '.join(map(str, da.dims))}"
+                f"Dimensions: {shown_names(da.dims)}"
             )
             raise UnprocessableError(msg)
     notes: list[str] = []
@@ -120,7 +121,7 @@ def _reduce(
 
 def _axis(da: xr.DataArray, dim: str, limit: float, label: str) -> np.ndarray:
     if dim not in da.dims:
-        msg = f"unknown dimension {dim!r}. Dimensions: {', '.join(map(str, da.dims))}"
+        msg = f"unknown dimension {dim!r}. Dimensions: {shown_names(da.dims)}"
         raise UnprocessableError(msg)
     values = np.asarray(da[dim].to_numpy(), dtype=float)
     if len(values) and np.nanmax(np.abs(values)) > limit:

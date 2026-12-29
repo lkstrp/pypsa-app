@@ -705,11 +705,12 @@ def input_deps(engine_db: Session, project_row: Project, tmp_path: Path) -> Turn
 async def test_get_input_figures_returns_the_filled_files_of_a_run_folder(
     input_deps: TurnDeps,
 ) -> None:
-    rows = await knowledge_tools.get_input_figures(
+    result = await knowledge_tools.get_input_figures(
         run_context(input_deps), "alpha-base"
     )
 
-    assert rows == [
+    assert (result["total"], result["note"]) == (2, "")
+    assert result["rows"] == [
         {
             "path": "resources/alpha-base/cell_capacity_factor_onwind.nc",
             "source": "grid",
@@ -729,6 +730,26 @@ async def test_get_input_figures_returns_the_filled_files_of_a_run_folder(
             "present": False,
         },
     ]
+
+
+async def test_get_input_figures_caps_the_rows_and_says_so(
+    input_deps: TurnDeps, project_row: Project
+) -> None:
+    folder = project_dir(project_row) / "resources" / "alpha-base"
+    for i in range(40):
+        (folder / f"cell_capacity_factor_tech{i:02}.nc").write_bytes(b"x")
+
+    result = await knowledge_tools.get_input_figures(
+        run_context(input_deps), "alpha-base"
+    )
+
+    # 41 grid files and the absent regions row
+    assert len(result["rows"]) == 40
+    assert result["total"] == 42
+    assert result["note"] == (
+        "Showing the first 40 of 42 input files. "
+        "List the run folder in the workdir for the other files."
+    )
 
 
 async def test_get_input_figures_refuses_an_unsafe_folder(
@@ -751,9 +772,9 @@ async def test_get_input_figures_lists_no_file_the_workdir_hides(
     (resources / ".hidden" / "regions.geojson").write_bytes(b"x")
 
     for run in ("linked", ".hidden"):
-        rows = await knowledge_tools.get_input_figures(run_context(input_deps), run)
+        result = await knowledge_tools.get_input_figures(run_context(input_deps), run)
 
-        assert [row["present"] for row in rows] == [False, False]
+        assert [row["present"] for row in result["rows"]] == [False, False]
 
 
 # --- card index -------------------------------------------------------------

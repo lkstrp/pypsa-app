@@ -4,6 +4,7 @@ the wake jobs evaluation enqueues."""
 from __future__ import annotations
 
 import logging
+import shutil
 import uuid
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
@@ -108,6 +109,24 @@ def test_run_outcome_text_includes_networks_bundle_and_log_tail(
     assert f':network{{id="{net}"}} (base)' in text
     assert "Study verdict: pass" in text
     assert "boom: it failed" in text
+
+
+def test_run_outcome_text_caps_the_networks_and_cuts_their_names(
+    db: Session, monitor_world: MonitorWorld
+) -> None:
+    run = add_run(db, project=monitor_world.project, status=RunStatus.FAILED)
+    monitor = _fired_run_monitor(db, run, monitor_world.session)
+    project = monitor_world.project
+    record = project_dir(project) / add_network(
+        project=project, run=run, name="n" * 210
+    )
+    for i in range(21):
+        shutil.copytree(record, record.with_name(f"copy-{i}.record"))
+
+    text = outcomes_module.outcome_text(db, monitor)
+
+    assert text.count(":network{") == 20
+    assert f"({'n' * 199}…) +2 more. Call list_networks" in text
 
 
 def test_run_outcome_text_does_not_enqueue_or_commit_reconcile_work(

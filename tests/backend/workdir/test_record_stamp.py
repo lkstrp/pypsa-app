@@ -86,6 +86,17 @@ def test_a_record_stamped_with_the_pypsa_default_name_lists_its_stem() -> None:
     assert display_name(stamp, "results/networks/solved_2030.record") == "solved_2030"
 
 
+def test_a_long_network_name_is_stamped_at_255_characters(tmp_path: Path) -> None:
+    stamp = read_stamp(_convert(tmp_path, "n" * 300, "net.nc", None))
+    assert stamp is not None
+    assert stamp.name == "n" * 254 + "…"
+
+
+def test_a_record_stamped_with_a_long_name_lists_at_255_characters() -> None:
+    stamp = ConversionStamp(format=RECORD_FORMAT, name="n" * 300, origin="converted")
+    assert display_name(stamp, "results/net.record") == "n" * 254 + "…"
+
+
 def test_the_stamp_lands_in_the_manifest_meta_beside_the_a3_schema(
     record: Path,
 ) -> None:

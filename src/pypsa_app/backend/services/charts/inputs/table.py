@@ -24,12 +24,14 @@ from pypsa_app.backend.services.charts.encoding import (
 )
 from pypsa_app.backend.services.charts.inputs.kinds import NETCDF
 from pypsa_app.backend.services.charts.inputs.readers import (
+    NAME_CHARS,
     apply_filters,
     local_path,
     need,
     open_dataset,
     read_frame,
     reduce_dim,
+    shown_names,
 )
 from pypsa_app.backend.services.charts.limits import (
     MAX_PANELS,
@@ -38,6 +40,7 @@ from pypsa_app.backend.services.charts.limits import (
 )
 from pypsa_app.backend.services.charts.lint import table_lint
 from pypsa_app.backend.services.charts.titles import default_title
+from pypsa_app.backend.utils.text import cut
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -54,10 +57,6 @@ if TYPE_CHECKING:
 OWN_AXES_ABOVE: Final = 4.0
 
 
-def _columns(frame: pd.DataFrame) -> str:
-    return ", ".join(map(str, frame.columns))
-
-
 def _netcdf_frame(
     path: Path, shown: str, query: TableQuery, keep: set[str]
 ) -> tuple[pd.DataFrame, list[str]]:
@@ -69,8 +68,8 @@ def _netcdf_frame(
         unknown = sorted(keep - {*dims, variable})
         if unknown:
             msg = (
-                f"unknown dimension {unknown[0]!r} of {variable}. "
-                f"Dimensions: {', '.join(dims)}"
+                f"unknown dimension {unknown[0]!r} of {cut(variable, NAME_CHARS)}. "
+                f"Dimensions: {shown_names(dims)}"
             )
             raise UnprocessableError(msg)
         _check_reduce(query.reduce, dims, keep)
@@ -89,11 +88,11 @@ def _variable(ds: xr.Dataset, variable: str | None) -> str:
     names = [str(v) for v in ds.data_vars]
     if variable is None:
         if len(names) != 1:
-            msg = f"set `variable`. Variables: {', '.join(names)}"
+            msg = f"set `variable`. Variables: {shown_names(names)}"
             raise UnprocessableError(msg)
         return names[0]
     if variable not in names:
-        msg = f"unknown variable {variable!r}. Variables: {', '.join(names)}"
+        msg = f"unknown variable {variable!r}. Variables: {shown_names(names)}"
         raise UnprocessableError(msg)
     return variable
 
@@ -105,7 +104,7 @@ def _check_reduce(
         if dim not in dims or dim in keep:
             msg = (
                 f"unknown dimension {dim!r} to reduce. "
-                f"Dimensions: {', '.join(d for d in dims if d not in keep)}"
+                f"Dimensions: {shown_names([d for d in dims if d not in keep])}"
             )
             raise UnprocessableError(msg)
 
@@ -138,7 +137,7 @@ def netcdf_rows(
         if unknown:
             msg = (
                 f"unknown column {unknown[0]!r}. "
-                f"Columns: {', '.join([*dims, variable])}"
+                f"Columns: {shown_names([*dims, variable])}"
             )
             raise UnprocessableError(msg)
         for dim in [d for d in dims if d in filters]:
@@ -166,7 +165,7 @@ def _value_column(frame: pd.DataFrame, query: TableQuery, used: set[str]) -> str
     if len(numeric) != 1:
         msg = (
             "set `value`: the numeric columns outside x, series and facet are "
-            f"{', '.join(numeric) or 'none'}. Columns: {_columns(frame)}"
+            f"{shown_names(numeric) or 'none'}. Columns: {shown_names(frame.columns)}"
         )
         raise UnprocessableError(msg)
     return numeric[0]

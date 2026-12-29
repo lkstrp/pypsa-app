@@ -8,6 +8,7 @@ from typing import Any
 
 import geopandas as gpd
 import numpy as np
+import pandas as pd
 import pytest
 import rasterio
 import xarray as xr
@@ -16,6 +17,7 @@ from rasterio.transform import from_origin
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.services.charts.inputs.readers import (
+    need,
     open_dataset,
     open_raster,
     read_vector,
@@ -335,3 +337,10 @@ def test_self_contained_geojson_still_reads(
     path = tmp_path / "shapes.geojson"
     path.write_text(_collection(crs), encoding=encoding)
     assert read_vector(path)["a"].tolist() == [1]
+
+
+def test_a_refused_column_lists_the_others_cut_and_capped() -> None:
+    frame = pd.DataFrame(columns=[f"{i}" + "c" * 5000 for i in range(500)])
+    with pytest.raises(UnprocessableError, match=r"… \+450 more$") as refused:
+        need(frame, "missing")
+    assert len(str(refused.value)) < 11_000

@@ -19,6 +19,7 @@ from pydantic_ai.toolsets import FunctionToolset
 from pypsa_app.backend.agent import calls, effects, family
 from pypsa_app.backend.agent.calls import CallError, CallRefusal
 from pypsa_app.backend.agent.deps import TurnDeps
+from pypsa_app.backend.agent.output import capped, cut
 from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.address import Address
@@ -50,7 +51,7 @@ from pypsa_app.backend.services.charts.inputs.describe import describe_input
 from pypsa_app.backend.services.charts.limits import MAX_PANELS
 from pypsa_app.backend.services.charts.recipes import NetworkSet, recipes
 from pypsa_app.backend.services.charts.render import render_chart_written
-from pypsa_app.backend.services.charts.sample import row_sample
+from pypsa_app.backend.services.charts.sample import CELL_CHARS, row_sample
 from pypsa_app.backend.services.documents import service as documents
 from pypsa_app.backend.services.documents.kinds import NAME_MAX
 from pypsa_app.backend.services.tables.render import render_table_request
@@ -247,9 +248,27 @@ def _file_state_result(refusal: CallRefusal) -> dict[str, Any]:
     return {"error": str(refusal), "state": state, "path": path, "hint": hint}
 
 
+SERIES_NAME_CHARS = 200
+NOTE_CHARS = 1000
+
+
+def _unit_and_notes(unit: str | None, notes: list[str]) -> dict[str, Any]:
+    """Return both cut, as they can quote text of an input file."""
+    return {
+        "unit": None if unit is None else cut(unit, CELL_CHARS),
+        "notes": [cut(note, NOTE_CHARS) for note in notes],
+    }
+
+
 def _lint(rendered: ChartRenderResponse) -> dict[str, Any]:
     """Return the drawn chart's lint with its first rows."""
     lint = rendered.lint.model_dump(mode="json")
+    lint |= _unit_and_notes(lint["unit"], lint["notes"])
+    if (names := lint.get("series_names")) is not None:
+        kept = capped(names, MAX_SERIES, noun="series names")
+        lint["series_names"] = [cut(name, SERIES_NAME_CHARS) for name in kept.rows]
+        if kept.note:
+            lint["notes"] = [*lint["notes"], kept.note]
     lint["sample"] = row_sample(rendered.data)
     return lint
 
@@ -317,14 +336,6 @@ async def create_chart(
 
 
 _SAMPLE_ROWS = 20
-_SAMPLE_CELL_CHARS = 200
-
-
-def _clipped(value: object) -> object:
-    """Cut a long text cell."""
-    if isinstance(value, str) and len(value) > _SAMPLE_CELL_CHARS:
-        return f"{value[:_SAMPLE_CELL_CHARS]}…"
-    return value
 
 
 async def draw_table(
@@ -346,12 +357,15 @@ async def draw_table(
         return await calls.error_result(deps, e)
     drawn = rendered.model_dump(mode="json")
     return {
-        "columns": drawn["columns"],
+        "columns": [
+            {**column, "name": cut(column["name"], CELL_CHARS)}
+            for column in drawn["columns"]
+        ],
         "total_rows": rendered.total_rows,
-        "unit": rendered.unit,
-        "notes": rendered.notes,
+        **_unit_and_notes(rendered.unit, rendered.notes),
         "sample": [
-            [_clipped(value) for value in row] for row in drawn["rows"][:_SAMPLE_ROWS]
+            [cut(v, CELL_CHARS) if isinstance(v, str) else v for v in row]
+            for row in drawn["rows"][:_SAMPLE_ROWS]
         ],
     }
 
@@ -508,6 +522,19 @@ async def chart_reference(ctx: RunContext[TurnDeps], kind: str) -> str | dict[st
         return {"error": f"no chart kind {kind!r}; the kinds are {known}"}
 
 
+DESCRIBED_CAP = 100
+DIMS_CAP = 8
+# The lists of a file description that grow with the file, and what each holds.
+_DESCRIBED_LISTS = {
+    "variables": "variables",
+    "coords": "coordinates",
+    "attrs": "attributes",
+    "columns": "columns",
+    "properties": "properties",
+    "numeric": "numeric properties",
+}
+
+
 @effects.tool(toolset, touches=frozenset())
 async def describe_file(ctx: RunContext[TurnDeps], path: str) -> dict[str, Any]:
     """Describe one NetCDF, GeoTIFF, GeoJSON or CSV project file before drawing it.
@@ -523,6 +550,8 @@ async def describe_file(ctx: RunContext[TurnDeps], path: str) -> dict[str, Any]:
     file its columns with dtypes, row count and five sample rows. Call it
     before `create_chart` on a file, to read the names a query must use. A file
     the hub does not hold yet returns its `state` and a hint for the next step.
+    A long list comes back in part, and `truncated` then gives its `total` and
+    a `note`; for `dims` the `total` is that of the variable with the most.
     """
     try:
         described = await calls.acall(
@@ -537,7 +566,39 @@ async def describe_file(ctx: RunContext[TurnDeps], path: str) -> dict[str, Any]:
         return await calls.error_result(ctx.deps, e)
     except CallError as e:
         return await calls.error_result(ctx.deps, e)
-    return described.model_dump(mode="json")
+    return _capped_description(described.model_dump(mode="json"))
+
+
+def _capped_description(described: dict[str, Any]) -> dict[str, Any]:
+    """Cut each long list of a file's description, naming the cut ones."""
+    truncated = {}
+    widest = 0
+    for variable in described.get("variables") or []:
+        dims = capped(variable["dims"], DIMS_CAP, noun="dimensions of a variable")
+        if not dims.hidden:
+            continue
+        variable["dims"] = dims.rows
+        variable["shape"] = variable["shape"][:DIMS_CAP]
+        if dims.total > widest:
+            widest = dims.total
+            truncated["dims"] = {"total": dims.total, "note": dims.note}
+    for field, noun in _DESCRIBED_LISTS.items():
+        items = described.get(field)
+        if items is None:
+            continue
+        keyed = isinstance(items, dict)
+        kept = capped(list(items.items()) if keyed else items, DESCRIBED_CAP, noun=noun)
+        if kept.hidden:
+            described[field] = dict(kept.rows) if keyed else kept.rows
+            truncated[field] = {"total": kept.total, "note": kept.note}
+    if not truncated:
+        return described
+    if "columns" in truncated:
+        names = [column["name"] for column in described["columns"]]
+        described["sample"] = [
+            {name: row[name] for name in names} for row in described["sample"]
+        ]
+    return {**described, "truncated": truncated}
 
 
 @effects.tool(toolset, touches=frozenset({"boards", "documents"}), part=ChartRefPart)

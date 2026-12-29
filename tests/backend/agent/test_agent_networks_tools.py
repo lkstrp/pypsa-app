@@ -59,7 +59,8 @@ async def test_list_networks_returns_paths_and_states(
     result = await networks_tools.list_networks(run_context(deps))
 
     assert listing.called
-    assert result == [
+    assert (result["total"], result["note"]) == (4, "")
+    assert result["rows"] == [
         {
             "path": "results/base.record",
             "state": "ready",
@@ -80,6 +81,80 @@ async def test_list_networks_returns_paths_and_states(
             "error": "not a network",
         },
         {"path": "results/slow.nc", "state": "converting", "name": "slow"},
+    ]
+
+
+def _stub_listing(monkeypatch: pytest.MonkeyPatch, *entries: NetworkEntry) -> None:
+    stub_service(
+        monkeypatch,
+        networks_tools,
+        "list_project_networks",
+        returns=ProjectNetworkListResponse(data=list(entries)),
+    )
+
+
+def _entry(path: str, **fields: str) -> NetworkEntry:
+    fields = {"state": "ready", "name": "net", "origin": "upload"} | fields
+    return NetworkEntry.model_validate({"path": path} | fields)
+
+
+async def test_list_networks_caps_the_rows_and_names_the_prefix(
+    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_listing(monkeypatch, *(_entry(f"results/{i:03}.record") for i in range(201)))
+
+    result = await networks_tools.list_networks(run_context(deps))
+
+    assert result["total"] == 201
+    assert [r["path"] for r in result["rows"]] == [
+        f"results/{i:03}.record" for i in range(200)
+    ]
+    assert result["note"].startswith("Showing the first 200 of 201 networks.")
+    assert "`prefix`" in result["note"]
+
+
+@pytest.mark.parametrize(
+    ("prefix", "paths"),
+    [("results/", ["results/a.record", "results/b.record"]), ("nowhere/", [])],
+    ids=["a-folder", "no-match"],
+)
+async def test_list_networks_keeps_the_paths_under_the_prefix(
+    deps: TurnDeps,
+    monkeypatch: pytest.MonkeyPatch,
+    prefix: str,
+    paths: list[str],
+) -> None:
+    _stub_listing(
+        monkeypatch,
+        _entry("results/a.record"),
+        _entry("uploads/results/c.record"),
+        _entry("results/b.record"),
+    )
+
+    result = await networks_tools.list_networks(run_context(deps), prefix)
+
+    assert [r["path"] for r in result["rows"]] == paths
+    assert (result["total"], result["note"]) == (len(paths), "")
+
+
+async def test_list_networks_cuts_long_text_but_never_the_path(
+    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = f"results/{'p' * 300}.nc"
+    _stub_listing(
+        monkeypatch,
+        _entry(path, state="failed", name="n" * 300, error="e" * 300),
+    )
+
+    result = await networks_tools.list_networks(run_context(deps))
+
+    assert result["rows"] == [
+        {
+            "path": path,
+            "state": "failed",
+            "name": "n" * 199 + "…",
+            "error": "e" * 199 + "…",
+        }
     ]
 
 

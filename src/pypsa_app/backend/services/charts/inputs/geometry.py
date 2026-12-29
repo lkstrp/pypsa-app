@@ -26,6 +26,7 @@ from pypsa_app.backend.services.charts.inputs.readers import (
     numeric_columns,
     read_frame,
     read_vector,
+    shown_names,
 )
 from pypsa_app.backend.services.charts.inputs.window import resolve_window
 from pypsa_app.backend.services.charts.limits import require_drawable
@@ -75,7 +76,7 @@ def _check_columns(frame: pd.DataFrame, *names: str | None) -> None:
     for name in names:
         if name is not None and name not in frame.columns:
             names_ = [c for c in map(str, frame.columns) if c != "geometry"]
-            msg = f"unknown property {name!r}. Properties: {', '.join(names_)}"
+            msg = f"unknown property {name!r}. Properties: {shown_names(names_)}"
             raise UnprocessableError(msg)
 
 

@@ -160,3 +160,33 @@ def test_geometry_rows_are_one_per_feature() -> None:
         "rows": [["a", 1, "x"], ["b", None, None]],
         "total": 2,
     }
+
+
+def test_long_text_and_headings_are_cut_and_other_cells_pass() -> None:
+    data = TableData(
+        columns=["h" * 300, "b"],
+        rows=[["x" * 300, 1.5], [None, True]],
+        encoding=Encoding(),
+    )
+    assert row_sample(data) == {
+        "columns": ["h" * 199 + "\u2026", "b"],
+        "rows": [["x" * 199 + "\u2026", 1.5], [None, True]],
+        "total": 2,
+    }
+
+
+def test_a_nested_feature_value_becomes_cut_text() -> None:
+    feature = {"type": "Feature", "properties": {"id": {"a": "x" * 300}, "v": [1, 2]}}
+    data = GeometryData(
+        geometry="point",
+        features=[feature],
+        key="id",
+        value="v",
+        name="sites",
+        bbox=(0, 0, 1, 1),
+    )
+
+    ((nested, listed),) = row_sample(data)["rows"]
+
+    assert nested == "{'a': '" + "x" * 192 + "\u2026"
+    assert listed == "[1, 2]"

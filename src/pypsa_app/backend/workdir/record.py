@@ -29,6 +29,7 @@ from pydantic import BaseModel, ValidationError
 
 from pypsa_app.backend.errors import UnavailableError, UnprocessableError
 from pypsa_app.backend.utils.hdf5 import HDF5_LOCK, require_self_contained
+from pypsa_app.backend.utils.text import cut
 from pypsa_app.backend.workdir.verified import private_copy
 from runner.contentstore import stream_digest
 
@@ -167,10 +168,12 @@ RECORD_FORMAT: int = 3
 PYPSA_DEFAULT_NAME = "Unnamed Network"
 """The name PyPSA gives a network that was never named."""
 
+NETWORK_NAME_MAX = 255
+
 
 def network_name(name: str) -> str:
-    """`name`, or `""` when it is PyPSA's placeholder for an unnamed network."""
-    return "" if name == PYPSA_DEFAULT_NAME else name
+    """`name` cut to `NETWORK_NAME_MAX`, `""` for PyPSA's unnamed placeholder."""
+    return "" if name == PYPSA_DEFAULT_NAME else cut(name, NETWORK_NAME_MAX)
 
 
 class ConversionStamp(BaseModel):

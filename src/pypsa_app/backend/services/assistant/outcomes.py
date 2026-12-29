@@ -25,6 +25,7 @@ from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.failures import failed_jobs_block, failure_line
 from pypsa_app.backend.services.runs.live import run_label
 from pypsa_app.backend.services.runs.record import failed_jobs_of
+from pypsa_app.backend.utils.text import cut
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -35,6 +36,8 @@ _LOG_TAIL_LINES = 30
 _LOG_TAIL_MAX_BYTES = 4000
 _LOG_READ_WINDOW = _LOG_TAIL_MAX_BYTES * 8
 _LOGS_UNAVAILABLE = "logs unavailable"
+_NETWORKS_SHOWN = 20
+_NETWORK_NAME_CHARS = 200
 _FAILURE_STATUSES = frozenset({RunStatus.FAILED, RunStatus.CRASHED})
 
 
@@ -143,11 +146,19 @@ def _run_fired_text(
         for e in scan(db, run.project, live=True).entries
         if e.state == "ready" and e.run_id == run.id
     ]
+    # A ref stays whole, since a cut one names no network.
     listed = (
-        ", ".join(f"{network_ref(n.path)} ({n.name})" for n in networks)
-        if networks
-        else "none"
+        ", ".join(
+            f"{network_ref(n.path)} ({cut(n.name, _NETWORK_NAME_CHARS)})"
+            for n in networks[:_NETWORKS_SHOWN]
+        )
+        or "none"
     )
+    if len(networks) > _NETWORKS_SHOWN:
+        listed += (
+            f" +{len(networks) - _NETWORKS_SHOWN} more. "
+            "Call list_networks with a path `prefix` to list them"
+        )
     status_line = f"Run {run.id} finished with status {run.status.value}"
     if run.exit_code is not None:
         status_line += f" (exit code {run.exit_code})"

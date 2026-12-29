@@ -5,12 +5,16 @@ prose and the reference a kind's fields come from.
 import json
 import string
 import uuid
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import numpy as np
 import pytest
+import xarray as xr
 from pydantic_ai import ModelRetry
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from pypsa_app.backend.agent import charts_tools, effects
 from pypsa_app.backend.agent.deps import TurnDeps
@@ -73,6 +77,7 @@ from tests.support.agent_services import stub_service
 from tests.support.documents import add_report
 from tests.support.networks import add_example_record
 from tests.support.users import editor_access
+from tests.support.workdir import put_file
 
 RAW_GUIDE = TREE.family("charts")
 CHART_GUIDE = charts_tools.instructions(run_context(bare_deps())) or ""
@@ -1078,6 +1083,49 @@ async def test_create_chart_on_an_unservable_file_returns_state_and_hint(
     assert "cutouts/wind.nc" in result["error"]
 
 
+async def test_create_chart_caps_and_cuts_the_series_names(
+    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    drawn = _rendered()
+    names = ["s" * 300, *(f"s{i}" for i in range(24))]
+    lint = drawn.lint.model_copy(
+        update={"series_count": 25, "series_names": names, "notes": ["kept"]}
+    )
+    stub_service(
+        monkeypatch,
+        charts_tools,
+        "render_chart_written",
+        returns=drawn.model_copy(update={"lint": lint}),
+    )
+
+    result = await charts_tools.create_chart(run_context(deps), _raw())
+
+    assert result["lint"]["series_names"] == ["s" * 199 + "\u2026", *names[1:24]]
+    assert result["lint"]["series_count"] == 25
+    assert result["lint"]["notes"] == [
+        "kept",
+        "Showing the first 24 of 25 series names.",
+    ]
+
+
+async def test_create_chart_cuts_a_long_unit_and_note(
+    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    drawn = _rendered()
+    lint = drawn.lint.model_copy(update={"unit": "u" * 5000, "notes": ["n" * 5000]})
+    stub_service(
+        monkeypatch,
+        charts_tools,
+        "render_chart_written",
+        returns=drawn.model_copy(update={"lint": lint}),
+    )
+
+    result = await charts_tools.create_chart(run_context(deps), _raw())
+
+    assert result["lint"]["unit"] == "u" * 199 + "…"
+    assert result["lint"]["notes"] == ["n" * 999 + "…"]
+
+
 async def test_describe_file_returns_the_description(
     deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1115,6 +1163,148 @@ async def test_describe_file_on_a_tif_returns_the_raster_kind(
 
     assert result["kind"] == "raster"
     assert result["values"] == [{"value": 1.0, "count": 12}]
+
+
+def _project_file(db: Session, deps: TurnDeps, name: str) -> Path:
+    """Put `name` into the project's workdir and return where to write its content."""
+    return put_file(db.get_one(Project, deps.project_id), name)
+
+
+async def test_describe_file_cuts_a_long_cell_and_column_name_alike(
+    engine_db, deps: TurnDeps
+) -> None:
+    path = _project_file(engine_db, deps, "a.csv")
+    path.write_text(f"{'n' * 300},b\n{'v' * 300},1\n")
+
+    result = await charts_tools.describe_file(run_context(deps), "a.csv")
+
+    name = "n" * 199 + "…"
+    assert [c["name"] for c in result["columns"]] == [name, "b"]
+    assert result["sample"] == [{name: "v" * 199 + "…", "b": 1}]
+    assert "truncated" not in result
+
+
+async def test_describe_file_keeps_names_apart_that_cut_to_one_text(
+    engine_db, deps: TurnDeps
+) -> None:
+    path = _project_file(engine_db, deps, "a.nc")
+    shared = "k" * 200
+    long_var = "w" * 250
+    data = xr.Dataset(
+        {long_var: (long_var + "dim", [1.0])},
+        coords={long_var + "dim": [shared + "x"]},
+        attrs={shared + "a": "first", shared + "b": "second"},
+    )
+    data.to_netcdf(path)
+
+    result = await charts_tools.describe_file(run_context(deps), "a.nc")
+
+    assert result["attrs"] == {
+        "k" * 199 + "\u2026": "first",
+        "k" * 195 + "\u2026 (2)": "second",
+    }
+    (var,) = result["variables"]
+    (coord,) = result["coords"]
+    assert var["dims"] == [coord]
+    assert len(coord) <= 200
+    assert coord != var["name"]
+    assert result["coords"][coord]["min"] == "k" * 199 + "\u2026"
+
+
+async def test_describe_file_cuts_long_property_names(
+    engine_db, deps: TurnDeps
+) -> None:
+    path = _project_file(engine_db, deps, "a.geojson")
+    feature = {
+        "type": "Feature",
+        "properties": {"p" * 300: 1.5},
+        "geometry": {"type": "Point", "coordinates": [0, 0]},
+    }
+    path.write_text(json.dumps({"type": "FeatureCollection", "features": [feature]}))
+
+    result = await charts_tools.describe_file(run_context(deps), "a.geojson")
+
+    assert result["properties"] == result["numeric"] == ["p" * 199 + "\u2026"]
+
+
+async def test_describe_file_caps_the_columns_of_a_wide_csv(
+    engine_db, deps: TurnDeps
+) -> None:
+    path = _project_file(engine_db, deps, "a.csv")
+    names = [f"c{i}" for i in range(101)]
+    path.write_text(",".join(names) + "\n" + ",".join(["1"] * 101) + "\n")
+
+    result = await charts_tools.describe_file(run_context(deps), "a.csv")
+
+    assert [c["name"] for c in result["columns"]] == names[:100]
+    assert [list(row) for row in result["sample"]] == [names[:100]]
+    assert result["truncated"] == {
+        "columns": {"total": 101, "note": "Showing the first 100 of 101 columns."}
+    }
+
+
+async def test_describe_file_caps_netcdf_variables_coords_and_attributes(
+    engine_db, deps: TurnDeps
+) -> None:
+    path = _project_file(engine_db, deps, "a.nc")
+    many = range(101)
+    xr.Dataset(
+        {f"v{i}": ((), 1.0) for i in many},
+        coords={f"x{i}": ((), 1.0) for i in many},
+        attrs={f"a{i}": "t" for i in many},
+    ).to_netcdf(path)
+
+    result = await charts_tools.describe_file(run_context(deps), "a.nc")
+
+    assert [v["name"] for v in result["variables"]] == [f"v{i}" for i in range(100)]
+    assert len(result["coords"]) == len(result["attrs"]) == 100
+    assert {k: v["total"] for k, v in result["truncated"].items()} == {
+        "variables": 101,
+        "coords": 101,
+        "attrs": 101,
+    }
+
+
+async def test_describe_file_caps_the_dimensions_of_each_variable(
+    engine_db, deps: TurnDeps
+) -> None:
+    path = _project_file(engine_db, deps, "a.nc")
+    dims = [f"d{i}" for i in range(12)]
+    xr.Dataset(
+        {
+            "wide": (dims, np.zeros([1] * 12)),
+            "less": (dims[:9], np.zeros([1] * 9)),
+            "flat": (dims[:8], np.zeros([1] * 8)),
+        }
+    ).to_netcdf(path)
+
+    result = await charts_tools.describe_file(run_context(deps), "a.nc")
+
+    assert [v["dims"] for v in result["variables"]] == [dims[:8]] * 3
+    assert [v["shape"] for v in result["variables"]] == [[1] * 8] * 3
+    assert result["truncated"] == {
+        "dims": {
+            "total": 12,
+            "note": "Showing the first 8 of 12 dimensions of a variable.",
+        }
+    }
+
+
+async def test_describe_file_caps_the_properties_of_a_geojson(
+    engine_db, deps: TurnDeps
+) -> None:
+    path = _project_file(engine_db, deps, "a.geojson")
+    feature = {
+        "type": "Feature",
+        "properties": {f"p{i}": i for i in range(101)},
+        "geometry": {"type": "Point", "coordinates": [0, 0]},
+    }
+    path.write_text(json.dumps({"type": "FeatureCollection", "features": [feature]}))
+
+    result = await charts_tools.describe_file(run_context(deps), "a.geojson")
+
+    assert len(result["properties"]) == len(result["numeric"]) == 100
+    assert set(result["truncated"]) == {"properties", "numeric"}
 
 
 async def test_describe_file_refuses_an_unsupported_suffix(deps: TurnDeps) -> None:
@@ -1271,7 +1461,34 @@ async def test_create_table_cuts_long_text_in_its_sample(
 
     result = await charts_tools.create_table(run_context(deps), _table())
 
-    assert result["sample"] == [["x" * 200 + "…", 1.0]]
+    assert result["sample"] == [["x" * 199 + "…", 1.0]]
+
+
+async def test_create_table_cuts_a_long_column_name(
+    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rendered = _table_rendered(1).model_copy(
+        update={"columns": [TableColumn(name="n" * 5000, numeric=False)]}
+    )
+    stub_service(monkeypatch, charts_tools, "render_table_request", returns=rendered)
+
+    result = await charts_tools.create_table(run_context(deps), _table())
+
+    assert result["columns"] == [{"name": "n" * 199 + "…", "numeric": False}]
+
+
+async def test_create_table_cuts_a_long_unit_and_note(
+    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rendered = _table_rendered(1).model_copy(
+        update={"unit": "u" * 5000, "notes": ["n" * 5000]}
+    )
+    stub_service(monkeypatch, charts_tools, "render_table_request", returns=rendered)
+
+    result = await charts_tools.create_table(run_context(deps), _table())
+
+    assert result["unit"] == "u" * 199 + "…"
+    assert result["notes"] == ["n" * 999 + "…"]
 
 
 async def test_create_table_refusal_is_an_error_result_that_stores_nothing(

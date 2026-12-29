@@ -144,3 +144,16 @@ def test_a_patch_that_matches_or_cannot_be_checked_passes() -> None:
     refuse_unmatched_patch(_written("dispatch", patch, ["P", "S"]))
     refuse_unmatched_patch(_written("dispatch", patch, None))
     refuse_unmatched_patch(_written("dispatch", {"animation": False}, ["P"]))
+
+
+def test_a_long_series_name_is_matched_whole_and_listed_cut() -> None:
+    name = "s" * 300
+    refuse_unmatched_patch(
+        _written("dispatch", {"series": [{"name": name}]}, [name, "S"])
+    )
+
+    with pytest.raises(UnprocessableError) as refusal:
+        refuse_unmatched_patch(
+            _written("dispatch", {"series": [{"name": "AC"}]}, [name, "S"])
+        )
+    assert str(refusal.value).endswith("its series are " + "s" * 199 + "\u2026, S")

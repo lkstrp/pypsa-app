@@ -40,6 +40,7 @@ from pypsa_app.backend.services.charts.notes import carrier_ref
 from pypsa_app.backend.services.charts.quantity import format_quantity
 from pypsa_app.backend.services.charts.sectors import SECTORS, sector_of
 from pypsa_app.backend.services.charts.titles import default_title
+from pypsa_app.backend.utils.text import cut
 from recordstats import COMPONENTS, is_mass_unit, open_record
 
 if TYPE_CHECKING:
@@ -61,6 +62,8 @@ _MWH_SCALE = {"": 1e-6, "k": 1e-3, "M": 1.0, "G": 1e3, "T": 1e6, "P": 1e9}
 _ENERGY = re.compile(r"([kMGTP]?)Wh(?:_(?:el|th|LHV|HHV))?")
 # How many folded-away bus carriers a note names before counting the rest.
 _LISTED = 6
+# Longest carrier name or unit those notes quote.
+_NAME_CHARS = 60
 
 Row = tuple[str, str, float]
 NodeKey = tuple[Literal["carrier", "bus_carrier"], str]
@@ -719,17 +722,21 @@ def _count(n: int, noun: str) -> str:
     return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
 
 
+def _listed(names: list[str]) -> str:
+    """Return the first `_LISTED` of `names` and a count of the rest."""
+    more = len(names) - _LISTED
+    return ", ".join(names[:_LISTED]) + (f" and {more} more" if more > 0 else "")
+
+
 def _pooling_notes(pooling: Pooling, threshold: float, unit: str | None) -> list[str]:
     """Return what the pooling did, for the reader."""
     share = f"{threshold:.0%}" if threshold >= 0.01 else f"{threshold:.1%}"  # noqa: PLR2004
     notes: list[str] = []
     if pooling.minor:
-        refs = [carrier_ref(b, "bus_carrier") for b in pooling.minor]
-        more = len(refs) - _LISTED
-        names = ", ".join(refs[:_LISTED]) + (f" and {more} more" if more > 0 else "")
+        refs = [carrier_ref(cut(b, _NAME_CHARS), "bus_carrier") for b in pooling.minor]
         notes.append(
             f"{_count(len(pooling.minor), 'small carrier')}, each under {share} of "
-            f"the largest, folded into their neighbours' other: {names}"
+            f"the largest, folded into their neighbours' other: {_listed(refs)}"
         )
     if pooling.pooled:
         notes.append(
@@ -766,11 +773,12 @@ class SankeySource:
         edges, raw, own_ports, _noise = _edges(rows, bus_carriers, link_buses)
         notes: list[str] = []
         if mass:
-            listed = ", ".join(
-                f"{carrier_ref(c, 'bus_carrier')} ({u})"
+            refs = [
+                f"{carrier_ref(cut(c, _NAME_CHARS), 'bus_carrier')} "
+                f"({cut(u, _NAME_CHARS)})"
                 for c, u in sorted(mass.items())
-            )
-            notes.append(f"mass carriers left out, not energy: {listed}")
+            ]
+            notes.append(f"mass carriers left out, not energy: {_listed(refs)}")
         if own_flows:
             notes.append(
                 f"{_count(own_flows, 'flow')} with no carrier of their own drawn as "
