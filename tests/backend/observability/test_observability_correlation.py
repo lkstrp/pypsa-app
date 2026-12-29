@@ -15,7 +15,7 @@ from pypsa_app.backend.observability.correlation import (
     bound,
     current_context,
 )
-from pypsa_app.backend.observability.logging import ContextFilter
+from pypsa_app.backend.observability.logging import ContextFilter, TextFormatter
 from tests.support.app import LOCAL_BASE_URL, VERSION_PATH, build
 from tests.support.schema import install_schema
 from tests.support.settings import settings_override
@@ -120,3 +120,20 @@ def test_a_request_emits_one_access_log_line_carrying_the_request_id(
     assert record.path == VERSION_PATH
     assert record.status == 200
     assert record.request_id == "acceptance-1"
+
+
+def test_a_path_with_control_bytes_gives_one_line_in_text_format(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO)
+
+    TestClient(build(), base_url=LOCAL_BASE_URL).get(
+        "/api/v1/x%0aFORGED%1b[31m", headers={"Accept": "application/json"}
+    )
+
+    [record] = _access_records(caplog)
+    assert record.path == "/api/v1/x\nFORGED\x1b[31m"
+    # conftest stubs configure_logging, so the record is formatted here.
+    line = TextFormatter("%(message)s").format(record)
+    assert r"/api/v1/x\nFORGED\x1b[31m" in line
+    assert line.isprintable()

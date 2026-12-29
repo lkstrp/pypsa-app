@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import uuid
 from datetime import timedelta
 from typing import TYPE_CHECKING
@@ -98,6 +99,41 @@ def test_the_job_logs_the_conflicts_and_skipped_paths_of_a_publish(
     assert "a.csv" in text
     assert "fifo" in text
     assert "special" in text
+
+
+def test_the_job_bounds_the_conflicts_and_skipped_paths_it_names(
+    world, caplog: pytest.LogCaptureFixture
+) -> None:
+    db, project, _bkt = world
+    names = [f"c{i}.csv" for i in range(7)]
+    for version, content in enumerate((b"1\n", b"2\n"), start=1):
+        for name in names:
+            put_file(project, name, content)
+        assert hub.publish_project(project.id).version == version
+    # The workdir still sits on v1 while the hub moved every file on to v2.
+    workdir = project_dir(project)
+    hub._write_marker(workdir, 1)
+    for name in names:
+        put_file(project, name, b"3\n")
+    for i in range(8):
+        os.mkfifo(workdir / f"fifo{i}")
+    hub.request_publish(db, project.id, cause="write")
+    db.commit()
+
+    with caplog.at_level("WARNING", logger=job.logger.name):
+        assert job.entry(project.id) == Outcome.SETTLED
+
+    conflicts, skipped = (
+        r.getMessage() for r in caplog.records if r.name == job.logger.name
+    )
+    assert str(project.id) in conflicts
+    assert "7 path(s)" in conflicts
+    assert sum(name in conflicts for name in names) == 5
+    assert conflicts.endswith(", ... (+2 more)")
+    assert str(project.id) in skipped
+    assert "8 path(s)" in skipped
+    assert len(re.findall(r"fifo\d \([^)]*special[^)]*\)", skipped)) == 5
+    assert skipped.endswith(", ... (+3 more)")
 
 
 def _outage(monkeypatch: pytest.MonkeyPatch, bkt: Bucket) -> dict[str, bool]:

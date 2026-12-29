@@ -96,4 +96,38 @@ describe("downloadCsv", () => {
         '\'\tx,"\'=A1,""x""",plain\r\n',
     )
   })
+
+  it("guards a formula at every place a spreadsheet may split a text cell", async () => {
+    URL.createObjectURL = createObjectURL
+    URL.revokeObjectURL = revokeObjectURL
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
+
+    downloadCsv(
+      {
+        columns: ["h;=1+1", "a;b"],
+        rows: [
+          ["a;=1+1", "a;b"],
+          ["a;=1;+1;-1;@1", "a; =1"],
+          ["a\t=1\t+1\t-1\t@1", "a\tb"],
+          ["a\r=1\r+1\r-1\r@1", "a=1"],
+          ["a\n=1\n+1\n-1\n@1", "a\nb"],
+          ["\n=1", "\nb"],
+          [-3, null],
+        ],
+      },
+      "t",
+    )
+
+    const blob = createObjectURL.mock.calls[0][0]
+    expect(await blob.text()).toBe(
+      "h;'=1+1,a;b\r\n" +
+        "a;'=1+1,a;b\r\n" +
+        "a;'=1;'+1;'-1;'@1,a; =1\r\n" +
+        "a\t'=1\t'+1\t'-1\t'@1,a\tb\r\n" +
+        "\"a\r'=1\r'+1\r'-1\r'@1\",a=1\r\n" +
+        "\"a\n'=1\n'+1\n'-1\n'@1\",\"a\nb\"\r\n" +
+        '"\'\n\'=1","\'\nb"\r\n' +
+        "-3,\r\n",
+    )
+  })
 })
