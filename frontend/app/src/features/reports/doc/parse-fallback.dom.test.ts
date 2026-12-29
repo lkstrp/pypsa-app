@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Editor } from "@tiptap/core"
 import { editorMarkdown, newReportEditor, setReportMarkdown } from "./editor"
-import { blockScope } from "./report-marked"
+import { blockScope, MAX_BLOCK_DEPTH } from "./report-marked"
 import { inRowSource } from "./row-node"
 
 const DEEP_QUOTE = ">".repeat(2000)
@@ -69,6 +69,21 @@ describe.each(Object.entries(BROKEN))("%s", (_, line) => {
     expect(editor.getJSON().content!.slice(0, 2)).toEqual(expected.content)
     expect(open(next).getJSON()).toEqual(expected)
   })
+})
+
+it.each([
+  ["quotes", ">"],
+  ["bullets", "- "],
+])("parses %s up to the depth limit and opens deeper ones as source", (_, marker) => {
+  // The document itself is the first level.
+  const nested = (levels: number) => `${marker.repeat(levels)} a | b\nlazy`
+  expect(blocks(open(nested(MAX_BLOCK_DEPTH - 1)))).not.toContain("opaqueBlock")
+  expect(warn).not.toHaveBeenCalled()
+
+  const deeper = nested(MAX_BLOCK_DEPTH)
+  const editor = open(deeper)
+  expect(blocks(editor)).toEqual(["opaqueBlock"])
+  expect(editorMarkdown(editor)).toBe(deeper)
 })
 
 it("sets markdown that parses as usual", () => {

@@ -13,7 +13,15 @@ import {
 import type { SourceScope } from "@/lib/directive"
 import { lineAt } from "./tokenizer-start"
 
+/**
+ * How deep blocks may nest. marked lexes a nested quote again at every level when a line without a
+ * `>` follows it, and whether the stack overflows first depends on how the engine compiled it.
+ */
+export const MAX_BLOCK_DEPTH = 200
+
 interface BlockScope extends SourceScope {
+  /** How many `blockTokens` calls are running, this one included. */
+  depth: number
   /** The next line with text in it, as the remaining length there. */
   textAhead?: number
   /** The inline work the lexer of this source has queued. */
@@ -120,8 +128,10 @@ class ReportLexer extends Lexer {
   blockTokens(src: string, tokens?: TokensList, lastParagraphClipped?: boolean): TokensList
   blockTokens(src: string, tokens?: TokensList, lastParagraphClipped?: boolean): TokensList {
     const outer = currentBlock
+    const depth = (outer?.depth ?? 0) + 1
+    if (depth > MAX_BLOCK_DEPTH) throw new RangeError("Report blocks are nested too deep")
     const { inlineQueue } = this as unknown as { inlineQueue: unknown[] }
-    currentBlock = { source: src, queued: inlineQueue, tokens: this.tokens }
+    currentBlock = { depth, source: src, queued: inlineQueue, tokens: this.tokens }
     try {
       // The result is the list passed in, a `TokensList` only if that one was.
       const out = super.blockTokens(src, tokens, lastParagraphClipped) as TokensList
