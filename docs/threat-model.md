@@ -186,8 +186,10 @@ without its own token gets no bearer.
 
 The api process fetches vector tiles from `osm_tiles_url` (OpenFreeMap by default) to draw the context
 under a chart map. A request names only a tile's zoom and coordinates, so the tile server learns which
-areas the maps show, nothing else. Tiles are kept on disk and fetched once. A deployment without egress
-sets the URL to `none`. The fetch follows no redirects, and a tile over a size cap or one that does not
+areas the maps show, nothing else. Tiles are kept on disk and fetched once, and
+`osm_tiles_cache_cap_bytes` bounds that cache (2 GiB by default): above it the oldest tiles are deleted
+and fetched again when a map needs them, so requests for many different areas cannot fill the disk. A
+deployment without egress sets the URL to `none`. The fetch follows no redirects, and a tile over a size cap or one that does not
 decode leaves the map bare instead of being cached.
 
 ## Server egress for the Katalog

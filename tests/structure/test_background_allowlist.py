@@ -65,6 +65,7 @@ GRANDFATHERED: dict[str, int] = {
     "pypsa_app.backend.services.assistant.turn_sink": 1,  # structural: turn pump
     # structural: tile fetch pool, abandoned on deadline
     "pypsa_app.backend.services.charts.osm": 1,
+    "pypsa_app.backend.services.llm.probe": 1,  # structural: reply deadline
     "pypsa_app.backend.services.networks.export": 1,  # structural: response cleanup
     "pypsa_app.backend.services.networks.reconcile": 1,  # structural: download deadline
     # structural: blob presence pool

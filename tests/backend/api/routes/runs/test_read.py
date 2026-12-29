@@ -1,8 +1,10 @@
 """Run routes: detail payload, list shape, monitored flags and list visibility."""
 
+import json
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
@@ -512,6 +514,87 @@ def test_a_malformed_filter_or_sort_is_422(app: FastAPI) -> None:
         res = client.get("/runs/", params=params)
         assert res.status_code == 422, params
         assert fragment in res.json()["detail"]
+
+
+def test_a_filter_over_the_length_limit_is_422(app: FastAPI) -> None:
+    client = TestClient(app)
+    match_all = '{"type":"and","children":[]}'
+
+    at_limit = client.get("/runs/", params={"filter_q": match_all.ljust(8000)})
+    over = client.get("/runs/", params={"filter_q": match_all.ljust(8001)})
+
+    assert at_limit.status_code == 200
+    assert over.status_code == 422
+    assert "at most 8000 characters" in str(over.json()["detail"])
+
+
+def _workflow_in(count: int) -> dict[str, Any]:
+    values = [f"w{i}" for i in range(count)]
+    return {"type": "in", "field": "workflow", "values": values}
+
+
+def _nodes(count: int) -> dict[str, Any]:
+    """A tree of `count` nodes, with a `not` and an `or` among them."""
+    leaves = [_workflow_in(1) for _ in range(count - 3)]
+    return {
+        "type": "not",
+        "child": {"type": "and", "children": [{"type": "or", "children": leaves}]},
+    }
+
+
+@pytest.mark.parametrize(
+    ("ast", "sentence"),
+    [
+        (_nodes(50), None),
+        (_nodes(51), "A filter holds at most 50 conditions"),
+        (_workflow_in(100), None),
+        (_workflow_in(101), "A filter condition holds at most 100 values"),
+    ],
+    ids=["50-nodes", "51-nodes", "100-values", "101-values"],
+)
+def test_a_filter_is_limited_in_nodes_and_values(
+    app: FastAPI, ast: dict[str, Any], sentence: str | None
+) -> None:
+    res = TestClient(app).get("/runs/", params={"filter_q": json.dumps(ast)})
+
+    if sentence is None:
+        assert res.status_code == 200
+    else:
+        assert res.status_code == 422
+        assert res.json()["detail"] == sentence
+
+
+def test_a_backend_filter_resolves_its_names_in_one_query(
+    app: FastAPI, db: Session
+) -> None:
+    run = add_run(db, add_project(db, admin_user(db)))
+    names = ["local", _add_hpc_backend(db).name, _add_hpc_backend(db).name]
+    ast = {"type": "in", "field": "backend", "values": names * 3}
+
+    with captured_statements() as statements:
+        res = TestClient(app).get("/runs/", params={"filter_q": json.dumps(ast)})
+
+    assert res.status_code == 200
+    assert [r["id"] for r in res.json()["data"]] == [str(run.id)]
+    lookups = [
+        sql
+        for sql, _ in statements.touching("compute_backends")
+        if "WHERE compute_backends.name" in sql
+    ]
+    assert len(lookups) == 1
+
+
+def test_an_unknown_backend_name_among_known_ones_is_422(
+    app: FastAPI, db: Session
+) -> None:
+    add_run(db, add_project(db, admin_user(db)))
+    values = ["local", "zeta", "alpha"]
+    ast = {"type": "in", "field": "backend", "values": values}
+
+    res = TestClient(app).get("/runs/", params={"filter_q": json.dumps(ast)})
+
+    assert res.status_code == 422
+    assert res.json()["detail"].endswith("Unknown backend: zeta")
 
 
 # ---------------------------------------------------------------------------

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from typing import TYPE_CHECKING, Any
 
 import httpx
+import pytest
 from mapbox_vector_tile.Mapbox import vector_tile_pb2
 
 from pypsa_app.backend.schemas.chart_inputs import GeometryData
@@ -246,6 +248,116 @@ def test_a_feature_with_malformed_tags_still_draws() -> None:
     assert "water" in context.areas
 
 
+TILE = len(synthetic_tile())
+
+
+def _capped_store(
+    root: Path, *, cap: int | None, cap_dir: Path | None = None
+) -> tuple[DiskTileStore, list[str]]:
+    """A disk store whose server has every tile, and the paths it was asked for."""
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        return httpx.Response(200, content=synthetic_tile())
+
+    store = DiskTileStore(root, "https://tiles.test/build", cap=cap, cap_dir=cap_dir)
+    store._client = httpx.Client(transport=httpx.MockTransport(handler))
+    return store, calls
+
+
+def _aged(folder: Path, count: int, *, size: int = TILE) -> list[Path]:
+    """`count` cached files of `size` bytes, oldest first."""
+    folder.mkdir(parents=True, exist_ok=True)
+    paths = [folder / f"{i}.pbf" for i in range(count)]
+    for i, path in enumerate(paths):
+        path.write_bytes(b"x" * size)
+        os.utime(path, (1000 + i, 1000 + i))
+    return paths
+
+
+def _cached_bytes(folder: Path) -> int:
+    return sum(p.stat().st_size for p in folder.rglob("*") if p.is_file())
+
+
+def test_a_write_over_the_cap_evicts_the_oldest_tiles_down_to_90_percent(
+    tmp_path: Path,
+) -> None:
+    old = _aged(tmp_path / "8" / "0", 10)
+    leftover = old[0].rename(old[0].with_suffix(".part"))
+    store, _ = _capped_store(tmp_path, cap=10 * TILE)
+    assert store.tile(9, 1, 0) == synthetic_tile()
+    assert [p.exists() for p in [leftover, *old[1:]]] == [False] * 2 + [True] * 8
+    assert (tmp_path / "9" / "1" / "0.pbf").exists()
+    assert _cached_bytes(tmp_path) <= 9 * TILE
+
+
+def test_a_write_under_the_cap_removes_nothing(tmp_path: Path) -> None:
+    old = _aged(tmp_path / "8" / "0", 9)
+    store, _ = _capped_store(tmp_path, cap=10 * TILE)
+    store.tile(9, 1, 0)
+    assert all(p.exists() for p in old)
+
+
+def test_tiles_of_an_earlier_build_are_counted_and_evicted_first(
+    tmp_path: Path,
+) -> None:
+    earlier = _aged(tmp_path / "old-build" / "8" / "0", 10)
+    store, _ = _capped_store(tmp_path / "new-build", cap=10 * TILE, cap_dir=tmp_path)
+    store.tile(9, 1, 0)
+    assert [p.exists() for p in earlier] == [False] * 2 + [True] * 8
+    assert (tmp_path / "new-build" / "9" / "1" / "0.pbf").exists()
+
+
+def test_without_a_cap_nothing_is_removed(tmp_path: Path) -> None:
+    old = _aged(tmp_path / "8" / "0", 10)
+    store, _ = _capped_store(tmp_path, cap=None)
+    store.tile(9, 1, 0)
+    assert all(p.exists() for p in old)
+
+
+def test_an_evicted_tile_is_fetched_again(tmp_path: Path) -> None:
+    store, calls = _capped_store(tmp_path, cap=2 * TILE)
+    for x in (0, 1, 2):
+        store.tile(9, x, 0)
+        os.utime(tmp_path / "9" / str(x) / "0.pbf", (1000 + x, 1000 + x))
+    assert not (tmp_path / "9" / "0" / "0.pbf").exists()
+    assert store.tile(9, 0, 0) == synthetic_tile()
+    assert calls.count("/build/9/0/0.pbf") == 2
+
+
+def test_writes_of_another_replica_are_noticed_after_5_percent_of_the_cap(
+    tmp_path: Path,
+) -> None:
+    store, _ = _capped_store(tmp_path, cap=100 * TILE)
+    store.tile(9, 0, 0)
+    foreign = _aged(tmp_path / "8" / "0", 100)
+    for x in range(1, 5):
+        store.tile(9, x, 0)
+    assert all(p.exists() for p in foreign)  # the own count is far under the cap
+    store.tile(9, 5, 0)
+    assert not foreign[0].exists()
+    assert _cached_bytes(tmp_path) <= 90 * TILE
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root deletes from a 500 directory")
+def test_a_tile_that_cannot_be_evicted_is_skipped_and_the_fetch_still_serves(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    locked = _aged(tmp_path / "7" / "0", 1)[0]
+    old = _aged(tmp_path / "8" / "0", 10)
+    os.utime(locked, (1, 1))
+    locked.parent.chmod(0o500)
+    try:
+        store, _ = _capped_store(tmp_path, cap=10 * TILE)
+        assert store.tile(9, 1, 0) == synthetic_tile()
+    finally:
+        locked.parent.chmod(0o700)
+    assert locked.exists()
+    assert not old[0].exists()
+    assert "tile cache eviction failed" in caplog.text
+
+
 def test_the_app_store_follows_the_setting(tmp_path: Path) -> None:
     assert default_store() is None  # the suite runs without a tile server
     url = "https://tiles.test/planet/2026_pt/"
@@ -255,6 +367,24 @@ def test_the_app_store_follows_the_setting(tmp_path: Path) -> None:
     assert tile_cache_dir(url).name.startswith("2026_pt-")
     # one build name on two hosts keeps two caches
     assert tile_cache_dir(url) != tile_cache_dir("https://other.test/2026_pt")
+
+
+def test_a_changed_cap_applies_to_the_next_render(tmp_path: Path) -> None:
+    app = {"osm_tiles_url": "https://tiles.test/2026_pt", "data_dir": str(tmp_path)}
+    settings_override(app=app)
+    uncapped_before = default_store()
+    settings_override(app={**app, "osm_tiles_cache_cap_bytes": 10 * TILE})
+    store = default_store()
+    assert store is not uncapped_before
+    assert isinstance(store, DiskTileStore)
+    store._client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(200, content=synthetic_tile())
+        )
+    )
+    earlier = _aged(tmp_path / "cache" / "osm-tiles" / "earlier" / "8", 10)
+    store.tile(9, 1, 0)
+    assert not earlier[0].exists()
 
 
 def _pies() -> ChartPayload:

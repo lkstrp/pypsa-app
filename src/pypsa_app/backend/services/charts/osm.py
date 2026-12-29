@@ -15,8 +15,10 @@ from __future__ import annotations
 import hashlib
 import logging
 import math
+import os
 import re
 import tempfile
+import threading
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
@@ -73,6 +75,11 @@ _TIMEOUT = 10.0
 _DEADLINE = 20.0
 # a dense z14 OpenMapTiles tile is under 2 MB
 _MAX_TILE_BYTES = 8 * 1024 * 1024
+# an eviction goes this far under the cap, so the next write does not evict again
+_EVICT_TO = 0.9
+# recounting after this share of the cap in own writes bounds how far api replicas
+# on one disk overshoot
+_RESCAN_AFTER = 0.05
 _WORKERS = 8
 # More tiles than this and the window steps one zoom out.
 _MAX_TILES = 100
@@ -250,10 +257,25 @@ class DiskTileStore:
 
     A 404 is kept as an empty file so it is asked once. Only a tile that
     decodes and fits `_MAX_TILE_BYTES` is kept, so the disk holds no bad tile.
+    With a `cap`, the files under `cap_dir` (`root` by default) are held to it,
+    the oldest by modification time going first.
     """
 
-    def __init__(self, root: Path, url: str) -> None:
+    def __init__(
+        self,
+        root: Path,
+        url: str,
+        *,
+        cap: int | None = None,
+        cap_dir: Path | None = None,
+    ) -> None:
         self._root = root
+        self._cap = cap
+        self._cap_dir = cap_dir or root
+        self._lock = threading.Lock()
+        # None until the first scan
+        self._total: int | None = None
+        self._written = 0
         self._url = url.rstrip("/")
         # no redirects: the request stays on the configured host
         self._client = httpx.Client(
@@ -284,6 +306,7 @@ class DiskTileStore:
                 partial = Path(handle.name)
                 handle.write(data)
             partial.replace(path)
+            self._account(len(data))
         except OSError:
             # the cache is best-effort: the fetched tile still draws
             log.warning(
@@ -292,6 +315,52 @@ class DiskTileStore:
             if partial is not None:
                 partial.unlink(missing_ok=True)
         return data
+
+    def _account(self, size: int) -> None:
+        """Count a written tile, and evict when the folder is over the cap."""
+        if self._cap is None:
+            return
+        with self._lock:
+            if self._total is not None:
+                self._total += size
+                self._written += size
+                if (
+                    self._total <= self._cap
+                    and self._written < self._cap * _RESCAN_AFTER
+                ):
+                    return
+            self._total = self._rescan(self._cap)
+            self._written = 0
+
+    def _rescan(self, cap: int) -> int:
+        """Return the folder's size, after evicting it down when it is over `cap`."""
+        files = []
+        for folder, _, names in os.walk(self._cap_dir, onerror=_scan_failed):
+            for name in names:
+                path = Path(folder, name)
+                try:
+                    stat = path.stat()
+                except OSError as error:
+                    _scan_failed(error)
+                    continue
+                files.append((stat.st_mtime, stat.st_size, path))
+        total = sum(size for _, size, _ in files)
+        if total <= cap:
+            return total
+        for _, size, path in sorted(files):
+            if total <= cap * _EVICT_TO:
+                break
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                log.warning(
+                    "tile cache eviction failed",
+                    extra={"path": str(path)},
+                    exc_info=True,
+                )
+                continue
+            total -= size
+        return total
 
     def _fetch(self, url: str) -> bytes | None:
         """Return the tile at `url`, `b""` for a 404, None when it cannot be had."""
@@ -324,6 +393,16 @@ class DiskTileStore:
         return data
 
 
+def _scan_failed(error: OSError) -> None:
+    """Log a path the cache scan cannot read, unless it vanished."""
+    if not isinstance(error, FileNotFoundError):
+        log.warning(
+            "tile cache scan failed",
+            extra={"path": str(error.filename)},
+            exc_info=error,
+        )
+
+
 def tile_cache_dir(url: str) -> Path:
     """Where the tiles of `url`'s build are kept.
 
@@ -336,9 +415,10 @@ def tile_cache_dir(url: str) -> Path:
 
 
 @lru_cache(maxsize=4)
-def _disk_store(root: Path, url: str) -> DiskTileStore:
-    """One store, and so one connection pool, per build and data dir."""
-    return DiskTileStore(root, url)
+def _disk_store(root: Path, url: str, cap: int | None) -> DiskTileStore:
+    """One store, and so one connection pool, per build, data dir and cap."""
+    # the parent holds every build's folder, so earlier pins count and go too
+    return DiskTileStore(root, url, cap=cap, cap_dir=root.parent)
 
 
 def default_store() -> TileStore | None:
@@ -346,7 +426,7 @@ def default_store() -> TileStore | None:
     url = settings.app.osm_tiles_url.strip()
     if url.lower() in ("", "none"):
         return None
-    return _disk_store(tile_cache_dir(url), url)
+    return _disk_store(tile_cache_dir(url), url, settings.app.osm_tiles_cache_cap_bytes)
 
 
 def _tile_x(lon: float, zoom: int) -> int:

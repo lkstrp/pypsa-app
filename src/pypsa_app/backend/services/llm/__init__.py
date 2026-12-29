@@ -20,7 +20,7 @@ from pypsa_app.backend.services.llm.connection import (
     test_llm_connection,
     update_agent_model,
 )
-from pypsa_app.backend.services.llm.tiers import node_model, verify_model_tiers
+from pypsa_app.backend.services.llm.tiers import node_model, warn_uncatalogued_tiers
 
 __all__ = [
     "agent_capability",
@@ -37,5 +37,5 @@ __all__ = [
     "sync_on_boot",
     "test_llm_connection",
     "update_agent_model",
-    "verify_model_tiers",
+    "warn_uncatalogued_tiers",
 ]

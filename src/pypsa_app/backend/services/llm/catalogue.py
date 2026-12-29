@@ -105,7 +105,7 @@ def _bootstrap(
     """Seed the first fetched id if it probes ok, only while the table is empty.
 
     Each tier-mapped id the endpoint lists is seeded alongside when it probes ok,
-    so a tier map set before the catalogue exists does not refuse boot.
+    so a tier map set before the catalogue exists works from the first turn.
     """
     if not fetched:
         return

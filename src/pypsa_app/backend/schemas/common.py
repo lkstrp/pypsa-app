@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+FILTER_Q_MAX = 8000
+
 
 def name_not_blank(value: str | None) -> str | None:
     # Rejects a name of only whitespace, but keeps a real name as given.
@@ -41,5 +43,7 @@ class FilteredListParams(PaginationParams):
     """Pagination plus an optional FilterAst payload used by list endpoints."""
 
     filter_q: str | None = Field(
-        None, description="JSON-encoded FilterAst (see backend.listing)."
+        None,
+        max_length=FILTER_Q_MAX,
+        description="JSON-encoded FilterAst (see backend.listing).",
     )

@@ -776,6 +776,15 @@ def test_session_list_filters_by_parent(agent_client, db: Session) -> None:
     assert r.json()[0]["parent_message_id"] == str(message.id)
 
 
+def test_session_list_refuses_a_filter_over_the_length_limit(agent_client) -> None:
+    filter_q = '{"type":"and","children":[]}'.ljust(8001)
+
+    r = agent_client.get(f"{AGENT_PREFIX}/sessions/", params={"filter_q": filter_q})
+
+    assert r.status_code == 422
+    assert "at most 8000 characters" in str(r.json()["detail"])
+
+
 def _listed_running(agent_client) -> dict[str, bool]:
     listed = agent_client.get(f"{AGENT_PREFIX}/sessions/").json()
     return {s["id"]: s["running"] for s in listed}

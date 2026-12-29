@@ -22,6 +22,7 @@ from pypsa_app.backend.listing.ast import (
 from pypsa_app.backend.listing.sqla import (
     FieldSpec,
     apply_filter_to_query,
+    each,
     enum_coercer,
     name_to_id,
     resolve_filter_ast,
@@ -30,8 +31,8 @@ from pypsa_app.backend.listing.sqla import (
 from pypsa_app.backend.models import User, UserRole, UserStatus
 
 FIELD_MAP = {
-    "username": FieldSpec(User.username, str),
-    "role": FieldSpec(User.role, enum_coercer(UserRole)),
+    "username": FieldSpec(User.username, each(str)),
+    "role": FieldSpec(User.role, each(enum_coercer(UserRole))),
 }
 
 TEXT_FIELDS = (User.username, User.email)
@@ -74,7 +75,7 @@ def _none_or_str(s: str) -> str | None:
     ids=["only-none", "none-and-values"],
 )
 def test_in_node_with_none_becomes_is_null(values: list[str], expected: str) -> None:
-    field_map = {"email": FieldSpec(User.email, _none_or_str)}
+    field_map = {"email": FieldSpec(User.email, each(_none_or_str))}
 
     expr = to_sqla(InNode(field="email", values=values), field_map)
 

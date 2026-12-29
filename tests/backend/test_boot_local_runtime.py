@@ -1,10 +1,12 @@
 """Local boot wires the shared pixi env store into the in-process call surface."""
 
 import asyncio
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import event
 from sqlalchemy.orm import Session
 
 from contextgraph import Graph
@@ -12,11 +14,14 @@ from pypsa_app.backend import boot
 from pypsa_app.backend.agent import stage_tools
 from pypsa_app.backend.agent.primary import FAMILIES
 from pypsa_app.backend.agent.runner import NodeBuildError, build_runners
-from pypsa_app.backend.agent.tree import CONTEXT_ROOT, TreeError
+from pypsa_app.backend.agent.tree import CONTEXT_ROOT
+from pypsa_app.backend.models import AgentModel
+from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.assistant.graph import chat_graph
 from pypsa_app.backend.services.runs.compute.local import build_local_exec
 from pypsa_app.backend.workdir.paths import pixi_store_dir
 from tests.support.agent_llm import seed_agent_models
+from tests.support.fakes.fakellm_endpoint import FakeEndpoint
 from tests.support.graph_folder import graph_folder
 from tests.support.pixi import write_fake_pixi
 from tests.support.settings import settings_override
@@ -45,16 +50,44 @@ async def test_local_exec_installs_envs_into_the_pixi_store(
     assert await asyncio.to_thread(manifest.is_file)
 
 
-async def test_boot_refuses_a_tier_mapped_outside_the_catalogue(
-    engine_db: Session,
+@pytest.mark.parametrize("seeded", [(), ("good-model",)], ids=["empty", "seeded"])
+async def test_boot_warns_about_a_tier_mapped_outside_the_catalogue(
+    engine_db: Session, caplog: pytest.LogCaptureFixture, seeded: tuple[str, ...]
 ) -> None:
-    seed_agent_models(engine_db, "good-model")
-    settings_override(mode="server", agent={"model_tiers": {"fast": "good-model"}})
-    await boot._verify_model_tiers()
-
+    seed_agent_models(engine_db, *seeded)
     settings_override(mode="server", agent={"model_tiers": {"frontier": "other-model"}})
-    with pytest.raises(TreeError, match=r"frontier.*other-model"):
-        await boot._verify_model_tiers()
+
+    with caplog.at_level(logging.WARNING):
+        await boot._check_model_tiers()
+
+    assert "maps tier frontier to model other-model" in caplog.text
+
+
+async def test_boot_goes_on_when_the_model_sync_raises(
+    engine_db: Session,
+    fakellm_endpoint: FakeEndpoint,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def explode(*_: object) -> None:
+        msg = "insert blew up"
+        raise RuntimeError(msg)
+
+    runtime_settings.write(
+        engine_db, {"agent.llm_base_url": fakellm_endpoint.url}, actor="test"
+    )
+
+    event.listen(AgentModel, "before_insert", explode)
+    try:
+        with caplog.at_level(logging.WARNING, logger=boot.__name__):
+            await boot._sync_agent_models()
+    finally:
+        event.remove(AgentModel, "before_insert", explode)
+
+    [record] = [r for r in caplog.records if r.name == boot.__name__]
+    assert record.levelno == logging.WARNING
+    assert record.exc_info is not None
+    assert str(record.exc_info[1]) == "insert blew up"
+    assert engine_db.query(AgentModel).all() == []
 
 
 def test_boot_builds_the_packaged_graph() -> None:

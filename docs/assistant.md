@@ -150,9 +150,10 @@ node asks for `standard`. An admin, or the single user of a local install, maps 
 model from the instance's curated catalogue in the settings page, which also lists the catalogue
 and tests the connection. The mapping is the live setting `PYPSA_APP_AGENT_MODEL_TIERS`, a JSON
 object such as `{"standard": "provider/model"}`. A tier without a mapping runs on the first model
-in the catalogue, sorted by id, so a fresh install with one model needs no mapping. Boot refuses a
-mapping to a model outside the catalogue, and the settings page refuses to disable a model a tier
-maps to until the tier is remapped. A turn's titles and compaction use the model of its step.
+in the catalogue, sorted by id, so a fresh install with one model needs no mapping. Boot warns about a
+mapping to a model outside the catalogue, whose turns are refused until an admin enables the model or
+remaps the tier. The settings page refuses to disable a model a tier maps to until the tier is
+remapped. A turn's titles and compaction use the model of its step.
 
 An instance configured through the environment syncs the catalogue once at boot while it is
 empty, so it is ready without an admin opening the settings page.

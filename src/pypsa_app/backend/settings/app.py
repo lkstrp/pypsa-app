@@ -5,7 +5,13 @@ from pathlib import Path
 from typing import Self
 
 from platformdirs import user_data_dir
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from knowledge import KnowledgeError, Registry, default_root
 from pypsa_app.backend.settings.common import (
@@ -121,6 +127,21 @@ class AppSettings(BaseModel):
         },
     )
 
+    osm_tiles_cache_cap_bytes: int | None = Field(
+        default=2 * 1024**3,
+        ge=0,
+        description=(
+            "Cap in bytes on the chart map tiles kept under the data dir, over "
+            "all tile builds. The oldest tiles are deleted above it. "
+            "Setting the environment variable to `none` keeps the cache unbounded."
+        ),
+        json_schema_extra={
+            "scope": "both",
+            "editable": "live",
+            "category": "Application",
+        },
+    )
+
     map_style_url: str = Field(
         default="https://tiles.openfreemap.org/styles/positron",
         description="MapLibre style URL used for the map in light mode",
@@ -196,6 +217,14 @@ class AppSettings(BaseModel):
             "category": "Application",
         },
     )
+
+    @field_validator("osm_tiles_cache_cap_bytes", mode="before")
+    @classmethod
+    def parse_no_cap(cls, value: object) -> object:
+        """Read `none` as no cap, since an empty env value means the default."""
+        if isinstance(value, str) and value.strip().lower() == "none":
+            return None
+        return value
 
     @model_validator(mode="after")
     def validate_knowledge_dir(self) -> Self:

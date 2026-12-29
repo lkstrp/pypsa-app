@@ -1,5 +1,5 @@
-"""The assistant hot path reads curated `AgentModel` rows only, run with `httpx.Client`
-forbidden so a `/models` fetch fails."""
+"""The assistant hot path reads curated `AgentModel` rows only, run with the
+`httpx` clients forbidden so a `/models` fetch fails."""
 
 import pytest
 from fastapi import APIRouter, FastAPI

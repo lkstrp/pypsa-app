@@ -22,7 +22,7 @@ from pypsa_app.backend.listing.ast import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from sqlalchemy import ColumnElement, Select
     from sqlalchemy.orm import InstrumentedAttribute, Session
@@ -32,21 +32,36 @@ if TYPE_CHECKING:
 class FieldSpec:
     """Maps a filter field name to its SQL column and string-to-type coercer.
 
+    The coercer takes all values of one node at once, so it can resolve them in
+    one query.
+
     A column, or any expression over one, so a facet can stand for something
     the schema computes rather than stores.
     """
 
     column: InstrumentedAttribute[Any] | ColumnElement[Any]
-    coerce: Callable[[str], Any]
+    coerce: Callable[[Sequence[str]], list[Any]]
 
 
 FieldMap = dict[str, FieldSpec]
+
+_MAX_NODES = 50
+_MAX_VALUES = 100
 
 
 class _HasId(Protocol):
     """A model with an `id` column, the shape name_to_id resolves to."""
 
     id: Any
+
+
+def each(coerce_one: Callable[[str], Any]) -> Callable[[Sequence[str]], list[Any]]:
+    """Lift a per-value coercer to a FieldSpec coercer."""
+
+    def coerce(values: Sequence[str]) -> list[Any]:
+        return [coerce_one(v) for v in values]
+
+    return coerce
 
 
 def enum_coercer[E: enum.Enum](cls: type[E]) -> Callable[[str], E]:
@@ -74,15 +89,18 @@ def project_coercer(s: str) -> uuid.UUID:
 
 def name_to_id[M: _HasId](
     db: Session, model: type[M], name_attr: str, label: str
-) -> Callable[[str], Any]:
-    """Return a coercer that resolves `model.<name_attr>` to its `id`."""
+) -> Callable[[Sequence[str]], list[Any]]:
+    """Return a coercer that resolves `model.<name_attr>` values to their `id`."""
 
-    def coerce(s: str) -> Any:
-        obj = db.scalars(select(model).where(getattr(model, name_attr) == s)).first()
-        if obj is None:
-            msg = f"Unknown {label}: {s}"
-            raise ValueError(msg)
-        return obj.id
+    def coerce(values: Sequence[str]) -> list[Any]:
+        name = getattr(model, name_attr)
+        rows = db.execute(select(name, model.id).where(name.in_(values)))
+        ids = dict(rows.tuples().all())
+        for value in values:
+            if value not in ids:
+                msg = f"Unknown {label}: {value}"
+                raise ValueError(msg)
+        return [ids[v] for v in values]
 
     return coerce
 
@@ -93,13 +111,14 @@ def _in_to_sqla(ast: InNode, field_map: FieldMap) -> ColumnElement[bool]:
     if spec is None:
         msg = f"Unknown filter field: {ast.field!r}"
         raise UnprocessableError(msg)
+    values = list(dict.fromkeys(ast.values))
+    if not values:
+        return false()
     try:
-        coerced = [spec.coerce(v) for v in ast.values]
+        coerced = spec.coerce(values)
     except ValueError as e:
         msg = f"Invalid value for filter {ast.field!r}: {e}"
         raise UnprocessableError(msg) from None
-    if not coerced:
-        return false()
     # A None coerces to "unassigned", and IN (NULL) never matches, so it has to
     # become an IS NULL sitting beside the IN of the remaining values.
     rest = [v for v in coerced if v is not None]
@@ -162,15 +181,36 @@ def to_sqla(
     raise UnprocessableError(msg)
 
 
+def _refuse_oversized(ast: FilterAst) -> None:
+    """Refuse a tree with too many nodes, or too many values in one node."""
+    pending = [ast]
+    count = 0
+    while pending:
+        node = pending.pop()
+        count += 1
+        if count > _MAX_NODES:
+            msg = f"A filter holds at most {_MAX_NODES} conditions"
+            raise UnprocessableError(msg)
+        if isinstance(node, AndNode | OrNode):
+            pending.extend(node.children)
+        elif isinstance(node, NotNode):
+            pending.append(node.child)
+        elif isinstance(node, InNode) and len(node.values) > _MAX_VALUES:
+            msg = f"A filter condition holds at most {_MAX_VALUES} values"
+            raise UnprocessableError(msg)
+
+
 def resolve_filter_ast(filter_q: str | None) -> FilterAst:
     """Parse a JSON filter string into a FilterAst. None means no filter."""
     if filter_q is None:
         return AndNode(children=[])
     try:
-        return FilterAstAdapter.validate_json(filter_q)
+        ast = FilterAstAdapter.validate_json(filter_q)
     except ValidationError as e:
         msg = f"Invalid filter_q: {e}"
         raise UnprocessableError(msg) from None
+    _refuse_oversized(ast)
+    return ast
 
 
 def apply_filter_to_query(

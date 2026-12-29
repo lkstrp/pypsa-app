@@ -4,7 +4,7 @@ The bundle is config-only, what it names is what executes. Every class refuses
 undeclared keys, so a misplaced block fails at the tool boundary.
 """
 
-from typing import Any, Literal, get_args
+from typing import Annotated, Any, Literal, get_args
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -31,6 +31,7 @@ __all__ = [
     "Trigger",
     "Verdict",
     "VerifyNetwork",
+    "VerifyTemplate",
     "VersionAnchor",
 ]
 
@@ -134,6 +135,18 @@ class VerifyNetwork(_Strict):
     path: str = Field(min_length=1)
 
 
+_MAX_TEMPLATES = 100
+_MAX_TEMPLATE_CHARS = 512
+
+_Template = Annotated[str, Field(min_length=1, max_length=_MAX_TEMPLATE_CHARS)]
+
+
+class VerifyTemplate(VerifyNetwork):
+    """A verify network as an invocation names it, its path not yet rendered."""
+
+    path: _Template
+
+
 class Invocation(_Strict):
     """Extra workflow heads a bundle's run must build, beyond the model's profile.
 
@@ -141,10 +154,16 @@ class Invocation(_Strict):
     other two extend them.
     """
 
-    targets: list[str] | None = None
-    extra_targets: list[str] = Field(default_factory=list)
-    verify_networks: list[VerifyNetwork] = Field(default_factory=list)
-    replace_verify_networks: list[VerifyNetwork] | None = None
+    targets: list[_Template] | None = Field(default=None, max_length=_MAX_TEMPLATES)
+    extra_targets: list[_Template] = Field(
+        default_factory=list, max_length=_MAX_TEMPLATES
+    )
+    verify_networks: list[VerifyTemplate] = Field(
+        default_factory=list, max_length=_MAX_TEMPLATES
+    )
+    replace_verify_networks: list[VerifyTemplate] | None = Field(
+        default=None, max_length=_MAX_TEMPLATES
+    )
 
 
 class Trigger(_Strict):

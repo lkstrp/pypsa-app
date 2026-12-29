@@ -31,8 +31,8 @@ def seed_agent_models(db: Session, *ids: str) -> None:
 
 
 def forbid_http(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Replace `httpx.Client` with a class whose constructor raises, so off-network
-    tests fail on the first call."""
+    """Replace `httpx.Client` and `httpx.AsyncClient` with a class whose constructor
+    raises, so off-network tests fail on the first call."""
 
     class _Forbidden:
         def __init__(self, *args: object, **kwargs: object) -> None:
@@ -40,3 +40,4 @@ def forbid_http(monkeypatch: pytest.MonkeyPatch) -> None:
             raise AssertionError(msg)
 
     monkeypatch.setattr("httpx.Client", _Forbidden)
+    monkeypatch.setattr("httpx.AsyncClient", _Forbidden)

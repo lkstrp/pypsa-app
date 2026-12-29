@@ -17,6 +17,7 @@ from pypsa_app.backend.listing import (
     FieldSpec,
     apply_filter_to_query,
     apply_pagination,
+    each,
     list_meta,
     project_coercer,
 )
@@ -192,8 +193,8 @@ def list_own_sessions(
         select(AgentSession).where(AgentSession.user_id == user.id),
         filter_q,
         {
-            "project": FieldSpec(AgentSession.project_id, project_coercer),
-            "parent": FieldSpec(AgentSession.parent_session_id, uuid.UUID),
+            "project": FieldSpec(AgentSession.project_id, each(project_coercer)),
+            "parent": FieldSpec(AgentSession.parent_session_id, each(uuid.UUID)),
         },
     )
     return list(db.scalars(query.order_by(AgentSession.updated_at.desc())))
