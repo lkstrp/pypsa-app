@@ -463,6 +463,34 @@ def test_absolute_next_url_is_ignored(
 
 
 @respx.mock
+@pytest.mark.parametrize(
+    ("length", "stored_length"),
+    [(2048, 2048), (2049, 1)],
+    ids=["at-limit", "over-limit"],
+)
+def test_login_stores_next_only_up_to_2048_characters(
+    build_app: Callable[..., FastAPI],
+    fake_session_store: FakeSessionStore,
+    length: int,
+    stored_length: int,
+) -> None:
+    _mock_discovery()
+    client = TestClient(build_app())
+    next_path = "/" + "a" * (length - 1)
+
+    res = client.get(
+        "/auth/oidc/login", params={"next": next_path}, follow_redirects=False
+    )
+
+    assert res.status_code == 307
+    assert res.headers["location"].startswith(f"{ISSUER}/")
+    raw = fake_session_store.redis_client.get(
+        f"oidc_state:{res.cookies[STATE_COOKIE_NAME]}"
+    )
+    assert json.loads(raw)["next_path"] == next_path[:stored_length]
+
+
+@respx.mock
 def test_a_linked_identity_wins_over_its_email(
     build_app: Callable[..., FastAPI],
     fake_session_store: FakeSessionStore,

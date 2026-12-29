@@ -39,6 +39,7 @@ from pypsa_app.backend.schemas.agent_fork import (
     AgentSessionForkCreate,
     AgentSessionForkResponse,
 )
+from pypsa_app.backend.schemas.common import FILTER_Q_MAX
 from pypsa_app.backend.schemas.session_events import WireFrame
 from pypsa_app.backend.services.assistant.announce import (
     announce_messages,
@@ -83,7 +84,9 @@ router = APIRouter()
 def list_sessions(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(get_active_user)],
-    filter_q: Annotated[str | None, Query(description="JSON filter AST")] = None,
+    filter_q: Annotated[
+        str | None, Query(max_length=FILTER_Q_MAX, description="JSON filter AST")
+    ] = None,
 ) -> list[AgentSessionSummary]:
     return session_summaries(db, list_own_sessions(db, user, filter_q))
 

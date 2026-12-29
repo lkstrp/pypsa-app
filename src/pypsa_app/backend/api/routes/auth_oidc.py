@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 _LOGIN_PATH = "/login"
+_NEXT_PATH_MAX = 2048
 
 
 def _safe_next_path(next_path: str | None) -> str:
@@ -38,10 +39,12 @@ def _safe_next_path(next_path: str | None) -> str:
     never send a signed-in browser off the app's own origin. A backslash is
     rejected too, since browsers normalize a leading `/\` the same as `//`,
     so `/\evil.com` is protocol-relative in practice even though it passes
-    the plain `//` check.
+    the plain `//` check. An overlong path falls back to `/`, so a browser
+    navigation is never refused.
     """
     if (
         next_path
+        and len(next_path) <= _NEXT_PATH_MAX
         and next_path.startswith("/")
         and not next_path.startswith("//")
         and "\\" not in next_path

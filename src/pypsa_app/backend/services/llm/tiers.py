@@ -1,9 +1,12 @@
 """Resolve the model a graph node runs on from its tier, and check the tier map."""
 
+import logging
 from collections.abc import Mapping, Sequence
 
 from contextgraph import Node, Tier
-from pypsa_app.backend.errors import TreeError, UnavailableError
+from pypsa_app.backend.errors import UnavailableError
+
+logger = logging.getLogger(__name__)
 
 
 def node_model(
@@ -33,12 +36,13 @@ def node_model(
     return model
 
 
-def verify_model_tiers(tiers: Mapping[Tier, str], allowed: Sequence[str]) -> None:
-    """Raise `TreeError` naming a tier mapped to a model outside `allowed`."""
+def warn_uncatalogued_tiers(tiers: Mapping[Tier, str], allowed: Sequence[str]) -> None:
+    """Log each tier mapped to a model outside `allowed`."""
     for tier, model in tiers.items():
         if model not in allowed:
-            msg = (
-                f"agent.model_tiers maps tier {tier.value} to model {model}, "
-                "which is not in the catalogue"
+            logger.warning(
+                "agent.model_tiers maps tier %s to model %s, "
+                "which is not in the catalogue",
+                tier.value,
+                model,
             )
-            raise TreeError(msg)

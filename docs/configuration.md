@@ -18,6 +18,7 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 | `PYPSA_APP_APP_DATA_DIR` | File storage directory to store application data and network files | - | both | boot |
 | `PYPSA_APP_APP_PROJECTS_ROOT` | Root directory for project workdirs. Defaults to a directory inside data_dir. | - | server | live |
 | `PYPSA_APP_APP_OSM_TILES_URL` | Vector tile build (OpenMapTiles schema, `{z}/{x}/{y}.pbf` under it) the chart maps draw their water, roads, borders and towns from, fetched by the server and kept under the data dir. Pinned so a chart renders the same twice. Empty or `none` draws the maps without that context and makes no request, for a deployment without egress. | `https://tiles.openfreemap.org/planet/20261004_113936_pt` | both | live |
+| `PYPSA_APP_APP_OSM_TILES_CACHE_CAP_BYTES` | Cap in bytes on the chart map tiles kept under the data dir, over all tile builds. The oldest tiles are deleted above it. Setting the environment variable to `none` keeps the cache unbounded. | `2147483648` | both | live |
 | `PYPSA_APP_APP_MAP_STYLE_URL` | MapLibre style URL used for the map in light mode | `https://tiles.openfreemap.org/styles/positron` | both | live |
 | `PYPSA_APP_APP_MAP_STYLE_URL_DARK` | MapLibre style URL used for the map in dark mode | `https://tiles.openfreemap.org/styles/dark` | both | live |
 | `PYPSA_APP_APP_DEFAULT_MODEL` | Registry model id a new project is bound to when its creation names none. | `pypsa-eur` | both | live |
@@ -153,7 +154,7 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 | `PYPSA_APP_AGENT_DRYRUN_TIMEOUT` | Wall clock limit in seconds for one snakemake dry-run call. | `300` | both | live |
 | `PYPSA_APP_AGENT_TOOL_CALL_BUDGET` | Max tool calls in one agent turn. | `60` (local), `25` (server) | both | live |
 | `PYPSA_APP_AGENT_STUDY_CONTROLS` | Keep the bundle, its gate and the reviewer in a study. Off, a study makes its changes in the checkout and asks once before the run. | `false` | both | live |
-| `PYPSA_APP_AGENT_MODEL_TIERS` | Model id per tier (fast, standard, frontier), as JSON. Each node runs on the model its tier maps to; an unmapped tier uses the first model in the catalogue. Each id must be in the model catalogue, checked at boot. | - | both | live |
+| `PYPSA_APP_AGENT_MODEL_TIERS` | Model id per tier (fast, standard, frontier), as JSON. Each node runs on the model its tier maps to; an unmapped tier uses the first model in the catalogue. Each id must be in the model catalogue, boot warns about one that is not. | - | both | live |
 
 ## Redis
 

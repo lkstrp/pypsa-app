@@ -39,7 +39,7 @@ from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.llm import (
     allowed_models,
     sync_on_boot,
-    verify_model_tiers,
+    warn_uncatalogued_tiers,
 )
 from pypsa_app.backend.services.projects.template_publish import publish_templates
 from pypsa_app.backend.services.runs.backend_sync import (
@@ -143,7 +143,10 @@ async def _sync_agent_models() -> None:
         with new_session() as db:
             sync_on_boot(db)
 
-    await asyncio.to_thread(sync)
+    try:
+        await asyncio.to_thread(sync)
+    except Exception:
+        logger.warning("Could not sync the model catalogue", exc_info=True)
 
 
 def _build_node_runners(build: Callable[[], object] | None = None) -> None:
@@ -157,14 +160,18 @@ def _build_node_runners(build: Callable[[], object] | None = None) -> None:
     (build or runners)()
 
 
-async def _verify_model_tiers() -> None:
-    """Refuse boot when a tier in PYPSA_APP_AGENT_MODEL_TIERS has no catalogue model."""
+async def _check_model_tiers() -> None:
+    """Warn about each tier mapped to a model outside the catalogue.
+
+    Never refuses boot: a failing endpoint leaves a correctly mapped model out of
+    the catalogue too.
+    """
 
     def read() -> list[str]:
         with new_session() as db:
             return allowed_models(db)
 
-    verify_model_tiers(settings.agent.model_tiers, await asyncio.to_thread(read))
+    warn_uncatalogued_tiers(settings.agent.model_tiers, await asyncio.to_thread(read))
 
 
 def _verify_workflow_profiles() -> None:
@@ -404,7 +411,7 @@ def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
             await _sync_backends()
             await _sync_agent_models()
             _build_node_runners()
-            await _verify_model_tiers()
+            await _check_model_tiers()
 
             await verify_exec_host_runtime(settings)
 

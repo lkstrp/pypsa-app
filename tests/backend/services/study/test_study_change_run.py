@@ -251,6 +251,20 @@ async def test_a_config_that_aliases_blow_up_is_refused(
     assert setup.rows() == ([], [])
 
 
+async def test_a_change_run_counts_targets_and_verify_paths_together(
+    db: Session, tmp_path: Path
+) -> None:
+    # 3000 years render 6002 targets and 6000 verify paths, each under the cap.
+    setup = _Setup(db, tmp_path, STUDY_CONFIG)
+    years = {"planning_horizons": list(range(2025, 5025))}
+    put_file(setup.project, "config/config.yaml", yaml.safe_dump(years).encode())
+
+    with pytest.raises(UnprocessableError, match="10,000"):
+        await setup.start()
+
+    assert setup.rows() == ([], [])
+
+
 async def test_an_unprofiled_change_run_verifies_its_network_targets(
     db: Session, tmp_path: Path
 ) -> None:

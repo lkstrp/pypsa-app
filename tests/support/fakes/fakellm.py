@@ -398,6 +398,21 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _trickle(self, part: str) -> None:
+        """Send a reply slowly from `part` on, until the client hangs up."""
+        head = b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n"
+        if part == "headers":
+            rest = b"X-Slow: " + b"x" * 100
+        else:
+            head, rest = head + b"\r\n", b" " * 100
+        try:
+            self.wfile.write(head)
+            for byte in rest:
+                time.sleep(0.05)
+                self.wfile.write(bytes([byte]))
+        except OSError:
+            return
+
     def do_GET(self) -> None:
         if self.path == "/health":
             self._send_json({"status": "ok"})
@@ -406,6 +421,9 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path == "/v1/models" and endpoint is not None:
             endpoint.calls["n"] += 1
             endpoint.calls["auth"].append(self.headers.get("Authorization"))
+            if endpoint.models_trickle is not None:
+                self._trickle(endpoint.models_trickle)
+                return
             if endpoint.models_status != 200:
                 error = endpoint.models_error
                 body = json.dumps({"error": {"message": error}}) if error else ""
@@ -442,6 +460,9 @@ class _Handler(BaseHTTPRequestHandler):
             refusal = endpoint.probes.get(model)
             if refusal is not None:
                 self._send_text(refusal, endpoint.probe_status)
+                return
+            if endpoint.probe_trickle is not None:
+                self._trickle(endpoint.probe_trickle)
                 return
         reply = reply_for(messages, body.get("tools"))
 

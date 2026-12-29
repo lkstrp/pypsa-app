@@ -9,6 +9,7 @@ lists are empty, so only an invocation's own entries count.
 
 from __future__ import annotations
 
+import itertools
 import re
 from copy import deepcopy
 from dataclasses import dataclass
@@ -39,6 +40,60 @@ if TYPE_CHECKING:
 
 _PLACEHOLDER = re.compile(r"\{([A-Za-z0-9_.]+)\}")
 
+MAX_RENDERED_PATHS = 10_000
+MAX_RENDERED_CHARS = MAX_RENDERED_PATHS * 1024
+
+
+def _with_run_dir(
+    cfg: Mapping[str, Any], run_dir_keys: Sequence[str]
+) -> Mapping[str, Any]:
+    """Return `cfg` with the derived `run_dir`, as is without `run_dir_keys`."""
+    if not run_dir_keys:
+        return cfg
+    return {**cfg, "run_dir": run_dir_of(cfg, run_dir_keys)}
+
+
+def refuse_oversized_paths(
+    templates: Sequence[str],
+    cfg: Mapping[str, Any],
+    run_dir_keys: Sequence[str] = (),
+) -> None:
+    """Raise `UnprocessableError` when `templates` render too many paths or characters.
+
+    A missing key or an empty list counts as one value, so rendering raises its own
+    message for them. The characters are an upper bound, from each key's longest value.
+    """
+    cfg = _with_run_dir(cfg, run_dir_keys)
+    sizes: dict[str, tuple[int, int]] = {}
+    total = 0
+    chars = 0
+    for template in templates:
+        parts = _PLACEHOLDER.split(template)
+        count = 1
+        width = sum(map(len, parts[::2]))
+        for key in parts[1::2]:
+            if key not in sizes:
+                value = deep_get(cfg, key)
+                values = value if isinstance(value, list) else [value]
+                longest = max((len(str(v)) for v in values), default=0)
+                sizes[key] = (len(values) or 1, longest)
+            count *= sizes[key][0]
+            width += sizes[key][1]
+        total += count
+        chars += count * width
+    if total > MAX_RENDERED_PATHS:
+        msg = (
+            f"A run holds at most {MAX_RENDERED_PATHS:,} target and verify paths, "
+            "and these templates expand to more"
+        )
+        raise UnprocessableError(msg)
+    if chars > MAX_RENDERED_CHARS:
+        msg = (
+            f"The target and verify paths of a run hold at most {MAX_RENDERED_CHARS:,} "
+            "characters, and these templates may expand to more"
+        )
+        raise UnprocessableError(msg)
+
 
 def render_templates(
     templates: Sequence[str],
@@ -53,10 +108,12 @@ def render_templates(
     A single-element list collapses to its element, a multi-element list fans
     out one rendered path per element, cross-producting when several
     placeholders in one template are lists. Order is template order, then
-    list order per placeholder. A missing key raises `UnprocessableError` naming it.
+    list order per placeholder. A config value is literal text, never expanded
+    again. A missing key raises `UnprocessableError` naming it, as do templates
+    `refuse_oversized_paths` refuses.
     """
-    if run_dir_keys:
-        cfg = {**cfg, "run_dir": run_dir_of(cfg, run_dir_keys)}
+    cfg = _with_run_dir(cfg, run_dir_keys)
+    refuse_oversized_paths(templates, cfg)
     out: list[str] = []
     for template in templates:
         out.extend(_render_one(template, cfg))
@@ -64,23 +121,21 @@ def render_templates(
 
 
 def _render_one(template: str, cfg: Mapping[str, Any]) -> list[str]:
-    match = _PLACEHOLDER.search(template)
-    if not match:
-        return [template]
-    key = match.group(1)
-    value = deep_get(cfg, key)
-    if value is MISSING:
-        msg = f"target template key '{key}' absent from the effective config"
-        raise UnprocessableError(msg)
-    values = value if isinstance(value, list) else [value]
-    if not values:
-        msg = f"target template key '{key}' is an empty list"
-        raise UnprocessableError(msg)
-    rendered: list[str] = []
-    for v in values:
-        piece = template[: match.start()] + str(v) + template[match.end() :]
-        rendered.extend(_render_one(piece, cfg))
-    return rendered
+    # Literal text at the even positions, placeholder keys at the odd ones.
+    parts = _PLACEHOLDER.split(template)
+    choices = [[part] for part in parts]
+    for i in range(1, len(parts), 2):
+        key = parts[i]
+        value = deep_get(cfg, key)
+        if value is MISSING:
+            msg = f"target template key '{key}' absent from the effective config"
+            raise UnprocessableError(msg)
+        values = value if isinstance(value, list) else [value]
+        if not values:
+            msg = f"target template key '{key}' is an empty list"
+            raise UnprocessableError(msg)
+        choices[i] = [str(v) for v in values]
+    return ["".join(combo) for combo in itertools.product(*choices)]
 
 
 _VERIFY_STAGE_ORDER: tuple[VerifyStage, ...] = ("prepared", "solved")
@@ -186,7 +241,8 @@ def build_run_spec(
     config, targets and verify networks rendered against the effective config.
 
     Assumes the gate passed. An `UnprocessableError` here means a target or
-    verify template names a key absent from the effective config.
+    verify template names a key that is absent or an empty list, or the templates
+    expand past `MAX_RENDERED_PATHS` or `MAX_RENDERED_CHARS`.
     """
     layout = profile.config if profile is not None else GENERIC_CONFIG
     run_dir_keys = profile.run.run_dir if profile is not None else ()
@@ -198,12 +254,15 @@ def build_run_spec(
     )
 
     cfg = effective_config(workdir, config_text, layout)
-    targets = render_templates(
-        run_targets(profile, bundle.invocation), cfg, run_dir_keys
+    target_templates = run_targets(profile, bundle.invocation)
+    pairs = verify_pairs(profile, bundle.invocation)
+    refuse_oversized_paths(
+        [*target_templates, *(t for _, t in pairs)], cfg, run_dir_keys
     )
+    targets = render_templates(target_templates, cfg, run_dir_keys)
     verify = [
         VerifyNetwork(stage=stage, path=rendered)
-        for stage, template in verify_pairs(profile, bundle.invocation)
+        for stage, template in pairs
         for rendered in render_templates([template], cfg, run_dir_keys)
     ]
     return RunSpec(config_text=config_text, targets=targets, verify=verify)
@@ -214,6 +273,7 @@ __all__ = [
     "build_run_spec",
     "effective_config",
     "fold_config",
+    "refuse_oversized_paths",
     "render_templates",
     "run_folder",
     "run_targets",

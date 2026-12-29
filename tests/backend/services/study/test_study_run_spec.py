@@ -9,10 +9,12 @@ from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.study import (
     Invocation,
     VerifyNetwork,
+    VerifyTemplate,
 )
 from pypsa_app.backend.services.study.run_spec import (
     build_run_spec,
     effective_config,
+    refuse_oversized_paths,
     render_templates,
     run_folder,
     run_targets,
@@ -138,8 +140,8 @@ def _profile() -> WorkflowProfile:
 
 
 _BASE_PAIRS = [("prepared", "resources/base.nc"), ("solved", "results/base.nc")]
-_EXTRA = VerifyNetwork(stage="collected", path="results/extra.nc")
-_ONLY = VerifyNetwork(stage="solved", path="results/only.nc")
+_EXTRA = VerifyTemplate(stage="collected", path="results/extra.nc")
+_ONLY = VerifyTemplate(stage="solved", path="results/only.nc")
 
 
 @pytest.mark.parametrize(
@@ -205,7 +207,7 @@ def test_run_dir_is_not_derived_without_run_dir_keys() -> None:
 def test_no_profile_leaves_only_the_invocations_entries() -> None:
     invocation = Invocation(
         extra_targets=["t.nc"],
-        verify_networks=[VerifyNetwork(stage="solved", path="results/n.nc")],
+        verify_networks=[VerifyTemplate(stage="solved", path="results/n.nc")],
     )
 
     assert run_targets(None, None) == []
@@ -332,7 +334,7 @@ def test_build_run_spec_without_a_profile_uses_the_invocation_only(
 ) -> None:
     invocation = Invocation(
         extra_targets=["out/{run.name}.nc"],
-        verify_networks=[VerifyNetwork(stage="solved", path="out/{run.name}.nc")],
+        verify_networks=[VerifyTemplate(stage="solved", path="out/{run.name}.nc")],
     )
 
     spec = build_run_spec(
@@ -359,3 +361,67 @@ def test_a_non_mapping_default_config_is_skipped(tmp_path: Path) -> None:
     (tmp_path / "config" / "config.default.yaml").write_text("[one, two]\n")
 
     assert run_folder(tmp_path, _eur(), {"run": {"name": "a"}}) == "a/"
+
+
+def test_a_template_over_the_path_cap_is_refused_before_rendering() -> None:
+    # 30 values six times over: 729 million paths if rendered.
+    cfg = {"years": list(range(30))}
+
+    with pytest.raises(UnprocessableError, match="10,000"):
+        render_templates(["{years}" * 6], cfg)
+
+
+def test_the_builder_counts_targets_and_verify_paths_together(tmp_path: Path) -> None:
+    # 100 * 60 targets and as many verify paths, each under the cap alone.
+    template = "{a}_{b}.nc"
+    invocation = Invocation(
+        extra_targets=[template],
+        verify_networks=[VerifyTemplate(stage="solved", path=template)],
+    )
+    bundle = make_bundle(
+        make_change("a", list(range(100)), book="specs", card="countries"),
+        make_change("b", list(range(60)), book="specs", card="countries"),
+        invocation=invocation,
+    )
+
+    with pytest.raises(UnprocessableError, match="10,000"):
+        build_run_spec(_workdir(tmp_path), None, bundle)
+
+
+def test_long_values_are_refused_before_rendering() -> None:
+    # Exactly 10,000 paths of 80,000 characters each.
+    cfg = {"a": "x" * 500, "b": list(range(10_000))}
+
+    with pytest.raises(UnprocessableError, match="characters"):
+        render_templates(["{a}" * 160 + "{b}"], cfg)
+
+
+def test_the_run_dir_counts_towards_the_characters() -> None:
+    cfg = {"run": {"name": "x" * 5000}, "b": list(range(3000))}
+
+    with pytest.raises(UnprocessableError, match="characters"):
+        refuse_oversized_paths(["{run_dir}{b}"], cfg, ["run.name"])
+
+
+def test_exactly_the_cap_renders() -> None:
+    cfg = {"a": list(range(100)), "b": list(range(100))}
+
+    assert len(render_templates(["{a}_{b}"], cfg)) == 10_000
+
+
+def test_two_lists_fan_out_in_placeholder_order() -> None:
+    cfg = {"year": [2030, 2050], "opt": ["a", "b"]}
+
+    assert render_templates(["{year}/{opt}.nc", "x"], cfg) == [
+        "2030/a.nc",
+        "2030/b.nc",
+        "2050/a.nc",
+        "2050/b.nc",
+        "x",
+    ]
+
+
+def test_a_config_value_with_braces_is_literal_text() -> None:
+    cfg = {"run": {"name": "{other.key}"}, "other": {"key": "expanded"}}
+
+    assert render_templates(["out/{run.name}.nc"], cfg) == ["out/{other.key}.nc"]

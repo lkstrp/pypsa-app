@@ -87,7 +87,7 @@ class AgentSettings(BaseModel):
             "Model id per tier (fast, standard, frontier), as JSON. Each node "
             "runs on the model its tier maps to; an unmapped tier uses the first "
             "model in the catalogue. Each id must be in the model catalogue, "
-            "checked at boot."
+            "boot warns about one that is not."
         ),
         json_schema_extra={"scope": "both", "editable": "live", "category": "Agent"},
     )

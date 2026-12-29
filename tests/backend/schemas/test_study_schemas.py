@@ -14,6 +14,7 @@ from pypsa_app.backend.schemas.study import (
     Bundle,
     ConfigChange,
     Finding,
+    Invocation,
     Trigger,
     Verdict,
     VerifyNetwork,
@@ -170,3 +171,24 @@ def test_merge_keeps_the_receivers_checker_name() -> None:
 def test_a_finding_refuses_an_unknown_level() -> None:
     with pytest.raises(ValidationError):
         Finding.model_validate({"level": "boom", "code": "c", "msg": "m"})
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["targets", "extra_targets", "verify_networks", "replace_verify_networks"],
+)
+def test_an_invocation_bounds_the_count_and_length_of_its_templates(
+    field: str,
+) -> None:
+    def entry(template: str) -> Any:
+        if field.endswith("verify_networks"):
+            return {"stage": "solved", "path": template}
+        return template
+
+    Invocation.model_validate({field: [entry("x" * 512)] * 100})
+    with pytest.raises(ValidationError, match="at most 100"):
+        Invocation.model_validate({field: [entry("x")] * 101})
+    with pytest.raises(ValidationError, match="at most 512"):
+        Invocation.model_validate({field: [entry("x" * 513)]})
+    with pytest.raises(ValidationError, match="at least 1"):
+        Invocation.model_validate({field: [entry("")]})

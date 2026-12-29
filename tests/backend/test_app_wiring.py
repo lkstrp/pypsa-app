@@ -59,7 +59,7 @@ from tests.support.worker import IdleWorker
 def _no_network(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No test here reaches a provider, any `httpx.Client` raises, except the
+    """No test here reaches a provider, any `httpx` client raises, except the
     tests that ask for the in-process `fakellm_endpoint`."""
     if "fakellm_endpoint" not in request.fixturenames:
         forbid_http(monkeypatch)

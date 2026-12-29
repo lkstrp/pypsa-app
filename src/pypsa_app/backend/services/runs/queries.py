@@ -24,6 +24,7 @@ from pypsa_app.backend.listing import (
     FieldSpec,
     apply_filter_to_query,
     apply_pagination,
+    each,
     enum_coercer,
     list_meta,
     name_to_id,
@@ -230,13 +231,13 @@ def run_inputs_page(
 
 def _build_run_field_map(db: Session) -> FieldMap:
     return {
-        "status": FieldSpec(Run.status, enum_coercer(RunStatus)),
-        "workflow": FieldSpec(Run.workflow, str),
-        "configfile": FieldSpec(Run.configfile, str),
+        "status": FieldSpec(Run.status, each(enum_coercer(RunStatus))),
+        "workflow": FieldSpec(Run.workflow, each(str)),
+        "configfile": FieldSpec(Run.configfile, each(str)),
         "backend": FieldSpec(
             Run.backend_id, name_to_id(db, ComputeBackendRow, "name", "backend")
         ),
-        "project": FieldSpec(Run.project_id, project_coercer),
+        "project": FieldSpec(Run.project_id, each(project_coercer)),
     }
 
 

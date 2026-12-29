@@ -276,6 +276,19 @@ def test_a_bad_osm_tiles_url_is_refused(url: str) -> None:
         Settings(app={"osm_tiles_url": url})
 
 
+@pytest.mark.parametrize(
+    ("env", "cap"), [(None, 2147483648), ("none", None), ("None", None)]
+)
+def test_the_tile_cache_cap_from_the_env(
+    monkeypatch: pytest.MonkeyPatch, env: str | None, cap: int | None
+) -> None:
+    name = "PYPSA_APP_APP_OSM_TILES_CACHE_CAP_BYTES"
+    monkeypatch.delenv(name, raising=False)
+    if env is not None:
+        monkeypatch.setenv(name, env)
+    assert Settings().app.osm_tiles_cache_cap_bytes == cap
+
+
 EXEC_HOST = {"exec_host_url": "http://exec-host:8000", "exec_host_secret": "s" * 16}
 
 

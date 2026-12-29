@@ -4,6 +4,7 @@ that points a turn at one."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Literal
 
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.services import runtime_settings
@@ -16,15 +17,19 @@ class FakeEndpoint:
     """The provider endpoint a test scripts in place while the server runs.
 
     `calls` records the `n` models fetches, the `probes` model ids (requests with
-    `max_tokens == 1`) and the `auth` headers of both.
+    `max_tokens == 1`) and the `auth` headers of both. `models_trickle` and
+    `probe_trickle` send the models or completion reply one byte at a time from the
+    headers or the body on.
     """
 
     url: str
     models: list[dict] = field(default_factory=lambda: [{"id": MODEL_ID}])
     models_status: int = 200
     models_error: str = ""
+    models_trickle: Literal["headers", "body"] | None = None
     probes: dict[str, str] = field(default_factory=dict)
     probe_status: int = 400
+    probe_trickle: Literal["headers", "body"] | None = None
     calls: dict = field(default_factory=lambda: {"n": 0, "probes": [], "auth": []})
 
     @property

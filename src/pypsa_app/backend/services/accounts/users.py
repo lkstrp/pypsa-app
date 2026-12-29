@@ -15,6 +15,7 @@ from pypsa_app.backend.listing import (
     FieldSpec,
     apply_filter_to_query,
     apply_pagination,
+    each,
     enum_coercer,
     list_meta,
 )
@@ -53,8 +54,8 @@ from pypsa_app.backend.settings import current
 logger = logging.getLogger(__name__)
 
 _USER_FIELD_MAP: FieldMap = {
-    "role": FieldSpec(User.role, enum_coercer(UserRole)),
-    "status": FieldSpec(User.status, enum_coercer(UserStatus)),
+    "role": FieldSpec(User.role, each(enum_coercer(UserRole))),
+    "status": FieldSpec(User.status, each(enum_coercer(UserStatus))),
 }
 
 

@@ -28,6 +28,7 @@ from pypsa_app.backend.services.study.checks.reference import (
 )
 from pypsa_app.backend.services.study.lifecycle import open_study_of
 from pypsa_app.backend.services.study.run_spec import (
+    refuse_oversized_paths,
     render_templates,
     run_folder,
     run_targets,
@@ -190,8 +191,13 @@ def _render(
         raise UnprocessableError(msg)
     _refuse_taken_folder(reference, run_folder(workdir, profile, config))
 
+    target_templates = run_targets(profile, None) if targets is None else []
+    pairs = verify_pairs(profile, None)
+    refuse_oversized_paths(
+        [*target_templates, *(t for _, t in pairs)], cfg, run_dir_keys
+    )
     if targets is None:
-        targets = render_templates(run_targets(profile, None), cfg, run_dir_keys)
+        targets = render_templates(target_templates, cfg, run_dir_keys)
     if profile is None:
         verify = [
             VerifyNetwork(stage="solved", path=target)
@@ -201,7 +207,7 @@ def _render(
     else:
         verify = [
             VerifyNetwork(stage=stage, path=path)
-            for stage, template in verify_pairs(profile, None)
+            for stage, template in pairs
             for path in render_templates([template], cfg, run_dir_keys)
         ]
     if not any(network.stage == "solved" for network in verify):
