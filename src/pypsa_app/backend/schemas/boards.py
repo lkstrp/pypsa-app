@@ -11,8 +11,11 @@ from pypsa_app.backend.models.boards import EntryOrigin  # noqa: TC001
 from pypsa_app.backend.schemas.catalogue import CatalogueEntry  # noqa: TC001
 from pypsa_app.backend.schemas.charts import ChartDefinition  # noqa: TC001
 from pypsa_app.backend.schemas.documents import DocumentListItem  # noqa: TC001
+from pypsa_app.backend.schemas.limits import Name, Note  # noqa: TC001
 
 __all__ = [
+    "MAX_BOARD_ENTRIES",
+    "MAX_PLACED",
     "AddEntry",
     "Board",
     "BoardFigure",
@@ -27,6 +30,10 @@ __all__ = [
     "RowChange",
     "ScopeKind",
 ]
+
+# Entries added by hand or by the assistant, and the figures of one placement.
+MAX_BOARD_ENTRIES = 200
+MAX_PLACED = 20
 
 type ScopeKind = Literal["results", "inputs", "compare", "figure"]
 type FigureOrigin = Literal["catalogue", "asked", "adjusted", "added"]
@@ -79,9 +86,9 @@ class AddEntry(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     definition: ChartDefinition | None = None
-    title: str | None = Field(default=None, min_length=1, max_length=255)
-    caption: str | None = None
-    address: str | None = Field(
+    title: Name | None = Field(default=None, min_length=1)
+    caption: Note | None = None
+    address: Name | None = Field(
         default=None,
         min_length=1,
         description="An existing chart as `chart:<uuid>[@<n>]`.",
@@ -104,7 +111,7 @@ class BoardOrder(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    entry_ids: list[str]
+    entry_ids: list[Name] = Field(max_length=MAX_BOARD_ENTRIES)
 
 
 class PlaceDefinition(BaseModel):
@@ -113,7 +120,7 @@ class PlaceDefinition(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     definition: ChartDefinition
-    caption: str | None = None
+    caption: Note | None = None
 
 
 class PlaceEntry(BaseModel):
@@ -121,7 +128,7 @@ class PlaceEntry(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    entry: str = Field(min_length=1)
+    entry: Name = Field(min_length=1)
 
 
 class PlaceAddress(BaseModel):
@@ -129,7 +136,7 @@ class PlaceAddress(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    address: str = Field(min_length=1)
+    address: Name = Field(min_length=1)
 
 
 type PlaceItem = PlaceDefinition | PlaceEntry | PlaceAddress

@@ -18,6 +18,7 @@ from pypsa_app.backend.schemas.common import ListMeta
 from pypsa_app.backend.schemas.cost import CostBlock
 from pypsa_app.backend.schemas.documents import DocumentKind
 from pypsa_app.backend.schemas.feedback import COMMENT_MAX, FeedbackAssistantContext
+from pypsa_app.backend.schemas.limits import LIST_MAX, MessageText, Name
 from pypsa_app.backend.schemas.questions import AnswerPart, AskPart, QuestionAnswer
 from pypsa_app.backend.schemas.study import BundleReview, ReviewFinding, Stage
 
@@ -381,9 +382,11 @@ class AgentSessionSummary(BaseModel):
 class AgentSessionCreate(BaseModel):
     """A session always names its project explicitly."""
 
-    name: str = Field(default=DEFAULT_SESSION_NAME, min_length=1, max_length=255)
+    name: Name = Field(default=DEFAULT_SESSION_NAME, min_length=1)
     # Node id to catalogue id. Empty runs every node on its tier's model.
-    model_overrides: dict[str, str] = Field(default_factory=dict)
+    model_overrides: dict[Name, Annotated[str, Field(max_length=512)]] = Field(
+        default_factory=dict, max_length=LIST_MAX
+    )
     project_id: UUID
 
 
@@ -393,7 +396,7 @@ class AgentSessionUpdate(BaseModel):
     A session's project is fixed at creation, and a null ``name`` is a no-op.
     """
 
-    name: str | None = Field(default=None, min_length=1, max_length=255, pattern=r"\S")
+    name: Name | None = Field(default=None, min_length=1, pattern=r"\S")
 
     model_config = ConfigDict(extra="forbid")
 
@@ -565,9 +568,9 @@ class MessageContext(BaseModel):
 
 
 class AgentMessageCreate(BaseModel):
-    content: str = Field(max_length=32_000)
+    content: MessageText
     context: MessageContext | None = None
-    answers: list[QuestionAnswer] = Field(default_factory=list)
+    answers: list[QuestionAnswer] = Field(default_factory=list, max_length=20)
 
 
 class TurnStartedResponse(BaseModel):

@@ -310,6 +310,15 @@ def test_bars_pick_their_columns(
     _renders(tmp_path, entry)
 
 
+def test_bars_pass_over_a_column_name_a_query_cannot_hold(tmp_path: Path) -> None:
+    long = "n" * 256
+    (tmp_path / "t.csv").write_text(f"{long},{long}2,tech,cost\na,1,wind,2\n")
+
+    entry = _only(_subject(tmp_path, "t.csv"))
+
+    assert _query(entry) == {"x": "tech", "value": "cost"}
+
+
 @pytest.mark.parametrize(("rows", "head"), [(50, None), (51, 50)])
 def test_bars_over_a_long_csv_keep_the_first_rows(
     tmp_path: Path, rows: int, head: int | None

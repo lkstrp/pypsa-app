@@ -4,6 +4,11 @@ from recordstats.errors import StatisticsQueryError
 
 MAX_STEP_CELLS = 20_000_000
 MAX_PATTERN_LENGTH = 256
+# Carriers can run into the hundreds, while other options name a handful.
+MAX_FILTER_VALUES = 500
+# Callers name every bus carrier of a network, which can be one per zone.
+MAX_BUS_CARRIERS = 10_000
+MAX_OPTION_VALUES = 100
 
 
 def require_within_cell_budget(members: int, steps: int) -> None:

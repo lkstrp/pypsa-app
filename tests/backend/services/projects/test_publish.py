@@ -11,7 +11,7 @@ import pytest
 import sqlalchemy as sa
 
 from pypsa_app.backend.database import get_engine, new_session
-from pypsa_app.backend.errors import PublishPendingError
+from pypsa_app.backend.errors import PublishPendingError, UnprocessableError
 from pypsa_app.backend.models import (
     Job,
     Run,
@@ -24,8 +24,10 @@ from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.projects.workdir import upload_workdir_file
 from pypsa_app.backend.services.store import snapshots
 from pypsa_app.backend.services.store.snapshots import current_files
+from pypsa_app.backend.services.store.tier import durable_tier
 from pypsa_app.backend.workdir import history
 from pypsa_app.backend.workdir.paths import local_store, project_dir
+from runner.plugin.pypsa_app_snapshot import FileRow, Header
 from tests.support.git import git
 from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
@@ -563,3 +565,21 @@ def test_a_local_upload_is_refused_while_a_proposal_is_pending_then_allowed(
     db.commit()
     upload_workdir_file(db, editor_access(project), "a.txt", [b"B"])
     assert (project_dir(project) / "a.txt").read_bytes() == b"B"
+
+
+def test_a_publish_of_too_many_files_is_refused_with_a_sentence(world) -> None:
+    db, project, _ = world
+    store = hub.HubStore(lambda: contextlib.nullcontext(db), durable_tier(), project.id)
+    row = FileRow(path="a", hash="a" * 64, size=0, mtime_ns=0, mode=0o644)
+    files = [row] * 100_001
+
+    with pytest.raises(UnprocessableError, match=r"invalid snapshot files: .*100000"):
+        store.publish(Header(version=None, base_version=0), files, [])
+
+
+def test_a_publish_refused_as_a_whole_says_why(world) -> None:
+    db, project, _ = world
+    store = hub.HubStore(lambda: contextlib.nullcontext(db), durable_tier(), project.id)
+
+    with pytest.raises(UnprocessableError, match=r"^invalid snapshot: .*base_version"):
+        store.publish(Header(version=None, base_version=None), [], [])

@@ -11,7 +11,10 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
+from pydantic import TypeAdapter
 
+from pypsa_app.backend.schemas.limits import PATH_MAX, PathText
+from pypsa_app.backend.schemas.store import LinkTarget
 from runner.plugin.pypsa_app_snapshot import (
     GitBase,
     StoreError,
@@ -371,6 +374,33 @@ def test_every_in_project_link_of_head_is_listed_even_when_dangling(
     current = store.snapshot(None)
     assert current is not None
     assert current.header.tracked_links == {"data/later": "../results/later.nc"}
+
+
+def test_a_tracked_link_over_the_size_limits_is_left_out(
+    workdir: Path, tier: Path, store: HttpStore
+) -> None:
+    git("init", "-q", "-b", "main", cwd=workdir)
+    folder = "/".join(["d" * 200] * 2)
+    fits = f"{folder}/{'p' * (PATH_MAX - len(folder) - 1)}"
+    # Longer than some file systems let a link's target be, so only git holds them.
+    for path, size in ((fits, 1024), (f"{fits}p", 1), ("long", 1025)):
+        blob = subprocess.check_output(
+            ["git", "hash-object", "-w", "--stdin"],
+            cwd=workdir,
+            input="t" * size,
+            text=True,
+        ).strip()
+        info = f"120000,{blob},{path}"
+        git("update-index", "--add", "--cacheinfo", info, cwd=workdir)
+    git("commit", "-qm", "links", cwd=workdir)
+
+    publish(workdir, tier, store, base=None, producer=PRODUCER)
+
+    current = store.snapshot(None)
+    assert current is not None
+    links = current.header.tracked_links
+    assert links == {fits: "t" * 1024}
+    TypeAdapter(dict[PathText, LinkTarget]).validate_python(links)
 
 
 def test_a_folder_without_git_publishes_empty_git_fields(

@@ -5,28 +5,28 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from pydantic import ValidationError
+
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.documents import (
-    REPORT_TEXT_MAX,
     ChartBody,
     MapSpec,
     ReportBody,
     TableBody,
 )
+from pypsa_app.backend.schemas.limits import NAME_MAX
 from pypsa_app.backend.services.charts.registry import check_definition, title_of
 from pypsa_app.backend.services.maps.layers import validate_spec
 from pypsa_app.backend.services.tables.render import check_table, table_title
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
     from pydantic import BaseModel
 
     from pypsa_app.backend.schemas.documents import DocumentKind
 
-__all__ = ["KINDS", "NAME_MAX", "Kind", "name_after"]
-
-NAME_MAX = 255
+__all__ = ["KINDS", "NAME_MAX", "Kind", "checked_body", "name_after"]
 
 
 @dataclass(frozen=True)
@@ -49,13 +49,8 @@ def _no_name(_body: object) -> str | None:
     return None
 
 
-def _check_report(body: ReportBody) -> None:
-    if len(body.markdown) > REPORT_TEXT_MAX:
-        msg = (
-            f"markdown must be 0 to {REPORT_TEXT_MAX} characters, "
-            f"got {len(body.markdown)}"
-        )
-        raise UnprocessableError(msg)
+def _no_check(_body: object) -> None:
+    """Pass a body whose model already holds every rule."""
 
 
 def _check_chart(body: ChartBody) -> None:
@@ -78,7 +73,7 @@ KINDS: dict[DocumentKind, Kind] = {
     "report": Kind(
         body=ReportBody,
         empty=ReportBody,
-        check=_check_report,
+        check=_no_check,
         derived_name=_no_name,
         slugged=True,
     ),
@@ -101,6 +96,24 @@ KINDS: dict[DocumentKind, Kind] = {
         derived_name=_table_name,
     ),
 }
+
+
+def checked_body(kind: DocumentKind, body: BaseModel | Mapping[str, Any]) -> BaseModel:
+    """Return ``body`` as the kind's model, after the kind's check.
+
+    Build a body of new content with this, so a refusal is not a server error.
+    """
+    spec = KINDS[kind]
+    if not isinstance(body, spec.body):
+        try:
+            body = spec.body.model_validate(body)
+        except ValidationError as exc:
+            error = exc.errors(include_url=False)[0]
+            where = "".join(f"{part}: " for part in error["loc"][:1])
+            msg = f"Invalid {kind} body: {where}{error['msg']}"
+            raise UnprocessableError(msg) from exc
+    spec.check(body)
+    return body
 
 
 def name_after(

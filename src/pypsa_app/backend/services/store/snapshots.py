@@ -1,10 +1,12 @@
 """Snapshots: versioned file sets of a project's workdir, held as pointer rows."""
 
+import contextlib
 import uuid
 from bisect import bisect_left
 from collections import defaultdict, deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 
+from pydantic import ValidationError
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -32,6 +34,7 @@ from pypsa_app.backend.models import (
     WorkflowTemplate,
 )
 from pypsa_app.backend.schemas.store import (
+    MAX_SNAPSHOT_FILES,
     SnapshotEntry,
     SnapshotFile,
     SnapshotPublish,
@@ -51,7 +54,6 @@ from runner.plugin.pypsa_app_snapshot import (
     path_problem,
 )
 
-MAX_SNAPSHOT_FILES = 100_000
 # Links followed to resolve one destination, as the walk bounds them.
 _MAX_HOPS = 40
 
@@ -87,6 +89,20 @@ def _check_link_target(path: str, target: str) -> None:
     if link_destination(path, target) is None:
         msg = f"link {path!r} targets {target!r}, outside the project or excluded"
         raise UnprocessableError(msg)
+
+
+@contextlib.contextmanager
+def refusing_invalid_publish() -> Generator[None]:
+    """Refuse a publish body built in-process the way the route refuses a sent one."""
+    try:
+        yield
+    except ValidationError as exc:
+        # Not str(exc), which echoes the rejected input.
+        error = exc.errors()[0]
+        # A refusal of the body as a whole has an empty location.
+        where = "".join(f" {part}" for part in error["loc"][:1])
+        msg = f"invalid snapshot{where}: {error['msg']}"
+        raise UnprocessableError(msg) from exc
 
 
 def _check_count(count: int) -> None:

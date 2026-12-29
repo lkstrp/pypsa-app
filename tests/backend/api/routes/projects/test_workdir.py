@@ -119,3 +119,23 @@ def test_browse_refuses_a_relative_or_missing_directory(
 
     assert res.status_code == status, res.text
     assert fragment in res.json()["detail"]
+
+
+@pytest.mark.parametrize(("length", "status"), [(512, 201), (513, 422)])
+def test_an_upload_path_takes_at_most_512_characters(
+    app: FastAPI, db: Session, length: int, status: int
+) -> None:
+    owner = admin_user(db)
+    project = add_project(db, owner)
+    project.workflow_sha = "a" * 40
+    db.commit()
+    mark_checkout(project_dir(project))
+    path = f"{'a' * 200}/{'b' * 200}/" + "c" * (length - 402)
+
+    res = TestClient(app).post(
+        f"/projects/{project.id}/workdir/files",
+        data={"path": path},
+        files={"file": ("f", b"x", "application/octet-stream")},
+    )
+
+    assert res.status_code == status, res.text

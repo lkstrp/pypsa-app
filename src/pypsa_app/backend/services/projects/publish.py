@@ -190,42 +190,43 @@ class HubStore:
         *,
         held: Sequence[str] = (),
     ) -> Published:
-        body = SnapshotPublish(
-            base_version=header.base_version,
-            bundle_hash=header.bundle_hash,
-            refs_digest=header.refs_digest,
-            origin_url=header.origin_url,
-            pinned_ref=header.pinned_ref,
-            git_sha=header.git_sha,
-            tracked_links=header.tracked_links,
-            run_id=None if header.run_id is None else uuid.UUID(header.run_id),
-            message_id=None
-            if header.message_id is None
-            else uuid.UUID(header.message_id),
-            cause=_CAUSES[header.cause],
-            files=[
-                SnapshotFile(
-                    path=f.path,
-                    hash=f.hash,
-                    size=f.size,
-                    mtime_ns=f.mtime_ns,
-                    mode=f.mode,
-                    tracked=f.tracked,
-                )
-                for f in files
-            ],
-            entries=[
-                SnapshotEntry(
-                    path=e.path,
-                    kind=e.kind,
-                    target=e.target,
-                    mtime_ns=e.mtime_ns,
-                    mode=e.mode,
-                )
-                for e in entries
-            ],
-            held=list(held),
-        )
+        with snapshots.refusing_invalid_publish():
+            body = SnapshotPublish(
+                base_version=header.base_version,
+                bundle_hash=header.bundle_hash,
+                refs_digest=header.refs_digest,
+                origin_url=header.origin_url,
+                pinned_ref=header.pinned_ref,
+                git_sha=header.git_sha,
+                tracked_links=header.tracked_links,
+                run_id=None if header.run_id is None else uuid.UUID(header.run_id),
+                message_id=None
+                if header.message_id is None
+                else uuid.UUID(header.message_id),
+                cause=_CAUSES[header.cause],
+                files=[
+                    SnapshotFile(
+                        path=f.path,
+                        hash=f.hash,
+                        size=f.size,
+                        mtime_ns=f.mtime_ns,
+                        mode=f.mode,
+                        tracked=f.tracked,
+                    )
+                    for f in files
+                ],
+                entries=[
+                    SnapshotEntry(
+                        path=e.path,
+                        kind=e.kind,
+                        target=e.target,
+                        mtime_ns=e.mtime_ns,
+                        mode=e.mode,
+                    )
+                    for e in entries
+                ],
+                held=list(held),
+            )
         with self._db() as db:
             done = snapshots.commit_proposal(
                 db,

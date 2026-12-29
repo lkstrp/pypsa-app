@@ -16,8 +16,10 @@ from pydantic import (
 
 from pypsa_app.backend.models import UserRole
 from pypsa_app.backend.schemas.common import ListMeta
+from pypsa_app.backend.schemas.limits import NAME_MAX, PathText
 
-NormalizedEmail = Annotated[EmailStr, AfterValidator(str.lower)]
+# The email validator enforces 254 already, stated here so the schema shows it.
+NormalizedEmail = Annotated[EmailStr, Field(max_length=254), AfterValidator(str.lower)]
 
 
 def _check_username(value: str) -> str:
@@ -31,7 +33,7 @@ def _check_username(value: str) -> str:
 # Trimmed and case-preserving. Uniqueness is case-insensitive, enforced in SQL.
 Username = Annotated[
     str,
-    StringConstraints(strip_whitespace=True, min_length=1, max_length=255),
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=NAME_MAX),
     AfterValidator(_check_username),
 ]
 
@@ -85,7 +87,7 @@ class UserCreate(BaseModel):
     password: NewPassword
     email: NormalizedEmail | None = None
     role: UserRole = UserRole.MEMBER
-    avatar_url: str | None = Field(None, max_length=512)
+    avatar_url: PathText | None = None
 
 
 class PasswordResetRequest(BaseModel):
@@ -139,7 +141,7 @@ class LoginRequest(BaseModel):
     """Body for password login. The identifier is a username or an email."""
 
     identifier: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=NAME_MAX)
     ]
     # No floor here. A short wrong password must read as 401, not leak the rule.
     password: str = Field(min_length=1, max_length=128)

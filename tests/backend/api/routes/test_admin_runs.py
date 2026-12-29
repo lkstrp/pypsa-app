@@ -27,6 +27,7 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.services.access.audit import AUDIT_LOGGER
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
+from tests.support.statements import captured_statements
 from tests.support.users import (
     add_member,
     add_project,
@@ -220,3 +221,19 @@ def test_admin_deleting_with_a_membership_row_is_not_audited(
     assert not _overrides(caplog)
     with new_session() as fresh:
         assert fresh.get(Run, run_id) is None
+
+
+def test_admin_list_leaves_the_run_arguments_unread(app: FastAPI, db: Session) -> None:
+    run = add_run(db, add_project(db, add_user(db), name="private"))
+
+    with captured_statements() as statements:
+        res = TestClient(app).get("/admin/runs")
+
+    assert res.status_code == 200
+    assert [r["id"] for r in res.json()["data"]] == [str(run.id)]
+    # The total's COUNT names every column in its subquery but reads none.
+    assert [
+        sql
+        for sql, _ in statements.touching("snakemake_args")
+        if not sql.startswith("SELECT count(*)")
+    ] == []

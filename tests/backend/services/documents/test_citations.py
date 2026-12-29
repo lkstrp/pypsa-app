@@ -21,11 +21,11 @@ from pypsa_app.backend.schemas.directive import (
     table_citations,
 )
 from pypsa_app.backend.schemas.documents import (
-    REPORT_TEXT_MAX,
     ChartBody,
     ChartDocumentResponse,
     ReportBody,
 )
+from pypsa_app.backend.schemas.limits import DOCUMENT_TEXT_MAX
 from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.services.documents import reports, service, store
 from pypsa_app.backend.services.pointers.uses import uses_of
@@ -441,7 +441,7 @@ def test_a_text_that_settles_past_the_limit_is_refused(
 ) -> None:
     report = make(db, access, "")
     line = f'::chart{{address="chart:{uuid.uuid4()}"}}\n'
-    text = line + "a" * (REPORT_TEXT_MAX - len(line))
+    text = line + "a" * (DOCUMENT_TEXT_MAX - len(line))
 
     with pytest.raises(UnprocessableError, match="markdown"):
         save(db, access, report, text)

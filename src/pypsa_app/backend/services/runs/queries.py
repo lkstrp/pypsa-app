@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from pypsa_app.backend.schemas.common import FilteredListParams
 
 from sqlalchemy import String, cast, func, select
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import defer, joinedload
 
 from pypsa_app.backend.listing import (
     FieldMap,
@@ -336,6 +336,7 @@ def _list_runs(
         .options(
             joinedload(Run.backend),
             joinedload(Run.project).selectinload(Project.members),
+            defer(Run.snakemake_args, raiseload=True),
         )
         .join(Project, Run.project_id == Project.id)
     )

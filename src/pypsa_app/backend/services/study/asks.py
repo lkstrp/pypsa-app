@@ -9,6 +9,7 @@ from uuid import uuid4
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import OPEN_STATUSES, MessageStatus
 from pypsa_app.backend.schemas.questions import (
+    ANSWER_VALUES_MAX,
     AnswerPart,
     AskPart,
     ChoiceDraft,
@@ -49,6 +50,10 @@ def _check_draft(draft: QuestionDraft) -> None:
     elif isinstance(draft, NumberDraft):
         if draft.presets and draft.fields:
             msg = f"{draft.key}: a number takes presets or fields, not both"
+            raise BatchError(msg)
+        # The answer holds one value per field.
+        if len(draft.fields) > ANSWER_VALUES_MAX:
+            msg = f"{draft.key}: a number has at most {ANSWER_VALUES_MAX} fields"
             raise BatchError(msg)
         if sum(preset.default for preset in draft.presets) > 1:
             msg = f"{draft.key}: a number has at most one default preset"

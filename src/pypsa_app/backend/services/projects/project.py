@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from sqlalchemy import func, select, update
+from sqlalchemy.orm import defer
 
 from knowledge import KnowledgeError, Registry
 from pypsa_app.backend.errors import NotFoundError, UnprocessableError
@@ -73,7 +74,10 @@ def project_contents_response(
     Other users' chats are only counted, since a delete takes them too.
     """
     runs = db.scalars(
-        select(Run).where(Run.project_id == project.id).order_by(Run.created_at.desc())
+        select(Run)
+        .options(defer(Run.snakemake_args, raiseload=True))
+        .where(Run.project_id == project.id)
+        .order_by(Run.created_at.desc())
     ).all()
     reports = db.scalars(
         select(Document)

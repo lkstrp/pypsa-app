@@ -14,6 +14,13 @@ from pydantic import (
     model_validator,
 )
 
+from pypsa_app.backend.schemas.limits import (
+    LIST_MAX,
+    PATH_MAX,
+    Name,
+    Note,
+)
+
 __all__ = [
     "Bbox",
     "CoordRange",
@@ -44,9 +51,17 @@ __all__ = [
 Bbox = tuple[float, float, float, float]  # west, south, east, north
 GeometryKind = Literal["polygon", "point", "line"]
 # An int is a position, any other str a label, and the literals name the reductions.
-Reduction = Literal["mean", "sum", "first"] | int | str  # noqa: PYI051
+Reduction = Literal["mean", "sum", "first"] | int | Name
 Aggregate = Literal["sum", "mean", "first"]
-Filters = dict[str, str | float | list[str | float]]
+_VALUES_MAX = 500
+_CODES_MAX = 256
+Filters = Annotated[
+    dict[
+        Name,
+        Name | float | Annotated[list[Name | float], Field(max_length=_VALUES_MAX)],
+    ],
+    Field(max_length=LIST_MAX),
+]
 Bands = (
     Annotated[int, Field(ge=2, le=12)]
     | Annotated[list[float], Field(min_length=2, max_length=13)]
@@ -66,7 +81,11 @@ def _project_relative(path: str) -> str:
     return path
 
 
-ProjectPath = Annotated[str, Field(min_length=1), AfterValidator(_project_relative)]
+ProjectPath = Annotated[
+    str,
+    Field(min_length=1, max_length=PATH_MAX),
+    AfterValidator(_project_relative),
+]
 
 
 def refuse_duplicate_files(files: list[str]) -> list[str]:
@@ -87,11 +106,13 @@ class FileWindow(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     file: ProjectPath = Field(description="A project-relative geometry file.")
-    property: str | None = Field(
+    property: Name | None = Field(
         default=None, description="The feature property `values` filters on."
     )
-    values: list[str] | None = Field(
-        default=None, description="Keep the features whose property is one of these."
+    values: list[Name] | None = Field(
+        default=None,
+        max_length=_VALUES_MAX,
+        description="Keep the features whose property is one of these.",
     )
 
     @model_validator(mode="after")
@@ -110,10 +131,12 @@ class Join(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    file: str = Field(min_length=1, description="The second file of the chart.")
-    on: str = Field(description="The feature property to join on.")
-    value: str = Field(description="The column that becomes the bound value.")
-    key: str | None = Field(
+    file: str = Field(
+        min_length=1, max_length=PATH_MAX, description="The second file of the chart."
+    )
+    on: Name = Field(description="The feature property to join on.")
+    value: Name = Field(description="The column that becomes the bound value.")
+    key: Name | None = Field(
         default=None, description="The table column matched to `on`; defaults to `on`."
     )
     filters: Filters = Field(
@@ -129,9 +152,9 @@ class InputChrome(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    title: str | None = Field(default=None, description="Replaces the default title.")
-    unit: str | None = Field(default=None, description="Replaces the file's unit.")
-    credit: str | None = Field(default=None, description="The data's attribution.")
+    title: Name | None = Field(default=None, description="Replaces the default title.")
+    unit: Name | None = Field(default=None, description="Replaces the file's unit.")
+    credit: Note | None = Field(default=None, description="The data's attribution.")
 
 
 class GridClass(BaseModel):
@@ -139,10 +162,14 @@ class GridClass(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    label: str = Field(
+    label: Name = Field(
         min_length=1, description="The class name in legend and tooltip."
     )
-    codes: list[int] = Field(min_length=1, description="The pixel codes in this class.")
+    codes: list[int] = Field(
+        min_length=1,
+        max_length=_CODES_MAX,
+        description="The pixel codes in this class.",
+    )
     color: str | None = Field(
         default=None,
         pattern=r"^#[0-9a-fA-F]{6}$",
@@ -153,23 +180,24 @@ class GridClass(BaseModel):
 class GridQuery(InputChrome):
     """A gridded variable of a NetCDF file, drawn as cells."""
 
-    variable: str | None = Field(
+    variable: Name | None = Field(
         default=None,
         min_length=1,
         description="The variable to draw. Defaults to the only one with x and y.",
     )
-    x: str | None = Field(
+    x: Name | None = Field(
         default=None,
         min_length=1,
         description="The dimension on x. Defaults to x, lon or longitude.",
     )
-    y: str | None = Field(
+    y: Name | None = Field(
         default=None,
         min_length=1,
         description="The dimension on y. Defaults to y, lat or latitude.",
     )
-    reduce: dict[str, Reduction] = Field(
+    reduce: dict[Name, Reduction] = Field(
         default_factory=dict,
+        max_length=LIST_MAX,
         description="Per remaining dimension: mean, sum, first, a position or a label.",
     )
     band: int | None = Field(
@@ -215,21 +243,21 @@ class GridQuery(InputChrome):
 class GeometryQuery(InputChrome):
     """Features of a vector file, drawn as polygons, points or lines."""
 
-    value: str | None = Field(default=None, description="The property to colour by.")
+    value: Name | None = Field(default=None, description="The property to colour by.")
     measure: Literal["area"] | None = Field(
         default=None,
         exclude_if=lambda v: v is None,
         description="Colour polygons by their area in km² instead of a property.",
     )
-    category: str | None = Field(
+    category: Name | None = Field(
         default=None, description="The property that splits points into series."
     )
     filters: Filters = Field(
         default_factory=dict, description="Keep the features whose property matches."
     )
-    lon: str | None = Field(default=None, description="The CSV longitude column.")
-    lat: str | None = Field(default=None, description="The CSV latitude column.")
-    wkt: str | None = Field(default=None, description="The CSV WKT geometry column.")
+    lon: Name | None = Field(default=None, description="The CSV longitude column.")
+    lat: Name | None = Field(default=None, description="The CSV latitude column.")
+    wkt: Name | None = Field(default=None, description="The CSV WKT geometry column.")
     join: Join | None = Field(default=None, description="A table joined on.")
     window: Window | None = Field(
         default=None, description="A bbox [west, south, east, north] or a file."
@@ -245,19 +273,22 @@ class GeometryQuery(InputChrome):
 class TableQuery(InputChrome):
     """A table of a CSV or NetCDF file."""
 
-    variable: str | None = Field(
+    variable: Name | None = Field(
         default=None,
         min_length=1,
         description="The NetCDF variable; optional when the file has only one.",
     )
-    reduce: dict[str, Reduction] = Field(
+    reduce: dict[Name, Reduction] = Field(
         default_factory=dict,
+        max_length=LIST_MAX,
         description="Per remaining NetCDF dimension: mean, sum, first, a position "
         "or a label.",
     )
-    x: str = Field(min_length=1, description="The column on x.")
-    series: str | None = Field(default=None, description="The column splitting series.")
-    value: str | None = Field(default=None, description="The column to plot.")
+    x: Name = Field(min_length=1, description="The column on x.")
+    series: Name | None = Field(
+        default=None, description="The column splitting series."
+    )
+    value: Name | None = Field(default=None, description="The column to plot.")
     filters: Filters = Field(
         default_factory=dict, description="Keep the rows whose column equals a value."
     )

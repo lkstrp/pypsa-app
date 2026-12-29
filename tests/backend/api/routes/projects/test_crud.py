@@ -223,3 +223,30 @@ def test_delete_takes_the_whole_project_with_it_and_nothing_else(
     assert not network_record.exists()
     assert not project_workdir.exists()
     assert (project_dir(other) / elsewhere).is_dir()
+
+
+def test_a_description_is_stored_at_the_limit_and_refused_over_it(
+    app: FastAPI, db: Session
+) -> None:
+    client = TestClient(app)
+
+    created = client.post("/projects/", json={"description": "d" * 4000})
+    assert created.status_code == 201, created.text
+    project_id = created.json()["id"]
+    patched = client.patch(f"/projects/{project_id}", json={"description": "e" * 4000})
+    assert patched.status_code == 200, patched.text
+    assert client.get(f"/projects/{project_id}").json()["description"] == "e" * 4000
+
+    assert (
+        client.post("/projects/", json={"description": "d" * 4001}).status_code == 422
+    )
+    refused = client.patch(f"/projects/{project_id}", json={"description": "f" * 4001})
+    assert refused.status_code == 422
+    assert client.get(f"/projects/{project_id}").json()["description"] == "e" * 4000
+
+
+def test_an_overlong_model_id_is_refused_by_length(app: FastAPI, db: Session) -> None:
+    res = TestClient(app).post("/projects/", json={"model": "m" * 256})
+
+    assert res.status_code == 422
+    assert res.json()["detail"][0]["type"] == "string_too_long"

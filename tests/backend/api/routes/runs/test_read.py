@@ -37,9 +37,9 @@ from tests.backend.api.routes.runs.helpers import (
     _add_hpc_backend,
     add_pinned_project,
     add_run,
-    captured_statements,
 )
 from tests.support.settings import settings_override
+from tests.support.statements import captured_statements
 from tests.support.study import study_of
 from tests.support.users import (
     add_member,
@@ -704,3 +704,25 @@ def test_run_work_counts_hits_and_computed_apart(app: FastAPI, db: Session) -> N
     work = TestClient(app).get(f"/runs/{run.id}").json()["work"]
 
     assert work == {"up_to_date": False, "jobs_computed": 2, "cache_hits": 1}
+
+
+def test_the_run_list_leaves_the_run_arguments_unread(
+    app: FastAPI, db: Session
+) -> None:
+    run = add_run(db, add_project(db, admin_user(db)))
+    run.snakemake_args = ["--forceall"]
+    db.commit()
+    client = TestClient(app)
+
+    with captured_statements() as statements:
+        res = client.get("/runs/")
+
+    assert [r["id"] for r in res.json()["data"]] == [str(run.id)]
+    assert statements.touching("runs")
+    # The total's COUNT names every column in its subquery but reads none.
+    assert [
+        sql
+        for sql, _ in statements.touching("snakemake_args")
+        if not sql.startswith("SELECT count(*)")
+    ] == []
+    assert client.get(f"/runs/{run.id}").json()["snakemake_args"] == ["--forceall"]

@@ -9,6 +9,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 from pydantic_ai import ModelRetry
 from sqlalchemy import select
 
@@ -70,7 +71,7 @@ from tests.support.agent import (
     run_context,
 )
 from tests.support.agent_services import stub_service
-from tests.support.documents import add_report
+from tests.support.documents import add_report, table_body
 from tests.support.networks import add_example_record
 from tests.support.users import editor_access
 
@@ -341,7 +342,7 @@ def test_the_chart_tools_stay_small_in_the_prompt() -> None:
         for name, tool in charts_tools.toolset.tools.items()
     }
 
-    assert sent.pop("create_table") < 7_000
+    assert sent.pop("create_table") < 7_200
     assert sum(sent.values()) < 8_000
 
 
@@ -1298,3 +1299,44 @@ async def test_create_table_on_an_unservable_file_returns_state_and_hint(
 
     assert (result["state"], result["path"]) == ("live", "inputs/a.csv")
     assert "wait for the run" in result["hint"]
+
+
+@pytest.mark.parametrize("name", ["create_table", "adjust_chart"])
+def test_a_caption_over_4000_characters_is_sent_back_to_the_model(name: str) -> None:
+    validator = charts_tools.toolset.tools[name].function_schema.validator
+    args: dict[str, Any] = {
+        "definition": table_body().definition.model_dump(mode="json")
+    }
+    if name == "adjust_chart":
+        args = {"address": "chart:x", "definition": _raw()}
+
+    validator.validate_python({**args, "caption": "c" * 4000})
+    with pytest.raises(ValidationError, match="caption"):
+        validator.validate_python({**args, "caption": "c" * 4001})
+
+
+@pytest.mark.parametrize("count", [20, 21])
+async def test_a_place_charts_call_takes_at_most_20_items(
+    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch, count: int
+) -> None:
+    from pydantic_ai import Agent
+    from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+
+    from pypsa_app.backend.services import boards
+
+    stub = stub_service(monkeypatch, boards, "place_charts", returns=[])
+    args = {"items": [{"entry": "e"}] * count, "network": "n"}
+
+    def call_once(messages: list, _: object) -> ModelResponse:
+        if len(messages) == 1:
+            return ModelResponse(parts=[ToolCallPart("place_charts", args)])
+        return ModelResponse(parts=[TextPart("done")])
+
+    agent = Agent(
+        FunctionModel(call_once), deps_type=TurnDeps, toolsets=[charts_tools.toolset]
+    )
+    result = await agent.run("place", deps=deps)
+
+    refused = "at most 20 items" in str(result.all_messages()[2].parts)
+    assert (refused, bool(stub.calls)) == (count > 20, count <= 20)

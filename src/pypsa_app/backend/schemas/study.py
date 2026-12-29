@@ -12,14 +12,12 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from contextgraph import Fields
 from knowledge import VerifyStage
 from pypsa_app.backend.models import RunJobCauseClass
-from pypsa_app.backend.schemas.json_value import JsonValue
 
 __all__ = [
     "Bundle",
     "ConfigChange",
     "Finding",
     "Invocation",
-    "JsonValue",
     "Justification",
     "Level",
     "RunJobCauseClass",
@@ -155,13 +153,19 @@ class Trigger(_Strict):
     observed: str = ""
 
 
+type ConfigValue = (
+    str | int | float | bool | list[ConfigValue] | dict[str, ConfigValue] | None
+)
+"""Any JSON value. The config checker caps the changed keys and their length."""
+
+
 class ConfigChange(_Strict):
     """One config write: a dotted key, its new value, and the card that justifies it."""
 
     kind: Literal["config"] = "config"
     key: str = Field(min_length=1)
-    value: JsonValue
-    old_value: JsonValue = None
+    value: ConfigValue
+    old_value: ConfigValue = None
     justified_by: Justification
 
 

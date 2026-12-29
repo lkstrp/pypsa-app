@@ -26,6 +26,7 @@ from pypsa_app.backend.api.streaming import (
 )
 from pypsa_app.backend.models import Project, User
 from pypsa_app.backend.schemas.common import FilteredListParams, MessageResponse
+from pypsa_app.backend.schemas.limits import PATH_MAX
 from pypsa_app.backend.schemas.project import (
     DirectoryListingResponse,
     ProjectContentsResponse,
@@ -223,7 +224,9 @@ def download_project_history(
 def upload_project_workdir_file(
     auth: Annotated[Authorized[Project], Depends(require_project)],
     file: UploadFile,
-    path: Annotated[str, Form(description="Workdir-relative destination")],
+    path: Annotated[
+        str, Form(max_length=PATH_MAX, description="Workdir-relative destination")
+    ],
     db: Annotated[Session, Depends(get_db)],
 ) -> WorkdirEntryResponse:
     """Upload a file to a workdir-relative path. Needs a workflow checkout."""

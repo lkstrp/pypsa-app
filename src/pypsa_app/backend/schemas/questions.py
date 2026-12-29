@@ -4,6 +4,10 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
+from pypsa_app.backend.schemas.limits import MessageText, Name
+
+ANSWER_VALUES_MAX = 20
+
 
 class ChoiceOption(BaseModel):
     value: str
@@ -100,5 +104,5 @@ class AnswerPart(BaseModel):
 class QuestionAnswer(BaseModel):
     """One answer in a message body: a number as text, a field as `name=number`."""
 
-    question_id: str
-    values: list[str]
+    question_id: Name
+    values: list[MessageText] = Field(max_length=ANSWER_VALUES_MAX)

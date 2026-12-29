@@ -190,3 +190,19 @@ def test_put_allowlist_unknown_user_is_404_and_unchanged(
     assert unchanged.status_code == 200
     assert unchanged.json()["name"] == "local"
     assert unchanged.json()["allowlist_user_ids"] == [str(alice.id)]
+
+
+@pytest.mark.parametrize(("count", "status"), [(10_000, 200), (10_001, 422)])
+def test_an_allowlist_takes_at_most_10_000_ids(
+    app: FastAPI, db: Session, count: int, status: int
+) -> None:
+    backend = add_backend(db)
+    alice = add_user(db)
+
+    # Repeats of one id, which the service folds, spare 10,000 user rows.
+    res = TestClient(app).put(
+        f"/admin/backends/{backend.id}/allowlist",
+        json={"user_ids": [str(alice.id)] * count},
+    )
+
+    assert res.status_code == status

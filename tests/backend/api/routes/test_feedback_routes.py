@@ -1,6 +1,7 @@
 """HTTP-seam tests for the feedback relay: the dialog's report goes to the
 console sink with the server-side context added, and the sink's answer comes back."""
 
+import json
 import re
 import socket
 from collections.abc import Callable
@@ -161,6 +162,29 @@ def test_long_user_agent_is_cut_not_refused(
     assert client.post(PATH, json=report).status_code == 201
     (request,) = stub_sink.requests
     assert request.body["context"]["user_agent"] == "u" * 512
+
+
+def test_long_diagnostics_text_is_cut_to_its_limit(
+    client: TestClient, stub_sink: StubSink
+) -> None:
+    environment = {
+        **ENVIRONMENT,
+        "webgl": {"webgl2": True, "renderer": "r" * 257},
+        "map": {
+            **ENVIRONMENT["map"],
+            "layers": [{"id": "l" * 257, "type": "circle", "visible": True}],
+        },
+        "recent_routes": ["a" * 2049],
+    }
+    diagnostics = {**REPORT["diagnostics"], "environment": environment}
+
+    response = client.post(PATH, json={**REPORT, "diagnostics": diagnostics})
+
+    assert response.status_code == 201
+    sent = stub_sink.requests[0].body["diagnostics"]["environment"]
+    assert sent["webgl"]["renderer"] == "r" * 256
+    assert sent["map"]["layers"][0]["id"] == "l" * 256
+    assert sent["recent_routes"] == ["a" * 2048]
 
 
 def test_service_name_follows_otel_service_name(
@@ -446,6 +470,39 @@ class TestLocalMode:
         report = {**REPORT, "diagnostics": diagnostics}
 
         assert client.post(PATH, json=report).status_code == 422
+        assert stub_sink.requests == []
+
+    def test_a_snapshot_at_the_limits_is_forwarded(
+        self,
+        client: TestClient,
+        stub_sink: StubSink,
+    ) -> None:
+        keys = {str(i).rjust(255, "k"): 0 for i in range(99)}
+        filler = 256 * 1024 - len(json.dumps({**keys, "f": ""}, separators=(",", ":")))
+        snapshot = {**keys, "f": "x" * filler}
+        diagnostics = {**REPORT["diagnostics"], "snapshot": snapshot}
+
+        response = client.post(PATH, json={**REPORT, "diagnostics": diagnostics})
+
+        assert response.status_code == 201
+        assert stub_sink.requests[0].body["diagnostics"]["snapshot"] == snapshot
+
+    @pytest.mark.parametrize(
+        "snapshot",
+        [{str(i): 0 for i in range(101)}, {"k" * 256: 0}],
+        ids=["too-many-keys", "long-key"],
+    )
+    def test_a_snapshot_with_unbounded_keys_is_422(
+        self,
+        client: TestClient,
+        stub_sink: StubSink,
+        snapshot: dict[str, int],
+    ) -> None:
+        diagnostics = {**REPORT["diagnostics"], "snapshot": snapshot}
+
+        response = client.post(PATH, json={**REPORT, "diagnostics": diagnostics})
+
+        assert response.status_code == 422
         assert stub_sink.requests == []
 
 

@@ -14,6 +14,7 @@ import numpy as np
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.catalogue import CatalogueEntry
+from pypsa_app.backend.schemas.limits import NAME_MAX
 from pypsa_app.backend.services.charts.inputs.kinds import (
     COORDINATE_PAIRS,
     CSV,
@@ -69,6 +70,11 @@ def _suffix(path: str) -> str:
     return PurePosixPath(path).suffix.lower()
 
 
+def _nameable(name: str) -> bool:
+    """Whether a chart query can hold `name`, which comes from the file."""
+    return len(name) <= NAME_MAX
+
+
 def _chart(
     subject: FileSubject, source: str, query: dict[str, Any], form: str | None = None
 ) -> ChartDefinition:
@@ -106,7 +112,11 @@ def _is_lonlat(description: NetcdfDescription, variable: NetcdfVariable) -> bool
 
 
 def _is_gridded(description: NetcdfDescription, variable: NetcdfVariable) -> bool:
-    return variable.dtype in _DRAWABLE and _is_lonlat(description, variable)
+    return (
+        variable.dtype in _DRAWABLE
+        and _nameable(variable.name)
+        and _is_lonlat(description, variable)
+    )
 
 
 def _grid(
@@ -166,12 +176,14 @@ def _numbers(description: CsvDescription) -> list[str]:
     return [
         c.name
         for c in description.columns
-        if c.min is not None and not c.name.startswith("Unnamed:")
+        if c.min is not None and not c.name.startswith("Unnamed:") and _nameable(c.name)
     ]
 
 
 def _value(names: list[str]) -> str | None:
-    return next((n for n in names if n.lower() not in _COORDINATES), None)
+    return next(
+        (n for n in names if n.lower() not in _COORDINATES and _nameable(n)), None
+    )
 
 
 def _csv_points(
@@ -206,7 +218,9 @@ def _lines(
 ) -> ChartDefinition | SkipReason:
     if not _only(description, "LineString"):
         return "NOTHING_TO_DRAW"
-    return _geometry(subject, "lines", next(iter(description.numeric), None))
+    return _geometry(
+        subject, "lines", next(filter(_nameable, description.numeric), None)
+    )
 
 
 def _bars(
@@ -215,7 +229,9 @@ def _bars(
     columns = description.columns
     value = next(iter(_numbers(description)), None)
     # The table source names the plotted column "value", so x cannot be called that.
-    others = [c for c in columns if c.name not in (value, "value")]
+    others = [
+        c for c in columns if c.name not in (value, "value") and _nameable(c.name)
+    ]
     if value is None or not others or not description.rows:
         return "NOTHING_TO_DRAW"
     x = next((c for c in others if c.dtype == "str"), others[0])

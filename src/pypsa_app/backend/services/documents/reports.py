@@ -17,7 +17,8 @@ from pypsa_app.backend.schemas.directive import (
     parse_entity_ref_offsets,
     parse_leaf_lines,
 )
-from pypsa_app.backend.schemas.documents import REPORT_TEXT_MAX, ReportBody
+from pypsa_app.backend.schemas.documents import ReportBody
+from pypsa_app.backend.schemas.limits import DOCUMENT_TEXT_MAX
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.documents import responses, store
 from pypsa_app.backend.services.documents.citations import (
@@ -184,8 +185,8 @@ def first_heading(markdown: str) -> str | None:
 
 
 def _check_length(name: str, value: str) -> None:
-    if len(value) > REPORT_TEXT_MAX:
-        msg = f"{name} must be 0 to {REPORT_TEXT_MAX} characters, got {len(value)}"
+    if len(value) > DOCUMENT_TEXT_MAX:
+        msg = f"{name} must be 0 to {DOCUMENT_TEXT_MAX} characters, got {len(value)}"
         raise UnprocessableError(msg)
 
 
@@ -230,21 +231,25 @@ def edit_text(
     except UnprocessableError:
         db.rollback()
         raise
-    settled = settle(
-        db,
-        access,
-        ReportBody(markdown=body),
-        previous=ReportBody(markdown=text),
-        message_id=message_id,
-    )
-    saved = version
-    if settled.markdown != text:
-        saved = store.append(
+    try:
+        settled = settle(
             db,
-            document,
-            settled,
-            author_id=access.user.id,
+            access,
+            ReportBody(markdown=body),
+            previous=ReportBody(markdown=text),
             message_id=message_id,
         )
+        saved = version
+        if settled.markdown != text:
+            saved = store.append(
+                db,
+                document,
+                settled,
+                author_id=access.user.id,
+                message_id=message_id,
+            )
+    except Exception:
+        db.rollback()
+        raise
     db.commit()
     return responses.response(db, access, document, saved), text

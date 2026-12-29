@@ -18,11 +18,12 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.schemas.address import Address
 from pypsa_app.backend.schemas.agent import AgentMessageParts, ChartRefPart
-from pypsa_app.backend.schemas.directive import cite_directive
+from pypsa_app.backend.schemas.directive import chart_directive, cite_directive
 from pypsa_app.backend.schemas.documents import ChartBody, ReportBody
 from pypsa_app.backend.services import boards, pointers
 from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.services.documents import service as documents
+from pypsa_app.backend.services.documents import store
 from tests.support.agent_monitors import add_session
 from tests.support.chart_world import FOLDED, ChartWorld
 from tests.support.documents import add_report
@@ -90,6 +91,8 @@ class World(ChartWorld):
         scope: str | None = None,
         message_id: uuid.UUID | None = None,
         session_id: uuid.UUID | None = None,
+        *,
+        recaption: bool = False,
     ) -> AdjustedChart:
         return pointers.adjust_chart(
             self.db,
@@ -99,6 +102,7 @@ class World(ChartWorld):
             scope=None if scope is None else Address.parse(scope),
             message_id=message_id,
             session_id=session_id,
+            recaption=recaption,
         )
 
 
@@ -296,6 +300,33 @@ def test_a_refused_body_moves_no_report_off_the_slot(world: World) -> None:
         world.adjust(world.slot, table_body(), scope=world.slot)
 
     assert (world.stored(), world.markdown(report)) == before
+
+
+@pytest.mark.parametrize(
+    ("update", "frame"),
+    [({"facet": "value"}, {}), ({}, {"caption": "x" * 4001})],
+    ids=["definition", "caption"],
+)
+def test_a_report_line_the_check_refuses_can_be_adjusted(
+    world: World, update: dict, frame: dict
+) -> None:
+    stored = world.figure(FOLDED).definition.model_copy(update=update)
+    line = chart_directive(stored, frame).replace("{", '{id="c0" ', 1)
+    # past the service, which refuses such a line or turns it into a citation
+    report = store.add(
+        world.db,
+        world.project.id,
+        "report",
+        "Raw",
+        ReportBody(markdown=line),
+        author_id=None,
+    )
+    world.db.commit()
+    place = f"report:{report.id}#charts/c0"
+
+    world.adjust(place, world.body(3, "Short"), recaption=True)
+
+    assert (world.fold(place), world.shown(place).caption) == (3, "Short")
 
 
 def test_a_pinned_report_line_moves_its_pin_and_other_pins_stay(world: World) -> None:

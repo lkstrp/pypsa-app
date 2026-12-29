@@ -13,6 +13,7 @@ from pypsa_app.backend.api.routes.boards import router as boards_router
 from pypsa_app.backend.models import Project, ProjectRole, Run, RunStatus
 from pypsa_app.backend.services.documents import service as documents
 from tests.support.agent_monitors import add_run
+from tests.support.boards import seed_added_rows
 from tests.support.networks import add_example_project, stamp_run_record
 from tests.support.users import (
     add_member,
@@ -249,3 +250,50 @@ def test_a_file_board_lists_its_recipe_and_keeps_added_charts(
     assert [f["slug"] for f in added.json()["figures"]] == ["file-bars", None]
     assert [h["slug"] for h in hidden.json()["hidden"]] == ["file-bars"]
     assert [f["slug"] for f in restored.json()["figures"]] == ["file-bars", None]
+
+
+def test_a_board_caption_holds_at_most_4000_characters(
+    app: FastAPI, db: Session
+) -> None:
+    board = results_board(app, db)
+    figures = board.client.get(board.base, params=board.params).json()["figures"]
+    [horizon] = [f for f in figures if f["slug"] == "balance-horizon"]
+    # A definition the board does not draw yet, so the caption is stored.
+    body = {"definition": {**horizon["definition"], "fold": 5}, "title": "Typed"}
+
+    def add(length: int) -> httpx.Response:
+        return board.client.post(
+            f"{board.base}/entries",
+            params=board.params,
+            json={**body, "caption": "c" * length},
+        )
+
+    assert add(4001).status_code == 422
+    added = add(4000)
+    assert added.status_code == 200, added.text
+    document = added.json()["figures"][-1]["document"]
+    stored = documents.read(db, editor_access(board.project), uuid.UUID(document["id"]))
+    assert stored.body.caption == "c" * 4000
+
+
+def test_a_board_holds_at_most_200_added_figures(app: FastAPI, db: Session) -> None:
+    board = results_board(app, db)
+    body = add_body(db, board, "definition", "title")
+    read = board.client.get(board.base, params=board.params).json()
+    seed_added_rows(db, board.project.id, read["scope_id"], 199)
+    [horizon] = [f for f in read["figures"] if f["slug"] == "balance-horizon"]
+
+    def add(**item: object) -> httpx.Response:
+        return board.client.post(
+            f"{board.base}/entries", params=board.params, json=item
+        )
+
+    # The body's definition is a figure the board already draws, so it adds none.
+    assert add(**body).status_code == 200
+    drawn = horizon["definition"]
+    assert add(definition={**drawn, "fold": 5}, title="200th").status_code == 200
+
+    refused = add(definition={**drawn, "fold": 6}, title="201st")
+
+    assert refused.status_code == 422, refused.text
+    assert "at most 200" in refused.json()["detail"]

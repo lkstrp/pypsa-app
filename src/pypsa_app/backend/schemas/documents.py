@@ -10,11 +10,11 @@ from pypsa_app.backend.models import ProjectRole
 from pypsa_app.backend.schemas.auth import UserPublicResponse
 from pypsa_app.backend.schemas.charts import ChartDefinition
 from pypsa_app.backend.schemas.common import name_not_blank
+from pypsa_app.backend.schemas.limits import DocumentText, Name, Note
 from pypsa_app.backend.schemas.maps import MapSpec
 from pypsa_app.backend.schemas.tables import TableDefinition
 
 __all__ = [
-    "REPORT_TEXT_MAX",
     "ChartBody",
     "ChartDocumentResponse",
     "ChatOrigin",
@@ -33,29 +33,27 @@ __all__ = [
     "VersionInfo",
 ]
 
-REPORT_TEXT_MAX = 200_000
-
 type DocumentKind = Literal["report", "map", "chart", "table"]
 
 
 class ReportBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    markdown: str = ""
+    markdown: DocumentText = ""
 
 
 class ChartBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     definition: ChartDefinition
-    caption: str | None = None
+    caption: Note | None = None
 
 
 class TableBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     definition: TableDefinition
-    caption: str | None = None
+    caption: Note | None = None
 
 
 class ChatOrigin(BaseModel):
@@ -139,7 +137,7 @@ class _Request(BaseModel):
 
 
 class _Create(_Request):
-    name: str = Field(min_length=1, max_length=255)
+    name: Name = Field(min_length=1)
 
     _name_not_blank = field_validator("name")(name_not_blank)
 
@@ -157,7 +155,7 @@ class MapDocumentCreate(_Create):
 class ChartDocumentCreate(_Request):
     """A chart without a name takes the one its definition implies."""
 
-    name: str | None = Field(default=None, min_length=1, max_length=255)
+    name: Name | None = Field(default=None, min_length=1)
     kind: Literal["chart"]
     body: ChartBody
 
@@ -167,7 +165,7 @@ class ChartDocumentCreate(_Request):
 class TableDocumentCreate(_Request):
     """A table without a name takes the one its definition implies."""
 
-    name: str | None = Field(default=None, min_length=1, max_length=255)
+    name: Name | None = Field(default=None, min_length=1)
     kind: Literal["table"]
     body: TableBody
 
@@ -187,7 +185,7 @@ class _Save(_Request):
     """A save made from `version`; `autosave` marks an editor's rest-save."""
 
     version: int = Field(ge=1)
-    name: str | None = Field(default=None, min_length=1, max_length=255)
+    name: Name | None = Field(default=None, min_length=1)
     autosave: bool = False
 
     _name_not_blank = field_validator("name")(name_not_blank)

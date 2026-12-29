@@ -358,3 +358,17 @@ def test_float32_values_render_as_their_shortest_decimal(
 
     assert res.status_code == 200, res.text
     assert res.json()["rows"] == [["a", 0.1], ["b", 1429.8], ["c", None]]
+
+
+def test_a_carrier_filter_holds_at_most_500_values(
+    app: FastAPI, owned: Project
+) -> None:
+    definition = _statistics([_row(owned)])
+    carriers = ["wind", *(f"c{i}" for i in range(500))]
+
+    definition["query"] = {**_QUERY, "filters": {"carrier": carriers}}
+    assert _render(app, owned, definition).status_code == 422
+
+    definition["query"] = {**_QUERY, "filters": {"carrier": carriers[:500]}}
+    res = _render(app, owned, definition)
+    assert res.status_code == 200, res.text

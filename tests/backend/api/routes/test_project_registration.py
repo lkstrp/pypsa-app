@@ -326,3 +326,13 @@ def test_first_registration_stamps_the_identity_through_create_project(
 
     assert stamped == [project.id]
     assert identity_of(repo) == {"project_id": str(project.id)}
+
+
+@pytest.mark.parametrize("route", ["/projects/open-file", "/projects/register"])
+def test_a_local_path_over_4096_characters_is_refused_by_length(
+    app: FastAPI, route: str
+) -> None:
+    res = TestClient(app).post(route, json={"path": "/" + "p" * 4096})
+
+    assert res.status_code == 422
+    assert res.json()["detail"][0]["type"] == "string_too_long"

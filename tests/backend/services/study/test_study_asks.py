@@ -6,6 +6,7 @@ from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.agent import AskPart
 from pypsa_app.backend.schemas.questions import (
     NumberDraft,
+    NumberField,
     NumberPreset,
     QuestionAnswer,
 )
@@ -71,6 +72,14 @@ def test_a_number_carries_its_default_preset_onto_the_card() -> None:
 def test_a_number_has_at_most_one_default_preset() -> None:
     with pytest.raises(BatchError, match="wacc: a number has at most one default"):
         place_batch([_number([True, True])], None, numbered=False)
+
+
+def test_a_number_asks_no_more_fields_than_an_answer_holds() -> None:
+    fields = [NumberField(name=f"f{i}", label="F") for i in range(21)]
+    draft = NumberDraft(kind="number", key="wacc", question="Which?", fields=fields)
+
+    with pytest.raises(BatchError, match="wacc: a number has at most 20 fields"):
+        place_batch([draft], None, numbered=False)
 
 
 @pytest.mark.parametrize(

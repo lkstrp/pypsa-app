@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class BackendPublicResponse(BaseModel):
@@ -29,4 +29,5 @@ class BackendResponse(BackendPublicResponse):
 class BackendAllowlistUpdate(BaseModel):
     """Body replacing a backend's whole allowlist."""
 
-    user_ids: list[uuid.UUID]
+    # Above LIST_MAX, as an instance can have more than 100 users.
+    user_ids: list[uuid.UUID] = Field(max_length=10_000)

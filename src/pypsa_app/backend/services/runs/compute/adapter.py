@@ -30,7 +30,10 @@ from pypsa_app.backend.services.runs.compute import (
 )
 from pypsa_app.backend.services.runs.compute.local import build_local_exec
 from pypsa_app.backend.services.runs.compute.mirror import HubMirror
-from pypsa_app.backend.services.store.snapshots import commit_proposal
+from pypsa_app.backend.services.store.snapshots import (
+    commit_proposal,
+    refusing_invalid_publish,
+)
 from pypsa_app.backend.services.store.tier import durable_tier
 from pypsa_app.backend.settings import env_var, settings
 from pypsa_app.backend.workdir.paths import pixi_store_dir, store_dir
@@ -114,14 +117,15 @@ def _pulled_body(document: dict[str, Any]) -> SnapshotPublish:
 
     Links and held paths are included.
     """
-    return SnapshotPublish(
-        base_version=document["base_version"],
-        run_id=document["run_id"],
-        cause="run",
-        files=document["files"],
-        entries=document.get("entries", []),
-        held=document.get("held", []),
-    )
+    with refusing_invalid_publish():
+        return SnapshotPublish(
+            base_version=document["base_version"],
+            run_id=document["run_id"],
+            cause="run",
+            files=document["files"],
+            entries=document.get("entries", []),
+            held=document.get("held", []),
+        )
 
 
 def _commit_pulled(job_id: str, pulled: PulledProposal) -> None:

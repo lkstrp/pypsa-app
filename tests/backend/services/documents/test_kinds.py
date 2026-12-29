@@ -4,13 +4,13 @@ import pytest
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.documents import (
-    REPORT_TEXT_MAX,
     MapSpec,
     ReportBody,
     TableBody,
 )
+from pypsa_app.backend.schemas.limits import DOCUMENT_TEXT_MAX
 from pypsa_app.backend.schemas.tables import FileRowsQuery, FileTable
-from pypsa_app.backend.services.documents.kinds import KINDS
+from pypsa_app.backend.services.documents.kinds import KINDS, checked_body
 from tests.support.documents import compare_body, table_body
 from tests.support.maps import map_layer
 
@@ -30,10 +30,10 @@ def test_report_and_map_have_an_empty_body_and_a_chart_has_none() -> None:
 
 
 def test_a_report_over_the_limit_is_refused() -> None:
-    KINDS["report"].check(ReportBody(markdown="x" * REPORT_TEXT_MAX))
+    checked_body("report", {"markdown": "x" * DOCUMENT_TEXT_MAX})
 
-    with pytest.raises(UnprocessableError, match="characters"):
-        KINDS["report"].check(ReportBody(markdown="x" * (REPORT_TEXT_MAX + 1)))
+    with pytest.raises(UnprocessableError, match="markdown"):
+        checked_body("report", {"markdown": "x" * (DOCUMENT_TEXT_MAX + 1)})
 
 
 def test_a_map_with_a_duplicate_layer_is_refused() -> None:

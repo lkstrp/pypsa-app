@@ -22,6 +22,7 @@
      "address": {
       "anyOf": [
        {
+        "maxLength": 255,
         "minLength": 1,
         "type": "string"
        },
@@ -35,6 +36,7 @@
      "caption": {
       "anyOf": [
        {
+        "maxLength": 4000,
         "type": "string"
        },
        {
@@ -363,6 +365,7 @@
      "api_key": {
       "anyOf": [
        {
+        "maxLength": 4096,
         "type": "string"
        },
        {
@@ -374,6 +377,7 @@
      "base_url": {
       "anyOf": [
        {
+        "maxLength": 2048,
         "type": "string"
        },
        {
@@ -502,6 +506,7 @@
      "api_key": {
       "anyOf": [
        {
+        "maxLength": 4096,
         "type": "string"
        },
        {
@@ -513,6 +518,7 @@
      "base_url": {
       "anyOf": [
        {
+        "maxLength": 2048,
         "type": "string"
        },
        {
@@ -531,6 +537,7 @@
       "items": {
        "$ref": "#/components/schemas/QuestionAnswer"
       },
+      "maxItems": 20,
       "title": "Answers",
       "type": "array"
      },
@@ -897,6 +904,7 @@
       "title": "Enabled"
      },
      "id": {
+      "maxLength": 512,
       "title": "Id",
       "type": "string"
      }
@@ -1032,7 +1040,12 @@
     "properties": {
      "model_overrides": {
       "additionalProperties": {
+       "maxLength": 512,
        "type": "string"
+      },
+      "maxProperties": 100,
+      "propertyNames": {
+       "maxLength": 255
       },
       "title": "Model Overrides",
       "type": "object"
@@ -1455,6 +1468,10 @@
         "additionalProperties": {
          "$ref": "#/components/schemas/JsonValue"
         },
+        "maxProperties": 100,
+        "propertyNames": {
+         "maxLength": 255
+        },
         "type": "object"
        },
        {
@@ -1476,6 +1493,7 @@
      },
      "networks": {
       "items": {
+       "maxLength": 512,
        "type": "string"
       },
       "maxItems": 1,
@@ -1517,12 +1535,14 @@
     "properties": {
      "attribute": {
       "description": "A numeric attribute of the component: static, input or output.",
+      "maxLength": 255,
       "minLength": 1,
       "title": "Attribute",
       "type": "string"
      },
      "component": {
       "description": "Component type, e.g. Generator, Link, Bus.",
+      "maxLength": 255,
       "minLength": 1,
       "title": "Component",
       "type": "string"
@@ -1700,6 +1720,7 @@
        "format": "uuid",
        "type": "string"
       },
+      "maxItems": 10000,
       "title": "User Ids",
       "type": "array"
      }
@@ -1920,8 +1941,10 @@
     "properties": {
      "entry_ids": {
       "items": {
+       "maxLength": 255,
        "type": "string"
       },
+      "maxItems": 200,
       "title": "Entry Ids",
       "type": "array"
      }
@@ -1955,6 +1978,7 @@
      },
      "path": {
       "description": "Workdir-relative destination",
+      "maxLength": 512,
       "title": "Path",
       "type": "string"
      }
@@ -2147,6 +2171,10 @@
         "additionalProperties": {
          "$ref": "#/components/schemas/JsonValue"
         },
+        "maxProperties": 100,
+        "propertyNames": {
+         "maxLength": 255
+        },
         "type": "object"
        },
        {
@@ -2164,6 +2192,7 @@
      },
      "networks": {
       "items": {
+       "maxLength": 512,
        "type": "string"
       },
       "maxItems": 1,
@@ -2657,6 +2686,7 @@
      "caption": {
       "anyOf": [
        {
+        "maxLength": 4000,
         "type": "string"
        },
        {
@@ -3273,10 +3303,14 @@
      },
      "colors": {
       "additionalProperties": {
+       "maxLength": 64,
        "type": "string"
       },
       "description": "Series name to colour: a CSS name, #hex, rgb() or hsl().",
       "maxProperties": 24,
+      "propertyNames": {
+       "maxLength": 255
+      },
       "title": "Colors",
       "type": "object"
      },
@@ -3323,6 +3357,7 @@
      "series_order": {
       "description": "Series names in the order to draw them; others follow.",
       "items": {
+       "maxLength": 255,
        "type": "string"
       },
       "maxItems": 24,
@@ -3613,6 +3648,10 @@
         "additionalProperties": {
          "$ref": "#/components/schemas/JsonValue"
         },
+        "maxProperties": 100,
+        "propertyNames": {
+         "maxLength": 255
+        },
         "type": "object"
        },
        {
@@ -3670,7 +3709,12 @@
       "anyOf": [
        {
         "additionalProperties": {
+         "maxLength": 255,
          "type": "string"
+        },
+        "maxProperties": 12,
+        "propertyNames": {
+         "maxLength": 512
         },
         "type": "object"
        },
@@ -3683,6 +3727,7 @@
      },
      "networks": {
       "items": {
+       "maxLength": 512,
        "type": "string"
       },
       "maxItems": 12,
@@ -3732,6 +3777,7 @@
          "maxLength": 256,
          "type": "string"
         },
+        "maxItems": 10000,
         "type": "array"
        },
        {
@@ -3757,12 +3803,15 @@
      "carrier": {
       "anyOf": [
        {
+        "maxLength": 256,
         "type": "string"
        },
        {
         "items": {
+         "maxLength": 256,
          "type": "string"
         },
+        "maxItems": 500,
         "type": "array"
        },
        {
@@ -3776,8 +3825,10 @@
       "anyOf": [
        {
         "items": {
+         "maxLength": 255,
          "type": "string"
         },
+        "maxItems": 100,
         "type": "array"
        },
        {
@@ -3857,6 +3908,7 @@
      "reference": {
       "anyOf": [
        {
+        "maxLength": 512,
         "type": "string"
        },
        {
@@ -3894,6 +3946,7 @@
          ],
          "type": "string"
         },
+        "maxItems": 100,
         "type": "array"
        },
        {
@@ -4078,6 +4131,10 @@
         "additionalProperties": {
          "$ref": "#/components/schemas/JsonValue"
         },
+        "maxProperties": 100,
+        "propertyNames": {
+         "maxLength": 255
+        },
         "type": "object"
        },
        {
@@ -4095,6 +4152,7 @@
      },
      "networks": {
       "items": {
+       "maxLength": 512,
        "type": "string"
       },
       "maxItems": 1,
@@ -4174,6 +4232,10 @@
         "additionalProperties": {
          "$ref": "#/components/schemas/JsonValue"
         },
+        "maxProperties": 100,
+        "propertyNames": {
+         "maxLength": 255
+        },
         "type": "object"
        },
        {
@@ -4191,6 +4253,7 @@
      },
      "networks": {
       "items": {
+       "maxLength": 512,
        "type": "string"
       },
       "maxItems": 1,
@@ -4405,6 +4468,10 @@
         "additionalProperties": {
          "$ref": "#/components/schemas/JsonValue"
         },
+        "maxProperties": 100,
+        "propertyNames": {
+         "maxLength": 255
+        },
         "type": "object"
        },
        {
@@ -4425,6 +4492,7 @@
      },
      "networks": {
       "items": {
+       "maxLength": 512,
        "type": "string"
       },
       "maxItems": 1,
@@ -4467,6 +4535,7 @@
      "carrier": {
       "anyOf": [
        {
+        "maxLength": 255,
         "type": "string"
        },
        {
@@ -4911,7 +4980,12 @@
       "anyOf": [
        {
         "additionalProperties": true,
-        "type": "object"
+        "maxProperties": 100,
+        "propertyNames": {
+         "maxLength": 255
+        },
+        "type": "object",
+        "x-max-bytes": 262144
        },
        {
         "type": "null"
@@ -5003,6 +5077,7 @@
      },
      "recent_routes": {
       "items": {
+       "maxLength": 2048,
        "type": "string"
       },
       "maxItems": 10,
@@ -5120,6 +5195,7 @@
     "additionalProperties": false,
     "properties": {
      "id": {
+      "maxLength": 256,
       "title": "Id",
       "type": "string"
      },
@@ -5232,6 +5308,7 @@
       "title": "Session Id"
      },
      "user_agent": {
+      "maxLength": 512,
       "title": "User Agent",
       "type": "string"
      }
@@ -5248,12 +5325,14 @@
     "description": "One assistant tool call; `args` and `error` are serialized JSON or text.",
     "properties": {
      "args": {
+      "maxLength": 2000,
       "title": "Args",
       "type": "string"
      },
      "error": {
       "anyOf": [
        {
+        "maxLength": 2000,
         "type": "string"
        },
        {
@@ -5308,6 +5387,7 @@
      "renderer": {
       "anyOf": [
        {
+        "maxLength": 256,
         "type": "string"
        },
        {
@@ -5345,8 +5425,10 @@
       "anyOf": [
        {
         "items": {
+         "maxLength": 255,
          "type": "string"
         },
+        "maxItems": 100,
         "minItems": 1,
         "type": "array"
        },
@@ -5361,6 +5443,7 @@
       "additionalProperties": {
        "anyOf": [
         {
+         "maxLength": 255,
          "type": "string"
         },
         {
@@ -5370,6 +5453,7 @@
          "items": {
           "anyOf": [
            {
+            "maxLength": 255,
             "type": "string"
            },
            {
@@ -5377,11 +5461,16 @@
            }
           ]
          },
+         "maxItems": 500,
          "type": "array"
         }
        ]
       },
       "description": "Keep the rows whose column equals a value.",
+      "maxProperties": 100,
+      "propertyNames": {
+       "maxLength": 255
+      },
       "title": "Filters",
       "type": "object"
      },
@@ -5400,17 +5489,23 @@
          "type": "integer"
         },
         {
+         "maxLength": 255,
          "type": "string"
         }
        ]
       },
       "description": "Per NetCDF dimension to drop: mean, sum, first, a position or a label. The other dimensions are columns.",
+      "maxProperties": 100,
+      "propertyNames": {
+       "maxLength": 255
+      },
       "title": "Reduce",
       "type": "object"
      },
      "variable": {
       "anyOf": [
        {
+        "maxLength": 255,
         "minLength": 1,
         "type": "string"
        },
@@ -5431,6 +5526,7 @@
     "properties": {
      "files": {
       "items": {
+       "maxLength": 512,
        "minLength": 1,
        "type": "string"
       },
@@ -5462,6 +5558,7 @@
     "properties": {
      "file": {
       "description": "A project-relative geometry file.",
+      "maxLength": 512,
       "minLength": 1,
       "title": "File",
       "type": "string"
@@ -5469,6 +5566,7 @@
      "property": {
       "anyOf": [
        {
+        "maxLength": 255,
         "type": "string"
        },
        {
@@ -5482,8 +5580,10 @@
       "anyOf": [
        {
         "items": {
+         "maxLength": 255,
          "type": "string"
         },
+        "maxItems": 500,
         "type": "array"
        },
        {
@@ -5608,6 +5708,10 @@
         "additionalProperties": {
          "$ref": "#/components/schemas/JsonValue"
         },
+        "maxProperties": 100,
+        "propertyNames": {
+         "maxLength": 255
+        },
         "type": "object"
        },
        {
@@ -5619,6 +5723,7 @@
      },
      "files": {
       "items": {
+       "maxLength": 512,
        "minLength": 1,
        "type": "string"
       },
@@ -5815,6 +5920,7 @@
      "category": {
       "anyOf": [
        {
+        "maxLength": 255,
         "type": "string"
        },
        {
@@ -5827,6 +5933,7 @@
      "credit": {
       "anyOf": [
        {
+        "maxLength": 4000,
         "type": "string"
        },
        {
@@ -5840,6 +5947,7 @@
       "additionalProperties": {
        "anyOf": [
         {
+         "maxLength": 255,
          "type": "string"
         },
         {
@@ -5849,6 +5957,7 @@
          "items": {
           "anyOf": [
            {
+            "maxLength": 255,
             "type": "string"
            },
            {
@@ -5856,11 +5965,16 @@
            }
           ]
          },
+         "maxItems": 500,
          "type": "array"
         }
        ]
       },
       "description": "Keep the features whose property matches.",
+      "maxProperties": 100,
+      "propertyNames": {
+       "maxLength": 255
+      },
       "title": "Filters",
       "type": "object"
      },
@@ -5878,6 +5992,7 @@
      "lat": {
       "anyOf": [
        {
+        "maxLength": 255,
         "type": "string"
        },
        {
@@ -5890,6 +6005,7 @@
      "lon": {
       "anyOf": [
        {
+        "maxLength": 255,
         "type": "string"
        },
        {
@@ -5937,6 +6053,7 @@
      "title": {
       "anyOf": [
        {
+        "maxLength": 255,
         "type": "string"
        },
        {
@@ -5949,6 +6066,7 @@
      "unit": {
       "anyOf": [
        {
+        "maxLength": 255,
         "type": "string"
        },
        {
@@ -5961,6 +6079,7 @@
      "value": {
       "anyOf": [
        {
+        "maxLength": 255,
         "type": "string"
        },
        {
@@ -6004,6 +6123,7 @@
      "wkt": {
       "anyOf": [
        {
+        "maxLength": 255,
         "type": "string"
        },
        {
@@ -6466,6 +6586,10 @@
         "additionalProperties": {
          "$ref": "#/components/schemas/JsonValue"
         },
+        "maxProperties": 100,
+        "propertyNames": {
+         "maxLength": 255
+        },
         "type": "object"
        },
        {
@@ -6477,6 +6601,7 @@
      },
      "files": {
       "items": {
+       "maxLength": 512,
        "minLength": 1,
        "type": "string"
       },
@@ -6528,6 +6653,7 @@
       "items": {
        "type": "integer"
       },
+      "maxItems": 256,
       "minItems": 1,
       "title": "Codes",
       "type": "array"
@@ -6547,6 +6673,7 @@
      },
      "label": {
       "description": "The class name in legend and tooltip.",
+      "maxLength": 255,
       "minLength": 1,
       "title": "Label",
       "type": "string"
@@ -6727,6 +6854,7 @@
      "credit": {
       "anyOf": [
        {
+        "maxLength": 4000,
         "type": "string"
        },
        {
@@ -6773,17 +6901,23 @@
          "type": "integer"
         },
         {
+         "maxLength": 255,
          "type": "string"
         }
        ]
       },
       "description": "Per remaining dimension: mean, sum, first, a position or a label.",
+      "maxProperties": 100,
+      "propertyNames": {
+       "maxLength": 255
+      },
       "title": "Reduce",
       "type": "object"
      },
      "title": {
       "anyOf": [
        {
+        "maxLength": 255,
         "type": "string"
        },
        {
@@ -6796,6 +6930,7 @@
      "unit": {
       "anyOf": [
        {
+        "maxLength": 255,
         "type": "string"
        },
        {
@@ -6808,6 +6943,7 @@
      "variable": {
       "anyOf": [
        {
+        "maxLength": 255,
         "minLength": 1,
         "type": "string"
        },
@@ -6852,6 +6988,7 @@
      "x": {
       "anyOf": [
        {
+        "maxLength": 255,
         "minLength": 1,
         "type": "string"
        },
@@ -6865,6 +7002,7 @@
      "y": {
       "anyOf": [
        {
+        "maxLength": 255,
         "minLength": 1,
         "type": "string"
        },
@@ -6971,6 +7109,7 @@
      },
      "file": {
       "description": "The second file of the chart.",
+      "maxLength": 512,
       "minLength": 1,
       "title": "File",
       "type": "string"
@@ -6979,6 +7118,7 @@
       "additionalProperties": {
        "anyOf": [
         {
+         "maxLength": 255,
          "type": "string"
         },
         {
@@ -6988,6 +7128,7 @@
          "items": {
           "anyOf": [
            {
+            "maxLength": 255,
             "type": "string"
            },
            {
@@ -6995,17 +7136,23 @@
            }
           ]
          },
+         "maxItems": 500,
          "type": "array"
         }
        ]
       },
       "description": "Keep the rows whose column equals a value.",
+      "maxProperties": 100,
+      "propertyNames": {
+       "maxLength": 255
+      },
       "title": "Filters",
       "type": "object"
      },
      "key": {
       "anyOf": [
        {
+        "maxLength": 255,
         "type": "string"
        },
        {
@@ -7017,11 +7164,13 @@
      },
      "on": {
       "description": "The feature property to join on.",
+      "maxLength": 255,
       "title": "On",
       "type": "string"
      },
      "value": {
       "description": "The column that becomes the bound value.",
+      "maxLength": 255,
       "title": "Value",
       "type": "string"
      }
@@ -7037,6 +7186,7 @@
    "JsonValue": {
     "anyOf": [
      {
+      "maxLength": 32000,
       "type": "string"
      },
      {
@@ -7052,11 +7202,16 @@
       "items": {
        "$ref": "#/components/schemas/JsonValue"
       },
+      "maxItems": 1000,
       "type": "array"
      },
      {
       "additionalProperties": {
        "$ref": "#/components/schemas/JsonValue"
+      },
+      "maxProperties": 1000,
+      "propertyNames": {
+       "maxLength": 255
       },
       "type": "object"
      },
@@ -7850,6 +8005,7 @@
     "additionalProperties": false,
     "properties": {
      "id": {
+      "maxLength": 255,
       "minLength": 1,
       "pattern": "^[^/]+$",
       "title": "Id",
@@ -7858,6 +8014,7 @@
      "name": {
       "anyOf": [
        {
+        "maxLength": 255,
         "type": "string"
        },
        {
@@ -7881,13 +8038,19 @@
      },
      "params": {
       "additionalProperties": true,
+      "maxProperties": 100,
+      "propertyNames": {
+       "maxLength": 255
+      },
       "title": "Params",
-      "type": "object"
+      "type": "object",
+      "x-max-bytes": 262144
      },
      "source": {
       "$ref": "#/components/schemas/MapSource"
      },
      "type": {
+      "maxLength": 255,
       "title": "Type",
       "type": "string"
      },
@@ -8148,6 +8311,7 @@
      "hash": {
       "anyOf": [
        {
+        "maxLength": 255,
         "type": "string"
        },
        {
@@ -8165,6 +8329,7 @@
       "type": "string"
      },
      "path": {
+      "maxLength": 512,
       "minLength": 1,
       "title": "Path",
       "type": "string"
@@ -8306,6 +8471,7 @@
      "basemap": {
       "anyOf": [
        {
+        "maxLength": 255,
         "type": "string"
        },
        {
@@ -8340,6 +8506,7 @@
       "items": {
        "$ref": "#/components/schemas/MapLayer"
       },
+      "maxItems": 50,
       "title": "Layers",
       "type": "array"
      },
@@ -9614,6 +9781,7 @@
       "items": {
        "$ref": "#/components/schemas/StoreFile"
       },
+      "maxItems": 100000,
       "minItems": 1,
       "title": "Files",
       "type": "array"
@@ -9682,6 +9850,7 @@
      "description": {
       "anyOf": [
        {
+        "maxLength": 4000,
         "type": "string"
        },
        {
@@ -9693,6 +9862,7 @@
      "model": {
       "anyOf": [
        {
+        "maxLength": 255,
         "type": "string"
        },
        {
@@ -10006,6 +10176,7 @@
     "description": "Open the network file at ``path`` as a new project.\n\nSynchronous, the file must be an existing `.nc`, `.h5` or `.xlsx`.",
     "properties": {
      "path": {
+      "maxLength": 4096,
       "minLength": 1,
       "title": "Path",
       "type": "string"
@@ -10021,6 +10192,7 @@
     "description": "Adopt the checkout at ``path`` as a project.\n\nSynchronous, the directory must already be a git checkout.",
     "properties": {
      "path": {
+      "maxLength": 4096,
       "minLength": 1,
       "title": "Path",
       "type": "string"
@@ -10243,6 +10415,7 @@
      "description": {
       "anyOf": [
        {
+        "maxLength": 4000,
         "type": "string"
        },
        {
@@ -10331,13 +10504,16 @@
     "description": "One answer in a message body: a number as text, a field as `name=number`.",
     "properties": {
      "question_id": {
+      "maxLength": 255,
       "title": "Question Id",
       "type": "string"
      },
      "values": {
       "items": {
+       "maxLength": 32000,
        "type": "string"
       },
+      "maxItems": 20,
       "title": "Values",
       "type": "array"
      }
@@ -10661,6 +10837,7 @@
     "properties": {
      "email": {
       "format": "email",
+      "maxLength": 254,
       "title": "Email",
       "type": "string"
      },
@@ -10709,6 +10886,7 @@
     "properties": {
      "markdown": {
       "default": "",
+      "maxLength": 200000,
       "title": "Markdown",
       "type": "string"
      }
@@ -10879,6 +11057,7 @@
     "properties": {
      "email": {
       "format": "email",
+      "maxLength": 254,
       "title": "Email",
       "type": "string"
      }
@@ -11198,6 +11377,7 @@
      "configfile": {
       "anyOf": [
        {
+        "maxLength": 512,
         "type": "string"
        },
        {
@@ -11217,8 +11397,10 @@
       "anyOf": [
        {
         "items": {
+         "maxLength": 1000,
          "type": "string"
         },
+        "maxItems": 100,
         "type": "array"
        },
        {
@@ -12477,6 +12659,10 @@
         "additionalProperties": {
          "$ref": "#/components/schemas/JsonValue"
         },
+        "maxProperties": 100,
+        "propertyNames": {
+         "maxLength": 255
+        },
         "type": "object"
        },
        {
@@ -12494,6 +12680,7 @@
      },
      "networks": {
       "items": {
+       "maxLength": 512,
        "type": "string"
       },
       "maxItems": 1,
@@ -12919,6 +13106,7 @@
     "properties": {
      "email": {
       "format": "email",
+      "maxLength": 254,
       "title": "Email",
       "type": "string"
      },
@@ -13119,6 +13307,7 @@
       "items": {
        "$ref": "#/components/schemas/SnapshotEntry"
       },
+      "maxItems": 100000,
       "title": "Entries",
       "type": "array"
      },
@@ -13126,6 +13315,7 @@
       "items": {
        "$ref": "#/components/schemas/SnapshotFile"
       },
+      "maxItems": 100000,
       "title": "Files",
       "type": "array"
      },
@@ -13144,8 +13334,10 @@
      "held": {
       "default": [],
       "items": {
+       "maxLength": 512,
        "type": "string"
       },
+      "maxItems": 100000,
       "title": "Held",
       "type": "array"
      },
@@ -13164,6 +13356,7 @@
      "origin_url": {
       "anyOf": [
        {
+        "maxLength": 2048,
         "type": "string"
        },
        {
@@ -13175,6 +13368,7 @@
      "pinned_ref": {
       "anyOf": [
        {
+        "maxLength": 255,
         "type": "string"
        },
        {
@@ -13209,9 +13403,14 @@
      },
      "tracked_links": {
       "additionalProperties": {
+       "maxLength": 1024,
        "type": "string"
       },
       "default": {},
+      "maxProperties": 100000,
+      "propertyNames": {
+       "maxLength": 512
+      },
       "title": "Tracked Links",
       "type": "object"
      },
@@ -13853,6 +14052,10 @@
         "additionalProperties": {
          "$ref": "#/components/schemas/JsonValue"
         },
+        "maxProperties": 100,
+        "propertyNames": {
+         "maxLength": 255
+        },
         "type": "object"
        },
        {
@@ -13865,6 +14068,7 @@
      "facet": {
       "anyOf": [
        {
+        "maxLength": 255,
         "type": "string"
        },
        {
@@ -13914,6 +14118,7 @@
      },
      "networks": {
       "items": {
+       "maxLength": 512,
        "type": "string"
       },
       "maxItems": 8,
@@ -13962,6 +14167,7 @@
         "items": {
          "type": "integer"
         },
+        "maxItems": 100,
         "type": "array"
        },
        {
@@ -13985,6 +14191,7 @@
          "maxLength": 256,
          "type": "string"
         },
+        "maxItems": 10000,
         "type": "array"
        },
        {
@@ -13996,12 +14203,15 @@
      "carrier": {
       "anyOf": [
        {
+        "maxLength": 256,
         "type": "string"
        },
        {
         "items": {
+         "maxLength": 256,
          "type": "string"
         },
+        "maxItems": 500,
         "type": "array"
        },
        {
@@ -14014,8 +14224,10 @@
       "anyOf": [
        {
         "items": {
+         "maxLength": 256,
          "type": "string"
         },
+        "maxItems": 100,
         "type": "array"
        },
        {
@@ -14047,6 +14259,7 @@
          ],
          "type": "string"
         },
+        "maxItems": 100,
         "type": "array"
        },
        {
@@ -14089,8 +14302,10 @@
       "anyOf": [
        {
         "items": {
+         "maxLength": 256,
          "type": "string"
         },
+        "maxItems": 100,
         "type": "array"
        },
        {
@@ -14206,6 +14421,7 @@
     "properties": {
      "networks": {
       "items": {
+       "maxLength": 512,
        "type": "string"
       },
       "maxItems": 8,
@@ -14360,6 +14576,7 @@
         "type": "number"
        },
        {
+        "maxLength": 255,
         "type": "string"
        }
       ],
@@ -14379,6 +14596,7 @@
      "caption": {
       "anyOf": [
        {
+        "maxLength": 4000,
         "type": "string"
        },
        {
@@ -14422,6 +14640,10 @@
         "additionalProperties": {
          "$ref": "#/components/schemas/JsonValue"
         },
+        "maxProperties": 100,
+        "propertyNames": {
+         "maxLength": 255
+        },
         "type": "object"
        },
        {
@@ -14434,6 +14656,7 @@
      "facet": {
       "anyOf": [
        {
+        "maxLength": 255,
         "type": "string"
        },
        {
@@ -14461,6 +14684,7 @@
      },
      "files": {
       "items": {
+       "maxLength": 512,
        "minLength": 1,
        "type": "string"
       },
@@ -14784,6 +15008,7 @@
      "credit": {
       "anyOf": [
        {
+        "maxLength": 4000,
         "type": "string"
        },
        {
@@ -14797,6 +15022,7 @@
       "additionalProperties": {
        "anyOf": [
         {
+         "maxLength": 255,
          "type": "string"
         },
         {
@@ -14806,6 +15032,7 @@
          "items": {
           "anyOf": [
            {
+            "maxLength": 255,
             "type": "string"
            },
            {
@@ -14813,11 +15040,16 @@
            }
           ]
          },
+         "maxItems": 500,
          "type": "array"
         }
        ]
       },
       "description": "Keep the rows whose column equals a value.",
+      "maxProperties": 100,
+      "propertyNames": {
+       "maxLength": 255
+      },
       "title": "Filters",
       "type": "object"
      },
@@ -14849,11 +15081,16 @@
          "type": "integer"
         },
         {
+         "maxLength": 255,
          "type": "string"
         }
        ]
       },
       "description": "Per remaining NetCDF dimension: mean, sum, first, a position or a label.",
+      "maxProperties": 100,
+      "propertyNames": {
+       "maxLength": 255
+      },
       "title": "Reduce",
       "type": "object"
      },
@@ -14872,6 +15109,7 @@
      "series": {
       "anyOf": [
        {
+        "maxLength": 255,
         "type": "string"
        },
        {
@@ -14884,6 +15122,7 @@
      "title": {
       "anyOf": [
        {
+        "maxLength": 255,
         "type": "string"
        },
        {
@@ -14896,6 +15135,7 @@
      "unit": {
       "anyOf": [
        {
+        "maxLength": 255,
         "type": "string"
        },
        {
@@ -14908,6 +15148,7 @@
      "value": {
       "anyOf": [
        {
+        "maxLength": 255,
         "type": "string"
        },
        {
@@ -14920,6 +15161,7 @@
      "variable": {
       "anyOf": [
        {
+        "maxLength": 255,
         "minLength": 1,
         "type": "string"
        },
@@ -14932,6 +15174,7 @@
      },
      "x": {
       "description": "The column on x.",
+      "maxLength": 255,
       "minLength": 1,
       "title": "X",
       "type": "string"
@@ -15572,6 +15815,7 @@
       "anyOf": [
        {
         "format": "email",
+        "maxLength": 254,
         "type": "string"
        },
        {
