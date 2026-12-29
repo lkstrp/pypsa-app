@@ -20,6 +20,7 @@ from pypsa_app.backend.schemas.charts import (
     TreeData,
 )
 from pypsa_app.backend.services.charts.limits import MAX_PANELS
+from pypsa_app.backend.utils.text import cut
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -196,6 +197,7 @@ def geometry_lint(payload: ChartPayload) -> ChartLint:
 
 # The most series names a refusal lists.
 _NAMES_SHOWN = 24
+_NAME_CHARS = 200
 
 
 def refuse_unmatched_patch(response: ChartRenderResponse) -> None:
@@ -217,7 +219,8 @@ def refuse_unmatched_patch(response: ChartRenderResponse) -> None:
             continue
         if entry.get("name") not in names:
             have = (
-                "its series are " + ", ".join(names[:_NAMES_SHOWN])
+                "its series are "
+                + ", ".join(cut(n, _NAME_CHARS) for n in names[:_NAMES_SHOWN])
                 if names
                 else "it has no series a patch can name"
             )

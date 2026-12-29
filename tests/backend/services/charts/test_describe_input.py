@@ -100,8 +100,14 @@ def test_a_large_coordinate_is_not_read(tmp_path: Path) -> None:
     assert (d.coords["big"].size, d.coords["big"].min) == (big.size, None)
 
 
-def test_attribute_strings_are_cut() -> None:
-    assert len(describe.cut("x" * 500)) == 200
+def test_attribute_strings_are_cut(tmp_path: Path) -> None:
+    path = tmp_path / "a.nc"
+    xr.Dataset(attrs={"note": "x" * 500}).to_netcdf(path)
+
+    d = describe.describe_path(path)
+
+    assert isinstance(d, NetcdfDescription)
+    assert d.attrs["note"] == "x" * 199 + "\u2026"
 
 
 def test_vector() -> None:
@@ -323,3 +329,32 @@ def test_a_failed_private_copy_stays_a_503(
     monkeypatch.setattr(tempfile, "mkdtemp", full)
     with pytest.raises(UnavailableError, match="could not be copied"):
         describe.describe_path(source)
+
+
+def test_describe_path_keeps_full_names_for_queries(tmp_path: Path) -> None:
+    path = tmp_path / "a.csv"
+    path.write_text(f"{'n' * 300}\n1\n")
+
+    d = describe.describe_path(path)
+
+    assert isinstance(d, CsvDescription)
+    assert d.columns[0].name == "n" * 300
+    assert d.sample == [{"n" * 300: 1}]
+
+
+def test_clashing_long_names_cost_a_bounded_number_of_cuts() -> None:
+    cuts: list[str] = []
+
+    class Name(str):
+        __slots__ = ()
+
+        def __str__(self) -> str:
+            cuts.append(self)
+            return self[:]
+
+    short = describe._short_names()
+
+    names = {short(Name("x" * 200 + str(i))) for i in range(100)}
+
+    assert len(names) == 100
+    assert 100 <= len(cuts) <= 200

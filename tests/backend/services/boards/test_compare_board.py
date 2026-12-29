@@ -72,7 +72,7 @@ def test_a_compare_board_takes_solved_compare_figures(db: Session) -> None:
     assert figures[-1].entry_id == placed.entry_id
 
     assert len(world.rows()) == 1
-    control._remove_row(db, world.run)
+    control._remove_row(db, world.run.id)
     assert world.rows() == []
 
 

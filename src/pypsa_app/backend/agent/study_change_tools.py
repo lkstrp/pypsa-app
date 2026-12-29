@@ -8,6 +8,7 @@ from pydantic_ai.toolsets import FunctionToolset
 from pypsa_app.backend.agent import calls, effects, family
 from pypsa_app.backend.agent.calls import CallError
 from pypsa_app.backend.agent.deps import Gate, TurnDeps
+from pypsa_app.backend.agent.output import capped
 from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.services.study.leftovers import revert_leftovers
 from pypsa_app.backend.services.study.lifecycle import open_study_of
@@ -35,10 +36,11 @@ def _leftover_text(paths: list[str] | None) -> str:
     if not paths:
         return TREE.render("leftovers-none")
     # Quoted, so a line break in a file name cannot start a line of its own.
-    listed = "\n".join(f"- {path!r}" for path in paths[:MAX_LISTED])
-    if len(paths) > MAX_LISTED:
-        listed += f"\n- and {len(paths) - MAX_LISTED} more"
-    return TREE.render("leftovers", count=str(len(paths)), list=listed)
+    shown = capped(paths, MAX_LISTED, noun="paths")
+    listed = "\n".join(f"- {path!r}" for path in shown.rows)
+    if shown.hidden:
+        listed += f"\n- and {shown.hidden} more"
+    return TREE.render("leftovers", count=str(shown.total), list=listed)
 
 
 def instructions(ctx: RunContext[TurnDeps]) -> str | None:
@@ -87,5 +89,5 @@ async def revert_workflow_edits(
         "restored": restored,
         "kept": kept,
         "remaining": len(left),
-        "next": left[:MAX_LISTED],
+        "next": capped(left, MAX_LISTED, noun="paths").rows,
     }

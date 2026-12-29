@@ -5,7 +5,7 @@ from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 
 from runner._errors import ExecBudgetError
-from runner.calls._call import Call, ExecResult
+from runner.calls._call import Call, ExecResult, JobClass
 from runner.calls._executor import Executor
 
 
@@ -33,6 +33,9 @@ class BudgetedExecutor:
         self._clock = clock
         self._deadline = clock() + budget.turn_seconds
         self._started = 0
+
+    def vm_cpus(self, job: JobClass) -> int:
+        return self._inner.vm_cpus(job)
 
     async def stream(self, call: Call) -> AsyncGenerator[str | ExecResult]:
         """Refuse over-budget calls, else stream `call` with clamped limits."""

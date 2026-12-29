@@ -143,6 +143,10 @@ async def delete_project(
 
     A registered project's directory is the user's, so deleting one removes
     the rows and the app-owned `.pypsa-app/` inside it, nothing else.
+
+    Each run's final usage is recorded first. When that fails for a run, the
+    delete is refused with a 503 and the project stays, its live runs and turns
+    cancelled.
     """
     return await delete.delete_project(db, auth.access)
 

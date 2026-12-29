@@ -12,7 +12,8 @@ from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Run, RunStatus
 from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.status import transition
-from pypsa_app.worker.jobs._metering import _hand_over_meter, _record_usage
+from pypsa_app.backend.services.runs.usage import sample_run
+from pypsa_app.worker.jobs._metering import _hand_over_meter
 from pypsa_app.worker.jobs._runspec import follow_folder
 from pypsa_app.worker.jobs._stopping import (
     WorkerStopping,
@@ -117,12 +118,12 @@ async def _epilogue(
             if stopped:
                 _stamp_stop(db, run, timing)
             try:
-                sampled = await _record_usage(
+                sampled = await sample_run(
                     db,
                     run,
                     backend,
-                    spec,
-                    timing=timing,
+                    str(spec.workdir),
+                    now=timing.now,
                     final=True,
                 )
             except (WorkerStopping, asyncio.CancelledError):

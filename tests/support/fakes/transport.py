@@ -17,6 +17,7 @@ def make_vm_health(**overrides: Any) -> VmHealth:
         "kvm_available": True,
         "image_digest": "sha256:x",
         "vm_cpus": 4,
+        "call_cpus": {"tool": 1, "dryrun": 2, "install": 2},
         "vm_memory_mib": 8192,
         "max_vms": 2,
         "host_memory_mib": 65536,

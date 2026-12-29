@@ -36,6 +36,7 @@ from pypsa_app.backend.agent import calls, effects, family
 from pypsa_app.backend.agent.calls import CallError
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.family import model_facing
+from pypsa_app.backend.agent.output import capped
 from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.schemas.questions import (
     ChoiceDraft,
@@ -63,6 +64,8 @@ toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="knowledge")
 # A sentence ends at . ! or ? followed by a capital, a digit or a bracket, so
 # "e.g. the" stays one sentence.
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9(])")
+
+INPUT_FIGURES_CAP = 40
 
 
 def available(deps: TurnDeps) -> bool:
@@ -609,12 +612,11 @@ async def get_data_quality(
 
 
 @effects.tool(toolset, touches=frozenset())
-async def get_input_figures(
-    ctx: RunContext[TurnDeps], run: str
-) -> list[dict[str, Any]] | dict[str, Any]:
+async def get_input_figures(ctx: RunContext[TurnDeps], run: str) -> dict[str, Any]:
     """List the input files of a run folder worth drawing, with queries.
 
-    Read it before placing input figures on a run folder's Inputs board. Each
+    Read it before placing input figures on a run folder's Inputs board. It
+    returns `total`, `rows` and `note`, which says when `rows` is cut. Each
     row names a project-relative `path` already filled for the folder, what it
     `shows`, the `question` it answers and the chart `source`, `form` and `query`
     that draw it, `form` null for the source's default. A row with no file in the
@@ -639,7 +641,17 @@ async def get_input_figures(
         rows = await calls.call(ctx.deps, fill, action="get_input_figures", write=False)
     except CallError as e:
         return await calls.error_result(ctx.deps, e)
-    return [asdict(row) for row in rows]
+    shown = capped(
+        rows,
+        INPUT_FIGURES_CAP,
+        noun="input files",
+        hint="List the run folder in the workdir for the other files.",
+    )
+    return {
+        "total": shown.total,
+        "rows": [asdict(row) for row in shown.rows],
+        "note": shown.note,
+    }
 
 
 @effects.tool(toolset, touches=frozenset())

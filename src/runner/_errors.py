@@ -15,6 +15,10 @@ class TransportError(RuntimeError):
     """
 
 
+class HostUnreachableError(TransportError):
+    """No connection to the exec host was made, so it never saw the request."""
+
+
 class ConnectionLost(TransportError):  # noqa: N818 a kind of TransportError
     """The connection to the cluster failed or timed out."""
 

@@ -11,6 +11,7 @@ from pydantic_ai.toolsets import FunctionToolset
 from knowledge import Policy, Table
 from pypsa_app.backend.agent import effects, family
 from pypsa_app.backend.agent.deps import TurnDeps
+from pypsa_app.backend.agent.output import capped
 
 toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="policy")
 
@@ -129,18 +130,17 @@ async def query_policy(
         rows = policy.query(
             country, table, year=year, technology=canonical, scenario=scenario
         )
-    total = len(rows)
-    note = ""
-    if total > ROW_CAP:
-        note = (
-            f"Showing the first {ROW_CAP} of {total} rows. Narrow the query by "
-            "technology or year to see the rest."
-        )
+    shown = capped(
+        rows,
+        ROW_CAP,
+        noun="rows",
+        hint="Narrow the query by technology or year to see the rest.",
+    )
     return {
         "country": country.strip().upper(),
         "table": table,
         "technology": canonical,
-        "total": total,
-        "rows": [_trim_row(row) for row in rows[:ROW_CAP]],
-        "note": note,
+        "total": shown.total,
+        "rows": [_trim_row(row) for row in shown.rows],
+        "note": shown.note,
     }

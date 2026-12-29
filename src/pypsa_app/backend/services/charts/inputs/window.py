@@ -10,7 +10,11 @@ import shapely
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.chart_inputs import FileWindow
-from pypsa_app.backend.services.charts.inputs.readers import local_path, read_vector
+from pypsa_app.backend.services.charts.inputs.readers import (
+    local_path,
+    read_vector,
+    shown_names,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -57,7 +61,7 @@ def resolve_window(
         if window.property not in features.columns:
             msg = (
                 f"window property {window.property!r} is not in {window.file}. "
-                f"Properties: {', '.join(map(str, features.columns[:-1]))}"
+                f"Properties: {shown_names(features.columns[:-1])}"
             )
             raise UnprocessableError(msg)
         wanted = {str(v) for v in window.values}

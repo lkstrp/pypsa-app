@@ -288,6 +288,14 @@ class VmHost:
         Call VMs end with their call.
         """
 
+    def call_cpus(self) -> dict[str, int]:
+        """Return the CPU count of each per-call job class."""
+        return {
+            "tool": self.settings.tool_cpus,
+            "dryrun": self.settings.dryrun_cpus,
+            "install": self.settings.install_cpus,
+        }
+
     def health(self) -> VmHealth:
         """Return the guest image, run sizing and host facts.
 
@@ -297,6 +305,7 @@ class VmHost:
             kvm_available=self._image is not None,
             image_digest=self.image_digest,
             vm_cpus=self.settings.resolved_run_cpus,
+            call_cpus=self.call_cpus(),
             vm_memory_mib=self.settings.resolved_run_memory_mib(self.cap.max_vms),
             max_vms=self.cap.max_vms,
             host_memory_mib=host_memory_mib(),

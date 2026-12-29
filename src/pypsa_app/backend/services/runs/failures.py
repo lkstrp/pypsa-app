@@ -22,6 +22,7 @@ from pypsa_app.backend.services.runs.evidence import (
     starts_with_tail,
 )
 from pypsa_app.backend.services.runs.record import failed_jobs_of
+from pypsa_app.backend.utils.text import cut
 from pypsa_app.backend.workdir.tree import resolve_workdir_file
 from runner import exception_line
 
@@ -33,6 +34,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 BLOCK_MAX_LINES = 5
+LINE_MAX_CHARS = 200
+LINE_NUMBER_MAX_CHARS = 12
+GROUP_MAX_RULES = 10
 LOG_TAIL_LINES = 10
 LOG_TAIL_MAX_CHARS = 1500
 # Read at most this much from the end of a job log, enough for the tail.
@@ -73,7 +77,7 @@ def _job_label(job: RunJob) -> str:
     label = job.rule
     if wildcards:
         label += "[" + ",".join(f"{k}={v}" for k, v in wildcards.items()) + "]"
-    return f"{label} (jobid {job.snakemake_job_id})"
+    return f"{cut(label, LINE_MAX_CHARS)} (jobid {job.snakemake_job_id})"
 
 
 def _log_tail(project: Project, job: RunJob) -> str | None:
@@ -107,7 +111,7 @@ def _unexplained_entry(project: Project, job: RunJob) -> str:
     tail = _log_tail(project, job)
     if tail is not None:
         rows = "\n".join(f"    {row}" for row in tail.splitlines())
-        text += f"\n  tail of {job.log_path}:\n{rows}"
+        text += f"\n  tail of {cut(job.log_path, LINE_MAX_CHARS)}:\n{rows}"
     return text
 
 
@@ -120,12 +124,17 @@ def _group_entry(jobs: list[RunJob]) -> str:
         if cause_class is not None and cause_class != RunJobCauseClass.UNKNOWN
         else ""
     )
-    text = f"{_job_label(head)}{tag}: {failure_line(head)}"
+    line = cut(failure_line(head), LINE_MAX_CHARS)
+    text = f"{_job_label(head)}{tag}: {line}"
     frame = innermost_frame(traceback)
     if frame is not None:
-        text += f" @ {frame}"
+        file, _, number = frame.rpartition(":")
+        text += f" @ {cut(file, LINE_MAX_CHARS)}:{cut(number, LINE_NUMBER_MAX_CHARS)}"
     if len(jobs) > 1:
-        text += f" ({len(jobs)} jobs: {', '.join(job.rule for job in jobs)})"
+        rules = ", ".join(cut(j.rule, LINE_MAX_CHARS) for j in jobs[:GROUP_MAX_RULES])
+        if len(jobs) > GROUP_MAX_RULES:
+            rules += f" +{len(jobs) - GROUP_MAX_RULES} more"
+        text += f" ({len(jobs)} jobs: {rules})"
     return text
 
 

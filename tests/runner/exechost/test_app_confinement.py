@@ -103,6 +103,9 @@ class _RecordingExecutor:
     def __init__(self) -> None:
         self.calls: list[Call] = []
 
+    def vm_cpus(self, job: str) -> int:
+        return 0
+
     async def stream(self, call: Call) -> AsyncGenerator[str | ExecResult]:
         self.calls.append(call)
         yield ExecResult(

@@ -18,14 +18,16 @@ import xarray as xr
 from pypsa_app.backend.errors import UnavailableError, UnprocessableError
 from pypsa_app.backend.services.charts.inputs.kinds import COORDINATE_PAIRS
 from pypsa_app.backend.utils.hdf5 import HDF5_LOCK, require_self_contained
+from pypsa_app.backend.utils.text import cut, cut_list
 from pypsa_app.backend.workdir.verified import private_copy
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Mapping
+    from collections.abc import Generator, Iterable, Mapping
 
     from pypsa_app.backend.schemas.chart_inputs import Filters, Reduction
 
 __all__ = [
+    "NAME_CHARS",
     "apply_filters",
     "local_path",
     "need",
@@ -36,7 +38,12 @@ __all__ = [
     "read_frame",
     "read_vector",
     "reduce_dim",
+    "shown_names",
 ]
+
+# The most names of a file a refusal lists, and the longest it quotes.
+_NAMES_SHOWN = 50
+NAME_CHARS = 200
 
 _WKT_COLUMNS = ("wkt", "geometry")
 
@@ -161,10 +168,15 @@ def read_frame(path: Path, name: str | None = None) -> pd.DataFrame:
         raise UnprocessableError(msg) from exc
 
 
+def shown_names(names: Iterable[object]) -> str:
+    """Return the names of a file as a refusal lists them."""
+    return cut_list(list(names), _NAMES_SHOWN, NAME_CHARS)
+
+
 def _columns_error(shown: str, frame: pd.DataFrame) -> UnprocessableError:
     msg = (
         f"{shown} has no geometry columns; name lon and lat or wkt. "
-        f"Columns: {', '.join(map(str, frame.columns))}"
+        f"Columns: {shown_names(frame.columns)}"
     )
     return UnprocessableError(msg)
 
@@ -172,10 +184,7 @@ def _columns_error(shown: str, frame: pd.DataFrame) -> UnprocessableError:
 def need(frame: pd.DataFrame, *names: str | None) -> None:
     missing = [n for n in names if n is not None and n not in frame.columns]
     if missing:
-        msg = (
-            f"unknown column {missing[0]!r}. "
-            f"Columns: {', '.join(map(str, frame.columns))}"
-        )
+        msg = f"unknown column {missing[0]!r}. Columns: {shown_names(frame.columns)}"
         raise UnprocessableError(msg)
 
 
@@ -320,7 +329,7 @@ def reduce_dim(da: xr.DataArray, dim: str, how: Reduction) -> xr.DataArray:
         return da.isel({dim: how})
     labels = [str(v) for v in da[dim].to_numpy()] if dim in da.coords else []
     if how not in labels:
-        shown = ", ".join(labels[:10]) or "no labels"
+        shown = ", ".join(cut(v, NAME_CHARS) for v in labels[:10]) or "no labels"
         msg = f"unknown label {how!r} on {dim}. Labels: {shown}"
         raise UnprocessableError(msg)
     return da.isel({dim: labels.index(how)})

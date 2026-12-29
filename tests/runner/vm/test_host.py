@@ -473,14 +473,28 @@ def test_the_pixi_property_names_the_missing_setting(
         _ = _host(vm_settings, pixi_dir=None).pixi
 
 
+@pytest.fixture
+def host_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fix the host's memory, so `health` reads no `/proc`."""
+    monkeypatch.setattr(host, "host_memory_mib", lambda: 16384)
+
+
+@pytest.mark.usefixtures("host_memory")
+def test_health_carries_the_configured_call_class_cpus(
+    vm_settings: Callable[..., VmSettings],
+) -> None:
+    vm_host = _host(vm_settings, tool_cpus=3, dryrun_cpus=5, install_cpus=7)
+
+    assert vm_host.health().call_cpus == {"tool": 3, "dryrun": 5, "install": 7}
+
+
+@pytest.mark.usefixtures("host_memory")
 async def test_health_before_and_after_start(
-    monkeypatch: pytest.MonkeyPatch,
     fake_sdk: FakeSandboxSDK,
     vm_settings: Callable[..., VmSettings],
     tmp_path: Path,
 ) -> None:
     del fake_sdk
-    monkeypatch.setattr(host, "host_memory_mib", lambda: 16384)
     vm_host = VmHost(
         vm_settings(run_cpus=2, run_memory_mib=2048),
         VmCap(3, 0.0),

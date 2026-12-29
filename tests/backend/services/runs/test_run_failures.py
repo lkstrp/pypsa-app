@@ -348,3 +348,55 @@ class TestCauseClass:
         assert failure.scheduler_job_id == "77"
         assert failure.cause_class == RunJobCauseClass.RESOURCE_KILL
         assert failure.cause == "c"
+
+
+def test_block_cuts_a_long_wildcard_label_but_keeps_the_jobid(tmp_path: Path) -> None:
+    job = _job(7, rule="solve", wildcards={"opts": "x" * 5000})
+    block = failed_jobs_block(_project(tmp_path), [job])
+    label = "solve[opts=" + "x" * 188 + "…"
+    assert f"- {label} (jobid 7): " in block
+
+
+def test_block_cuts_a_long_exception_line_and_frame(tmp_path: Path) -> None:
+    traceback = (
+        "Traceback (most recent call last):\n"
+        f'  File "/{"d" * 300}.py", line 3, in run\n'
+        f"ValueError: {'x' * 300}"
+    )
+    block = failed_jobs_block(_project(tmp_path), [_job(1, traceback=traceback)])
+    line = "ValueError: " + "x" * 187 + "…"
+    frame = "/" + "d" * 198 + "…:3"
+    assert block == f"Failed jobs:\n- base_network (jobid 1): {line} @ {frame}"
+
+
+def test_block_groups_by_the_full_line_not_the_cut_one(tmp_path: Path) -> None:
+    jobs = [
+        _job(1, cause="x" * 300 + "a"),
+        _job(2, cause="x" * 300 + "b"),
+    ]
+    block = failed_jobs_block(_project(tmp_path), jobs)
+    assert block.count("\n- ") == 2
+    assert failure_line(jobs[0]) == "x" * 300 + "a"
+
+
+def test_block_cuts_the_log_path_of_a_tail(tmp_path: Path) -> None:
+    log_path = "/".join(["d" * 100] * 3) + "/job.log"
+    (tmp_path / log_path).parent.mkdir(parents=True)
+    (tmp_path / log_path).write_text("boom\n")
+    job = _job(1, traceback=None, log_path=log_path)
+    block = failed_jobs_block(_project(tmp_path), [job])
+    shown = "d" * 100 + "/" + "d" * 98 + "…"
+    assert f"\n  tail of {shown}:\n    boom" in block
+
+
+def test_block_lists_ten_grouped_rules_and_counts_the_rest(tmp_path: Path) -> None:
+    jobs = [_job(i, rule=f"rule_{i}") for i in range(12)]
+    block = failed_jobs_block(_project(tmp_path), jobs)
+    listed = ", ".join(f"rule_{i}" for i in range(10))
+    assert block.endswith(f" (12 jobs: {listed} +2 more)")
+
+
+def test_block_cuts_each_grouped_rule_name(tmp_path: Path) -> None:
+    jobs = [_job(1, rule="a" * 300), _job(2, rule="b" * 300)]
+    block = failed_jobs_block(_project(tmp_path), jobs)
+    assert block.endswith(f" (2 jobs: {'a' * 199}…, {'b' * 199}…)")

@@ -17,7 +17,14 @@ from runner.calls import ExecResult
 logger = logging.getLogger(__name__)
 
 
-def _write(ctx: UsageContext, job_class: str, quantity: Decimal, call_id: str) -> None:
+def _write(
+    ctx: UsageContext,
+    job_class: str,
+    quantity: Decimal,
+    call_id: str,
+    *,
+    estimated: bool,
+) -> None:
     with new_session() as db:
         record_usage(
             db,
@@ -30,23 +37,57 @@ def _write(ctx: UsageContext, job_class: str, quantity: Decimal, call_id: str) -
             unit_price=prices.exec_unit_price(),
             source_kind="exec_call",
             source_id=call_id,
+            detail={"estimated": True} if estimated else None,
         )
         db.commit()
 
 
-async def record_exec_call(job_class: str, result: ExecResult, call_id: str) -> None:
+async def _write_logged(
+    ctx: UsageContext,
+    job_class: str,
+    quantity: Decimal,
+    call_id: str,
+    *,
+    estimated: bool,
+) -> None:
+    try:
+        await asyncio.to_thread(
+            _write, ctx, job_class, quantity, call_id, estimated=estimated
+        )
+    except Exception:
+        logger.exception("Failed to write exec call usage", extra={"call_id": call_id})
+
+
+async def record_exec_call(
+    job_class: str,
+    result: ExecResult | None,
+    call_id: str,
+    *,
+    elapsed: float,
+    vm_cpus: int,
+) -> None:
     """Write the call's VM core-seconds against the turn's user, never raising.
 
-    A call without a usage context or without VM seconds writes nothing.
+    A call that ended without a `result` is estimated as `elapsed` seconds on
+    `vm_cpus`. A call without a usage context or without core-seconds writes nothing.
     """
-    quantity = Decimal(str(result.vm_seconds)) * result.vm_cpus
+    estimated = result is None
+    if result is None:
+        quantity = Decimal(str(elapsed)) * vm_cpus
+    else:
+        quantity = Decimal(str(result.vm_seconds)) * result.vm_cpus
     if quantity <= 0:
         return
     ctx = current_usage_context()
     if ctx is None:
         logger.warning("Exec call outside a usage context, not metered")
         return
-    try:
-        await asyncio.to_thread(_write, ctx, job_class, quantity, call_id)
-    except Exception:
-        logger.exception("Failed to write exec call usage")
+    if estimated:
+        logger.warning(
+            "Exec call without a result, VM time estimated",
+            extra={"call_id": call_id},
+        )
+    # Shielded, so a second cancel of the turn cannot drop the row.
+    await asyncio.shield(
+        _write_logged(ctx, job_class, quantity, call_id, estimated=estimated)
+    )

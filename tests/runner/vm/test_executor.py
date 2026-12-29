@@ -446,6 +446,14 @@ async def test_a_destroy_failure_is_swallowed_and_still_frees_the_slot(
     _assert_clean(started_host)
 
 
+def test_executor_answers_its_hosts_call_class_cpus(started_host: VmHost) -> None:
+    executor = MicroVMRuntime(started_host).surface().executor
+    settings = started_host.settings
+
+    assert executor.vm_cpus("tool") == settings.tool_cpus
+    assert executor.vm_cpus("dryrun") == settings.dryrun_cpus
+
+
 def test_each_runtime_has_its_own_lock_table(started_host: VmHost) -> None:
     first = MicroVMRuntime(started_host).surface().executor
     second = MicroVMRuntime(started_host).surface().executor

@@ -43,8 +43,11 @@ from pypsa_app.backend.services.charts.inputs.readers import (
 )
 from pypsa_app.backend.services.projects.workdir import workdir_file
 from pypsa_app.backend.services.store.digest import content_digest
+from pypsa_app.backend.utils.text import cut
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import pandas as pd
     import rasterio
     import xarray as xr
@@ -52,7 +55,7 @@ if TYPE_CHECKING:
 
     from pypsa_app.backend.models import Project
 
-__all__ = ["cut", "describe_input", "describe_path", "described"]
+__all__ = ["describe_input", "describe_path", "described", "readable"]
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +68,7 @@ _SUFFIXES = NETCDF | RASTER | VECTOR | CSV
 _UNSUPPORTED = "{!r} is not a NetCDF, GeoTIFF, GeoJSON or CSV file"
 _MEMO_TTL = 7 * 24 * 3600
 # Bump whenever a description changes, so old memoized ones are not served.
-_MEMO_SALT = "2"
+_MEMO_SALT = "3"
 _DESCRIPTION: TypeAdapter[FileDescription] = TypeAdapter(FileDescription)
 _DTYPES = {
     "i": "int",
@@ -75,11 +78,6 @@ _DTYPES = {
     "M": "datetime",
     "m": "timedelta",
 }
-
-
-def cut(value: object) -> str:
-    """`value` as a string of at most `ATTR_LIMIT` characters."""
-    return str(value)[:ATTR_LIMIT]
 
 
 def _extent(values: Any) -> tuple[float | str | None, float | str | None]:
@@ -98,7 +96,7 @@ def _extent(values: Any) -> tuple[float | str | None, float | str | None]:
 
 def _label(var: xr.DataArray, key: str) -> str | None:
     value = var.attrs.get(key)
-    return None if value is None else cut(value)
+    return None if value is None else cut(value, ATTR_LIMIT)
 
 
 def _coord_range(coord: xr.DataArray) -> CoordRange:
@@ -123,7 +121,7 @@ def _netcdf(local: Path, shown: str) -> NetcdfDescription:
                 for name, var in ds.data_vars.items()
             ],
             coords={str(name): _coord_range(c) for name, c in ds.coords.items()},
-            attrs={str(k): cut(v) for k, v in ds.attrs.items()},
+            attrs={str(k): cut(v, ATTR_LIMIT) for k, v in ds.attrs.items()},
         )
 
 
@@ -250,6 +248,78 @@ def described(local: Path, path: str) -> FileDescription:
     return description
 
 
+def _short_names() -> Callable[[str], str]:
+    """Return a name cutter for one file, stable per name and distinct across names."""
+    shorts: dict[str, str] = {}
+    taken: set[str] = set()
+    # The last number used per shared prefix, so a clash does not count from 1 again.
+    last: dict[str, int] = {}
+
+    def short(full: str) -> str:
+        if full not in shorts:
+            prefix = full[: ATTR_LIMIT - 12]
+            name, n = cut(full, ATTR_LIMIT), last.get(prefix, 1)
+            while name in taken:
+                n += 1
+                suffix = f" ({n})"
+                name = cut(full, ATTR_LIMIT - len(suffix)) + suffix
+            last[prefix] = n
+            shorts[full] = name
+            taken.add(name)
+        return shorts[full]
+
+    return short
+
+
+def readable(description: FileDescription) -> FileDescription:
+    """Cut the long names and text of `description`, for a reader and not a query."""
+    short = _short_names()
+
+    def text(value: Any) -> Any:
+        return cut(value, ATTR_LIMIT) if isinstance(value, str) else value
+
+    update: dict[str, Any]
+    match description:
+        case NetcdfDescription():
+            update = {
+                "variables": [
+                    v.model_copy(
+                        update={
+                            "name": short(v.name),
+                            "dims": [short(d) for d in v.dims],
+                        }
+                    )
+                    for v in description.variables
+                ],
+                "coords": {
+                    short(name): c.model_copy(
+                        update={"min": text(c.min), "max": text(c.max)}
+                    )
+                    for name, c in description.coords.items()
+                },
+                "attrs": {short(k): v for k, v in description.attrs.items()},
+            }
+        case VectorDescription():
+            update = {
+                "properties": [short(p) for p in description.properties],
+                "numeric": [short(p) for p in description.numeric],
+            }
+        case CsvDescription():
+            update = {
+                "columns": [
+                    c.model_copy(update={"name": short(c.name)})
+                    for c in description.columns
+                ],
+                "sample": [
+                    {short(k): text(v) for k, v in row.items()}
+                    for row in description.sample
+                ],
+            }
+        case RasterDescription():
+            return description
+    return description.model_copy(update=update)
+
+
 async def describe_input(db: Session, project: Project, path: str) -> FileDescription:
     """Return the kind, structure and extent of the project file at `path`.
 
@@ -260,4 +330,4 @@ async def describe_input(db: Session, project: Project, path: str) -> FileDescri
     if suffix not in _SUFFIXES:
         raise UnprocessableError(_UNSUPPORTED.format(path))
     local = await workdir_file(db, project, path)
-    return await asyncio.to_thread(describe_path, local, suffix, path)
+    return readable(await asyncio.to_thread(describe_path, local, suffix, path))

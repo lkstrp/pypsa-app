@@ -17,14 +17,13 @@ from pypsa_app.backend.database import new_session
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import METER_ATTEMPTS_CAP
 from pypsa_app.backend.models import Run
-from pypsa_app.worker.jobs._metering import _record_usage
+from pypsa_app.backend.services.runs.usage import sample_run
 from pypsa_app.worker.jobs._runspec import (
     RunNotFoundError,
     _resolve_backend,
     _spec_from,
 )
 from pypsa_app.worker.jobs.attempts import open_attempts
-from pypsa_app.worker.timing import Timing
 
 if TYPE_CHECKING:
     import uuid
@@ -40,8 +39,8 @@ async def _attempt(spec: RunSpec) -> bool:
     try:
         with new_session() as db:
             run = db.get(Run, spec.run_id)
-            taken = run is None or await _record_usage(
-                db, run, backend, spec, timing=Timing(), final=True
+            taken = run is None or await sample_run(
+                db, run, backend, str(spec.workdir), final=True
             )
             if taken:
                 queue.mark_done(db, "meter", spec.run_id)

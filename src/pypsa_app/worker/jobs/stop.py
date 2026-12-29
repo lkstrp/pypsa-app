@@ -21,7 +21,8 @@ from pypsa_app.backend.models import (
     RunTransfer,
 )
 from pypsa_app.backend.services.runs.budget import SoftWarning
-from pypsa_app.worker.jobs._metering import _enforce_wallet, _record_usage
+from pypsa_app.backend.services.runs.usage import sample_run
+from pypsa_app.worker.jobs._metering import _enforce_wallet
 from pypsa_app.worker.jobs._runspec import (
     RunNotFoundError,
     _resolve_backend,
@@ -57,8 +58,13 @@ async def _attempt(spec: RunSpec) -> bool:
                 # Only a confirmed stop closes the microVM's billing span.
                 if stopped:
                     _stamp_stop(db, run, REAL)
-                sampled = await _record_usage(
-                    db, run, backend, spec, timing=REAL, final=stopped
+                sampled = await sample_run(
+                    db,
+                    run,
+                    backend,
+                    str(spec.workdir),
+                    now=REAL.now,
+                    final=stopped,
                 )
             # A failed final sample keeps the job, so a retry meters the tail.
             done = stopped and sampled

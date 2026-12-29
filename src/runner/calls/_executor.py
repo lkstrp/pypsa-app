@@ -17,7 +17,7 @@ from typing import Protocol
 
 from runner._env import subprocess_env
 from runner._errors import WorkdirReadonlyError
-from runner.calls._call import Call, ExecResult
+from runner.calls._call import Call, ExecResult, JobClass
 from runner.calls._locks import LEASES, WorkdirLocks
 from runner.calls._policy import MountPolicy
 
@@ -30,6 +30,10 @@ class Executor(Protocol):
     pixi: str
 
     def stream(self, call: Call) -> AsyncGenerator[str | ExecResult]: ...
+
+    def vm_cpus(self, job: JobClass) -> int:
+        """Return the VM CPU count of `job`, 0 if it runs without a VM."""
+        ...
 
 
 def _check_exec(policy: MountPolicy) -> None:
@@ -196,6 +200,9 @@ class LocalExecutor:
         self._locks = locks
         # uvloop refuses an env that is not a dict.
         self._env = None if env is None else dict(env)
+
+    def vm_cpus(self, job: JobClass) -> int:  # noqa: ARG002 protocol arg
+        return 0
 
     async def stream(self, call: Call) -> AsyncGenerator[str | ExecResult]:
         """Yield each stdout line, then one terminal `ExecResult`.

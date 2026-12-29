@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.agent import calls, effects, family
 from pypsa_app.backend.agent.calls import CallError
 from pypsa_app.backend.agent.deps import TurnDeps
+from pypsa_app.backend.agent.output import capped, cut
 from pypsa_app.backend.schemas.boards import Board, BoardFigure
 from pypsa_app.backend.schemas.catalogue import NetworkCatalogue
 from pypsa_app.backend.schemas.directive import network_ref
@@ -22,6 +23,9 @@ from pypsa_app.backend.services.networks.scan import (
 
 toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="networks")
 
+NETWORKS_CAP = 200
+TEXT_CHARS = 200
+
 
 def available(deps: TurnDeps) -> bool:
     """Show the network listing on every turn."""
@@ -33,9 +37,7 @@ instructions = family.instructions(toolset, available)
 
 
 @effects.tool(toolset, touches=frozenset())
-async def list_networks(
-    ctx: RunContext[TurnDeps],
-) -> list[dict[str, Any]] | dict[str, Any]:
+async def list_networks(ctx: RunContext[TurnDeps], prefix: str = "") -> dict[str, Any]:
     """List the project's networks: path, name and conversion state.
 
     A network is identified by its project-relative record `path`; every
@@ -45,6 +47,10 @@ async def list_networks(
     that produced it, when known. `run_folder` names the run folder of a solved
     result of the model; `place_charts` takes it as `inputs` for that run's
     Inputs board.
+
+    Returns `total`, `rows` and `note`: at most 200 rows, and a note when some
+    are left out. `prefix` keeps only the paths that start with it, such as
+    `results/`, and `total` counts those. A long `name` or `error` is cut.
     """
     try:
         listing = await calls.call(
@@ -56,16 +62,26 @@ async def list_networks(
     except CallError as e:
         return await calls.error_result(ctx.deps, e)
     body = listing.model_dump(mode="json")
-    result: list[dict[str, Any]] = []
-    for entry in body["data"]:
+    entries = [e for e in body["data"] if e["path"].startswith(prefix)]
+    shown = capped(
+        entries,
+        NETWORKS_CAP,
+        noun="networks",
+        hint="Pass `prefix`, a path prefix such as `results/`, to list the rest.",
+    )
+    rows: list[dict[str, Any]] = []
+    for entry in shown.rows:
         item = {k: entry[k] for k in ("path", "state", "name") if k in entry}
         for key in ("error", "run_id", "run_folder"):
             if entry.get(key) is not None:
                 item[key] = entry[key]
+        for key in ("name", "error"):
+            if key in item:
+                item[key] = cut(item[key], TEXT_CHARS)
         if entry["state"] == "ready":
             item["ref"] = network_ref(entry["path"])
-        result.append(item)
-    return result
+        rows.append(item)
+    return {"total": shown.total, "rows": rows, "note": shown.note}
 
 
 @effects.tool(toolset, touches=frozenset())
