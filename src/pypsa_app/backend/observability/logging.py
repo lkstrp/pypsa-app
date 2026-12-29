@@ -7,6 +7,7 @@ with the correlation ids `observability.correlation` binds, without
 clobbering a call site's own explicit `extra={"run_id": ...}`.
 """
 
+import copy
 import json
 import logging
 from datetime import UTC, datetime
@@ -20,6 +21,28 @@ LogFormat = Literal["text", "json"]
 _RESERVED_LOG_KEYS = frozenset(
     logging.LogRecord("", 0, "", 0, "", None, None).__dict__
 ) | {"message", "asctime", "taskName"}
+
+MAX_MESSAGE_CHARS = 8192
+
+# The control characters (Unicode category Cc) and the two line separators, as
+# `repr` writes them.
+_ESCAPES = {
+    code: repr(chr(code))[1:-1]
+    for code in (*range(0x20), *range(0x7F, 0xA0), 0x2028, 0x2029)
+}
+
+
+def _capped_message(record: logging.LogRecord) -> str:
+    message = record.getMessage()
+    over = len(message) - MAX_MESSAGE_CHARS
+    if over <= 0:
+        return message
+    return f"{message[:MAX_MESSAGE_CHARS]}... (+{over} chars)"
+
+
+def _indented(text: str) -> str:
+    """Escape each line and indent it, so none can pass for a new log entry."""
+    return "\n".join(f"  {line.translate(_ESCAPES)}" for line in text.split("\n"))
 
 
 def _extra(record: logging.LogRecord) -> dict[str, Any]:
@@ -43,16 +66,29 @@ class ContextFilter(logging.Filter):
 class TextFormatter(logging.Formatter):
     """Append the extra={...} context to the message.
 
-    Anything not part of a LogRecord's own fields is ours.
+    Anything not part of a LogRecord's own fields is ours. The message is one line
+    with its control characters escaped, and traceback and stack lines are indented,
+    so logged text can neither forge an entry nor reach the terminal as control bytes.
     """
 
     def format(self, record: logging.LogRecord) -> str:
+        # Other handlers format the same record.
+        record = copy.copy(record)
+        record.msg = _capped_message(record).translate(_ESCAPES)
+        record.args = None
+        if record.exc_info and not record.exc_text:
+            record.exc_text = self.formatException(record.exc_info)
+        if record.exc_text:
+            record.exc_text = _indented(record.exc_text)
+        if record.stack_info:
+            record.stack_info = _indented(record.stack_info)
         base = super().format(record)
         context = _extra(record)
         if not context:
             return base
         rendered = " ".join(f"{k}={v!r}" for k, v in sorted(context.items()))
-        return f"{base} [{rendered}]"
+        # The repr of an object may span lines.
+        return f"{base} [{rendered.translate(_ESCAPES)}]"
 
 
 class JsonFormatter(logging.Formatter):
@@ -65,7 +101,7 @@ class JsonFormatter(logging.Formatter):
             ),
             "level": record.levelname,
             "logger": record.name,
-            "msg": record.getMessage(),
+            "msg": _capped_message(record),
             **_extra(record),
         }
         if record.exc_info:

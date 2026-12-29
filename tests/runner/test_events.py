@@ -135,7 +135,28 @@ class TestParseEvents:
             parsed = parse_events(text)
         assert parsed.events == [progress(1, 2), progress(2, 2)]
         assert parsed.dropped == 1
-        assert "Skipping invalid event on line 2" in caplog.text
+        assert "Skipped 1 invalid event line(s), the first on line 2: " in caplog.text
+
+    def test_many_invalid_lines_give_one_warning(self, caplog):
+        text = f"{serialize(progress(1, 2))}\n{_valid(evil=1)}\n" + "x\n" * 500
+        with caplog.at_level(logging.WARNING, logger="runner._events"):
+            parsed = parse_events(text)
+        assert parsed == ParsedEvents([progress(1, 2)], 501)
+        [record] = caplog.records
+        message = record.getMessage()
+        assert "Skipped 501 invalid event line(s), the first on line 2: " in message
+        assert "evil" in message
+
+    def test_a_cut_field_is_no_invalid_line(self, caplog):
+        cut = serialize(job_info(1, rule="r" * 256))
+        with caplog.at_level(logging.WARNING, logger="runner._events"):
+            assert parse_events(cut).dropped == 1
+            assert caplog.records == []
+            assert parse_events(f"{cut}\nx\n").dropped == 2
+        [record] = caplog.records
+        assert "Skipped 1 invalid event line(s), the first on line 2: " in (
+            record.getMessage()
+        )
 
     def test_never_raises_on_malformed_input(self):
         assert parse_events("{not json\n{also not json\n").events == []

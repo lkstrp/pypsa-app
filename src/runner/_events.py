@@ -122,11 +122,12 @@ def _reason(exc: ValueError) -> str:
 def parse_events(text: str) -> ParsedEvents:
     """Validate one event per non-empty line, cutting each field to its limit.
 
-    An oversized or invalid line is skipped with a WARNING. Never raises, since the
-    events file may be read mid-write.
+    An oversized or invalid line is skipped, and one WARNING per call sums them up.
+    Never raises, since the events file may be read mid-write.
     """
     events: list[RunEvent] = []
-    dropped = 0
+    dropped = invalid = 0
+    first_invalid = (0, "")
     for lineno, line in enumerate(text.splitlines(), start=1):
         if not line.strip():
             continue
@@ -134,12 +135,18 @@ def parse_events(text: str) -> ParsedEvents:
             event, cut = _parse_line(line)
         except ValueError as exc:
             dropped += 1
-            logger.warning(
-                "Skipping invalid event on line %d: %s", lineno, _reason(exc)
-            )
+            invalid += 1
+            if invalid == 1:
+                first_invalid = (lineno, _reason(exc))
         else:
             events.append(event)
             dropped += cut
+    if invalid:
+        logger.warning(
+            "Skipped %d invalid event line(s), the first on line %d: %s",
+            invalid,
+            *first_invalid,
+        )
     return ParsedEvents(events, dropped)
 
 

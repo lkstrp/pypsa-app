@@ -169,6 +169,10 @@ text and JSON forms of a run's log (`text/plain`, never rendered) stay on the ap
 `nosniff`. `networks/export` (an attachment) also stays until #1332. So does
 `history/bundle`, an attachment with `nosniff` that is built per request and never stored.
 
+CSV files in a project are data and download byte for byte, with no guard against spreadsheet
+formulas: whoever can choose a name in a project can also upload a CSV. The formula guard sits at
+the app's own chart export.
+
 Fetch through the redirect is unverified, because the build host's headless Chromium would not
 launch. Per the Fetch spec it is expected to succeed, without credentials. The first hop is the
 app's own origin, so the request origin is not tainted and carries `Origin: <app origin>`, which

@@ -23,8 +23,11 @@ from pypsa_app.backend.services.projects.publish import (
 
 if TYPE_CHECKING:
     import uuid
+    from collections.abc import Sequence
 
 logger = logging.getLogger(__name__)
+
+_MAX_LOGGED_PATHS = 5
 
 
 def _settled(project_id: uuid.UUID) -> bool:
@@ -59,6 +62,13 @@ def _waiting_for_live_run(project_id: uuid.UUID) -> bool:
         return waiting
 
 
+def _first_paths(paths: Sequence[str]) -> str:
+    """Join the first paths and note how many are left out."""
+    more = len(paths) - _MAX_LOGGED_PATHS
+    shown = ", ".join(paths[:_MAX_LOGGED_PATHS])
+    return f"{shown}, ... (+{more} more)" if more > 0 else shown
+
+
 def _loop(project_id: uuid.UUID) -> bool:
     """Publish until no request is left. False when it stepped aside for a run."""
     while True:
@@ -70,14 +80,14 @@ def _loop(project_id: uuid.UUID) -> bool:
                 "Publish of project %s merged %d path(s) changed by both sides: %s",
                 project_id,
                 len(result.conflicts),
-                ", ".join(result.conflicts),
+                _first_paths(result.conflicts),
             )
         if result.skipped:
             logger.warning(
                 "Publish of project %s skipped %d path(s): %s",
                 project_id,
                 len(result.skipped),
-                ", ".join(f"{s.path} ({s.reason})" for s in result.skipped),
+                _first_paths([f"{s.path} ({s.reason})" for s in result.skipped]),
             )
         if _settled(project_id):
             return True
