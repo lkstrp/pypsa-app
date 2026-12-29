@@ -3,7 +3,10 @@
 import asyncio
 import re
 import shutil
-from collections.abc import Iterator
+import threading
+import time
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
@@ -33,7 +36,13 @@ from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.runs.compute.local import build_local_exec
 from pypsa_app.backend.workdir import tree
 from pypsa_app.backend.workdir.paths import no_source_detail, project_dir
-from runner._errors import EnvInstallError, RuntimeUnavailableError, TransportError
+from runner._errors import (
+    EnvInstallError,
+    ExecBudgetError,
+    HostUnreachableError,
+    RuntimeUnavailableError,
+    TransportError,
+)
 from runner.calls._call import ExecResult
 from tests.support.agent import (
     bare_deps,
@@ -909,6 +918,7 @@ async def test_a_tool_call_in_a_usage_context_writes_one_exec_row(
     assert row.amount == amount
     assert row.source_kind == "exec_call"
     assert row.user_id == deps.user_id
+    assert not (row.detail or {}).get("estimated")
 
 
 async def test_a_dry_run_writes_a_dryrun_row(deps: TurnDeps, engine_db) -> None:
@@ -933,6 +943,173 @@ async def test_a_call_without_vm_seconds_or_context_writes_no_row(
     await exec_tools.run_python(run_context(deps), "print(1)")
 
     assert _exec_rows(engine_db) == []
+
+
+@pytest.fixture
+def pass_2_5_seconds(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
+    """Freeze the clock and return what moves it, with a price of 1000 set."""
+    settings_override(billing={"exec_cpu_hour_rate": 3.6})
+    now = [100.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    return lambda: now.append(now.pop() + 2.5)
+
+
+async def _cancel_in_flight(
+    deps: TurnDeps, call, pass_time: Callable[[], None]
+) -> None:
+    """Start `call` against a VM that never answers, and cancel it."""
+    started = asyncio.Event()
+    deps.exec = replace(
+        deps.exec,
+        executor=RecordingExecutor(delay=60, on_run=started.set, vm_cpus=4),
+    )
+    with usage_context(_context(deps)):
+        task = asyncio.create_task(call())
+        await started.wait()
+        pass_time()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+
+def _assert_estimated(engine_db, caplog, resource: str) -> None:
+    (row,) = _exec_rows(engine_db)
+    assert (row.meter, row.resource, row.unit) == (Meter.EXEC, resource, "core_second")
+    # 2.5 s on 4 CPUs.
+    assert (row.quantity, row.amount) == (10, -10000)
+    assert row.detail == {"estimated": True}
+    warnings = [r for r in caplog.records if "estimated" in r.getMessage()]
+    assert [r.levelname for r in warnings] == ["WARNING"]
+
+
+@pytest.mark.parametrize(
+    ("resource", "call"),
+    [
+        pytest.param(
+            "tool",
+            lambda deps: exec_tools.run_python(run_context(deps), "print(1)"),
+            id="tool",
+        ),
+        pytest.param("dryrun", exec_tools.dry_run_impl, id="dryrun"),
+    ],
+)
+async def test_a_cancelled_call_writes_an_estimated_row(
+    deps: TurnDeps, engine_db, caplog, pass_2_5_seconds, resource: str, call
+) -> None:
+    await _cancel_in_flight(deps, lambda: call(deps), pass_2_5_seconds)
+
+    _assert_estimated(engine_db, caplog, resource)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(EnvInstallError("boom"), id="executor"),
+        pytest.param(TransportError("boom"), id="transport"),
+        pytest.param(RuntimeUnavailableError("boom"), id="unavailable"),
+        pytest.param(ValueError("boom"), id="unexpected"),
+    ],
+)
+async def test_a_failed_call_writes_an_estimated_row(
+    deps: TurnDeps, engine_db, caplog, pass_2_5_seconds, error: Exception
+) -> None:
+    executor = RaisingExecutor(error, vm_cpus=4, on_run=pass_2_5_seconds)
+    deps.exec = replace(deps.exec, executor=executor)
+
+    with usage_context(_context(deps)):
+        if isinstance(error, ValueError):
+            with pytest.raises(ValueError, match="boom"):
+                await exec_tools.run_python(run_context(deps), "print(1)")
+        else:
+            result = await exec_tools.run_python(run_context(deps), "print(1)")
+            assert "error" in result
+
+    _assert_estimated(engine_db, caplog, "tool")
+
+
+async def test_a_second_cancel_does_not_drop_the_row(deps: TurnDeps, engine_db) -> None:
+    loop = asyncio.get_running_loop()
+    loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+    started, release = asyncio.Event(), threading.Event()
+    recording = asyncio.Event()
+
+    class SignalsRecording(RecordingExecutor):
+        # Read last before the row is written, so the waiter resumes during the write.
+        def vm_cpus(self, job) -> int:
+            recording.set()
+            return super().vm_cpus(job)
+
+    def occupy_the_only_thread() -> None:
+        loop.run_in_executor(None, release.wait)
+        started.set()
+
+    deps.exec = replace(
+        deps.exec,
+        executor=SignalsRecording(delay=60, on_run=occupy_the_only_thread, vm_cpus=4),
+    )
+    with usage_context(_context(deps)):
+        task = asyncio.create_task(exec_tools.run_python(run_context(deps), "print(1)"))
+        await started.wait()
+        task.cancel()
+        await recording.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    release.set()
+
+    # One thread works in order, so this returns after the queued write.
+    await loop.run_in_executor(None, lambda: None)
+
+    assert len(_exec_rows(engine_db)) == 1
+
+
+async def test_a_failed_call_without_a_vm_writes_no_row(
+    deps: TurnDeps, engine_db, caplog
+) -> None:
+    deps.exec = replace(deps.exec, executor=RaisingExecutor(TransportError("boom")))
+
+    with usage_context(_context(deps)):
+        await exec_tools.run_python(run_context(deps), "print(1)")
+
+    assert _exec_rows(engine_db) == []
+    assert not [r for r in caplog.records if "meter" in r.name]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [HostUnreachableError("not sent"), ExecBudgetError("not sent")],
+    ids=["unreachable", "budget"],
+)
+async def test_a_call_that_never_reached_the_host_writes_no_row(
+    deps: TurnDeps, engine_db, caplog, error: Exception
+) -> None:
+    deps.exec = replace(deps.exec, executor=RaisingExecutor(error, vm_cpus=4))
+
+    with usage_context(_context(deps)):
+        result = await exec_tools.run_python(run_context(deps), "print(1)")
+
+    assert result == {"error": "not sent"}
+    assert _exec_rows(engine_db) == []
+    assert not [r for r in caplog.records if "meter" in r.name]
+
+
+async def test_a_call_of_a_deleted_project_charges_the_user(
+    deps: TurnDeps, engine_db
+) -> None:
+    def delete_project() -> None:
+        engine_db.delete(engine_db.get(Project, deps.project_id))
+        engine_db.commit()
+
+    deps.exec = replace(
+        deps.exec,
+        executor=RecordingExecutor(result=_vm_result(), on_run=delete_project),
+    )
+
+    with usage_context(_context(deps)):
+        await exec_tools.run_python(run_context(deps), "print(1)")
+
+    (row,) = _exec_rows(engine_db)
+    assert (row.user_id, row.project_id, row.quantity) == (deps.user_id, None, 20)
 
 
 # --- copy_analysis_code ---------------------------------------------------------

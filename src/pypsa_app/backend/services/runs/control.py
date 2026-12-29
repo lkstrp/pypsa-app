@@ -29,9 +29,12 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.schemas.common import MessageResponse
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.boards.rows import drop_board
+from pypsa_app.backend.services.metering.compute import meter_spec
 from pypsa_app.backend.services.runs import console
+from pypsa_app.backend.services.runs.compute.kinds.base import UsageSource
 from pypsa_app.backend.services.runs.compute.resolve import resolve_backend
 from pypsa_app.backend.services.runs.status import TERMINAL_STATUSES, transition
+from pypsa_app.backend.services.runs.usage import sample_run
 from pypsa_app.backend.workdir.paths import project_dir
 
 if TYPE_CHECKING:
@@ -49,6 +52,9 @@ _DELETE_STOP_DELAY = timedelta(seconds=30)
 
 A stop overlapping the delete could write its marker back into the removed directory.
 """
+
+_SAMPLING_JOBS = ("run", "stop", "meter")
+"""The job kinds that still owe a run its final usage sample while open."""
 
 
 async def stop_job(run_id: uuid.UUID, *, retired: bool = False) -> None:
@@ -91,7 +97,8 @@ async def _backend_delete(run_id: uuid.UUID, target: _Target | None) -> None:
     if target is None:
         return
     try:
-        backend = resolve_backend(target.backend)
+        # In a thread, since a commit after `target` was built expired the row.
+        backend = await run_in_threadpool(resolve_backend, target.backend)
     except Exception:
         logger.warning("No backend to delete run %s from", run_id, exc_info=True)
         return
@@ -215,8 +222,106 @@ def _settle_for_delete(db: Session, run: Run) -> _Target | None:
     return _Target(run.backend, str(project_dir(run.project)))
 
 
-def _remove_row(db: Session, run: Run) -> None:
-    drop_board(db, run.project_id, "compare", str(run.id))
+class _SampleSource(NamedTuple):
+    # None for a VM-metered run, which is sampled from its row.
+    backend: ComputeBackendRow | None
+    workdir: str
+
+
+def _sample_source(db: Session, run: Run) -> _SampleSource | None:
+    """Return what the final sample is read from, None when none is due or possible.
+
+    A run without an open sampling job had its final sample taken, or given up, by
+    that job.
+    """
+    if all(queue.open_job(db, kind, run.id) is None for kind in _SAMPLING_JOBS):
+        return None
+    if run.backend is None and run.vm_cpus is None:
+        logger.warning("The final usage of run %s is lost, its backend is gone", run.id)
+        return None
+    if (
+        run.backend is None
+        or meter_spec(run.backend).usage_source is not UsageSource.BACKEND
+    ):
+        return _SampleSource(None, "")
+    if not run.backend.is_active:
+        # No retry could reach it.
+        logger.warning(
+            "The final usage of run %s is lost, its backend is inactive", run.id
+        )
+        return None
+    return _SampleSource(run.backend, str(project_dir(run.project)))
+
+
+async def _take_final_sample(db: Session, run: Run, *, force: bool) -> None:
+    """Meter and commit the run's final usage, when one is still due.
+
+    Raises:
+        UnavailableError: The sample failed and `force` is off.
+    """
+    run_id = run.id
+    source = await run_in_threadpool(_sample_source, db, run)
+    if source is None:
+        return
+    backend = None
+    try:
+        try:
+            if source.backend is not None:
+                backend = resolve_backend(source.backend)
+            taken = await sample_run(
+                db, run, backend, source.workdir, final=True, threaded=True
+            )
+            if taken:
+                await run_in_threadpool(db.commit)
+        finally:
+            if backend is not None:
+                await backend.stop()
+    except Exception:
+        logger.warning(
+            "Recording the final usage of run %s failed", run_id, exc_info=True
+        )
+        taken = False
+    if taken:
+        return
+    await run_in_threadpool(db.rollback)
+    if not force:
+        msg = "the run's final usage could not be recorded, try again"
+        raise UnavailableError(msg)
+    logger.warning("Removing run %s with its final usage unrecorded", run_id)
+
+
+async def _settle_and_sample(db: Session, run: Run, *, force: bool) -> _Target | None:
+    """`settle_and_sample`, returning where the run's job is to be removed from."""
+    target = await run_in_threadpool(_settle_for_delete, db, run)
+    await _take_final_sample(db, run, force=force)
+    return target
+
+
+async def settle_and_sample(db: Session, run: Run, *, force: bool = False) -> None:
+    """Settle an active run CANCELLED and take its final usage sample, if one is due.
+
+    Call it before removing anything the run's usage is read from. Commits `db`.
+    ``force`` logs a failed sample and goes on.
+
+    Raises:
+        UnavailableError: The sample failed. The row and its open job stay, so the job
+            meters the run later.
+    """
+    await _settle_and_sample(db, run, force=force)
+
+
+def _hold_stop(db: Session, run_id: uuid.UUID) -> None:
+    """Renew the ``stop`` job's hold, which the sampling may have used up."""
+    queue.hold_back(db, "stop", run_id, _DELETE_STOP_DELAY)
+    db.commit()
+
+
+def _remove_row(db: Session, run_id: uuid.UUID) -> None:
+    """Delete the run's row and board, a no-op when an overlapping delete did."""
+    run = db.get(Run, run_id, populate_existing=True)
+    if run is None:
+        return
+    drop_board(db, run.project_id, "compare", str(run_id))
     db.delete(run)
     db.commit()
 
@@ -231,20 +336,23 @@ async def release_run(db: Session, run: Run) -> None:
     target = await run_in_threadpool(_settle_for_delete, db, run)
     run_id = run.id
 
+    await run_in_threadpool(_hold_stop, db, run_id)
     await _best_effort_backend_delete(run_id, target)
     await run_in_threadpool(console.delete, run_id)
 
 
 async def _delete_run(db: Session, run: Run, *, force: bool) -> MessageResponse:
-    """Settle the run, remove its job, logs and row.
+    """Settle and sample the run, remove its job, logs and row.
 
-    When the backend cannot remove the job, the ``stop`` job of a run that was active
-    keeps retrying the cancel. The row and logs stay until a second delete removes
-    them. ``force`` removes the row regardless. An active run is settled CANCELLED
-    either way.
+    A failed final sample refuses the delete before anything is removed. When the
+    backend cannot remove the job, the ``stop`` job of a run that was active keeps
+    retrying the cancel. The row and logs stay until a second delete removes them.
+    ``force`` removes the row regardless. An active run is settled CANCELLED either
+    way.
     """
-    target = await run_in_threadpool(_settle_for_delete, db, run)
     run_id = run.id
+    target = await _settle_and_sample(db, run, force=force)
+    await run_in_threadpool(_hold_stop, db, run_id)
     try:
         await _backend_delete(run_id, target)
     except UnavailableError:
@@ -252,14 +360,15 @@ async def _delete_run(db: Session, run: Run, *, force: bool) -> MessageResponse:
             raise
         logger.warning("Removing run %s with its job left behind", run_id)
     await run_in_threadpool(console.delete, run_id)
-    await run_in_threadpool(_remove_row, db, run)
+    await run_in_threadpool(_remove_row, db, run_id)
     return MessageResponse(message="Run removed")
 
 
 async def delete_run(db: Session, access: Access, run: Run) -> MessageResponse:
     """Run `_delete_run` for an editor of the run's project.
 
-    It is refused while the backend cannot remove the job.
+    It is refused while the run's final usage cannot be recorded or the backend
+    cannot remove the job.
     """
     require(access, ProjectRole.EDITOR)
     return await _delete_run(db, run, force=False)
@@ -268,8 +377,8 @@ async def delete_run(db: Session, access: Access, run: Run) -> MessageResponse:
 async def admin_delete_run(db: Session, admin: User, run: Run) -> MessageResponse:
     """Delete any run on an admin's behalf.
 
-    This works even when its backend cannot remove the job; the route's access ladder
-    audited it.
+    This works even when its final usage cannot be recorded or its backend cannot
+    remove the job. The route's access ladder audited it.
     """
     run_id = run.id
     response = await _delete_run(db, run, force=True)
@@ -285,6 +394,7 @@ __all__ = [
     "cancel_session_run",
     "delete_run",
     "release_run",
+    "settle_and_sample",
     "settle_and_stop",
     "stop_job",
 ]

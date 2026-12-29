@@ -146,6 +146,9 @@ class MicroVMExecutor:
         self._host = host
         self._locks = locks
 
+    def vm_cpus(self, job: JobClass) -> int:
+        return self._host.call_cpus().get(job, 0)
+
     @contextlib.asynccontextmanager
     async def _call_vm(
         self,

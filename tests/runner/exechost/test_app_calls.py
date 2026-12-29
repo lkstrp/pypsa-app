@@ -86,6 +86,9 @@ async def test_readonly_stream_is_403_workdir_readonly(
 
 
 class _BusyExecutor:
+    def vm_cpus(self, job: str) -> int:
+        return 0
+
     async def stream(
         self, *args: object, **kwargs: object
     ) -> AsyncGenerator[str | ExecResult]:
@@ -99,6 +102,9 @@ class _HangingExecutor:
     def __init__(self) -> None:
         self.started = asyncio.Event()
         self.cancelled = asyncio.Event()
+
+    def vm_cpus(self, job: str) -> int:
+        return 0
 
     async def stream(
         self, *args: object, **kwargs: object
@@ -180,6 +186,9 @@ class _StreamExecutor:
 
     def __init__(self, *items: str | ExecResult) -> None:
         self._items = items
+
+    def vm_cpus(self, job: str) -> int:
+        return 0
 
     async def stream(
         self, *args: object, **kwargs: object

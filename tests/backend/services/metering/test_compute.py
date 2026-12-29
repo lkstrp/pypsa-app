@@ -6,6 +6,7 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import (
     ComputeBackendRow,
     LedgerEntry,
@@ -94,3 +95,30 @@ def test_a_fake_kind_writes_rows_under_its_resource(db: Session) -> None:
     assert record_run_samples(db, run, [_sample()]) == 1
     entry = _entry(db)
     assert (entry.meter, entry.resource) == (Meter.COMPUTE, "fake-resource")
+
+
+def test_samples_of_a_deleted_project_still_charge_the_user(db: Session) -> None:
+    run = _run(db, "slurm-ssh")
+    db.refresh(run)
+    user_id, _ = run.user_id, run.backend
+    # Detached, `run` still names the project its row cascades away with.
+    db.expunge(run)
+    with new_session() as other:
+        other.delete(other.get(Project, run.project_id))
+        other.commit()
+    first = [
+        UsageSample(job_id=job, unit="core_second", quantity=5, watermark=5)
+        for job in ("j1", "j2")
+    ]
+    assert record_run_samples(db, run, first) == 2
+    db.commit()
+    later = UsageSample(job_id="j1", unit="core_second", quantity=8, watermark=8)
+    assert record_run_samples(db, run, [later]) == 1
+    db.commit()
+    rows = db.scalars(select(LedgerEntry)).all()
+    assert sorted((r.source_part, r.quantity) for r in rows) == [
+        ("j1", 3),
+        ("j1", 5),
+        ("j2", 5),
+    ]
+    assert {(r.user_id, r.project_id) for r in rows} == {(user_id, None)}

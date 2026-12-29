@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -27,6 +28,7 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.metering import update_wallet
 from pypsa_app.backend.services.metering.compute import record_run_samples
+from pypsa_app.backend.services.runs import control as run_control
 from pypsa_app.backend.services.runs.compute import BackendBusyError
 from pypsa_app.backend.services.runs.compute.adapter import ComputeAdapter
 from pypsa_app.backend.services.runs.status import (
@@ -46,12 +48,11 @@ from runner._models import JobStatusResponse, UsageSample
 from tests.support.fakes.compute import (
     FakeComputeBackend,
     LockProbeBackend,
-    delete_run,
     install_fake_backend,
 )
 from tests.support.settings import drop_from_base, settings_override
 from tests.support.timing import FakeClock, fast_timing
-from tests.support.users import add_user
+from tests.support.users import add_user, editor_access
 from tests.worker.jobs.run.helpers import (
     _backend,
     _execute,
@@ -862,32 +863,44 @@ async def test_the_database_is_free_to_write_during_the_final_sample(
 
 @pytest.mark.parametrize(
     "answer",
-    [[_sample(5)], UnavailableError("sacct down")],
+    [_sample(25), UnavailableError("sacct down")],
     ids=["sampled", "usage_failed"],
 )
 @pytest.mark.parametrize("at_final", [False, True], ids=["tick", "ending"])
-async def test_a_run_deleted_during_its_sample_ends_unbilled(
-    db: Session, answer: list[UsageSample] | Exception, *, at_final: bool
+async def test_a_run_deleted_during_its_sample_is_billed_once(
+    db: Session, answer: UsageSample | Exception, *, at_final: bool
 ) -> None:
     settings_override(
         mode="server", billing={"enabled": True, "default_monthly_credit": None}
     )
     run = _run(db)
     run_id = run.id
-    samples = [[], answer] if at_final else [answer]
-    fake = FakeComputeBackend([EXITED], usage_samples=samples)
+    worker = answer if isinstance(answer, Exception) else [answer]
+    samples = [worker, [_sample(40)]]
+    fake = FakeComputeBackend(
+        [EXITED], usage_samples=[[], *samples] if at_final else samples
+    )
+    deletes: list[int] = []
+
+    async def delete() -> None:
+        with new_session() as session:
+            row = session.get(Run, run_id)
+            await run_control.delete_run(session, editor_access(row.project), row)
 
     def delete_mid_sample(final: bool) -> None:  # noqa: FBT001 the hook is positional
-        if final is at_final:
-            delete_run(run_id)
+        if final is at_final and not deletes:
+            deletes.append(len(fake.usage_calls))
+            # The delete runs as the api would, on a loop of its own.
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pool.submit(asyncio.run, delete()).result()
 
     fake.on_usage = delete_mid_sample
     install_fake_backend(fake)
 
     assert await _execute(run) is None
 
-    assert fake.usage_calls[-1][2] is at_final
-    assert _rows(db) == []
+    assert deletes == [2 if at_final else 1]
+    assert [row.quantity for row in _rows(db)] == [Decimal(40)]
 
 
 async def test_a_worker_stop_during_the_final_sample_keeps_the_stop_stamp(

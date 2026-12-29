@@ -30,6 +30,9 @@ class _Scripted:
     def __init__(self, *items: str | ExecResult) -> None:
         self._items = items
 
+    def vm_cpus(self, job: str) -> int:
+        return 0
+
     async def stream(self, call: Call) -> AsyncGenerator[str | ExecResult]:
         for item in self._items:
             yield item
@@ -107,6 +110,9 @@ async def test_collect_stops_retaining_lines_past_the_cap_and_drains_to_the_resu
 
     class _Many:
         pixi = "pixi"
+
+        def vm_cpus(self, job: str) -> int:
+            return 0
 
         async def stream(self, call: Call) -> AsyncGenerator[str | ExecResult]:
             for i in range(100_000):

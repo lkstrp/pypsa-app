@@ -537,6 +537,7 @@ class ShellBackend:
             image_digest=report.image_digest if report else None,
             kvm_available=report.kvm_available if report else None,
             vm_cpus=report.vm_cpus if report else None,
+            call_cpus=report.call_cpus if report else None,
             vm_memory_mib=report.vm_memory_mib if report else None,
             max_vms=report.max_vms if report else None,
             host_memory_mib=report.host_memory_mib if report else None,

@@ -8,7 +8,11 @@ import httpx
 from pydantic import ValidationError
 
 from runner._control import Stream
-from runner._errors import RuntimeUnavailableError, TransportError
+from runner._errors import (
+    HostUnreachableError,
+    RuntimeUnavailableError,
+    TransportError,
+)
 from runner._models import (
     HealthResponse,
     JobCreate,
@@ -16,7 +20,7 @@ from runner._models import (
     TailResponse,
     UsageSample,
 )
-from runner.calls import Call, EnvRef, ExecResult
+from runner.calls import Call, EnvRef, ExecResult, JobClass
 from runner.exechost._wire import (
     RUNTIME_HEADER,
     STREAM_NO_RESULT,
@@ -32,6 +36,14 @@ _JOB_TIMEOUT = httpx.Timeout(10.0, read=30.0)
 # A call holds its response open for as long as the command runs.
 _CALL_TIMEOUT = httpx.Timeout(10.0, read=None)
 _HTTP_ERROR = 400
+# Raised before a request is sent.
+_CONNECT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+
+
+def _unreachable(exc: Exception) -> TransportError:
+    """Return the error for a request `httpx` could not complete."""
+    cls = HostUnreachableError if isinstance(exc, _CONNECT_ERRORS) else TransportError
+    return cls(f"exec host unreachable: {exc!r}")
 
 
 def _error_for(response: httpx.Response) -> Exception:
@@ -91,6 +103,7 @@ class ExecHostClient:
         self.image_digest: str | None = None
         self._expected_runtime = expected_runtime
         self._verified = False
+        self._call_cpus: dict[str, int] = {}
         headers = {"Authorization": f"Bearer {secret}"}
         if expected_runtime is not None:
             headers[RUNTIME_HEADER] = expected_runtime
@@ -113,8 +126,7 @@ class ExecHostClient:
             )
         except (httpx.TransportError, httpx.TimeoutException) as exc:
             self._verified = False
-            msg = f"exec host unreachable: {exc!r}"
-            raise TransportError(msg) from exc
+            raise _unreachable(exc) from exc
         if response.status_code >= _HTTP_ERROR:
             raise self._refusal(response)
         return response
@@ -142,6 +154,11 @@ class ExecHostClient:
                 raise RuntimeUnavailableError(msg)
             self._verified = True
         self.image_digest = health.image_digest
+        self._call_cpus = health.call_cpus or {}
+
+    def vm_cpus(self, job: JobClass) -> int:
+        """Return `job`'s VM CPU count as `start` last read it, 0 if unknown."""
+        return self._call_cpus.get(job, 0)
 
     async def _require_verified(self) -> None:
         if self._expected_runtime is not None and not self._verified:
@@ -226,8 +243,7 @@ class ExecHostClient:
                         return
         except (httpx.TransportError, httpx.TimeoutException) as exc:
             self._verified = False
-            msg = f"exec host unreachable: {exc!r}"
-            raise TransportError(msg) from exc
+            raise _unreachable(exc) from exc
         raise TransportError(STREAM_NO_RESULT)
 
     async def ensure_env(self, workdir: str) -> EnvRef:

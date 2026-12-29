@@ -261,6 +261,26 @@ def mark_done(db: Session, kind: JobKind, ref_id: uuid.UUID) -> bool:
     return bool(cast("CursorResult[Any]", result).rowcount)
 
 
+def hold_back(db: Session, kind: JobKind, ref_id: uuid.UUID, delay: timedelta) -> None:
+    """Keep the open job of ``(kind, ref_id)`` unclaimable for at least ``delay``.
+
+    A claimed job and one already waiting longer stay as they are. The caller commits.
+    """
+    until = db_now(delay)
+    db.execute(
+        update(Job)
+        .where(
+            Job.kind == kind,
+            Job.ref_id == ref_id,
+            Job.done_at.is_(None),
+            or_(Job.lease_until.is_(None), Job.lease_until <= db_now()),
+            or_(Job.run_after.is_(None), Job.run_after < until),
+        )
+        .values(run_after=until)
+        .execution_options(synchronize_session=False)
+    )
+
+
 def request_cancel(
     db: Session, kind: JobKind, ref_id: uuid.UUID, *, reason: str | None = None
 ) -> CancelTarget:

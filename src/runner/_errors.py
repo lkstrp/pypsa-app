@@ -15,6 +15,10 @@ class TransportError(RuntimeError):
     """
 
 
+class HostUnreachableError(TransportError):
+    """No connection to the exec host was made, so it never saw the request."""
+
+
 class JobNotFoundError(LookupError):
     """No control directory exists for this job id in this workdir."""
 

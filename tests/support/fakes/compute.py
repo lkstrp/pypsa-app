@@ -28,7 +28,12 @@ from pypsa_app.backend.services.runs.compute.resolve import resolver
 from runner._backend import ShellBackend
 from runner._config import RunnerConfig
 from runner._errors import TransportError
-from runner._models import HealthResponse, JobStatusResponse, TailResponse
+from runner._models import (
+    HealthResponse,
+    JobStatusResponse,
+    TailResponse,
+    UsageSample,
+)
 from tests.support.fakes.transport import FakeTransport
 
 if TYPE_CHECKING:
@@ -36,7 +41,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from runner._control import Stream
-    from runner._models import JobCreate, UsageSample
+    from runner._models import JobCreate
 
 __all__ = [
     "FakeComputeBackend",
@@ -45,11 +50,21 @@ __all__ = [
     "delete_run",
     "install_fake_backend",
     "install_in_process_backend",
+    "usage_answer",
 ]
 
 # The default `health()` answer, matching the fixed value every caller got
 # before `health_response` became settable.
 _DEFAULT_HEALTH = HealthResponse(status="ok", transport=True, runtime="unsafe-process")
+
+
+def usage_answer(seconds: float) -> list[UsageSample]:
+    """One `usage()` answer, a single job's cumulative core-seconds."""
+    return [
+        UsageSample(
+            job_id="j1", unit="core_second", quantity=seconds, watermark=seconds
+        )
+    ]
 
 
 class FakePullMirror(HubMirror):
@@ -120,6 +135,8 @@ class FakeComputeBackend:
     ``final`` when set, after the call is recorded and before it answers or raises,
     and ``usage()`` then yields once so a cancellation requested there lands.
 
+    ``delete()`` raises ``delete_error`` while it is set and records nothing then.
+
     ``deliver_proposal()`` records the call, runs ``on_proposal`` when set (so a
     test can sleep or inspect the database mid-settle), then answers
     ``proposal_state`` or raises it.
@@ -134,6 +151,7 @@ class FakeComputeBackend:
         *,
         shares_storage: bool = True,
         usage_samples: list[list[UsageSample] | Exception] = (),
+        delete_error: Exception | None = None,
     ) -> None:
         self._shares_storage = shares_storage
         self.usage_samples = list(usage_samples)
@@ -157,6 +175,7 @@ class FakeComputeBackend:
         self.created_at: list[float] = []
         self.cancelled: list[str] = []
         self.deleted: list[str] = []
+        self.delete_error = delete_error
         self.created_keep: list[list[str]] = []
         # What `deliver_proposal` answers or raises, and the calls it recorded.
         self.proposal_state: ProposalState | Exception = "none"
@@ -251,6 +270,8 @@ class FakeComputeBackend:
         return JobStatusResponse(job_id=job_id, state="exited", exit_code=None)
 
     async def delete(self, job_id: str, workdir: str) -> None:
+        if self.delete_error is not None:
+            raise self.delete_error
         self.events.append("delete")
         self.deleted.append(job_id)
 

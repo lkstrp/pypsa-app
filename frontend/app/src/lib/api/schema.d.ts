@@ -178,6 +178,9 @@ export interface paths {
         /**
          * Delete Run Admin
          * @description Delete any run (admin only), settling an active one CANCELLED first.
+         *
+         *     The row goes even when the run's final usage could not be recorded or the backend
+         *     could not remove the job.
          */
         delete: operations["delete_run_admin_api_v1_admin_runs__run_id__delete"];
         options?: never;
@@ -1111,6 +1114,10 @@ export interface paths {
          *
          *     A registered project's directory is the user's, so deleting one removes
          *     the rows and the app-owned `.pypsa-app/` inside it, nothing else.
+         *
+         *     Each run's final usage is recorded first. When that fails for a run, the
+         *     delete is refused with a 503 and the project stays, its live runs and turns
+         *     cancelled.
          */
         delete: operations["delete_project_api_v1_projects__project_id__delete"];
         options?: never;
@@ -1960,8 +1967,8 @@ export interface paths {
          * Delete Run
          * @description Delete a run: settle it CANCELLED if still active, then remove the row.
          *
-         *     A 503 leaves the row in place when the backend could not remove the job, so the
-         *     delete can be retried.
+         *     A 503 leaves the row in place when the run's final usage could not be recorded or
+         *     the backend could not remove the job, so the delete can be retried.
          */
         delete: operations["delete_run_api_v1_runs__run_id__delete"];
         options?: never;

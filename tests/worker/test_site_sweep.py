@@ -460,6 +460,7 @@ def test_a_kind_added_through_the_holder_is_resolved_metered_and_swept(
 
     sample = UsageSample(job_id="j1", unit="core_second", quantity=5, watermark=5)
     assert record_run_samples(db, run, [sample]) == 1
+    db.commit()
     entry = db.scalars(select(LedgerEntry)).one()
     assert (entry.meter, entry.resource) == (Meter.COMPUTE, "fake-resource")
 

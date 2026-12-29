@@ -14,8 +14,9 @@ from pypsa_app.backend.services.networks.reconcile import reconcile, settle_run_
 from pypsa_app.backend.services.projects.publish import request_publish
 from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.status import transition
+from pypsa_app.backend.services.runs.usage import sample_run
 from pypsa_app.backend.services.store.verify_evidence import Evidence, workdir_evidence
-from pypsa_app.worker.jobs._metering import _hand_over_meter, _record_usage
+from pypsa_app.worker.jobs._metering import _hand_over_meter
 from pypsa_app.worker.jobs._stopping import (
     WorkerStopping,
     _best_effort_cancel,
@@ -217,12 +218,12 @@ async def _epilogue(
             if stopped:
                 _stamp_stop(db, run, timing)
             try:
-                sampled = await _record_usage(
+                sampled = await sample_run(
                     db,
                     run,
                     backend,
-                    spec,
-                    timing=timing,
+                    str(spec.workdir),
+                    now=timing.now,
                     final=True,
                 )
             except (WorkerStopping, asyncio.CancelledError):

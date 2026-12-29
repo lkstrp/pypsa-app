@@ -9,16 +9,21 @@ import datetime as dt
 import uuid
 from typing import TYPE_CHECKING
 
+import pytest
 from sqlalchemy import func, select
 
+from pypsa_app.backend.database import new_session
+from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     AgentMessage,
     AgentMonitor,
     AgentRun,
     AgentSession,
+    ComputeBackendRow,
     Document,
     Job,
+    LedgerEntry,
     MessageStatus,
     NetworkSourceVerdict,
     Project,
@@ -27,6 +32,7 @@ from pypsa_app.backend.models import (
     Run,
     RunJob,
     RunJobStatus,
+    RunStatus,
     SourceOrigin,
     Study,
     StudyRun,
@@ -35,7 +41,13 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.services.projects import delete
 from pypsa_app.backend.services.projects.project import create_project
+from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.workdir.paths import project_dir
+from tests.support.fakes.compute import (
+    FakeComputeBackend,
+    install_fake_backend,
+    usage_answer,
+)
 from tests.support.settings import settings_override
 from tests.support.users import add_user, editor_access
 
@@ -165,3 +177,183 @@ async def test_delete_leaves_no_orphan_and_flags_the_live_turn(
     assert unheld is not None
     assert unheld.done_at is not None
     assert not root.exists()
+
+
+def _project_with_runs(
+    db: Session,
+    tmp_path: Path,
+    statuses: tuple[RunStatus, ...] = (RunStatus.RUNNING, RunStatus.COMPLETED),
+) -> tuple[Project, list[uuid.UUID]]:
+    """A project with one run per status, each owing a sample."""
+    settings_override(mode="server", app={"projects_root": str(tmp_path / "p")})
+    owner = add_user(db)
+    project = create_project(db, owner, "metered")
+    backend = ComputeBackendRow(name="slurm", type="slurm-ssh")
+    db.add(backend)
+    db.flush()
+    run_ids = []
+    for status in statuses:
+        kind = "run" if status == RunStatus.RUNNING else "meter"
+        run = Run(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            backend_id=backend.id,
+            user_id=owner.id,
+            workflow="wf",
+            status=status,
+        )
+        db.add(run)
+        queue.enqueue(db, kind, run.id, group_key=f"run:{run.id}")
+        run_ids.append(run.id)
+    db.commit()
+    for run_id in run_ids:
+        console.append(run_id, "started\n")
+    return project, run_ids
+
+
+async def _delete(db: Session, project: Project) -> None:
+    access = editor_access(project, role=ProjectRole.OWNER)
+    await delete.delete_project(db, access)
+    db.expire_all()
+
+
+def _ledger(db: Session) -> dict[str, tuple[float, uuid.UUID | None]]:
+    return {
+        row.source_id: (float(row.quantity), row.project_id)
+        for row in db.scalars(select(LedgerEntry))
+    }
+
+
+async def test_delete_bills_the_runs_that_still_owe_a_sample(
+    engine_db: Session, tmp_path: Path
+) -> None:
+    db = engine_db
+    install_fake_backend(FakeComputeBackend(usage_samples=[usage_answer(30)]))
+    project, run_ids = _project_with_runs(db, tmp_path)
+    pid = project.id
+
+    await _delete(db, project)
+
+    assert _ledger(db) == {str(run_id): (30, None) for run_id in run_ids}
+    assert _count(db, Project, Project.id, pid) == 0
+
+
+@pytest.mark.parametrize("during", ["sampling", "release"])
+async def test_a_run_launched_during_the_delete_is_billed_too(
+    engine_db: Session, tmp_path: Path, during: str
+) -> None:
+    db = engine_db
+
+    class _HookedDelete(FakeComputeBackend):
+        async def delete(self, job_id: str, workdir: str) -> None:
+            await super().delete(job_id, workdir)
+            if during == "release" and len(self.deleted) == 1:
+                launch()
+
+    fake = install_fake_backend(_HookedDelete(usage_samples=[usage_answer(30)]))
+    project, run_ids = _project_with_runs(db, tmp_path, (RunStatus.RUNNING,))
+    first = db.get(Run, run_ids[0])
+    assert first is not None
+    late = Run(
+        id=uuid.uuid4(),
+        project_id=project.id,
+        backend_id=first.backend_id,
+        user_id=first.user_id,
+        workflow="wf",
+        status=RunStatus.RUNNING,
+    )
+    late_id = late.id
+    db.commit()
+
+    def launch() -> None:
+        with new_session() as other:
+            other.add(late)
+            queue.enqueue(other, "run", late_id, group_key=f"run:{late_id}")
+            other.commit()
+
+    def launch_once(_final: bool) -> None:  # noqa: FBT001 the hook is positional
+        fake.on_usage = None
+        launch()
+
+    if during == "sampling":
+        fake.on_usage = launch_once
+
+    await _delete(db, project)
+
+    assert _ledger(db) == {str(run_id): (30, None) for run_id in (*run_ids, late_id)}
+    assert sorted(fake.deleted) == sorted(map(str, (*run_ids, late_id)))
+
+
+async def test_a_failing_sample_refuses_the_delete_and_removes_nothing(
+    engine_db: Session, tmp_path: Path
+) -> None:
+    db = engine_db
+    fake = install_fake_backend(
+        FakeComputeBackend(usage_samples=[usage_answer(30), RuntimeError("sacct down")])
+    )
+    project, run_ids = _project_with_runs(db, tmp_path)
+    pid = project.id
+    root = project_dir(project)
+
+    with pytest.raises(UnavailableError, match="final usage could not be recorded"):
+        await _delete(db, project)
+    db.expire_all()
+
+    assert _count(db, Project, Project.id, pid) == 1
+    assert root.is_dir()
+    for run_id, status in zip(
+        run_ids, (RunStatus.CANCELLED, RunStatus.COMPLETED), strict=True
+    ):
+        run = db.get(Run, run_id)
+        assert run is not None
+        assert run.status == status
+        assert console.local_path(run_id).exists()
+    assert fake.deleted == []
+
+
+@pytest.mark.parametrize(
+    "samples",
+    [
+        [RuntimeError("sacct down")],
+        [RuntimeError("sacct down"), usage_answer(30)],
+    ],
+    ids=["every-sample-fails", "one-sample-fails"],
+)
+async def test_a_refused_delete_still_cancels_every_live_run(
+    engine_db: Session, tmp_path: Path, samples: list
+) -> None:
+    db = engine_db
+    fake = install_fake_backend(FakeComputeBackend(usage_samples=samples))
+    project, run_ids = _project_with_runs(db, tmp_path, (RunStatus.RUNNING,) * 3)
+    pid = project.id
+
+    with pytest.raises(UnavailableError) as refusal:
+        await _delete(db, project)
+    db.expire_all()
+
+    assert refusal.value.status_code == 503
+    assert _count(db, Project, Project.id, pid) == 1
+    for run_id in run_ids:
+        run = db.get(Run, run_id)
+        assert run is not None
+        assert run.status == RunStatus.CANCELLED
+        assert console.local_path(run_id).exists()
+    assert len(fake.usage_calls) == 3
+    assert fake.deleted == []
+
+
+async def test_a_backend_that_cannot_remove_a_job_does_not_block_the_delete(
+    engine_db: Session, tmp_path: Path
+) -> None:
+    db = engine_db
+    install_fake_backend(
+        FakeComputeBackend(
+            usage_samples=[usage_answer(30)], delete_error=RuntimeError("backend down")
+        )
+    )
+    project, _ = _project_with_runs(db, tmp_path)
+    pid = project.id
+
+    await _delete(db, project)
+
+    assert _count(db, Project, Project.id, pid) == 0

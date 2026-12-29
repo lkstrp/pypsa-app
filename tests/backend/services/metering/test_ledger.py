@@ -1,5 +1,6 @@
 """The usage ledger, append-only rows, idempotent samples, balance and usage queries."""
 
+import logging
 import threading
 import uuid
 from datetime import timedelta
@@ -7,6 +8,7 @@ from decimal import Decimal
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.database import new_session
@@ -278,3 +280,75 @@ def test_cost_without_rows_is_zero(db: Session) -> None:
     for cost in (session_cost(db, session.id), run_cost(db, "none")):
         assert cost.amount == 0
         assert cost.unpriced == []
+
+
+def _deleted_project_id(db: Session, user) -> uuid.UUID:
+    project = add_project(db, user)
+    project_id = project.id
+    db.delete(project)
+    db.commit()
+    return project_id
+
+
+def test_usage_of_a_deleted_project_charges_the_user(db: Session) -> None:
+    user = add_user(db)
+    project_id = _deleted_project_id(db, user)
+    _usage(db, user, project_id=project_id)
+    got = db.scalars(select(LedgerEntry)).one()
+    assert (got.user_id, got.project_id) == (user.id, None)
+    assert (got.quantity, got.amount) == (1000, -2500)
+
+
+def test_usage_write_is_left_to_the_callers_commit(db: Session) -> None:
+    user = add_user(db)
+    record_usage(
+        db,
+        user_id=user.id,
+        project_id=None,
+        meter=Meter.LLM,
+        resource="m1",
+        unit="token",
+        quantity=Decimal(1),
+        unit_price=Decimal(1),
+        source_kind="message",
+        source_id="m",
+    )
+    db.rollback()
+    assert db.scalars(select(LedgerEntry)).all() == []
+
+
+def test_a_refused_sample_writes_nothing_and_logs_the_run(
+    db: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    row = record_sample(
+        db,
+        user_id=uuid.uuid4(),
+        project_id=None,
+        meter=Meter.COMPUTE,
+        resource="slurm",
+        unit="core_second",
+        unit_price=Decimal(2),
+        source_kind="run",
+        source_id="r-refused",
+        source_part="job1",
+        quantity=Decimal(1),
+        watermark=Decimal(1),
+    )
+    assert row is None
+    assert db.scalars(select(LedgerEntry)).all() == []
+    (record,) = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert "r-refused" in record.getMessage()
+    assert "job1" in record.getMessage()
+    assert record.exc_info
+
+
+@pytest.mark.parametrize("project", ["none", "existing", "deleted"])
+def test_usage_of_an_unknown_user_raises(db: Session, project: str) -> None:
+    owner = add_user(db)
+    project_id = {
+        "none": lambda: None,
+        "existing": lambda: add_project(db, owner).id,
+        "deleted": lambda: _deleted_project_id(db, owner),
+    }[project]()
+    with pytest.raises(IntegrityError):
+        _usage(db, owner, user_id=uuid.uuid4(), project_id=project_id)
