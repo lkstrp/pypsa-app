@@ -29,8 +29,9 @@ import type { Mark } from "@tiptap/core"
 import { PluginKey } from "@tiptap/pm/state"
 import type { Transaction } from "@tiptap/pm/state"
 import { Markdown } from "@tiptap/markdown"
+import { Lexer, type marked } from "marked"
 import { Placeholder } from "@tiptap/extensions"
-import { TableKit } from "@tiptap/extension-table"
+import { preprocessTablePipes, Table, TableKit } from "@tiptap/extension-table"
 import { StarterKit } from "@tiptap/starter-kit"
 import { ReactRenderer } from "@tiptap/react"
 import Suggestion, {
@@ -55,8 +56,11 @@ import { reportMathExtensions } from "./math-node"
 import { numericColumns } from "./numeric-columns"
 import { OpaqueBlock } from "./opaque-block"
 import { keepMarkedOpaqueWhole, OpaqueInline } from "./opaque-inline"
+import { opensOrderedList } from "./ordered-list-tokenizer"
+import { blockScope, opensTable, reportMarked } from "./report-marked"
 import { RowContainer } from "./row-node"
 import { TableDirective } from "./table-directive-node"
+import { inlineStart, lineAt, neverStarts } from "./tokenizer-start"
 
 function writeLinkDestination(link: Mark): Mark {
   return link.extend({
@@ -66,14 +70,93 @@ function writeLinkDestination(link: Mark): Mark {
   })
 }
 
+const underlineStart = inlineStart(/\+\+/)
+
+function boundUnderlineStart(underline: Mark): Mark {
+  return underline.extend({
+    markdownTokenizer: { ...underline.config.markdownTokenizer!, start: underlineStart },
+  })
+}
+
 // Bold, italic, strike, link and the rest keep a span holding math or a chip whole.
 const ReportStarterKit = StarterKit.extend({
   addExtensions() {
     return (this.parent?.() ?? []).map((ext) => {
       if (ext.type !== "mark") return ext
-      const mark = keepMarkedOpaqueWhole(ext as Mark)
+      const bounded = ext.name === "underline" ? boundUnderlineStart(ext as Mark) : (ext as Mark)
+      const mark = keepMarkedOpaqueWhole(bounded)
       return mark.name === "link" ? writeLinkDestination(mark) : mark
     })
+  },
+})
+
+const DELIMITER_ROW = /^[ \t|:]*-[ \t|:-]*$/
+/** A line that a quote or a bullet list takes before the table rule. */
+const QUOTE_OR_BULLET = /^ {0,3}(?:>|[-+*][ \t]+\S)/
+const stockTable = Table.config.markdownTokenizer!
+/** Set while two lines are lexed to see what takes them, which would reenter this tokenizer. */
+let tryingHeader = false
+
+/**
+ * The stock table tokenizer splits all the source it is given at every block, so it only gets
+ * the text marked reads as a table.
+ */
+const tableTokenizer: typeof stockTable = {
+  ...stockTable,
+  // marked ends a paragraph before a table itself.
+  start: neverStarts,
+  tokenize(src, tokens, lexer) {
+    if (tryingHeader) return undefined
+    const header = lineAt(src, 0)
+    const delimiter = lineAt(src, header.length + 1)
+    if (!delimiter.includes("|") || !DELIMITER_ROW.test(delimiter)) return undefined
+    // Lexing these below would read all the nesting under them, once more at every level.
+    if (QUOTE_OR_BULLET.test(header) || opensOrderedList(header)) return undefined
+    // The stock tokenizer escapes the pipes in code spans before it counts cells.
+    if (!opensTable(src, preprocessTablePipes)) return undefined
+    const { queued, tokens: read } = blockScope() ?? {}
+    const before = queued?.length ?? 0
+    // Another rule, such as a link definition, may take the header line, and the body rule does not
+    // stop there.
+    const lines = preprocessTablePipes(`${header}\n${delimiter}`)
+    const links = read?.links
+    // A definition the trial reads may be paragraph text in the report.
+    if (read) read.links = {}
+    tryingHeader = true
+    let first: string | undefined
+    try {
+      first = lexer.blockTokens!(lines)[0]?.type
+    } finally {
+      tryingHeader = false
+      if (queued) queued.length = before
+      if (read && links) read.links = links
+    }
+    if (first !== "table") return undefined
+    const table = Lexer.rules.block.gfm.table.exec(src)
+    if (!table) return undefined
+    const token = stockTable.tokenize(table[0], tokens, lexer)
+    // marked writes a continued paragraph into the last queued entry, which a failed trial must drop.
+    if (!token && queued) queued.length = before
+    return token
+  },
+}
+
+const ReportTableKit = TableKit.extend({
+  addExtensions() {
+    return (this.parent?.() ?? []).map((ext) =>
+      ext.name === "table"
+        ? (ext as typeof Table).extend({
+            markdownTokenizer: tableTokenizer,
+            // The stock cell renderer trims each line with a pattern that is quadratic on a long
+            // space run, and collapses the runs after.
+            renderMarkdown(node, helpers, context) {
+              const renderChildren: typeof helpers.renderChildren = (nodes, separator) =>
+                helpers.renderChildren(nodes, separator).replace(/[ \t]+/g, " ")
+              return this.parent?.(node, { ...helpers, renderChildren }, context) ?? ""
+            },
+          })
+        : ext,
+    )
   },
 })
 
@@ -99,7 +182,7 @@ export function reportExtensions(
     ReportOrderedList,
     CodeHighlight,
     ReportHighlight,
-    TableKit,
+    ReportTableKit,
     numericColumns(),
     ReportTaskList,
     // The library's node view never sets `data-type` on the `li`, which the CSS and e2e selectors need.
@@ -118,7 +201,8 @@ export function reportExtensions(
     math.inlineMath,
     math.mathEdit,
     OpaqueInline,
-    Markdown,
+    // An instance of its own, or every editor adds its tokenizers to the shared global one.
+    Markdown.configure({ marked: reportMarked() as unknown as typeof marked }),
     AgentCaret,
     Placeholder.configure({ placeholder: opts.placeholder }),
     ...(opts.slashMenu ? [SlashCommand.configure({ projectId: opts.projectId })] : []),

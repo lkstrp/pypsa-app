@@ -38,6 +38,41 @@ describe("opaque inline", () => {
     expect(countInline(md)).toBeGreaterThan(0)
   })
 
+  const long = "x".repeat(3_000)
+  it.each([
+    ["an inline comment", `a <!-- ${long} --> b`],
+    ["a data: image tag", `a <img src="data:image/png;base64,${long}"> b`],
+    ["a tag with a title", `a <span title="${long}">t</span> b`],
+    ["inline display math", `a $$${long}$$ b`],
+  ])("saves %s of 3,000 characters back unchanged", (_label, md) => {
+    expect(roundtrip(md)).toBe(md)
+  })
+
+  it("claims long display math whole, so the dollars after it do not pair up", () => {
+    const md = `a $$${long}$$e$ f`
+    expect(countInline(md)).toBe(1)
+    expect(roundtrip(md)).toBe(md)
+  })
+
+  it("keeps a long comment that follows unclosed tags", () => {
+    const comment = `<!-- ${long} -->`
+    expect(roundtrip(`${"a <b c ".repeat(40)}${comment} d`)).toContain(`${comment} d`)
+  })
+
+  it.each([
+    ["inequalities", "a<b, "],
+    ["unclosed instructions", "a <? "],
+  ])("keeps a data: image that follows 64 %s", (_label, text) => {
+    const image = `<img src="data:image/png;base64,${long}">`
+    expect(roundtrip(`${text.repeat(64)}${image} d`)).toContain(`${image} d`)
+  })
+
+  it.each(["a<b, ", "a <? "])("keeps an element holding many %j whole", (text) => {
+    const md = `see <u>${text.repeat(20)}c</u> end`
+    expect(countInline(md)).toBe(1)
+    expect(roundtrip(md)).toBe(md)
+  })
+
   it.each(BLOCK_HTML)("round trips %s on its own line byte-identical", (md) => {
     expect(roundtrip(md)).toBe(md)
   })

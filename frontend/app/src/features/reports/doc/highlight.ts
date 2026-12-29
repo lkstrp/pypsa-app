@@ -1,6 +1,6 @@
 /**
  * Syntax highlighting for every code block, as inline decorations over shiki tokens carrying
- * both theme colors. A block renders plain until its grammar loads, then every block refreshes.
+ * both theme colors. A block renders plain until its grammar loads, then its blocks refresh.
  */
 import { Extension } from "@tiptap/core"
 import type { Node as PMNode } from "@tiptap/pm/model"
@@ -17,10 +17,12 @@ const CODE_BLOCK = "codeBlock"
 
 const key = new PluginKey<DecorationSet>("codeHighlight")
 
+/** How long loaded grammars collect before one refresh decorates their blocks. */
+const REFRESH_DELAY_MS = 50
+
 let highlighter: HighlighterCore | null = null
 let highlighterLoad: Promise<HighlighterCore> | null = null
-const languageLoads = new Map<string, Promise<void>>()
-const failedLanguages = new Set<string>()
+const languageLoads = new Map<string, Promise<boolean>>()
 
 function loadHighlighter(): Promise<HighlighterCore> {
   highlighterLoad ??= createHighlighterCore({
@@ -31,18 +33,15 @@ function loadHighlighter(): Promise<HighlighterCore> {
   return highlighterLoad
 }
 
-function loadLanguage(lang: string): Promise<void> {
+function loadLanguage(lang: string): Promise<boolean> {
   let load = languageLoads.get(lang)
   if (!load) {
     const grammar = bundledLanguages[lang as keyof typeof bundledLanguages]
-    // Marked failed when still not loaded, else its refresh would request it forever.
     load = (grammar ? loadHighlighter().then((h) => h.loadLanguage(grammar)) : Promise.resolve())
       .catch((error: unknown) => {
         console.warn(`code highlighting: failed to load ${lang}`, error)
       })
-      .then(() => {
-        if (!highlighter?.getLoadedLanguages().includes(lang)) failedLanguages.add(lang)
-      })
+      .then(() => highlighter?.getLoadedLanguages().includes(lang) ?? false)
     languageLoads.set(lang, load)
   }
   return load
@@ -58,7 +57,7 @@ export function highlightLanguage(language: string | null | undefined): string |
 
 /** Decorations for one code block at `pos`, or null when its grammar is not loaded yet. */
 function blockDecorations(node: PMNode, pos: number, lang: string | null): Decoration[] | null {
-  if (!lang || failedLanguages.has(lang)) return []
+  if (!lang) return []
   if (!highlighter?.getLoadedLanguages().includes(lang)) return null
   const { tokens } = highlighter.codeToTokens(node.textContent, {
     lang,
@@ -93,99 +92,142 @@ function touchedRanges(tr: Transaction): [number, number][] {
   return ranges
 }
 
-export const CodeHighlight = Extension.create({
+interface CodeHighlightOptions {
+  /** Resolves true when the language's grammar is usable. */
+  loadLanguage: (lang: string) => Promise<boolean>
+}
+
+/** Per editor, since a remount builds new plugins over the old plugin state. */
+interface CodeHighlightStorage {
+  /** Languages met before their grammar loaded, drained by the view hook. */
+  pending: Set<string>
+  requested: Set<string>
+  /** Loaded grammars whose blocks still await a refresh. */
+  loaded: Set<string>
+  view: EditorView | null
+  timer: ReturnType<typeof setTimeout> | undefined
+}
+
+export const CodeHighlight = Extension.create<CodeHighlightOptions, CodeHighlightStorage>({
   name: "codeHighlight",
 
-  addProseMirrorPlugins() {
-    // Languages this editor met before their grammar loaded, drained by the view hook.
-    const pending = new Set<string>()
+  addOptions() {
+    return { loadLanguage }
+  },
 
+  addStorage() {
+    return {
+      pending: new Set(),
+      requested: new Set(),
+      loaded: new Set(),
+      view: null,
+      timer: undefined,
+    }
+  },
+
+  addProseMirrorPlugins() {
+    const { loadLanguage } = this.options
+    const store = this.storage
+    const { pending, requested, loaded } = store
+
+    const refresh = () => {
+      store.timer = undefined
+      const langs = [...loaded]
+      loaded.clear()
+      store.view?.dispatch(store.view.state.tr.setMeta(key, { refresh: langs }))
+    }
+    const schedule = () => {
+      if (store.view && loaded.size) store.timer ??= setTimeout(refresh, REFRESH_DELAY_MS)
+    }
+    const drain = () => {
+      for (const lang of pending) {
+        if (requested.has(lang)) continue
+        requested.add(lang)
+        void loadLanguage(lang).then((usable) => {
+          if (!usable) return
+          loaded.add(lang)
+          schedule()
+        })
+      }
+      pending.clear()
+    }
+
+    /** Redecorates `blocks` in one go, since each change to a set walks the whole document. */
     const decorate = (
       set: DecorationSet,
       doc: PMNode,
-      node: PMNode,
-      pos: number,
+      blocks: Map<number, PMNode>,
     ): DecorationSet => {
-      const lang = highlightLanguage(node.attrs.language as string | null)
-      const stale = set.find(pos, pos + node.nodeSize)
-      const next = blockDecorations(node, pos, lang)
-      if (next === null && lang) pending.add(lang)
-      return set.remove(stale).add(doc, next ?? [])
+      const stale: Decoration[] = []
+      const fresh: Decoration[] = []
+      for (const [pos, node] of blocks) {
+        const lang = highlightLanguage(node.attrs.language as string | null)
+        for (const old of set.find(pos, pos + node.nodeSize)) stale.push(old)
+        const next = blockDecorations(node, pos, lang)
+        if (next === null && lang) pending.add(lang)
+        for (const decoration of next ?? []) fresh.push(decoration)
+      }
+      return set.remove(stale).add(doc, fresh)
     }
 
-    const decorateAll = (doc: PMNode): DecorationSet => {
-      let set = DecorationSet.empty
+    /** Decorates the plain blocks of `doc`, those in `only` if given. */
+    const decoratePlain = (
+      doc: PMNode,
+      set = DecorationSet.empty,
+      only?: Set<string>,
+    ): DecorationSet => {
+      const blocks = new Map<number, PMNode>()
+      // Both the decorations and the walk are in document order.
+      const present = set.find()
+      let next = 0
       doc.descendants((node, pos) => {
         if (node.type.name !== CODE_BLOCK) return true
-        set = decorate(set, doc, node, pos)
+        while (next < present.length && present[next].from < pos) next += 1
+        const isPlain = next === present.length || present[next].from >= pos + node.nodeSize
+        const lang = highlightLanguage(node.attrs.language as string | null)
+        if (isPlain && (!only || only.has(lang ?? ""))) blocks.set(pos, node)
         return false
       })
-      return set
+      return decorate(set, doc, blocks)
     }
 
     return [
       new Plugin<DecorationSet>({
         key,
         state: {
-          init: (_config, state) => decorateAll(state.doc),
+          init: (_config, state) => decoratePlain(state.doc),
           apply: (tr, set) => {
-            if ((tr.getMeta(key) as { refresh?: boolean } | undefined)?.refresh)
-              return decorateAll(tr.doc)
+            const meta = tr.getMeta(key) as { refresh: string[] } | undefined
+            if (meta) return decoratePlain(tr.doc, set, new Set(meta.refresh))
             if (!tr.docChanged) return set
-            let next = set.map(tr.mapping, tr.doc)
-            const seen = new Set<number>()
+            const blocks = new Map<number, PMNode>()
             for (const [from, to] of touchedRanges(tr)) {
               tr.doc.nodesBetween(
                 Math.max(0, from),
                 Math.min(to, tr.doc.content.size),
                 (node, pos) => {
                   if (node.type.name !== CODE_BLOCK) return true
-                  if (!seen.has(pos)) {
-                    seen.add(pos)
-                    next = decorate(next, tr.doc, node, pos)
-                  }
+                  blocks.set(pos, node)
                   return false
                 },
               )
             }
-            return next
+            return decorate(set.map(tr.mapping, tr.doc), tr.doc, blocks)
           },
         },
         props: {
           decorations: (state) => key.getState(state),
         },
         view: (editorView: EditorView) => {
-          let destroyed = false
-          const request = (langs: Iterable<string>) => {
-            for (const lang of langs) {
-              void loadLanguage(lang).then(() => {
-                if (destroyed) return
-                editorView.dispatch(editorView.state.tr.setMeta(key, { refresh: true }))
-              })
-            }
-          }
-          const drain = () => {
-            const langs = [...pending]
-            pending.clear()
-            request(langs)
-          }
-          // A reconfigure re-creates this view over the old state, so a load the
-          // destroyed view dropped is requested again for every language in the doc.
-          const inDoc = new Set<string>()
-          editorView.state.doc.descendants((node) => {
-            const lang =
-              node.type.name === CODE_BLOCK
-                ? highlightLanguage(node.attrs.language as string | null)
-                : null
-            if (lang) inDoc.add(lang)
-            return !node.isTextblock
-          })
-          pending.clear()
-          request(inDoc)
+          store.view = editorView
+          drain()
+          schedule()
           return {
             update: drain,
             destroy: () => {
-              destroyed = true
+              store.view = null
+              clearTimeout(store.timer)
+              store.timer = undefined
             },
           }
         },

@@ -50,7 +50,7 @@
     "katex": "^0.16.47",
     "lucide-react": "^1.51.0",
     "maplibre-gl": "^6.10.0",
-    "marked": "^18.4.0",
+    "marked": "17.0.6",
     "openapi-fetch": "^0.17.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",

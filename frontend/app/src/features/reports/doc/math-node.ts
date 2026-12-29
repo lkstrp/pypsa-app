@@ -4,6 +4,7 @@ import { BlockMath, InlineMath } from "@tiptap/extension-mathematics"
 import "katex/dist/katex.min.css"
 import { backspaceDeletesAtom } from "./inline-atom"
 import { opaqueToken } from "./opaque-block"
+import { blockStart, inlineStart } from "./tokenizer-start"
 
 /** Refuses `\href` and `\url`, caps sizes such as `\rule` at 20em, and draws bad LaTeX as `span.katex-error` instead of throwing. */
 export const KATEX_OPTIONS = { trust: false, throwOnError: false, maxSize: 20 }
@@ -41,7 +42,7 @@ const ReportInlineMath = InlineMath.configure({
   markdownTokenizer: {
     name: "inlineMath",
     level: "inline",
-    start: (src: string) => src.search(/\$/),
+    start: inlineStart(/\$/),
     tokenize: (src: string) => {
       const raw = INLINE_MATH.exec(src)?.[0]
       if (!raw) return undefined
@@ -70,11 +71,7 @@ const ReportBlockMath = BlockMath.configure({
   markdownTokenizer: {
     name: "blockMath",
     level: "block",
-    // marked already passes `src.slice(1)`, so a line start is a match after a newline.
-    start: (src: string) => {
-      const match = /(?<=\n)\$\$/.exec(src)
-      return match ? match.index : -1
-    },
+    start: blockStart(/\$\$[ \t]*\n/),
     tokenize: (src: string) => {
       const raw = BLOCK_MATH.exec(src)?.[0]
       if (!raw) return undefined

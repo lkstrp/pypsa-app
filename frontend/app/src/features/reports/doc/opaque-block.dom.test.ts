@@ -18,6 +18,9 @@ describe("opaque block", () => {
     ["a single-line comment", "<!-- refs: targets.csv abc -->"],
     ["a three-line comment", "<!-- one\ntwo\nthree -->"],
     ["a div block", "<div>\nhello\n</div>"],
+    ["an indented div block", "Before.\n\n <div>\n   hello\n </div>"],
+    ["an indented comment", "Before.\n\n   <!-- note -->\n\nAfter."],
+    ["an indented line break in a list item", "- a\n\n   <br>"],
     ["a script block", "<script>window.__pwned = true</script>"],
     ["a block between prose", "Before.\n\n<!-- note -->\n\nAfter."],
     ["a footnote definition", "[^1]: The source."],
@@ -44,6 +47,16 @@ describe("opaque block", () => {
     expect(editor.getJSON().content?.map((n) => n.type)).toEqual(["paragraph", "blockMath"])
     editor.destroy()
   })
+
+  it.each(["a\n  <br>\nb **c**", "a\n   <span>b</span>\nc", "a\n  </b>\nb *c*"])(
+    "keeps %j one paragraph",
+    (md) => {
+      const editor = newReportEditor({ content: md, editable: true })
+      expect(editor.getJSON().content?.map((n) => n.type)).toEqual(["paragraph"])
+      expect(editorMarkdown(editor)).toBe(md)
+      editor.destroy()
+    },
+  )
 
   it("does not claim an unclosed $$ line", () => {
     const md = "$$\nx_i\n\nA later paragraph.\n\n- item"

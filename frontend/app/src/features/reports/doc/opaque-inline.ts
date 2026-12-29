@@ -12,6 +12,8 @@ import { ReactNodeViewRenderer } from "@tiptap/react"
 import { backspaceDeletesAtom } from "./inline-atom"
 import { OpaqueInlineView } from "../OpaqueInlineView"
 import { INLINE_DISPLAY_MATH } from "./math-node"
+import { inlineScope } from "./report-marked"
+import { inlineStart } from "./tokenizer-start"
 
 export const OPAQUE_INLINE_NAME = "opaqueInline"
 
@@ -34,14 +36,31 @@ function tagAt(src: string): string | undefined {
   return INLINE_TAG.exec(src)?.[0]
 }
 
-// How far the close tag is looked for. Each `<` on a line runs this scan, so an unbounded one is
-// quadratic on a line of unclosed tags. An element past the cap is kept as its separate tags.
+/**
+ * What reads to the end of the source when it is unclosed, group 1 its kind. An element tag needs
+ * no entry, as it ends at the first `<` outside a quoted value and so few of them can overlap.
+ */
+const FAR_OPENER = /^<(\?|!--|!\[CDATA\[|!(?=[a-zA-Z]+\s))/
+
+/**
+ * The tag at the start of `src` however long, so that a `data:` image survives a save. `missed`
+ * holds the kinds found unclosed earlier in the same text, which no later opener can close either.
+ */
+function longTagAt(src: string, missed: Set<string>): string | undefined {
+  const kind = FAR_OPENER.exec(src)?.[1]
+  if (kind && missed.has(kind)) return undefined
+  const tag = tagAt(src)
+  if (kind && !tag) missed.add(kind)
+  return tag
+}
+
+// Claims run at every inline step, so an unbounded read is quadratic on a line of unclosed openers.
 const MAX_SCAN_CHARS = 2000
 const MAX_SCAN_TAGS = 64
 
 /** An element open to close on one line (nested same-name tags counted), else a single tag. */
 function claimHtml(src: string): string | undefined {
-  const tag = tagAt(src)
+  const tag = longTagAt(src, inlineScope().missed)
   if (!tag) return undefined
   const head = TAG_NAME.exec(tag)
   if (!head || head[1] || tag.endsWith("/>")) return tag
@@ -53,8 +72,9 @@ function claimHtml(src: string): string | undefined {
   const line = eol === -1 ? window : window.slice(0, eol)
   let depth = 1
   let i = tag.length
+  const missed = new Set<string>()
   for (let seen = 0; seen < MAX_SCAN_TAGS && (i = line.indexOf("<", i)) !== -1; seen++) {
-    const next = tagAt(line.slice(i))
+    const next = longTagAt(line.slice(i), missed)
     const m = next && TAG_NAME.exec(next)
     if (next && m && m[2].toLowerCase() === name) {
       if (m[1]) {
@@ -89,18 +109,28 @@ export function opensEquals(src: string): boolean {
   return STRICT_HIGHLIGHT.test(src) || claimEquals(src) !== undefined
 }
 
-// A non-empty label with no whitespace or `]`.
-const FOOTNOTE_REF = /^\[\^([^\]\s]+)\]/
+const LABEL_END = /[\]\s]/g
+
+/** `[^label]`, the label non-empty with no whitespace or `]`. */
+function claimFootnote(src: string): string | undefined {
+  if (!src.startsWith("[^")) return undefined
+  const head = src.slice(0, MAX_SCAN_CHARS)
+  // A pattern for the whole reference would backtrack over an unclosed label.
+  LABEL_END.lastIndex = 2
+  const end = LABEL_END.exec(head)
+  return end && end[0] === "]" && end.index > 2 ? head.slice(0, end.index + 1) : undefined
+}
 
 /** What a claim takes, so its chip can pick a look. */
 export type InlineKind = "doubleDollar" | "html" | "equals" | "footnoteRef"
 
 /** Ordered, first claim wins. */
 const INLINE_CLAIMS: { kind: InlineKind; claim: InlineClaim }[] = [
+  // Uncapped, as its body stops at the next `$` and a cut one would re-pair the dollars after it.
   { kind: "doubleDollar", claim: claimMatch(INLINE_DISPLAY_MATH) },
   { kind: "html", claim: claimHtml },
   { kind: "equals", claim: claimEquals },
-  { kind: "footnoteRef", claim: claimMatch(FOOTNOTE_REF) },
+  { kind: "footnoteRef", claim: claimFootnote },
 ]
 
 // Every character a claim can start with.
@@ -116,16 +146,14 @@ export function inlineKind(raw: string): InlineKind | undefined {
 
 /** The label of a footnote reference, `1` for `[^1]`. */
 export function footnoteLabel(raw: string): string | undefined {
-  return FOOTNOTE_REF.exec(raw)?.[1]
+  return claimFootnote(raw)?.slice(2, -1)
 }
 
 export const opaqueInlineTokenizer: MarkdownTokenizer = {
   name: OPAQUE_INLINE_NAME,
   level: "inline",
 
-  start(src: string) {
-    return src.search(CLAIM_START)
-  },
+  start: inlineStart(CLAIM_START),
 
   tokenize(src: string): MarkdownToken | undefined {
     for (const { claim } of INLINE_CLAIMS) {

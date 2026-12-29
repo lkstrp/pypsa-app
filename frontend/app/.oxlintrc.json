@@ -135,6 +135,13 @@
       }
     },
     {
+      // Each report tokenizer bounds its own scan.
+      "files": ["**/features/reports/doc/**"],
+      "rules": {
+        "design/tokenizer-start": "error"
+      }
+    },
+    {
       // Layering: lib and workspace sit below features.
       "files": ["**/lib/**", "**/workspace/**"],
       "rules": {
@@ -249,6 +256,7 @@
       "rules": {
         "typescript/consistent-type-imports": "off",
         "eslint/no-restricted-imports": "off",
+        "design/tokenizer-start": "off",
         "design/banned-classes": "off",
         "design/focus-pairing": "off",
         "design/cta-copy": "off"

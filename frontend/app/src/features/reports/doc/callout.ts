@@ -7,6 +7,7 @@
  */
 import { mergeAttributes, Node } from "@tiptap/core"
 import type { MarkdownToken, MarkdownTokenizer } from "@tiptap/core"
+import { blockStart } from "./tokenizer-start"
 
 export const CALLOUT_NAME = "calloutNode"
 
@@ -99,44 +100,35 @@ const CALLOUT_ICON_ATTRS = {
   "aria-hidden": "true",
 }
 
-const MARKER = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/i
+/** A first line holding the alert marker alone. */
+const MARKER = /^>[^\S\n]?\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][^\S\n]*(?![^\n])/i
 
 const calloutTokenizer: MarkdownTokenizer = {
   name: CALLOUT_NAME,
   level: "block",
 
-  start(src: string) {
-    const match = /^>\s?\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/im.exec(src.slice(1))
-    return match ? match.index + 1 : -1
-  },
+  start: blockStart(/>\s?\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/i),
 
   tokenize(src: string, _tokens, lexer): MarkdownToken | undefined {
-    const lines = src.split("\n")
-    const quoteLines: string[] = []
-    let index = 0
-    while (index < lines.length && lines[index].startsWith(">")) {
-      quoteLines.push(lines[index])
-      index += 1
-    }
-    if (quoteLines.length === 0) {
+    const marker = MARKER.exec(src)
+    if (!marker) {
       return undefined
     }
 
-    const stripped = quoteLines.map((line) => line.replace(/^>\s?/, ""))
-    const marker = MARKER.exec(stripped[0])
-    if (!marker) {
-      return undefined
+    // `src` is the whole rest of the report, so it is not split.
+    const stripped: string[] = []
+    let end = 0
+    while (src.startsWith(">", end)) {
+      const newline = src.indexOf("\n", end)
+      const next = newline === -1 ? src.length : newline + 1
+      stripped.push(src.slice(end, newline === -1 ? next : newline).replace(/^>\s?/, ""))
+      end = next
     }
 
     const kind = marker[1].toLowerCase() as CalloutKind
     const body = stripped.slice(1).join("\n")
     const tokens = body.trim() ? lexer.blockTokens(body) : []
-
-    const consumed = quoteLines.length
-    let raw = lines.slice(0, consumed).join("\n")
-    if (consumed < lines.length) {
-      raw += "\n"
-    }
+    const raw = src.slice(0, end)
 
     return { type: CALLOUT_NAME, raw, kind, tokens }
   },

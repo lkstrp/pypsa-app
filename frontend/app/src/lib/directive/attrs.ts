@@ -7,7 +7,9 @@
  * always re-quotes even when the value itself is unchanged.
  */
 
-const ATTR_PATTERN = /([A-Za-z_][\w-]*)=(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|(\S*))/g
+// The lookbehind keeps a long word from being retried at each of its letters.
+const ATTR_PATTERN =
+  /(?<![\w-])([A-Za-z_][\w-]*)=(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|(\S*))/g
 
 function unescapeValue(raw: string): string {
   return raw.replace(/\\(.)/g, (_match, char: string) => (char === "n" ? "\n" : char))

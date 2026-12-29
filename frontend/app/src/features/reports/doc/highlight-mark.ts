@@ -3,6 +3,7 @@
  */
 import Highlight from "@tiptap/extension-highlight"
 import { OPAQUE_INLINE_NAME, STRICT_HIGHLIGHT } from "./opaque-inline"
+import { inlineStart } from "./tokenizer-start"
 
 export const ReportHighlight = Highlight.extend({
   // The serializer opens a mark only on text, so a highlight holding an inline atom would not round-trip.
@@ -17,7 +18,7 @@ export const ReportHighlight = Highlight.extend({
   markdownTokenizer: {
     name: "highlight",
     level: "inline",
-    start: (src: string) => src.indexOf("=="),
+    start: inlineStart(/==/),
     tokenize(src, _tokens, helpers) {
       const match = STRICT_HIGHLIGHT.exec(src)
       if (!match) return undefined

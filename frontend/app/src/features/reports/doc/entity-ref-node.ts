@@ -5,23 +5,19 @@ import { ReactNodeViewRenderer } from "@tiptap/react"
 import { backspaceDeletesAtom } from "./inline-atom"
 import { EntityRefNodeView } from "../EntityRefNodeView"
 import { REF_KINDS } from "@/workspace/references/kinds"
-import { entityRefPattern, formatEntityRef, parseEntityRef } from "@/lib/directive"
+import { entityRefOpener, formatEntityRef, parseEntityRef, REF_WINDOW } from "@/lib/directive"
+import { inlineStart } from "./tokenizer-start"
 
 export const ENTITY_REF_NAME = "entityRef"
-
-const ENTITY_REF_START = entityRefPattern(REF_KINDS)
 
 const entityRefTokenizer: MarkdownTokenizer = {
   name: ENTITY_REF_NAME,
   level: "inline",
 
-  start(src: string) {
-    const match = ENTITY_REF_START.exec(src)
-    return match ? match.index : -1
-  },
+  start: inlineStart(entityRefOpener(REF_KINDS)),
 
   tokenize(src: string): MarkdownToken | undefined {
-    const ref = parseEntityRef(src, REF_KINDS)
+    const ref = parseEntityRef(src.slice(0, REF_WINDOW), REF_KINDS)
     return ref
       ? { type: ENTITY_REF_NAME, raw: ref.raw, attributes: { kind: ref.kind, id: ref.id } }
       : undefined

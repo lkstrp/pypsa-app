@@ -11,7 +11,7 @@ export function OpaqueBlockView({ node, selected }: ReactNodeViewProps) {
       className={cn(
         // `!` because NodeViewWrapper inlines `white-space: normal`, which beats a plain class.
         "my-2 whitespace-pre-wrap! break-words rounded-md border bg-muted px-2 py-1 font-mono text-xs text-muted-foreground",
-        selected && "ring-1 ring-ring",
+        selected && "ring-ring in-[.ProseMirror-focused]:ring-1",
       )}
     >
       {raw}

@@ -8,6 +8,7 @@ import {
 import { getListMarker, ListItem, OrderedList, TaskItem, TaskList } from "@tiptap/extension-list"
 import type { ResolvedPos } from "@tiptap/pm/model"
 import { orderedListTokenizer } from "./ordered-list-tokenizer"
+import { stripTrailingNewlines } from "./table-directive-node"
 import { taskListTokenizer } from "./task-list-tokenizer"
 
 /** Blocks that need no blank line between them, or below a paragraph. */
@@ -36,9 +37,8 @@ function renderBlocks(node: JSONContent, h: MarkdownRendererHelpers, indent: num
   let previous: JSONContent | undefined
   node.content?.forEach((block, index) => {
     // The table serializer pads its output with newlines.
-    let rendered = (h.renderChild?.(block, index) ?? h.renderChildren([block])).replace(
-      /^\n+|\n+$/g,
-      "",
+    let rendered = stripTrailingNewlines(
+      (h.renderChild?.(block, index) ?? h.renderChildren([block])).replace(/^\n+/, ""),
     )
     if (node.type === "taskItem" && index === 0) rendered = limitIndents(rendered)
     // A bare `-` right below text turns the text into a heading.

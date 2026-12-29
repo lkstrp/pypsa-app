@@ -6,12 +6,15 @@ import {
   ORDERED_LIST_MARKER_PATTERN,
   OrderedList,
 } from "@tiptap/extension-list"
+import { lineAt, neverStarts } from "./tokenizer-start"
 
 const TAB_STOP = 4
 const MARKER = new RegExp(`^([ \\t]*)(${ORDERED_LIST_MARKER_PATTERN})[.)](?:([ \\t]+)(.*)|$)`)
 /** One list marker at the start of a line, which can hold several, as in `1. - a`. */
 const CONTAINER = new RegExp(`^[ \\t]*(?:[-+*]|(?:${ORDERED_LIST_MARKER_PATTERN})[.)])[ \\t]+`)
-const FENCE = /^[ \t]*(`{3,}(?!.*`)|~{3,})/
+/** Markers read on one line. Nesting overflows the stack well before, and each level reads the rest again. */
+const MAX_MARKERS = 1000
+const FENCE = /^[ \t]*(`{3,}(?!`)(?!.*`)|~{3,})/
 const DIVIDER = /(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$/.source
 /** An unindented line that starts a block of its own, so it does not continue an item's paragraph. */
 const INTERRUPT = new RegExp(`^(?:#{1,6}(?:\\s|$)|[-+*]\\s|\`{3}|~{3}|\\$\\$|>|\\||::|${DIVIDER})`)
@@ -61,6 +64,9 @@ function readMarker(line: string) {
   return { indent, marker, numeric, content, column: content ? advance(gap, end) : end + 1 }
 }
 
+/** Whether `line` opens a list this tokenizer takes. */
+export const opensOrderedList = (line: string): boolean => readMarker(line) !== undefined
+
 /** Adds one dedented line to `item`, tracking whether a fence is open. */
 function addLine(item: Item, line: string) {
   const { fence } = item
@@ -74,7 +80,9 @@ function addLine(item: Item, line: string) {
   }
 
   let text = line
-  for (let marker = CONTAINER.exec(text); marker; marker = CONTAINER.exec(text)) {
+  for (let count = 0; count < MAX_MARKERS; count += 1) {
+    const marker = CONTAINER.exec(text)
+    if (!marker) break
     text = text.slice(marker[0].length)
   }
   const run = FENCE.exec(text)?.[1]
@@ -93,15 +101,17 @@ function addLine(item: Item, line: string) {
   item.lines.push(line)
 }
 
-/** The items of the list `lines` starts with, and how many lines they take. */
-function readItems(lines: string[]): { items: Item[]; consumed: number } {
-  const first = readMarker(lines[0])
+/** The items of the list `src` starts with, and the source they take. */
+function readItems(src: string): { items: Item[]; raw: string } | undefined {
+  const first = readMarker(lineAt(src, 0))
+  if (!first) return undefined
   const items: Item[] = []
-  let consumed = 0
-  if (!first) return { items, consumed }
+  let line: string
+  let end = 0
 
-  for (; consumed < lines.length; consumed++) {
-    const line = lines[consumed]
+  // Splitting all of `src` at every list would be quadratic.
+  for (let start = 0; start <= src.length; start += line.length + 1) {
+    line = lineAt(src, start)
     const item = items.at(-1)
     const indent = indentOf(line)
 
@@ -131,24 +141,26 @@ function readItems(lines: string[]): { items: Item[]; consumed: number } {
       }
     }
     items.at(-1)!.raw.push(line)
+    end = start + line.length
   }
-  return { items, consumed }
+  return { items, raw: src.slice(0, end) }
 }
 
 export const orderedListTokenizer: MarkdownTokenizer = {
   ...(OrderedList.config.markdownTokenizer as MarkdownTokenizer),
 
+  start: neverStarts,
+
   tokenize(src, _tokens, lexer) {
-    // Every block start comes through here, so splitting the whole source first would be slow.
-    if (!readMarker(src.split("\n", 1)[0])) return undefined
-    const lines = src.split("\n")
-    const { items, consumed } = readItems(lines)
+    const list = readItems(src)
+    if (!list) return undefined
+    const { items, raw } = list
     return {
       type: "list",
       ordered: true,
       start: markerToStart(items[0].marker),
       typeMarker: detectMarkerType(items[0].marker),
-      raw: lines.slice(0, consumed).join("\n"),
+      raw,
       items: items.map<MarkdownToken>((item) => ({
         type: "list_item",
         raw: item.raw.join("\n"),

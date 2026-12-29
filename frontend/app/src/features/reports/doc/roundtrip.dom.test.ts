@@ -49,6 +49,30 @@ describe("prose round trip", () => {
     expect(roundtrip(md)).toBe(md)
   })
 
+  it.each([
+    ["a short delimiter row", "> q\n| `x|y` | 2 |\n|---|\na"],
+    ["a heading for a header line", "> q\n# `x|y`\n|-|\na"],
+    ["a list item for a header line", "> q\n- `x|y` | 2\n|---|\na"],
+  ])("keeps the text under a quote that only looks like a table, %s", (_, md) => {
+    const saved = roundtrip(md)
+    for (const part of ["x|y", "-", "a"]) expect(saved).toContain(part)
+  })
+
+  it("a GFM table with a piped code span below the header only", () => {
+    const md = "| A      | B   |\n| ------ | --- |\n| `x\\|y` | 2   |\n| 3      | 4   |"
+    expect(roundtrip(md.replaceAll("\\|", "|"))).toBe(md)
+  })
+
+  it("a GFM table with a pipe in a code span", () => {
+    const md = "| A      | B   |\n| ------ | --- |\n| `x\\|y` | 2   |"
+    expect(roundtrip(md)).toBe(md)
+  })
+
+  it("nested task lists with text and bullets", () => {
+    const md = "- [ ] one\n  more\n  - [x] two\n    - [ ] three\n\n- bullet\n\n- [ ] four"
+    expect(roundtrip(md)).toBe(md)
+  })
+
   it("a fenced code block", () => {
     const md = '```python\nprint("hi")\n```'
     expect(roundtrip(md)).toBe(md)

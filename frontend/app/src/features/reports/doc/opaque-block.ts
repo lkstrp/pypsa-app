@@ -3,9 +3,10 @@ import { Node } from "@tiptap/core"
 import type { MarkdownToken, MarkdownTokenizer } from "@tiptap/core"
 import { ReactNodeViewRenderer } from "@tiptap/react"
 import { Lexer } from "marked"
-import { LEAF_LINE } from "@/lib/directive"
+import { LEAF_LINE, LEAF_OPENER } from "@/lib/directive"
 import { OpaqueBlockView } from "../OpaqueBlockView"
-import { claimsTableLine } from "./table-directive-node"
+import { claimsTableLine, stripTrailingNewlines } from "./table-directive-node"
+import { blockStart } from "./tokenizer-start"
 
 export const OPAQUE_NAME = "opaqueBlock"
 
@@ -19,22 +20,32 @@ const FOOTNOTE_DEF = new RegExp(
     `(?:\\n(?:[ \\t]*\\n)+(?: {4}|\\t)[^\\n]*(?:\\n(?!${INTERRUPT})[^\\n]*)*)*`,
 )
 
-const HTML_COMMENT = /^<!--[\s\S]*?-->[ \t]*(?:\n|$)/
+const BLANK_REST = /[ \t]*(?:\n|$)/y
+
+/** An HTML block may be indented by up to three spaces. */
+const HTML_OPENER = / {0,3}</
+const HTML_START = new RegExp(`^${HTML_OPENER.source}`)
+
+/** The comment starting `src`, when nothing follows it on the line it closes on. */
+function matchComment(src: string): string | undefined {
+  const open = /^ {0,3}<!--/.exec(src)
+  if (!open) return undefined
+  const close = src.indexOf("-->", open[0].length)
+  if (close === -1) return undefined
+  BLANK_REST.lastIndex = close + 3
+  return BLANK_REST.test(src) ? src.slice(0, BLANK_REST.lastIndex) : undefined
+}
 
 /** The opaque token for source `raw`, trailing newlines kept off the node's `raw` attr. */
 export function opaqueToken(raw: string): MarkdownToken {
-  return { type: OPAQUE_NAME, raw, attributes: { raw: raw.replace(/\n+$/, "") } }
+  return { type: OPAQUE_NAME, raw, attributes: { raw: stripTrailingNewlines(raw) } }
 }
 
 const opaqueBlockTokenizer: MarkdownTokenizer = {
   name: OPAQUE_NAME,
   level: "block",
 
-  start(src: string) {
-    // marked already passes `src.slice(1)`, so a line start is a match after a newline.
-    const match = /(?<=\n)(?:::[A-Za-z]|<|\[\^[^\]\s]+\]:)/.exec(src)
-    return match ? match.index : -1
-  },
+  start: blockStart(new RegExp(`${LEAF_OPENER.source}|${HTML_OPENER.source}|\\[\\^[^\\]\\s]+\\]:`)),
 
   tokenize(src: string): MarkdownToken | undefined {
     const leaf = LEAF_LINE.exec(src)
@@ -46,9 +57,9 @@ const opaqueBlockTokenizer: MarkdownTokenizer = {
     const footnote = FOOTNOTE_DEF.exec(src)
     if (footnote) return opaqueToken(footnote[0])
 
-    if (!src.startsWith("<")) return undefined
-    const comment = HTML_COMMENT.exec(src)
-    if (comment) return opaqueToken(comment[0])
+    if (!HTML_START.test(src)) return undefined
+    const comment = matchComment(src)
+    if (comment) return opaqueToken(comment)
 
     const html = Lexer.rules.block.gfm.html.exec(src)
     return html ? opaqueToken(html[0]) : undefined
@@ -65,6 +76,8 @@ export const OpaqueBlock = Node.create({
   addAttributes() {
     return {
       raw: { default: "" },
+      // Set on a whole body that failed to parse, which is saved byte for byte.
+      wholeBody: { default: false, rendered: false },
     }
   },
 

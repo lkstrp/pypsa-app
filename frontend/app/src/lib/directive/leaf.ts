@@ -2,6 +2,8 @@
 import { formatAttrs, parseAttrs } from "./attrs"
 
 export const LEAF_LINE = /^::([A-Za-z][\w-]*)(?:\{([^\n]*)\})?[ \t]*(?:\n|$)/
+/** `LEAF_LINE` without its anchor, for a scan that starts at a line. */
+export const LEAF_OPENER = new RegExp(LEAF_LINE.source.slice(1))
 
 /** The directive at the start of `text` (trailing whitespace allowed), null for anything else. */
 export function parseLeafLine(
