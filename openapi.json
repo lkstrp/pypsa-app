@@ -16756,7 +16756,7 @@
   },
   "/api/v1/admin/runs/{run_id}": {
    "delete": {
-    "description": "Delete any run (admin only), settling an active one CANCELLED first.",
+    "description": "Delete any run (admin only), settling an active one CANCELLED first.\n\nThe row goes even when the run's final usage could not be recorded or the backend\ncould not remove the job.",
     "operationId": "delete_run_admin_api_v1_admin_runs__run_id__delete",
     "parameters": [
      {
@@ -19212,7 +19212,7 @@
   },
   "/api/v1/projects/{project_id}": {
    "delete": {
-    "description": "Delete a project and everything in it.\n\nA registered project's directory is the user's, so deleting one removes\nthe rows and the app-owned `.pypsa-app/` inside it, nothing else.",
+    "description": "Delete a project and everything in it.\n\nA registered project's directory is the user's, so deleting one removes\nthe rows and the app-owned `.pypsa-app/` inside it, nothing else.\n\nEach run's final usage is recorded first. When that fails for a run, the\ndelete is refused with a 503 and the project stays, its live runs and turns\ncancelled.",
     "operationId": "delete_project_api_v1_projects__project_id__delete",
     "parameters": [
      {
@@ -22301,7 +22301,7 @@
   },
   "/api/v1/runs/{run_id}": {
    "delete": {
-    "description": "Delete a run: settle it CANCELLED if still active, then remove the row.\n\nA 503 leaves the row in place when the backend could not remove the job, so the\ndelete can be retried.",
+    "description": "Delete a run: settle it CANCELLED if still active, then remove the row.\n\nA 503 leaves the row in place when the run's final usage could not be recorded or\nthe backend could not remove the job, so the delete can be retried.",
     "operationId": "delete_run_api_v1_runs__run_id__delete",
     "parameters": [
      {

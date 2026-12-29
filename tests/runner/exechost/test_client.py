@@ -15,6 +15,7 @@ from runner._backend import ShellBackend
 from runner._config import RunnerConfig
 from runner._errors import (
     EnvInstallError,
+    HostUnreachableError,
     JobNotFoundError,
     RunnerBusyError,
     RuntimeUnavailableError,
@@ -73,6 +74,9 @@ class _Scripted:
     def __init__(self, items: list[str | ExecResult], then: Exception | None = None):
         self.items = items
         self.then = then
+
+    def vm_cpus(self, job: str) -> int:
+        return 0
 
     async def stream(
         self, *args: object, **kwargs: object
@@ -246,6 +250,91 @@ async def test_start_records_the_hosts_image_digest() -> None:
         assert client.image_digest == "sha256:abc"
     finally:
         await client.stop()
+
+
+async def test_started_client_answers_the_hosts_call_class_cpus(
+    tmp_path: Path,
+) -> None:
+    transport = FakeTransport()
+    transport.health_report = make_vm_health(
+        call_cpus={"tool": 3, "dryrun": 5, "install": 7}
+    )
+    async with _client(tmp_path, transport) as client:
+        unstarted = client.vm_cpus("tool")
+        await client.start()
+        started = (client.vm_cpus("tool"), client.vm_cpus("dryrun"))
+
+    assert unstarted == 0
+    assert started == (3, 5)
+
+
+@pytest.mark.parametrize(
+    "error", [httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout]
+)
+@pytest.mark.parametrize("expected_runtime", [None, "microvm"])
+async def test_a_call_that_never_connects_is_host_unreachable(
+    error: type[httpx.TransportError], expected_runtime: str | None
+) -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise error("refused", request=request)
+
+    # With an expected runtime the failure is the `/health` preflight's.
+    client = ExecHostClient(
+        "http://nowhere",
+        SECRET,
+        transport=httpx.MockTransport(refuse),
+        expected_runtime=expected_runtime,
+    )
+    with pytest.raises(HostUnreachableError):
+        [i async for i in client.stream(_call(["true"], tmp_cwd(), 1, 1))]
+    await client.stop()
+
+
+async def test_a_call_lost_mid_stream_is_not_host_unreachable() -> None:
+    class Lost(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield b'{"line": "a"}\n'
+            raise httpx.ReadError("lost")
+
+    client = ExecHostClient(
+        "http://x",
+        SECRET,
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, stream=Lost())),
+    )
+    with pytest.raises(TransportError) as raised:
+        [i async for i in client.stream(_call(["true"], tmp_cwd(), 1, 1))]
+    await client.stop()
+
+    assert not isinstance(raised.value, HostUnreachableError)
+
+
+async def test_call_class_cpus_survive_a_later_transport_error() -> None:
+    down = False
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if down:
+            raise httpx.ConnectError("gone", request=request)
+        body = {
+            "status": "ok",
+            "transport": True,
+            "runtime": "microvm",
+            "call_cpus": {"tool": 3},
+        }
+        return httpx.Response(200, json=body)
+
+    client = ExecHostClient(
+        "http://x",
+        SECRET,
+        transport=httpx.MockTransport(answer),
+        expected_runtime="microvm",
+    )
+    await client.start()
+    down = True
+    with pytest.raises(TransportError):
+        await client.status("j", "/w")
+    await client.stop()
+
+    assert client.vm_cpus("tool") == 3
 
 
 _TRUE_CALL = Call(argv=["true"], cwd=Path("/work"), timeout=5, output_cap=1024)

@@ -36,5 +36,9 @@ async def delete_run_admin(
     admin: Annotated[User, Depends(require_admin)],
     auth: Annotated[Authorized[Run], Depends(require_run)],
 ) -> MessageResponse:
-    """Delete any run (admin only), settling an active one CANCELLED first."""
+    """Delete any run (admin only), settling an active one CANCELLED first.
+
+    The row goes even when the run's final usage could not be recorded or the backend
+    could not remove the job.
+    """
     return await control.admin_delete_run(db, admin, auth.model)

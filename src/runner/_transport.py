@@ -34,6 +34,7 @@ class VmHealth:
     kvm_available: bool
     image_digest: str | None
     vm_cpus: int
+    call_cpus: dict[str, int]
     vm_memory_mib: int
     max_vms: int
     host_memory_mib: int

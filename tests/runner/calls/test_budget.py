@@ -30,6 +30,9 @@ class FakeInner:
             raise self.error
         yield OK
 
+    def vm_cpus(self, job: str) -> int:
+        return {"tool": 3, "dryrun": 5}.get(job, 0)
+
 
 class Clock:
     def __init__(self) -> None:
@@ -65,6 +68,11 @@ def _make(budget: TurnBudget = BUDGET) -> tuple[BudgetedExecutor, FakeInner, Clo
 def test_pixi_mirrors_inner() -> None:
     ex, _, _ = _make()
     assert ex.pixi == "fake-pixi"
+
+
+def test_vm_cpus_is_the_inner_executors() -> None:
+    ex, _, _ = _make()
+    assert (ex.vm_cpus("tool"), ex.vm_cpus("dryrun")) == (3, 5)
 
 
 async def test_third_call_refused() -> None:

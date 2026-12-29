@@ -1,7 +1,7 @@
 """The LLM meter, an HTTP transport under the model.
 
 It writes one ledger row per chat completion request, and adds its tokens to the
-turn's message row.
+turn's message row. A reply that reports no usage is estimated from its characters.
 """
 
 import asyncio
@@ -27,6 +27,7 @@ from pypsa_app.backend.services.metering.ledger import record_usage
 logger = logging.getLogger(__name__)
 
 _PRICE_SCALE = Decimal(1).scaleb(-9)
+_CHARS_PER_TOKEN = 4
 _warned_models: set[str] = set()
 
 
@@ -95,8 +96,42 @@ def _prices_for(*models: str | None) -> dict[str, Decimal]:
     return dict.fromkeys(("input", "output", "cache_read", "cache_write"), Decimal(0))
 
 
+def _tokens(chars: int) -> int:
+    return -(-chars // _CHARS_PER_TOKEN)
+
+
+def _length(value: Any) -> int:
+    return len(value) if isinstance(value, str) else 0
+
+
+def _reply_chars(data: dict[str, Any], key: str) -> int:
+    """Characters the model wrote, in `choices[].delta` or `choices[].message`."""
+    total = 0
+    choices = data.get("choices")
+    for choice in choices if isinstance(choices, list) else []:
+        part = choice.get(key) if isinstance(choice, dict) else None
+        if not isinstance(part, dict):
+            continue
+        total += _length(part.get("content"))
+        # Some providers send the same reasoning under both names.
+        total += max(
+            _length(part.get("reasoning")), _length(part.get("reasoning_content"))
+        )
+        calls = part.get("tool_calls")
+        for call in calls if isinstance(calls, list) else []:
+            function = call.get("function") if isinstance(call, dict) else None
+            if isinstance(function, dict):
+                total += _length(function.get("arguments"))
+    return total
+
+
 def _write(
-    ctx: UsageContext, counts: _Counts, response_model: str | None, request_model: str
+    ctx: UsageContext,
+    counts: _Counts,
+    response_model: str | None,
+    request_model: str,
+    *,
+    estimated: bool,
 ) -> None:
     unit_prices = _prices_for(response_model, request_model)
     uncached = max(
@@ -112,6 +147,15 @@ def _write(
     if quantity == 0:
         return
     blended = (amount / quantity).quantize(_PRICE_SCALE)
+    detail: dict[str, Any] = {
+        "input_tokens": counts.input_tokens,
+        "output_tokens": counts.output_tokens,
+        "cache_read_tokens": counts.cache_read_tokens,
+        "cache_write_tokens": counts.cache_write_tokens,
+        "unit_prices": {k: str(v) for k, v in unit_prices.items()},
+    }
+    if estimated:
+        detail["estimated"] = True
     with new_session() as db:
         record_usage(
             db,
@@ -124,13 +168,7 @@ def _write(
             unit_price=blended,
             source_kind="message",
             source_id=str(ctx.message_id or uuid.uuid4()),
-            detail={
-                "input_tokens": counts.input_tokens,
-                "output_tokens": counts.output_tokens,
-                "cache_read_tokens": counts.cache_read_tokens,
-                "cache_write_tokens": counts.cache_write_tokens,
-                "unit_prices": {k: str(v) for k, v in unit_prices.items()},
-            },
+            detail=detail,
         )
         if ctx.message_id is not None:
             db.execute(
@@ -150,23 +188,48 @@ def _write(
         db.commit()
 
 
+@dataclass(frozen=True)
+class _Call:
+    """One metered request. `input_chars` counts the body as the caller sent it."""
+
+    ctx: UsageContext | None
+    request: httpx.Request
+    model: str
+    input_chars: int
+
+
 async def _record(
-    ctx: UsageContext | None,
-    request: httpx.Request,
-    request_model: str,
-    response_model: str | None,
-    usage: Any,
+    call: _Call, response_model: str | None, usage: Any, output_chars: int
 ) -> None:
-    if not isinstance(usage, dict):
-        return
-    if ctx is None:
+    """Write the reply's usage, estimated where the provider reports none."""
+    if call.ctx is None:
         logger.warning("LLM call outside a usage context, not metered")
         return
     try:
-        counts = _counts(usage, response_model or request_model, request)
+        counts, unreadable = None, None
+        if isinstance(usage, dict):
+            try:
+                counts = _counts(usage, response_model or call.model, call.request)
+            except Exception as exc:  # noqa: BLE001 - logged with the estimate below
+                unreadable = exc
+        estimated = counts is None or counts.input_tokens + counts.output_tokens == 0
+        if estimated:
+            counts = _Counts(_tokens(call.input_chars), _tokens(output_chars), 0, 0)
+            logger.warning(
+                "LLM reply without usable usage, tokens estimated",
+                extra={"message_id": str(call.ctx.message_id)},
+                exc_info=unreadable,
+            )
         # Shielded, so a turn cancelled after the final chunk still lands its row.
         await asyncio.shield(
-            asyncio.to_thread(_write, ctx, counts, response_model, request_model)
+            asyncio.to_thread(
+                _write,
+                call.ctx,
+                counts,
+                response_model,
+                call.model,
+                estimated=estimated,
+            )
         )
     except asyncio.CancelledError:
         raise
@@ -175,19 +238,15 @@ async def _record(
 
 
 class _TeeStream(httpx.AsyncByteStream):
-    """Passes the SSE bytes through, keeps the last `usage` and the model."""
+    """Passes the SSE bytes through, keeps the last `usage` and the model.
 
-    def __init__(
-        self,
-        inner: httpx.AsyncByteStream,
-        ctx: UsageContext | None,
-        request: httpx.Request,
-        request_model: str,
-    ) -> None:
+    Of the reply itself it keeps only the character count.
+    """
+
+    def __init__(self, inner: httpx.AsyncByteStream, call: _Call) -> None:
         self._inner = inner
-        self._ctx = ctx
-        self._request = request
-        self._request_model = request_model
+        self._call = call
+        self._chars = 0
         self._buffer = b""
         self._usage: Any = None
         self._model: str | None = None
@@ -215,6 +274,7 @@ class _TeeStream(httpx.AsyncByteStream):
             self._model = data["model"]
         if isinstance(data.get("usage"), dict):
             self._usage = data["usage"]
+        self._chars += _reply_chars(data, "delta")
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
         async for chunk in self._inner:
@@ -228,13 +288,7 @@ class _TeeStream(httpx.AsyncByteStream):
             if not self._recorded:
                 self._recorded = True
                 self._line(self._buffer.strip())
-                await _record(
-                    self._ctx,
-                    self._request,
-                    self._request_model,
-                    self._model,
-                    self._usage,
-                )
+                await _record(self._call, self._model, self._usage, self._chars)
 
 
 def _is_completion(request: httpx.Request) -> bool:
@@ -256,6 +310,50 @@ def _with_usage_option(request: httpx.Request, body: dict[str, Any]) -> httpx.Re
     )
 
 
+async def _read(stream: httpx.AsyncByteStream, call: _Call) -> bytes:
+    """Read a whole reply, which the caller closes and meters.
+
+    A cut-off one is closed and metered here, on the bytes that arrived.
+    """
+    received = bytearray()
+    try:
+        async for chunk in stream:
+            received += chunk
+    except (Exception, asyncio.CancelledError):
+        try:
+            await stream.aclose()
+        except Exception:
+            logger.warning(
+                "Failed to close a cut-off LLM reply",
+                extra={"message_id": str(call.ctx and call.ctx.message_id)},
+                exc_info=True,
+            )
+        finally:
+            # A second cancel can end the close, the row is still due.
+            await _record(call, None, None, len(received))
+        raise
+    return bytes(received)
+
+
+async def _record_reply(call: _Call, response: httpx.Response, raw: bytes) -> None:
+    """Meter a whole reply, on its size when it is not a JSON object."""
+    data = None
+    with contextlib.suppress(ValueError):
+        data = httpx.Response(
+            response.status_code, headers=response.headers, content=raw
+        ).json()
+    if not isinstance(data, dict):
+        await _record(call, None, None, len(raw))
+        return
+    model = data.get("model")
+    await _record(
+        call,
+        model if isinstance(model, str) else None,
+        data.get("usage"),
+        _reply_chars(data, "message"),
+    )
+
+
 class MeteringTransport(httpx.AsyncBaseTransport):
     """Meters `POST .../chat/completions` and passes everything else through."""
 
@@ -272,14 +370,23 @@ class MeteringTransport(httpx.AsyncBaseTransport):
         if not isinstance(body, dict):
             return await self._inner.handle_async_request(request)
         streaming = body.get("stream") is True
+        input_chars = len(request.content.decode(errors="replace"))
         if streaming:
             request = _with_usage_option(request, body)
-            # The tee parses the wire bytes, so they must not be compressed.
-            request.headers["accept-encoding"] = "identity"
-        request_model = str(body.get("model", ""))
-        ctx = current_usage_context()
-        response = await self._inner.handle_async_request(request)
-        if response.status_code >= httpx.codes.BAD_REQUEST:
+        # The meter reads the wire bytes, so they must not be compressed.
+        request.headers["accept-encoding"] = "identity"
+        call = _Call(
+            current_usage_context(),
+            request,
+            str(body.get("model", "")),
+            input_chars,
+        )
+        try:
+            response = await self._inner.handle_async_request(request)
+        except asyncio.CancelledError:
+            logger.warning("LLM call cancelled before its reply, not metered")
+            raise
+        if not response.is_success:
             return response
         # An async transport hands back an async stream.
         stream = cast("httpx.AsyncByteStream", response.stream)
@@ -287,25 +394,15 @@ class MeteringTransport(httpx.AsyncBaseTransport):
             return httpx.Response(
                 response.status_code,
                 headers=response.headers,
-                stream=_TeeStream(stream, ctx, request, request_model),
+                stream=_TeeStream(stream, call),
                 extensions=response.extensions,
             )
-        raw = b"".join([chunk async for chunk in stream])
-        await stream.aclose()
-        data = None
-        with contextlib.suppress(ValueError):
-            data = httpx.Response(
-                response.status_code, headers=response.headers, content=raw
-            ).json()
-        if isinstance(data, dict):
-            model = data.get("model")
-            await _record(
-                ctx,
-                request,
-                request_model,
-                model if isinstance(model, str) else None,
-                data.get("usage"),
-            )
+        raw = await _read(stream, call)
+        try:
+            await stream.aclose()
+        finally:
+            # A failed or cancelled close leaves the reply's row still due.
+            await _record_reply(call, response, raw)
         return httpx.Response(
             response.status_code,
             headers=response.headers,

@@ -162,9 +162,9 @@ class UsageSample(BaseModel):
 class HealthResponse(BaseModel):
     """Backend-level health: transport reachability plus the configured runtime.
 
-    `vm_cpus`, `vm_memory_mib`, `max_vms`, `host_memory_mib` and `view_roots` are
-    only filled when `runtime` is `microvm`. Every other runtime leaves all five
-    (and `image_digest`/`kvm_available`) as `None`. `detail` carries the
+    `vm_cpus`, `call_cpus`, `vm_memory_mib`, `max_vms`, `host_memory_mib` and
+    `view_roots` are only filled when `runtime` is `microvm`. Every other runtime
+    leaves all six (and `image_digest`/`kvm_available`) as `None`. `detail` carries the
     failing step's own message when `status` is `degraded`.
     """
 
@@ -175,6 +175,7 @@ class HealthResponse(BaseModel):
     image_digest: str | None = None
     kvm_available: bool | None = None
     vm_cpus: int | None = None
+    call_cpus: dict[str, int] | None = None
     vm_memory_mib: int | None = None
     max_vms: int | None = None
     host_memory_mib: int | None = None

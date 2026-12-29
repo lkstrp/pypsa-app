@@ -6,11 +6,12 @@ one.
 
 import asyncio
 import logging
+import threading
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import event, select, text, update
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.database import db_now, new_session
@@ -21,6 +22,7 @@ from pypsa_app.backend.models import (
     BoardEntry,
     ComputeBackendRow,
     Job,
+    LedgerEntry,
     Project,
     Run,
     RunDelivery,
@@ -29,14 +31,18 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.services.runs import control, tokens
 from pypsa_app.backend.services.runs.compute import resolve
 from pypsa_app.worker.jobs import CARRIER
-from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
+from tests.support.fakes.compute import (
+    FakeComputeBackend,
+    install_fake_backend,
+    usage_answer,
+)
 from tests.support.jobs import (
     assert_no_archive_log,
     assert_one_archive_log,
     drain_jobs,
 )
 from tests.support.settings import settings_override
-from tests.support.users import editor_access
+from tests.support.users import add_user, editor_access
 
 
 @pytest.fixture
@@ -148,23 +154,12 @@ def test_a_repeated_cancel_keeps_one_open_stop(
     _assert_one_open_stop(run.id)
 
 
-class _FailingDelete(FakeComputeBackend):
-    """A backend whose `delete` raises `error` while it is set."""
-
-    def __init__(self, error: Exception | None) -> None:
-        super().__init__()
-        self.error = error
-
-    async def delete(self, job_id: str, workdir: str) -> None:
-        if self.error is not None:
-            raise self.error
-        await super().delete(job_id, workdir)
-
-
 async def test_delete_run_keeps_the_row_when_the_backend_delete_fails(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake = install_fake_backend(_FailingDelete(RuntimeError("cluster down")))
+    fake = install_fake_backend(
+        FakeComputeBackend(delete_error=RuntimeError("cluster down"))
+    )
     run = _local_run(db)
     db.commit()
     run_id = run.id
@@ -174,7 +169,7 @@ async def test_delete_run_keeps_the_row_when_the_backend_delete_fails(
 
     assert _load(run_id).status == RunStatus.CANCELLED
 
-    fake.error = None
+    fake.delete_error = None
     await control.delete_run(db, editor_access(run.project), run)
 
     assert fake.deleted == [str(run_id)]
@@ -184,7 +179,7 @@ async def test_delete_run_keeps_the_row_when_the_backend_delete_fails(
 async def test_delete_run_counts_a_job_already_gone_as_removed(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    install_fake_backend(_FailingDelete(NotFoundError("no such job")))
+    install_fake_backend(FakeComputeBackend(delete_error=NotFoundError("no such job")))
     run = _local_run(db)
     run_id = run.id
 
@@ -196,7 +191,7 @@ async def test_delete_run_counts_a_job_already_gone_as_removed(
 async def test_release_run_goes_ahead_when_the_backend_delete_fails(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    install_fake_backend(_FailingDelete(RuntimeError("cluster down")))
+    install_fake_backend(FakeComputeBackend(delete_error=RuntimeError("cluster down")))
     run = _local_run(db)
 
     await control.release_run(db, run)
@@ -204,20 +199,26 @@ async def test_release_run_goes_ahead_when_the_backend_delete_fails(
     assert _load(run.id).status == RunStatus.CANCELLED
 
 
+def _pass_the_stop_delay() -> None:
+    with new_session() as fresh:
+        fresh.execute(update(Job).where(Job.kind == "stop").values(run_after=db_now()))
+        fresh.commit()
+
+
 async def _drain_stops() -> int:
     """Drain the stops once their delay has passed.
 
     Off the event loop, since the stop entry calls `asyncio.run`.
     """
-    with new_session() as fresh:
-        fresh.execute(update(Job).where(Job.kind == "stop").values(run_after=db_now()))
-        fresh.commit()
+    _pass_the_stop_delay()
     return await asyncio.to_thread(drain_jobs, kinds=("stop",))
 
 
+@pytest.mark.parametrize("path", ["delete", "release"])
 async def test_the_stop_is_not_claimable_while_the_inline_delete_runs(
-    db: Session,
+    db: Session, path: str
 ) -> None:
+    """Even when the sampling before it outlasted the stop's first delay."""
     claimed: list[Job | None] = []
 
     class _ClaimingDelete(FakeComputeBackend):
@@ -228,10 +229,15 @@ async def test_the_stop_is_not_claimable_while_the_inline_delete_runs(
                 )
             await super().delete(job_id, workdir)
 
-    install_fake_backend(_ClaimingDelete())
-    run = _local_run(db)
+    fake = install_fake_backend(_ClaimingDelete(usage_samples=[usage_answer(30)]))
+    fake.on_usage = lambda _final: _pass_the_stop_delay()
+    run = _billed_run(db)
 
-    await control.delete_run(db, editor_access(run.project), run)
+    if path == "delete":
+        await control.delete_run(db, editor_access(run.project), run)
+    else:
+        await control.settle_and_sample(db, run)
+        await control.release_run(db, run)
 
     assert claimed == [None]
 
@@ -239,7 +245,9 @@ async def test_the_stop_is_not_claimable_while_the_inline_delete_runs(
 async def test_delete_run_hands_the_job_to_a_stop_when_the_backend_delete_fails(
     db: Session,
 ) -> None:
-    fake = install_fake_backend(_FailingDelete(RuntimeError("cluster down")))
+    fake = install_fake_backend(
+        FakeComputeBackend(delete_error=RuntimeError("cluster down"))
+    )
     run = _local_run(db)
 
     with pytest.raises(UnavailableError):
@@ -254,7 +262,9 @@ async def test_delete_run_hands_the_job_to_a_stop_when_the_backend_delete_fails(
 async def test_release_run_hands_the_job_to_a_stop_when_the_backend_delete_fails(
     db: Session,
 ) -> None:
-    fake = install_fake_backend(_FailingDelete(RuntimeError("cluster down")))
+    fake = install_fake_backend(
+        FakeComputeBackend(delete_error=RuntimeError("cluster down"))
+    )
     run = _local_run(db)
 
     await control.release_run(db, run)
@@ -491,7 +501,7 @@ async def test_delete_run_deletes_its_board_rows_and_only_its_own(
 async def test_delete_run_revokes_the_store_token_of_a_retained_run(
     db: Session,
 ) -> None:
-    install_fake_backend(_FailingDelete(RuntimeError("cluster down")))
+    install_fake_backend(FakeComputeBackend(delete_error=RuntimeError("cluster down")))
     run = _local_run(db)
     token = tokens.mint_run_token(db, run.id)
     run.delivery = RunDelivery.PENDING
@@ -503,3 +513,221 @@ async def test_delete_run_revokes_the_store_token_of_a_retained_run(
     with new_session() as fresh:
         assert fresh.get(Run, run.id) is not None
         assert tokens.resolve_run_token(fresh, token, now=datetime.now(UTC)) is None
+
+
+def _billed_run(
+    db: Session,
+    *,
+    backend_type: str = "slurm-ssh",
+    status: RunStatus = RunStatus.RUNNING,
+    open_job: str | None = "run",
+) -> Run:
+    """A run with a paying user and at most the one open job `open_job`."""
+    run = _local_run(db, status)
+    run.backend.type = backend_type
+    run.user_id = add_user(db).id
+    if open_job != "run":
+        queue.mark_done(db, "run", run.id)
+    if open_job == "meter":
+        queue.enqueue(db, "meter", run.id, group_key=f"run:{run.id}")
+    db.commit()
+    return run
+
+
+def _billed(run_id: uuid.UUID) -> list[float]:
+    """The committed ledger quantities of the run."""
+    with new_session() as fresh:
+        return [
+            float(row.quantity)
+            for row in fresh.scalars(
+                select(LedgerEntry).where(LedgerEntry.source_id == str(run_id))
+            )
+        ]
+
+
+def _drop_ledger() -> None:
+    with new_session() as fresh:
+        fresh.execute(text(f"DROP TABLE {LedgerEntry.__tablename__}"))
+        fresh.commit()
+
+
+async def test_deleting_a_running_vm_run_bills_its_span_up_to_the_delete(
+    db: Session,
+) -> None:
+    install_fake_backend(FakeComputeBackend())
+    run = _billed_run(db, backend_type="local")
+    launched = datetime.now(UTC) - timedelta(seconds=100)
+    run.vm_cpus, run.launched_at = 2, launched
+    db.commit()
+    run_id = run.id
+
+    await control.delete_run(db, editor_access(run.project), run)
+
+    longest = 2 * (datetime.now(UTC) - launched).total_seconds()
+    (quantity,) = _billed(run_id)
+    assert 200 <= quantity <= longest
+
+
+async def test_deleting_a_running_slurm_run_bills_its_last_sample(db: Session) -> None:
+    fake = install_fake_backend(FakeComputeBackend(usage_samples=[usage_answer(30)]))
+    run = _billed_run(db)
+    run_id = run.id
+
+    await control.delete_run(db, editor_access(run.project), run)
+
+    assert _billed(run_id) == [30]
+    assert fake.events == ["usage-final", "delete"]
+    assert db.get(Run, run_id) is None
+
+
+async def test_a_delete_reads_the_backend_row_off_the_event_loop(db: Session) -> None:
+    install_fake_backend(FakeComputeBackend(usage_samples=[usage_answer(30)]))
+    run = _billed_run(db)
+    access = editor_access(run.project)
+    loop_thread = threading.get_ident()
+    on_loop: list[str] = []
+
+    def note(_conn, _cursor, statement: str, *_: object) -> None:
+        reads = f"FROM {ComputeBackendRow.__tablename__}" in statement
+        if reads and threading.get_ident() == loop_thread:
+            on_loop.append(statement)
+
+    engine = db.get_bind()
+    event.listen(engine, "before_cursor_execute", note)
+    try:
+        await control.delete_run(db, access, run)
+    finally:
+        event.remove(engine, "before_cursor_execute", note)
+
+    assert on_loop == []
+
+
+async def test_deleting_a_finished_run_bills_its_pending_sample(db: Session) -> None:
+    install_fake_backend(FakeComputeBackend(usage_samples=[usage_answer(30)]))
+    run = _billed_run(db, status=RunStatus.COMPLETED, open_job="meter")
+    run_id = run.id
+
+    await control.delete_run(db, editor_access(run.project), run)
+
+    assert _billed(run_id) == [30]
+
+
+async def test_deleting_a_finished_run_without_an_open_job_asks_for_no_sample(
+    db: Session,
+) -> None:
+    fake = install_fake_backend(FakeComputeBackend(usage_samples=[usage_answer(30)]))
+    run = _billed_run(db, status=RunStatus.COMPLETED, open_job=None)
+
+    await control.delete_run(db, editor_access(run.project), run)
+
+    assert fake.events == ["delete"]
+
+
+async def test_a_run_removed_by_an_overlapping_delete_counts_as_removed(
+    db: Session,
+) -> None:
+    fake = install_fake_backend(FakeComputeBackend(usage_samples=[usage_answer(30)]))
+    run = _billed_run(db)
+    run_id = run.id
+
+    def remove(_final: bool) -> None:  # noqa: FBT001 the hook is positional
+        with new_session() as other:
+            other.delete(other.get_one(Run, run_id))
+            other.commit()
+
+    fake.on_usage = remove
+
+    response = await control.delete_run(db, editor_access(run.project), run)
+
+    assert response.message == "Run removed"
+
+
+async def test_a_failing_sample_refuses_the_delete_until_a_retry_bills_it(
+    db: Session,
+) -> None:
+    fake = install_fake_backend(
+        FakeComputeBackend(usage_samples=[RuntimeError("sacct down"), usage_answer(30)])
+    )
+    run = _billed_run(db)
+    run_id = run.id
+    access = editor_access(run.project)
+
+    with pytest.raises(UnavailableError, match="final usage could not be recorded"):
+        await control.delete_run(db, access, run)
+
+    assert _load(run_id).status == RunStatus.CANCELLED
+    _assert_one_open_stop(run_id)
+    assert fake.deleted == []
+
+    await control.delete_run(db, access, run)
+
+    assert _billed(run_id) == [30]
+    assert db.get(Run, run_id) is None
+
+
+async def test_a_ledger_write_that_raises_refuses_the_delete(db: Session) -> None:
+    fake = install_fake_backend(FakeComputeBackend(usage_samples=[usage_answer(30)]))
+    run = _billed_run(db)
+    run_id = run.id
+    # Gone while the backend is asked, so the write after the answer raises.
+    fake.on_usage = lambda _final: _drop_ledger()
+
+    with pytest.raises(UnavailableError, match="final usage could not be recorded"):
+        await control.delete_run(db, editor_access(run.project), run)
+
+    assert _load(run_id).status == RunStatus.CANCELLED
+    assert fake.deleted == []
+
+
+async def test_a_force_delete_with_a_failing_sample_removes_the_row(
+    db: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake = install_fake_backend(
+        FakeComputeBackend(usage_samples=[RuntimeError("sacct down")])
+    )
+    run = _billed_run(db)
+    run_id = run.id
+
+    await control.admin_delete_run(db, add_user(db, username="admin"), run)
+
+    assert db.get(Run, run_id) is None
+    assert fake.deleted == [str(run_id)]
+    assert f"Removing run {run_id} with its final usage unrecorded" in caplog.text
+
+
+@pytest.mark.parametrize("lost", ["inactive", "gone"])
+async def test_a_slurm_run_on_a_lost_backend_can_be_deleted(
+    db: Session, caplog: pytest.LogCaptureFixture, lost: str
+) -> None:
+    run = _billed_run(db)
+    if lost == "inactive":
+        run.backend.is_active = False
+    else:
+        run.backend_id = None
+    db.commit()
+    resolve.resolver.reset()
+    run_id = run.id
+
+    await control.delete_run(db, editor_access(run.project), run)
+
+    assert db.get(Run, run_id) is None
+    assert f"The final usage of run {run_id} is lost" in caplog.text
+
+
+async def test_an_active_backend_that_does_not_resolve_refuses_the_delete(
+    db: Session,
+) -> None:
+    run = _billed_run(db)
+    run_id = run.id
+
+    def broken(_row: ComputeBackendRow) -> FakeComputeBackend:
+        msg = "backends.yaml: invalid YAML"
+        raise UnavailableError(msg)
+
+    resolve.resolver.install(broken)
+
+    with pytest.raises(UnavailableError, match="final usage could not be recorded"):
+        await control.delete_run(db, editor_access(run.project), run)
+
+    _assert_one_open_stop(run_id)
+    assert _load(run_id).status == RunStatus.CANCELLED

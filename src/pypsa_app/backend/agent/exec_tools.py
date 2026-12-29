@@ -4,6 +4,7 @@ The `_impl` functions are the bodies the diagnosis family narrows.
 """
 
 import re
+import time
 import uuid
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
@@ -32,7 +33,13 @@ from pypsa_app.backend.services.projects.source import prepare_source
 from pypsa_app.backend.services.projects.workdir import write_workdir_file
 from pypsa_app.backend.utils.text_edit import Ambiguous, NotFound, replace_once
 from pypsa_app.backend.utils.uploads import max_upload_bytes
-from runner import ExecutorError, RuntimeUnavailableError, TransportError
+from runner import (
+    ExecBudgetError,
+    ExecutorError,
+    HostUnreachableError,
+    RuntimeUnavailableError,
+    TransportError,
+)
 from runner.calls import Call, ExecResult, JobClass, collect
 from runner.snakemake_args import SnakemakeArgsError, parse_client_args, render
 
@@ -110,24 +117,38 @@ async def _run_exec(
     if isinstance(live, dict):
         return live
     policy = deps.project.policy(workdir_readonly=live is not None)
+    call = Call(
+        argv=argv,
+        cwd=root,
+        timeout=timeout if timeout is not None else surface.config.timeout,
+        output_cap=surface.config.output_cap,
+        job=job,
+        stdin=stdin,
+        policy=policy,
+    )
+    result = None
+    reached = True
+    started = time.monotonic()
     try:
-        result = await collect(
-            surface.executor,
-            Call(
-                argv=argv,
-                cwd=root,
-                timeout=timeout if timeout is not None else surface.config.timeout,
-                output_cap=surface.config.output_cap,
-                job=job,
-                stdin=stdin,
-                policy=policy,
-            ),
-        )
+        result = await collect(surface.executor, call)
+    except (ExecBudgetError, HostUnreachableError) as e:
+        reached = False
+        return {"error": str(e)}
     except ExecutorError as e:
         return {"error": e.detail}
     except (RuntimeUnavailableError, TransportError) as e:
         return {"error": str(e)}
-    await record_exec_call(job, result, str(uuid.uuid4()))
+    finally:
+        # A cancelled or failed call used its VM too, one never sent did not.
+        if reached:
+            await record_exec_call(
+                job,
+                result,
+                str(uuid.uuid4()),
+                elapsed=time.monotonic() - started,
+                # Read after the call, a client's first one may load the counts.
+                vm_cpus=surface.executor.vm_cpus(job),
+            )
     return _exec_result(result)
 
 

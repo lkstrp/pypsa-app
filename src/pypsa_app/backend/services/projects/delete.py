@@ -1,4 +1,4 @@
-"""Project deletion: flag live work, release runs, one row delete, then files."""
+"""Project deletion: flag live work, sample and release runs, delete row and files."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
+from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     OPEN_STATUSES,
@@ -22,6 +23,8 @@ from pypsa_app.backend.services.runs import control
 from pypsa_app.backend.workdir.paths import delete_project_files, project_dir
 
 if TYPE_CHECKING:
+    import uuid
+
     from sqlalchemy.orm import Session
 
 
@@ -54,15 +57,46 @@ def drop_project(db: Session, project: Project) -> None:
     delete_project_files(root, registered=registered)
 
 
+def _run_ids(db: Session, project: Project) -> list[uuid.UUID]:
+    return list(db.scalars(select(Run.id).where(Run.project_id == project.id)))
+
+
 async def delete_project(db: Session, access: Access) -> MessageResponse:
-    """Delete a project and everything attached to it, settling its active runs."""
+    """Delete a project and everything attached to it, settling its active runs.
+
+    Every run is settled and sampled before any is released, so a refused delete
+    removes nothing. Only a run launched during the releases can refuse it later, when
+    the runs released before have lost their jobs and logs but keep their rows.
+
+    Raises:
+        UnavailableError: A run's final usage could not be recorded.
+    """
     require(access, ProjectRole.OWNER)
     project = access.project
     registered = project.path is not None
     await run_in_threadpool(_flag_live_jobs, db, project)
-    runs = db.scalars(select(Run).where(Run.project_id == project.id)).all()
-    for run in runs:
-        await control.release_run(db, run)
+    # Each step commits, which expires the rows, so every run is loaded on its own.
+    # Listed again after each step, a run may launch while others are handled.
+    refusal = None
+    sampled: set[uuid.UUID] = set()
+    released: set[uuid.UUID] = set()
+    while left := set(await run_in_threadpool(_run_ids, db, project)) - released:
+        new = left - sampled
+        for run_id in new:
+            if run := await run_in_threadpool(db.get, Run, run_id):
+                try:
+                    await control.settle_and_sample(db, run)
+                except UnavailableError as exc:
+                    refusal = exc
+        sampled |= new
+        if new:
+            continue
+        if refusal:
+            raise refusal
+        run_id = left.pop()
+        if run := await run_in_threadpool(db.get, Run, run_id):
+            await control.release_run(db, run)
+        released.add(run_id)
     await run_in_threadpool(drop_project, db, project)
     return MessageResponse(
         message="Project unregistered" if registered else "Project deleted"

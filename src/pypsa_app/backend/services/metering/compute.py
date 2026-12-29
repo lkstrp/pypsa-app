@@ -34,9 +34,11 @@ def record_run_samples(db: Session, run: Run, samples: list[UsageSample]) -> int
     The backend's kind picks the meter and resource, the central price table the
     price. The caller commits.
     """
-    if run.user_id is None:
+    # Read up front, a rolled back savepoint may expire `run` midway.
+    run_id, user_id, project_id = run.id, run.user_id, run.project_id
+    if user_id is None:
         if samples:
-            logger.warning("run %s has no user, its usage is not metered", run.id)
+            logger.warning("run %s has no user, its usage is not metered", run_id)
         return 0
     spec = meter_spec(run.backend)
     price = prices.unit_price(spec.meter, spec.resource)
@@ -44,14 +46,14 @@ def record_run_samples(db: Session, run: Run, samples: list[UsageSample]) -> int
     for sample in samples:
         entry = record_sample(
             db,
-            user_id=run.user_id,
-            project_id=run.project_id,
+            user_id=user_id,
+            project_id=project_id,
             meter=spec.meter,
             resource=spec.resource,
             unit=sample.unit,
             unit_price=price,
             source_kind="run",
-            source_id=str(run.id),
+            source_id=str(run_id),
             source_part=sample.job_id,
             quantity=Decimal(str(sample.quantity)),
             watermark=Decimal(str(sample.watermark)),

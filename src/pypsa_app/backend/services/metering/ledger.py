@@ -12,7 +12,13 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.models import AgentMessage, LedgerEntry, LedgerKind, Meter
+from pypsa_app.backend.models import (
+    AgentMessage,
+    LedgerEntry,
+    LedgerKind,
+    Meter,
+    Project,
+)
 from pypsa_app.backend.settings import current
 
 logger = logging.getLogger(__name__)
@@ -61,29 +67,59 @@ def record_usage(  # noqa: PLR0913
     detail: dict[str, Any] | None = None,
     watermark: Decimal | None = None,
 ) -> LedgerEntry | None:
-    """Add a usage row to the session, not committed. Zero quantity writes nothing."""
+    """Write a usage row, flushed in a savepoint and not committed.
+
+    Zero quantity writes nothing. A row whose project is gone is written without
+    one, so the user still pays.
+    """
     quantity = Decimal(quantity)
     if quantity == 0:
         return None
     unit_price = Decimal(unit_price)
-    entry = LedgerEntry(
-        user_id=user_id,
-        project_id=project_id,
-        kind=LedgerKind.USAGE,
-        meter=meter,
-        resource=resource,
-        unit=unit,
-        quantity=quantity,
-        unit_price=unit_price,
-        amount=_amount(quantity, unit_price),
-        source_kind=source_kind,
-        source_id=source_id,
-        source_part=source_part,
-        watermark=watermark,
-        detail=detail,
-    )
-    db.add(entry)
+    fields: dict[str, Any] = {
+        "user_id": user_id,
+        "kind": LedgerKind.USAGE,
+        "meter": meter,
+        "resource": resource,
+        "unit": unit,
+        "quantity": quantity,
+        "unit_price": unit_price,
+        "amount": _amount(quantity, unit_price),
+        "source_kind": source_kind,
+        "source_id": source_id,
+        "source_part": source_part,
+        "watermark": watermark,
+        "detail": detail,
+    }
+    # The caller's pending rows must not fail inside the savepoint of this one.
+    db.flush()
+    try:
+        return _insert(db, LedgerEntry(project_id=project_id, **fields))
+    except IntegrityError:
+        if project_id is None or db.scalar(
+            select(Project.id).where(Project.id == project_id)
+        ):
+            raise
+    return _insert(db, LedgerEntry(project_id=None, **fields))
+
+
+def _insert(db: Session, entry: LedgerEntry) -> LedgerEntry:
+    _begin_sqlite(db)
+    with db.begin_nested():
+        db.add(entry)
     return entry
+
+
+def _begin_sqlite(db: Session) -> None:
+    """Open the transaction a savepoint nests in. A no-op on Postgres.
+
+    pysqlite begins one only before DML, so releasing a first savepoint would commit.
+    """
+    if db.get_bind().dialect.name != "sqlite":
+        return
+    connection = db.connection().connection.dbapi_connection
+    if connection is not None and not connection.in_transaction:
+        connection.execute("BEGIN")
 
 
 def _lock_source(db: Session, source_kind: str, source_id: str) -> None:
@@ -147,26 +183,29 @@ def record_sample(  # noqa: PLR0913
         )
         return None
     try:
-        with db.begin_nested():
-            entry = record_usage(
-                db,
-                user_id=user_id,
-                project_id=project_id,
-                meter=meter,
-                resource=resource,
-                unit=unit,
-                quantity=delta,
-                unit_price=unit_price,
-                source_kind=source_kind,
-                source_id=source_id,
-                source_part=source_part,
-                watermark=Decimal(watermark),
-            )
-            if entry is not None:
-                db.flush()
+        return record_usage(
+            db,
+            user_id=user_id,
+            project_id=project_id,
+            meter=meter,
+            resource=resource,
+            unit=unit,
+            quantity=delta,
+            unit_price=unit_price,
+            source_kind=source_kind,
+            source_id=source_id,
+            source_part=source_part,
+            watermark=Decimal(watermark),
+        )
     except IntegrityError:
+        logger.warning(
+            "a usage sample was refused: source_kind=%s source_id=%s source_part=%s",
+            source_kind,
+            source_id,
+            source_part,
+            exc_info=True,
+        )
         return None
-    return entry
 
 
 def balance(db: Session, user_id: uuid.UUID) -> int:

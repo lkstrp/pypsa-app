@@ -104,6 +104,12 @@ sample with a negative quantity or watermark is rejected, and the ledger skips a
 below the sum it already recorded. A microVM run already active when the span columns were added
 has no span, because adoption never launches, so it stays unbilled for the rest of its life.
 
+Deleting a run does not escape the bill. A run delete first records the final sample of a run
+whose `run`, `stop` or `meter` job is still open, and is refused with a 503 when it cannot, so the
+open job meters the run later. A project delete records the same sample for every run before it
+removes anything, and one failed sample refuses it. An admin force delete, and a run whose backend
+is inactive or gone, lose that sample with a logged warning.
+
 ## Availability
 
 In server mode, project write access trusts content but not capacity. Every path whose work scales
