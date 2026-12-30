@@ -18,7 +18,7 @@ from dataclasses import asdict, dataclass, field
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal, Protocol
 
-from ._rules import beneath_link, link_destination, link_inside
+from ._rules import beneath_link, is_hash, link_destination, link_inside
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -31,7 +31,6 @@ _CHUNK = 1 << 20
 USER_AGENT = "pypsa-app-snapshot"
 
 
-_HASH = re.compile(r"[0-9a-f]{64}")
 _GIT_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
@@ -53,7 +52,7 @@ def _check_path(path: object) -> str:
 def _row(f: dict[str, Any]) -> FileRow:
     """Parse a snapshot row from the server, refusing paths that leave the workdir."""
     path, digest, mode = _check_path(f["path"]), f["hash"], f.get("mode")
-    if not isinstance(digest, str) or not _HASH.fullmatch(digest):
+    if not is_hash(digest):
         msg = f"bad hash in snapshot for {path!r}"
         raise ValueError(msg)
     return FileRow(

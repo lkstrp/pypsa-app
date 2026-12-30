@@ -189,6 +189,40 @@ def test_no_bucket_tier_miss_is_404(local: DirectoryStore) -> None:
     assert r.status_code == 404
 
 
+@pytest.mark.parametrize("signed", [0, len(DATA) - 1, len(DATA) + 1])
+@pytest.mark.parametrize("headers", [{}, {"range": "bytes=0-9"}], ids=["full", "range"])
+@pytest.mark.parametrize("place", ["bucket", "tier"])
+def test_a_blob_of_another_size_than_signed_is_404(
+    tiered: TieredStore,
+    bucket: Bucket,
+    tmp_path: Path,
+    signed: int,
+    headers: dict[str, str],
+    place: str,
+) -> None:
+    if place == "tier":
+        src = tmp_path / "src"
+        src.write_bytes(DATA)
+        tiered.put(src)
+    else:
+        publish(bucket, DATA)
+
+    r = get(make_client(base=BASE), url(DIGEST, signed), **headers)
+
+    assert r.status_code == 404
+    assert tiered.holds(DIGEST) is (place == "tier")
+
+
+def test_a_blob_of_another_size_than_signed_is_404_without_a_bucket(
+    local: DirectoryStore, tmp_path: Path
+) -> None:
+    src = tmp_path / "src"
+    src.write_bytes(DATA)
+    local.put(src)
+    r = get(make_client(base=BASE), url(DIGEST, len(DATA) + 1))
+    assert r.status_code == 404
+
+
 def test_busy_claim_streams_without_a_tier_write(
     tiered: TieredStore, bucket: Bucket
 ) -> None:
@@ -226,7 +260,7 @@ def test_closing_a_source_twice_leaves_a_reused_fd_alone(tmp_path: Path) -> None
     f = tmp_path / "f"
     f.write_bytes(b"hello")
     st = f.stat()
-    ref = WorkdirRef(str(f), st.st_ino, st.st_size, st.st_mtime_ns, "")
+    ref = WorkdirRef(str(f), st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, "")
     other = tmp_path / "o"
     other.write_bytes(b"x")
     store_dir = tmp_path / "blobs"

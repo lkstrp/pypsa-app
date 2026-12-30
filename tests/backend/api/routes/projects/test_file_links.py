@@ -47,6 +47,7 @@ from pypsa_app.backend.workdir.paths import (
     project_dir,
     store_dir,
 )
+from pypsa_app.backend.workdir.tree import list_workdir
 from runner.plugin.pypsa_app_snapshot._walk import save_state
 from runner.sitetier import tier_root
 from tests.backend.api.routes.projects.helpers import BIG, add_run
@@ -234,6 +235,50 @@ def test_a_folder_zip_holds_the_visible_files_and_skips_the_rest(
     assert out["size"] == len(z.fp.getvalue())
     assert out["url"].endswith("/d.zip")
     assert urlsplit(out["url"]).hostname.startswith("z")
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["aa/evil.example#", "aa/" + "a" * 63, "bb/" + "a" * 64],
+    ids=["host", "short", "wrong-shard"],
+)
+def test_a_link_to_a_tier_file_not_named_by_a_digest_is_refused(
+    local, target: str
+) -> None:
+    _db, project, app = local
+    put_file(project, "d/a.txt", b"a")
+    planted = Path(tier_root(str(store_dir()))) / "objects" / target
+    planted.parent.mkdir(parents=True)
+    planted.write_bytes(b"planted")
+    (project_dir(project) / "d/link").symlink_to(planted)
+
+    res = TestClient(app).get(
+        f"/projects/{project.id}/files/d/link", follow_redirects=False
+    )
+
+    assert res.status_code == 403
+    assert "location" not in res.headers
+    _out, z = zip_of(app, project, path="d")
+    assert z.namelist() == ["d/a.txt"]
+
+
+def test_a_forged_walk_state_digest_never_names_the_redirect_host(local) -> None:
+    _db, project, app = local
+    st = put_file(project, "d/a.html", b"<p>").stat()
+    save_state(
+        project_dir(project),
+        st.st_mtime_ns + 10,
+        {"d/a.html": [st.st_ino, st.st_size, st.st_mtime_ns, "evil.example#"]},
+    )
+
+    out = one(app, project, path="d/a.html")
+
+    assert [e.path for e in list_workdir(project, "d")] == ["d/a.html"]
+    assert out["digest"] is None
+    parts = urlsplit(out["url"])
+    assert re.fullmatch(r"[0-9a-z]+\.localhost:8001", parts.netloc)
+    res = follow(file_host_client(), out["url"])
+    assert (res.status_code, res.content) == (200, b"<p>")
 
 
 def test_a_non_utf8_name_is_skipped_from_a_folder_zip(local) -> None:

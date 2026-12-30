@@ -32,6 +32,7 @@ from ._walk import (
     load_other,
     load_state,
     save_state,
+    tier_digest,
     tier_object,
 )
 
@@ -290,10 +291,10 @@ def _written_since_walk(
         return entry is None or entry[:3] != [st.st_ino, st.st_size, st.st_mtime_ns]
     if not stat.S_ISLNK(st.st_mode):
         return False
-    digest = leaf.readlink().name
-    if Path(os.path.normpath(leaf.absolute().parent / leaf.readlink())) != (
-        tier_object(tier, digest).absolute()
-    ):
+    target = Path(os.path.normpath(leaf.absolute().parent / leaf.readlink()))
+    objects = Path(os.path.normpath(tier.absolute() / "objects"))
+    digest = tier_digest(target, objects)
+    if digest is None:
         return False
     return entry is None or entry[3] != digest
 

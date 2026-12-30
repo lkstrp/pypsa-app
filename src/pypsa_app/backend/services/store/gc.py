@@ -10,7 +10,6 @@ before deleting, so a commit that landed during the pass saves its blobs.
 """
 
 import logging
-import re
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -44,13 +43,13 @@ from pypsa_app.backend.services.store.pending import (
 )
 from pypsa_app.backend.settings import settings
 from runner import checkpoint
+from runner.contentstore import is_digest
 
 if TYPE_CHECKING:
     import uuid
 
 logger = logging.getLogger(__name__)
 
-_DIGEST = re.compile(r"[0-9a-f]{64}")
 _OBJECTS = "objects/"
 _CHUNKS = "chunks/"
 
@@ -237,7 +236,7 @@ def _naive_utc(value: datetime) -> datetime:
 def _digest_of(key: str, prefix: str) -> str | None:
     """Return the digest a listed key names, None for anything not shaped like one."""
     digest = key.removeprefix(prefix)
-    return digest if _DIGEST.fullmatch(digest) else None
+    return digest if is_digest(digest) else None
 
 
 def _cited_inputs(column: Any) -> Select:

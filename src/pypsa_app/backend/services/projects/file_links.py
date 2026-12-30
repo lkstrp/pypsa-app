@@ -256,6 +256,7 @@ def _current_with_mtime(
                 st.st_ino,
                 st.st_size,
                 st.st_mtime_ns,
+                st.st_ctime_ns,
                 walk.digest(path, st),
             )
             return ref, ref.mtime_ns, st.st_mode

@@ -8,6 +8,7 @@ import itertools
 import os
 import time
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -78,11 +79,13 @@ def entries_for(tmp_path: Path, store: DirectoryStore) -> list[ZipEntry]:
     work = tmp_path / "work.txt"
     work.write_bytes(WORK)
     st = work.stat()
-    ref = WorkdirRef(str(work), st.st_ino, st.st_size, st.st_mtime_ns, None)
+    ref = WorkdirRef(
+        str(work), st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, None
+    )
     empty = tmp_path / "empty"
     empty.write_bytes(b"")
     est = empty.stat()
-    eref = WorkdirRef(str(empty), est.st_ino, 0, est.st_mtime_ns, None)
+    eref = WorkdirRef(str(empty), est.st_ino, 0, est.st_mtime_ns, est.st_ctime_ns, None)
     return [
         ZipEntry(
             "d/a.bin",
@@ -223,8 +226,88 @@ def test_the_crc_is_cached_by_digest(
     stream = zipstream.ZipStream(entries)
     b"".join(stream.iter_range(0, stream.size - 1))
 
-    assert f"filehost:crc:{digest}" in cache.data
+    assert f"filehost:crc:{digest}:{len(BLOB)}" in cache.data
     assert sum(k.startswith("filehost:crc:w") for k in cache.data) == 2
+
+
+def _drain(entries: list[ZipEntry]) -> bytes:
+    stream = zipstream.ZipStream(entries)
+    return b"".join(stream.iter_range(0, stream.size - 1))
+
+
+def _crcs(cache: FakeCache) -> dict[str, object]:
+    return {k: v for k, v in cache.data.items() if k.startswith("filehost:crc:")}
+
+
+@pytest.mark.parametrize("kind", ["blob", "workdir"])
+def test_a_forged_empty_entry_leaves_the_crc_cache_unchanged(
+    tmp_path: Path, store: DirectoryStore, cache: FakeCache, kind: str
+) -> None:
+    blob, _work, empty = entries_for(tmp_path, store)
+    digest = hashlib.sha256(BLOB).hexdigest()
+    source = BlobSource(digest, 0)
+    if kind == "workdir":
+        # An empty file whose walk state entry names another project's blob.
+        assert isinstance(empty.source, WorkdirRef)
+        source = replace(empty.source, digest=digest)
+
+    with pytest.raises(StreamCutError):
+        _drain([ZipEntry("d/a.bin", 0o644, 0, blob.mtime_ns, source)])
+
+    assert _crcs(cache) == {}
+    with zipfile.ZipFile(io.BytesIO(_drain([blob]))) as z:
+        assert z.testzip() is None
+        assert z.read("d/a.bin") == BLOB
+
+
+def test_an_empty_blob_zips(
+    tmp_path: Path, store: DirectoryStore, cache: FakeCache
+) -> None:
+    src = tmp_path / "none"
+    src.write_bytes(b"")
+    store.put(src)
+    digest = hashlib.sha256(b"").hexdigest()
+
+    data = _drain(
+        [ZipEntry("e", 0o644, 0, 1_700_000_000 * 10**9, BlobSource(digest, 0))]
+    )
+
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        assert z.testzip() is None
+        assert z.read("e") == b""
+
+
+def test_a_cached_crc_is_not_used_for_another_size(
+    tmp_path: Path, store: DirectoryStore, cache: FakeCache
+) -> None:
+    blob = entries_for(tmp_path, store)[0]
+    _drain([blob])
+    cached = _crcs(cache)
+    size = len(BLOB) - 1
+    digest = hashlib.sha256(BLOB).hexdigest()
+
+    with pytest.raises(StreamCutError):
+        # The first local header alone, which needs only the CRC.
+        next(
+            zipstream.ZipStream(
+                [replace(blob, size=size, source=BlobSource(digest, size))]
+            ).iter_range(0, 10)
+        )
+
+    assert _crcs(cache) == cached
+
+
+@pytest.mark.parametrize("digest", ["evil.example#", ""], ids=repr)
+def test_a_non_digest_never_becomes_a_crc_key(
+    tmp_path: Path, store: DirectoryStore, cache: FakeCache, digest: str
+) -> None:
+    work = entries_for(tmp_path, store)[1]
+    assert isinstance(work.source, WorkdirRef)
+
+    with pytest.raises(ValueError, match="digest"):
+        _drain([replace(work, source=replace(work.source, digest=digest))])
+
+    assert _crcs(cache) == {}
 
 
 def test_an_unregistered_source_type_fails_loudly() -> None:
@@ -291,7 +374,14 @@ def test_a_swapped_manifest_of_the_same_size_is_refused(
             entries[1].mode,
             ost.st_size,
             entries[1].mtime_ns,
-            WorkdirRef(str(other), ost.st_ino, ost.st_size, ost.st_mtime_ns, None),
+            WorkdirRef(
+                str(other),
+                ost.st_ino,
+                ost.st_size,
+                ost.st_mtime_ns,
+                ost.st_ctime_ns,
+                None,
+            ),
         ),
         entries[2],
     ]
