@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import stat
 import tempfile
 import time
@@ -42,7 +43,8 @@ from pypsa_app.backend.workdir.paths import (
     RUN_FILES,
     RUN_FOLDERS_GLOB,
     UPLOADS_DIR,
-    has_workflow,
+    has_git,
+    is_checkout,
     project_dir,
     unrestored_links_file,
 )
@@ -60,7 +62,7 @@ from runner.plugin.pypsa_app_snapshot import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Generator, Sequence
 
     from pypsa_app.backend.models import Project
     from pypsa_app.backend.process.command import CommandResult
@@ -108,7 +110,7 @@ def current_branch(project: Project) -> str | None:
     `--abbrev-ref HEAD` reads back the literal `HEAD` on a detached checkout,
     which is not a branch name, so that value maps to None too.
     """
-    if not has_workflow(project):
+    if not has_git(project):
         return None
     branch = _git(project, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
     return branch if branch and branch != "HEAD" else None
@@ -617,6 +619,30 @@ def changed_paths(project: Project, from_tree: str, to_tree: str) -> set[str]:
     return {p for p in out.split("\0") if p}
 
 
+def unread_paths(project: Project, from_tree: str, to_tree: str) -> set[str]:
+    """Return the paths that differ and that `snapshot_tree` keeps as its seed has them.
+
+    Those are submodule pins and the files a sparse checkout left off the disk.
+    """
+    changed = changed_paths(project, from_tree, to_tree)
+    if not changed:
+        return set()
+    pins = {
+        path
+        for tree in (from_tree, to_tree)
+        for path, entry in _tree_entries(project, tree).items()
+        if entry.mode == "160000"
+    }
+    root = project_dir(project)
+    # A file on the disk is read, even one the index marks as skipped.
+    skipped = {
+        path
+        for path in changed & _sparse_paths(project)
+        if not os.path.lexists(root / path)
+    }
+    return changed & pins | skipped
+
+
 def edited_paths(project: Project, from_tree: str, to_tree: str) -> set[str]:
     """Return the paths that differ by more than what a checkout's filters change.
 
@@ -702,15 +728,15 @@ def head_branch(project: Project) -> str | None:
 def commit_tree(
     project: Project,
     tree: str,
-    parent: str,
+    parents: Sequence[str],
     message: str,
-    author: tuple[str, str],
+    signature: tuple[str, str],
 ) -> str:
-    """Return a new commit of `tree` on `parent`, moving no ref.
+    """Return a new commit of `tree` on `parents`, moving no ref.
 
-    `author` is a name and an email. The committer is always the app.
+    `signature` is the author's name and email. The committer is always the app.
     """
-    name, email = author
+    name, email = signature
     env = {
         "GIT_AUTHOR_NAME": name,
         "GIT_AUTHOR_EMAIL": email,
@@ -721,8 +747,7 @@ def commit_tree(
         project,
         "commit-tree",
         tree,
-        "-p",
-        parent,
+        *(arg for parent in parents for arg in ("-p", parent)),
         "-F",
         "-",
         env=env,
@@ -740,6 +765,24 @@ def update_ref(project: Project, ref: str, new: str, old: str | None = None) -> 
     _git(project, "update-ref", "--no-deref", ref, new, *expected, isolated=True)
 
 
+def update_refs(project: Project, updates: Sequence[tuple[str, str, str]]) -> None:
+    """Move each (ref, new, expected old) in one transaction, all or none.
+
+    An empty old requires that the ref does not exist yet.
+    """
+    lines = "".join(
+        f"update {ref} {new} {old or '0' * len(new)}\n" for ref, new, old in updates
+    )
+    args = ("update-ref", "--no-deref", "--stdin")
+    _git(project, *args, stdin=lines.encode(), isolated=True)
+
+
+def list_refs(project: Project, prefix: str) -> list[str]:
+    """Return the refs below `prefix`."""
+    args = ("for-each-ref", "--format=%(refname)", prefix)
+    return _git(project, *args, isolated=True).stdout.splitlines()
+
+
 def delete_ref(project: Project, ref: str) -> None:
     """Remove a ref."""
     _git(project, "update-ref", "--no-deref", "-d", ref, isolated=True)
@@ -755,8 +798,17 @@ def contains(project: Project, commit: str, other: str) -> bool:
 
 def shallow_commits(project: Project) -> list[str]:
     """Return the commits whose parents a shallow checkout lacks, sorted."""
+    root = project_dir(project)
+    if not is_checkout(root, follow_gitfile=project.path is not None):
+        return []
+    shallow = git_path(root, "shallow")
+    # A linked worktree keeps the file in a git dir outside the folder.
+    if shallow.is_relative_to(root):
+        base, rel = root, shallow.relative_to(root).as_posix()
+    else:
+        base, rel = shallow.parent, shallow.name
     try:
-        with open_parent(project_dir(project), ".git/shallow") as (folder, name):
+        with open_parent(base, rel) as (folder, name):
             flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
             with os.fdopen(os.open(name, flags, dir_fd=folder), "rb") as file:
                 text = file.read().decode(errors="replace")
@@ -815,6 +867,7 @@ def log_commits(
 ) -> list[LoggedCommit]:
     """Return the commits below `tip` with a message line matching a `grep`.
 
+    Only first parents are followed, so what the user merged never shows up.
     Oldest first. `keys` names the trailers to read from each.
     """
     fields = "".join(
@@ -825,6 +878,7 @@ def log_commits(
         "log",
         "--reverse",
         "--topo-order",
+        "--first-parent",
         "--basic-regexp",
         "--no-show-signature",
         "--no-notes",
@@ -847,6 +901,13 @@ def log_commits(
         }
         commits.append(LoggedCommit(sha, parents.partition(" ")[0], trailers))
     return commits
+
+
+def merge_commits(project: Project, since: str, tip: str) -> list[str]:
+    """Return the merges on the first-parent line after `since`, oldest first."""
+    args = ("rev-list", "--reverse", "--first-parent", "--min-parents=2")
+    listed = _git(project, *args, f"{since}..{tip}", "--", isolated=True)
+    return listed.stdout.splitlines()
 
 
 def commit_subject(project: Project, commit: str) -> str:
@@ -1080,14 +1141,26 @@ def head_sha_at(path: Path) -> str | None:
     return result.stdout.strip() or None
 
 
-def checkout_commit(path: Path, ref: str | None = None) -> str | None:
+def git_path(path: Path, name: str) -> Path:
+    """Return where the repository at `path` keeps its file `name`.
+
+    A linked worktree keeps shared files in the common git dir.
+    """
+    found = run_git(["--git-dir=.git", "rev-parse", "--git-path", name], cwd=path)
+    return path / found.stdout.removesuffix("\n")
+
+
+def checkout_commit(
+    path: Path, ref: str | None = None, *, follow_gitfile: bool = False
+) -> str | None:
     """HEAD commit SHA of the checkout at a path, None without a repository or commit.
 
     A `ref` that exists is read in HEAD's place. A parent repository never counts.
     Raises `UnprocessableError` for a `.git` that is there but cannot be read.
+    A `.git` file is followed with `follow_gitfile` alone.
     """
     try:
-        return head_commit(path, ref)
+        return head_commit(path, ref, follow_gitfile=follow_gitfile)
     except GitError as exc:
         msg = "The project's git state could not be read"
         raise UnprocessableError(msg) from exc
@@ -1095,10 +1168,75 @@ def checkout_commit(path: Path, ref: str | None = None) -> str | None:
 
 def origin_url(path: Path) -> str | None:
     """Fetch URL of `origin` in a repo at a path, or None when there is none."""
-    result = run_git(["remote", "get-url", "origin"], cwd=path, check=False)
+    args = ["--git-dir=.git", "remote", "get-url", "origin"]
+    result = run_git(args, cwd=path, check=False)
     if result.returncode != 0:
         return None
     return result.stdout.strip() or None
+
+
+def clone_worktree(src: Path, dest: Path, ref: str | None) -> None:
+    """Give `dest` a repository of its own for the linked worktree `src`.
+
+    No file is checked out. `ref` comes along if `src` has it, and so do the
+    exclude lines, the sparse checkout and the URL of `origin`. `src` is only read.
+    Git may use the file protocol alone, so nothing goes over the network.
+    """
+    local = {"GIT_ALLOW_PROTOCOL": "file"}
+
+    def source(*args: str, check: bool = True) -> CommandResult:
+        return run_git(["--git-dir=.git", *args], cwd=src, check=check)
+
+    def copy(*args: str) -> None:
+        run_git(["--git-dir=.git", *args], cwd=dest, env=local)
+
+    # Named, as the user's `clone.defaultRemoteName` would change it.
+    clone = ["clone", "--origin=origin", "--no-local", "--no-checkout"]
+    try:
+        run_git([*clone, str(src), str(dest)], cwd=src, env=local)
+        if ref and source("rev-parse", "--verify", "--quiet", ref, check=False).ok:
+            copy("fetch", "--no-tags", str(src), f"+{ref}:{ref}")
+    except UnprocessableError as exc:
+        # Git's own words name host paths.
+        msg = "The project's repository could not be cloned"
+        if _lacks_partial_objects(src):
+            msg = (
+                "A worktree of a partial clone that lacks objects cannot be forked,"
+                " fetch the missing objects first"
+            )
+        raise UnprocessableError(msg) from exc
+    # The clone's `origin` is the source folder, which nothing may push to.
+    copy("remote", "remove", "origin")
+    if url := origin_url(src):
+        copy("remote", "add", "origin", url)
+    _copy_git_file(src, dest, "info/exclude")
+    sparse = source("config", "--bool", "core.sparseCheckout", check=False)
+    if sparse.stdout.strip() == "true":
+        # The index holds which files the checkout left out.
+        _copy_git_file(src, dest, "index")
+        _copy_git_file(src, dest, "info/sparse-checkout")
+        copy("config", "core.sparseCheckout", "true")
+
+
+def _lacks_partial_objects(path: Path) -> bool:
+    """Return True for a partial clone at `path` that is missing objects."""
+
+    def ask(*args: str) -> str:
+        return run_git(["--git-dir=.git", *args], cwd=path, check=False).stdout
+
+    if not ask("config", "--get-regexp", r"^remote\..*\.promisor$"):
+        return False
+    # Lists a missing object as `?<sha>` and fetches none.
+    found = ask("rev-list", "--objects", "--all", "--missing=print")
+    return any(line.startswith("?") for line in found.splitlines())
+
+
+def _copy_git_file(src: Path, dest: Path, name: str) -> None:
+    found = git_path(src, name)
+    if found.is_file():
+        target = dest / ".git" / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(found, target)
 
 
 def _git(
@@ -1111,9 +1249,13 @@ def _git(
     stdout: BinaryIO | None = None,
     isolated: bool = False,
 ) -> CommandResult:
-    """Run a git command in the project's checkout, raising on failure."""
+    """Run a git command in the project's checkout, raising on failure.
+
+    The git dir is named, so no surrounding repository is ever found.
+    """
     return run_git(
-        args,
+        # `isolated` names it itself.
+        args if isolated else ("--git-dir=.git", *args),
         cwd=project_dir(project),
         env=env,
         check=check,

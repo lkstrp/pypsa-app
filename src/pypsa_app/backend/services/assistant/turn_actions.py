@@ -10,6 +10,8 @@ import logging
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
+from starlette.concurrency import run_in_threadpool
+
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.graph import study_change
 from pypsa_app.backend.models import ProjectRole
@@ -99,7 +101,8 @@ async def start_session_run(  # noqa: PLR0913 the fields of one run request
     if changing and "--config" in _sticky_flags(snakemake_args):
         msg = "a study's run takes no --config, put the values in its config file"
         raise UnprocessableError(msg)
-    run_backend, workflow = resolve_run_target(
+    run_backend, workflow = await run_in_threadpool(
+        resolve_run_target,
         db,
         access=access,
         backend_name=backend,

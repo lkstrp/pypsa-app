@@ -123,6 +123,29 @@ def test_a_study_keeps_the_head_it_opened_on(db: Session, tmp_path: Path) -> Non
     assert study.workflow_base == opened_on
 
 
+def test_a_checkout_without_a_snakefile_still_records_its_head(
+    db: Session, tmp_path: Path
+) -> None:
+    repo = local_git_repo(tmp_path)
+    (repo / "Snakefile").unlink()
+
+    study = open_study(db, _registered_session(db, repo))
+
+    assert study.workflow_base == git("rev-parse", "HEAD", cwd=repo)
+
+
+def test_a_study_of_a_folder_without_git_has_no_base_and_no_warning(
+    db: Session, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    (tmp_path / "Snakefile").write_text("rule all:\n")
+
+    with caplog.at_level(logging.WARNING):
+        study = open_study(db, _registered_session(db, tmp_path))
+
+    assert study.workflow_base is None
+    assert "workflow base" not in caplog.text
+
+
 def test_a_study_of_an_app_owned_project_records_no_base(db: Session) -> None:
     assert open_study(db, _session(db)).workflow_base is None
 
@@ -138,7 +161,7 @@ def test_a_study_opens_without_a_base_when_head_cannot_be_read(
         study = open_study(db, session)
 
     assert study.workflow_base is None
-    assert "workflow base" in caplog.text
+    assert "git state could not be read" in caplog.text
 
 
 def test_a_failing_git_stores_no_study_so_that_a_retry_records_the_base(
@@ -146,8 +169,9 @@ def test_a_failing_git_stores_no_study_so_that_a_retry_records_the_base(
 ) -> None:
     session = _registered_session(db, local_git_repo(tmp_path))
 
-    def timing_out(argv: list[str], **_: object) -> None:
-        raise subprocess.TimeoutExpired(argv, 1)
+    def timing_out(argv: list[str], *, timeout: float | None, **_: object) -> None:
+        assert timeout is not None
+        raise subprocess.TimeoutExpired(argv, timeout)
 
     with monkeypatch.context() as patch:
         patch.setattr(subprocess, "run", timing_out)

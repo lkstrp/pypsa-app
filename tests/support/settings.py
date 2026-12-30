@@ -1,8 +1,10 @@
 """Build and install test settings."""
 
+from __future__ import annotations
+
 import json
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pypsa_app.backend import settings as settings_module
 from pypsa_app.backend.settings import (
@@ -12,6 +14,9 @@ from pypsa_app.backend.settings import (
     install_overrides,
     nest,
 )
+
+if TYPE_CHECKING:
+    import pytest
 
 # Dummy bucket, app URL and cross-site file host that server mode requires.
 BUCKET_SETTINGS: dict[str, Any] = {
@@ -63,6 +68,14 @@ def settings_override(**overrides: object) -> Settings:
     """Install a Settings keeping the installed one's explicit fields plus the
     overrides, given as `mode=` and `<domain>={field: value}`."""
     return install_overrides(**with_bucket(overrides))
+
+
+def data_dir_apart(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
+    """An `app` override for tests that register folders under `tmp_path`.
+
+    The harness puts the data folder at `tmp_path` itself, which refuses them all.
+    """
+    return {"data_dir": str(tmp_path_factory.mktemp("data"))}
 
 
 def override_sign_up(*, open_signup: bool) -> None:

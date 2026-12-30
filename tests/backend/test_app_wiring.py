@@ -77,7 +77,7 @@ def test_main_has_no_module_level_app() -> None:
     with pytest.raises(ImportError):
         from pypsa_app.backend.main import app
 
-    app = create_app()
+    app = create_app(require_local_token=False)
 
     assert isinstance(app, FastAPI)
     networks = f"{API_V1_PREFIX}/projects/{{project_id}}/networks"
@@ -241,14 +241,14 @@ def test_version_agent_flags_flip_after_a_settings_put(
 def test_create_app_installs_the_settings_it_was_given() -> None:
     given = Settings()
 
-    create_app(given)
+    create_app(given, require_local_token=False)
 
     assert settings_module.current() is given
 
 
 def test_local_lifespan_runs_the_worker_loop_and_stops_it(engine_db) -> None:
     """The worker loop serves under the lifespan, `/health` reads it, stop ends it."""
-    app = create_app()
+    app = create_app(require_local_token=False)
 
     with TestClient(app, base_url=LOCAL_BASE_URL) as client:
         task = app.state.worker_task
@@ -295,7 +295,10 @@ def test_local_lifespan_runs_the_worker_loop_and_stops_it(engine_db) -> None:
 
 def test_lifespan_marks_the_hub_dirs_before_any_sweep(engine_db) -> None:
     """An exec host sharing the volumes sees the marker from boot, not first sweep."""
-    with TestClient(create_app(worker_factory=IdleWorker), base_url=LOCAL_BASE_URL):
+    with TestClient(
+        create_app(worker_factory=IdleWorker, require_local_token=False),
+        base_url=LOCAL_BASE_URL,
+    ):
         assert (projects_dir() / HUB_OWNED_MARKER).exists()
         assert (store_dir() / HUB_OWNED_MARKER).exists()
 
@@ -316,7 +319,9 @@ def test_lifespan_seeds_the_catalogue_from_an_env_connection(
         infra={"ratelimit_enabled": False},
     )
 
-    app = create_app(worker_factory=IdleWorker, serve_file_host=False)
+    app = create_app(
+        worker_factory=IdleWorker, serve_file_host=False, require_local_token=False
+    )
     with TestClient(app) as client:
         body = client.get(VERSION_PATH).json()
 
@@ -358,7 +363,7 @@ def test_server_mode_api_import_leaves_agent_and_worker_loop_unloaded(
 
 
 def test_local_lifespan_builds_a_fresh_worker_per_entry(engine_db) -> None:
-    app = create_app(worker_factory=IdleWorker)
+    app = create_app(worker_factory=IdleWorker, require_local_token=False)
 
     with TestClient(app):
         first = app.state.worker
@@ -376,7 +381,7 @@ def test_a_crashed_worker_loop_is_logged_and_unhealthy(
             msg = "loop broke"
             raise RuntimeError(msg)
 
-    app = create_app(worker_factory=_CrashingWorker)
+    app = create_app(worker_factory=_CrashingWorker, require_local_token=False)
 
     with (
         caplog.at_level(logging.ERROR, logger=boot.__name__),
@@ -431,7 +436,7 @@ def test_lifespan_checks_server_infrastructure_before_preparing_the_database(
 
     with (
         pytest.raises(RuntimeError, match="postgresql"),
-        TestClient(create_app(worker_factory=IdleWorker)),
+        TestClient(create_app(worker_factory=IdleWorker, require_local_token=False)),
     ):
         pass
 
@@ -445,7 +450,7 @@ def test_the_lifespan_builds_its_worker_through_the_app_worker_factory(
         built.append(kwargs)
         return IdleWorker(**kwargs)
 
-    app = create_app(worker_factory=factory)
+    app = create_app(worker_factory=factory, require_local_token=False)
 
     assert app.state.worker_factory is factory
     with TestClient(app):
@@ -524,7 +529,7 @@ def test_the_lifespan_warns_once_that_a_server_runs_code_unconfined(
     with (
         caplog.at_level(logging.WARNING, logger=infrastructure.__name__),
         boots,
-        TestClient(create_app(worker_factory=IdleWorker)),
+        TestClient(create_app(worker_factory=IdleWorker, require_local_token=False)),
     ):
         pass
 

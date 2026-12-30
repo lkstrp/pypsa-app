@@ -79,7 +79,9 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     ToolResult,
     TurnSink,
     interrupt_turn,
+    paths_since,
     place,
+    workdir_tree,
 )
 from pypsa_app.backend.services.metering.llm import (
     MeteringTransport,
@@ -1462,3 +1464,67 @@ async def test_an_upload_after_an_interrupted_turn_is_its_uploaders(
     commit_pending(turn.project.id, user_id=turn.user.id)
 
     assert commits_on_top(repo)[-1].startswith(f"{turn.user.username}|")
+
+
+@pytest.fixture
+def mine(turn: _Turn, engine_db: Session, tmp_path: Path) -> Path:
+    """The turn's project in a registered folder that the app has seen once."""
+    turn.project.path = str(tmp_path / "mine")
+    engine_db.commit()
+    files = {"a.py": "x\n", "notes.md": "one\n"}
+    wd = clone_seeded(turn.project, tmp_path, files)
+    commit_pending(turn.project.id, user_id=turn.user.id)
+    return wd
+
+
+def _switch_to_other_branch(wd: Path) -> None:
+    git("switch", "-c", "other", cwd=wd)
+    (wd / "notes.md").write_text("other\n")
+    (wd / "new.md").write_text("new\n")
+    git("add", "-A", cwd=wd)
+    git("commit", "-m", "mine", cwd=wd)
+
+
+async def test_the_turn_after_a_users_commit_holds_its_own_changes_alone(
+    turn: _Turn, sink: TurnSink, engine_db: Session, mine: Path
+) -> None:
+    _switch_to_other_branch(mine)
+
+    before = workdir_tree(turn.project.id)
+    assert before is not None
+    (mine / "a.py").write_text("y\n")
+    sink.put(_record(*paths_since(turn.project.id, before, turn.id)))
+    await sink.finish("complete")
+
+    (card,) = _cards(turn.row(engine_db))
+    assert [f.path for f in card.files] == ["a.py"]
+    assert card.restorable
+
+
+async def test_a_switch_during_a_turn_stays_out_of_its_diff(
+    turn: _Turn, sink: TurnSink, engine_db: Session, mine: Path
+) -> None:
+    before = workdir_tree(turn.project.id)
+    assert before is not None
+    _switch_to_other_branch(mine)
+    (mine / "a.py").write_text("y\n")
+
+    paths = paths_since(turn.project.id, before, turn.id)
+    assert paths == {"a.py"}
+    sink.put(_record(*paths))
+    await sink.finish("complete")
+
+    (card,) = _cards(turn.row(engine_db))
+    assert [f.path for f in card.files] == ["a.py"]
+
+
+async def test_a_file_the_turn_changes_after_a_switch_brought_it_is_its_own(
+    turn: _Turn, mine: Path
+) -> None:
+    before = workdir_tree(turn.project.id)
+    assert before is not None
+    _switch_to_other_branch(mine)
+    commit_pending(turn.project.id, user_id=turn.user.id)
+    (mine / "notes.md").write_text("by the turn\n")
+
+    assert paths_since(turn.project.id, before, turn.id) == {"notes.md"}

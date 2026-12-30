@@ -72,7 +72,7 @@ binaries (the `backend` Dockerfile stage installs `openssh-client` and `rsync` f
 | `user` | no | The ssh user. Absent, ssh's own config and default known_hosts decide, under `BatchMode`. |
 | `key_path` | no | Private key file used to authenticate. Absent, ssh's own config and default known_hosts decide, under `BatchMode`. A leading `~` expands on the app host, alongside `${VAR}`. |
 | `known_hosts` | no | A `known_hosts` file the connection is verified against (`StrictHostKeyChecking=yes`); an unknown or mismatched host key refuses the connection rather than prompting or trusting it. The hostname recorded in this file must match `host` exactly, since that is the name ssh looks up in it (for an ssh config alias, its `HostName`, see Local mode). Absent, ssh's own config and default known_hosts decide, under `BatchMode`. A leading `~` expands on the app host, alongside `${VAR}`. |
-| `remote_root` | no (default `~/pypsa-app`) | Directory on the login node under which each project workdir is mirrored, one subdirectory per workdir named `<basename>-<8 hex digest of the hub path>`, so two checkouts sharing a name never collide and a directory registered again at the same path reuses its mirror. A moved directory gets a fresh mirror, which the z3 sweep prunes once it is idle (see Eviction on the cluster). Without a bucket the mirror is named by the project's id instead. An absolute path writable by the cluster account, or one starting with `~`: `~` is resolved once against the login node's home, and every command the app sends then quotes the resolved path. A relative path fails the file load. |
+| `remote_root` | no (default `~/pypsa-app`) | Directory on the login node that holds one mirror per project, named by the project's id, so a moved folder keeps its mirror and two folders never share one. An absolute path writable by the cluster account, or one starting with `~`: `~` is resolved once against the login node's home, and every command the app sends then quotes the resolved path. A relative path fails the file load. |
 | `pixi_cache_dir` | no | Package cache for the install job. Absent, `<remote_root>/.cache/pixi`, on the same filesystem as the env store so pixi hardlinks packages into each environment. Override it only when that filesystem misbehaves with pixi's cache file locks. Absolute or `~`-rooted like `remote_root`. |
 | `cache_cap_mib` | no (default unbounded) | Cap in MiB on the blobs under `<remote_root>/.cache/objects`, the output cache's content. Above it the z3 sweep deletes the least recently used blobs until the rest fit. A blob linked from a mirror with a live run, or named by an undelivered `proposal.json`, is never deleted, even when that leaves the tier over the cap. |
 | `idle_days` | no (default `14`) | Days a blob, a mirror or a pixi environment may go unused before the z3 sweep removes it. The hub's own tier uses `PYPSA_APP_STORE_SITE_IDLE_DAYS`. |
@@ -241,8 +241,7 @@ A token of a delivered run, or of a run with nothing to publish, is refused with
 
 Local mode has no bucket. The project folder itself goes to the cluster over `rsync` and ssh, and
 what the run changed comes back into it. The cluster is given no run token, and there are no
-versions or snapshots of the folder. The mirror under `remote_root` is named after the project's
-id, so a moved folder keeps its mirror.
+versions or snapshots of the folder.
 
 **Sending.** Before the run the hub makes the mirror match the folder. Only files whose content or
 mode differs from what the mirror holds are sent. A file absent from the folder is removed from the mirror, so a
@@ -343,9 +342,10 @@ idle objects go first, then the least recently used down to `cache_cap_mib`.
   pointer and the output cache file that shared its inode. Blobs linked from a live mirror
   (directly or through a pointer), or named by an undelivered `proposal.json` under any mirror's `.pypsa-app/runs/*/` are
   kept.
-- **Mirrors** `<remote_root>/<name>-<digest>`, or `<remote_root>/<project id>` without a bucket,
-  removed when idle for `idle_days`. A mirror of a
-  workdir with a run that is not settled or whose delivery is pending, a run control directory without
+- **Mirrors** `<remote_root>/<project id>`,
+  removed when idle for `idle_days`. No other directory is removed as a mirror, so a mirror left in the earlier
+  `<basename>-<digest>` naming stays until you delete it by hand on the login node. A mirror of a
+  project with a run that is not settled or whose delivery is pending, a run control directory without
   an exit code, or an undelivered proposal is never removed.
 - **Environments** `<remote_root>/envs/<hash>`, removed when no project's current lock hash names
   them and their `ready` file is idle for `idle_days`. The script takes the install lock first,

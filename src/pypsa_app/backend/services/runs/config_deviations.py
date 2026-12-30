@@ -11,7 +11,7 @@ from pypsa_app.backend.errors import NotFoundError, UnprocessableError
 from pypsa_app.backend.schemas.run import ConfigDeviation, ConfigDeviationsResponse
 from pypsa_app.backend.services.runs.config_snapshot import read_config_snapshot
 from pypsa_app.backend.workdir.git import show_file
-from pypsa_app.backend.workdir.paths import has_workflow, project_dir
+from pypsa_app.backend.workdir.paths import has_git, project_dir
 from pypsa_app.backend.workflows.config import (
     MISSING,
     changed_leaves,
@@ -55,23 +55,29 @@ def _parse_mapping(text: str) -> dict[str, Any]:
 
 
 def run_config_deviations(run: Run) -> ConfigDeviationsResponse:
-    """How the run's frozen config deviates from the workflow's stock default."""
+    """How the run's frozen config deviates from the stock default.
+
+    That is the default at the project's pinned commit, or in a registered folder,
+    which has none, at the user's HEAD when the run was dispatched. The run's own
+    commit already holds their uncommitted edits.
+    """
     snapshot = read_config_snapshot(run)
-    pin = run.project.workflow_sha
-    if pin is None or not has_workflow(run.project):
+    project = run.project
+    sha = project.workflow_sha if project.path is None else run.user_head_sha
+    if sha is None or not has_git(project):
         msg = "Project has no workflow"
         raise NotFoundError(msg)
-    profile = profile_for_project(run.project)
+    profile = profile_for_project(project)
     candidates = (profile.config if profile else GENERIC_CONFIG).defaults
-    default_path = first_present(project_dir(run.project), candidates)
+    default_path = first_present(project_dir(project), candidates)
     default_yaml = (
-        show_file(run.project, pin, default_path) if default_path is not None else None
+        show_file(project, sha, default_path) if default_path is not None else None
     )
     if default_path is None or default_yaml is None:
-        msg = "Default config is absent from the checkout or at the pinned commit"
+        msg = "Default config is absent from the checkout or at its base commit"
         raise NotFoundError(msg)
     return ConfigDeviationsResponse(
-        base_sha=pin,
+        base_sha=sha,
         configfile=run.configfile or "",
         default_config_path=default_path,
         deviations=compute_deviations(default_yaml, snapshot),

@@ -33,3 +33,24 @@ it("sends an expired session to login with the full address to return to", async
     "/login?next=%2Fprojects%2FA%3Ftab%3D1%23v2%2Freport.r1",
   )
 })
+
+it("stays put when a local app refuses a request without its token", async () => {
+  const assign = vi.fn()
+  vi.stubGlobal("location", {
+    origin: "http://localhost:3000",
+    href: "http://localhost:3000/projects",
+    pathname: "/projects",
+    search: "",
+    hash: "",
+    assign,
+  })
+  vi.stubGlobal("fetch", () =>
+    Promise.resolve(
+      Response.json({ detail: "Open the link", code: "local_token_required" }, { status: 401 }),
+    ),
+  )
+  const { error } = await api.GET("/api/v1/projects/" as never)
+  expect(assign).not.toHaveBeenCalled()
+  // The body is still there for the caller.
+  expect(error).toMatchObject({ code: "local_token_required" })
+})

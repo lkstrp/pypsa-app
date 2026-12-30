@@ -8,6 +8,8 @@ services:
   # and any other bind needs --unsafe-network.
   api:
     command: ["pypsa-app", "--host", "0.0.0.0", "--unsafe-network", "--no-browser"]
+    # The app opens its working directory, and `/` is never made a project.
+    working_dir: /
     # .env carries the exec host's runtime and secret, server-only settings.
     env_file: !reset []
     environment: !override

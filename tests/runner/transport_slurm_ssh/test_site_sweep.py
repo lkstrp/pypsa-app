@@ -6,17 +6,19 @@ import json
 import os
 import subprocess
 import time
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
 from runner._transports.site_sweep import parse_report, plan_text, sweep_command
 from tests.runner.helpers import write_executable
+from tests.runner.transport_slurm_ssh.helpers import OTHER_PROJECT, PROJECT
 from tests.support.sweep import sha, tier_blob
 from tests.support.waiting import fs_clock_past
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from runner._transports.site_sweep import SweepReport
 
 
@@ -92,8 +94,8 @@ def root(tmp_path: Path) -> Path:
 
 
 def test_a_stale_mirror_is_pruned_and_a_live_one_kept(root: Path) -> None:
-    stale = root / "proj-aaaaaaaa"
-    live = root / "proj-bbbbbbbb"
+    stale = root / PROJECT
+    live = root / OTHER_PROJECT
     for m in (stale, live):
         (m / "results").mkdir(parents=True)
         (m / "results/a.nc").write_text("x")
@@ -106,8 +108,8 @@ def test_a_stale_mirror_is_pruned_and_a_live_one_kept(root: Path) -> None:
 
 
 def test_a_mirror_with_a_live_run_or_undelivered_proposal_is_kept(root: Path) -> None:
-    running = root / "run-aaaaaaaa"
-    proposed = root / "prop-bbbbbbbb"
+    running = root / PROJECT
+    proposed = root / OTHER_PROJECT
     (running / ".pypsa-app/runs/r1").mkdir(parents=True)
     (proposed / ".pypsa-app/runs/r1").mkdir(parents=True)
     (proposed / ".pypsa-app/runs/r1/exitcode").write_text("0")
@@ -120,7 +122,7 @@ def test_a_mirror_with_a_live_run_or_undelivered_proposal_is_kept(root: Path) ->
 
 
 def test_a_recent_mirror_is_kept(root: Path) -> None:
-    mirror = root / "proj-aaaaaaaa"
+    mirror = root / PROJECT
     mirror.mkdir()
 
     _run(root, now=int(time.time()))
@@ -128,11 +130,11 @@ def test_a_recent_mirror_is_kept(root: Path) -> None:
     assert mirror.is_dir()
 
 
-def test_an_idle_project_id_mirror_is_pruned_and_a_planned_one_kept(
+def test_an_idle_mirror_is_pruned_and_a_planned_one_kept(
     root: Path,
 ) -> None:
-    idle = root / "0f8fad5b-d9cb-469f-a165-70867728950e"
-    undelivered = root / "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+    idle = root / PROJECT
+    undelivered = root / OTHER_PROJECT
     for m in (idle, undelivered):
         (m / ".pypsa-app/runs/r1").mkdir(parents=True)
         (m / ".pypsa-app/runs/r1/exitcode").write_text("0")
@@ -144,8 +146,8 @@ def test_an_idle_project_id_mirror_is_pruned_and_a_planned_one_kept(
     assert report.mirrors == 1
 
 
-def test_a_busy_project_id_mirror_the_plan_lacks_keeps_its_links(root: Path) -> None:
-    mirror = root / "0f8fad5b-d9cb-469f-a165-70867728950e"
+def test_a_busy_mirror_the_plan_lacks_keeps_its_links(root: Path) -> None:
+    mirror = root / PROJECT
     (mirror / ".pypsa-app/runs/r1").mkdir(parents=True)
     linked = tier_blob(root, b"linked")
     (mirror / "in.nc").symlink_to(linked)
@@ -187,7 +189,7 @@ def test_a_delivered_proposal_no_longer_protects(root: Path) -> None:
 
 
 def test_a_blob_linked_from_a_live_mirror_survives(root: Path) -> None:
-    mirror = root / "proj-bbbbbbbb"
+    mirror = root / OTHER_PROJECT
     mirror.mkdir()
     linked = tier_blob(root, b"linked")
     (mirror / "a.nc").symlink_to(linked)
@@ -200,7 +202,7 @@ def test_a_blob_linked_from_a_live_mirror_survives(root: Path) -> None:
 
 
 def test_a_blob_behind_an_engine_pointer_of_a_live_mirror_survives(root: Path) -> None:
-    mirror = root / "proj-bbbbbbbb"
+    mirror = root / OTHER_PROJECT
     mirror.mkdir()
     blob = tier_blob(root, b"cached")
     engine = root / ".cache/output-cache/key.nc"
@@ -304,18 +306,21 @@ def test_a_missing_plan_file_skips(root: Path) -> None:
     assert parse_report(out.stdout).skip_reason == "no plan file"
 
 
-async def test_the_transport_sweep_writes_the_plan_and_reports(
-    make_transport, workdir: Path, remote_root: Path
+@pytest.mark.parametrize("suffix", ["", "/"], ids=["plain", "trailing-slash"])
+async def test_the_transport_sweep_keeps_the_mirror_of_a_live_project(
+    make_transport, remote_root: Path, suffix: str
 ) -> None:
-    transport = make_transport()
-    live = Path(await transport.mirror(str(workdir)))
-    stale = remote_root / "old-aaaaaaaa"
-    for m in (live, stale):
-        m.mkdir(parents=True)
+    transport = make_transport(project=None, remote_root=f"{remote_root}{suffix}")
+    live = await transport.mirror_of(PROJECT)
+    for name in (PROJECT, OTHER_PROJECT):
+        (remote_root / name).mkdir()
 
-    report = await transport.sweep([str(live)], [], 30, idle_days=1)
+    report = await transport.sweep(
+        [live], [], 30, idle_days=1, now=int(time.time()) + 2 * 86400
+    )
 
-    assert live.is_dir()
+    assert (remote_root / PROJECT).is_dir()
+    assert not (remote_root / OTHER_PROJECT).exists()
     assert report.skip_reason is None
     assert (remote_root / ".cache/sweep-plan").read_text().startswith(f"M {live}\n")
 
@@ -323,7 +328,7 @@ async def test_the_transport_sweep_writes_the_plan_and_reports(
 async def test_the_transport_sweep_runs_the_script_at_the_clock_it_is_given(
     make_transport, remote_root: Path
 ) -> None:
-    mirror = remote_root / "old-aaaaaaaa"
+    mirror = remote_root / OTHER_PROJECT
     mirror.mkdir(parents=True)
     transport = make_transport()
 
@@ -380,7 +385,7 @@ def test_the_cap_counts_only_what_was_really_deleted(root: Path) -> None:
 
 
 def test_a_live_run_missing_from_the_plan_keeps_its_input_blob(root: Path) -> None:
-    mirror = root / "run-aaaaaaaa"
+    mirror = root / PROJECT
     (mirror / ".pypsa-app/runs/r1").mkdir(parents=True)
     linked = tier_blob(root, b"input")
     (mirror / "in.nc").symlink_to(linked)
@@ -394,7 +399,7 @@ def test_a_live_run_missing_from_the_plan_keeps_its_input_blob(root: Path) -> No
 def test_an_undelivered_proposal_mirror_missing_from_the_plan_keeps_its_links(
     root: Path,
 ) -> None:
-    mirror = root / "prop-aaaaaaaa"
+    mirror = root / PROJECT
     control = mirror / ".pypsa-app/runs/r1"
     control.mkdir(parents=True)
     (control / "exitcode").write_text("0")
@@ -408,7 +413,7 @@ def test_an_undelivered_proposal_mirror_missing_from_the_plan_keeps_its_links(
 
 
 def test_an_unreadable_mirror_skips_the_blob_pass(root: Path, tmp_path: Path) -> None:
-    mirror = root / "proj-bbbbbbbb"
+    mirror = root / OTHER_PROJECT
     mirror.mkdir()
     linked = tier_blob(root, b"linked")
     (mirror / "a.nc").symlink_to(linked)
@@ -430,7 +435,7 @@ def test_an_unreadable_mirror_skips_the_blob_pass(root: Path, tmp_path: Path) ->
 def test_a_directory_vanishing_from_a_busy_mirror_keeps_the_blob_pass(
     root: Path, tmp_path: Path
 ) -> None:
-    mirror = root / "proj-bbbbbbbb"
+    mirror = root / OTHER_PROJECT
     mirror.mkdir()
     linked = tier_blob(root, b"linked")
     (mirror / "a.nc").symlink_to(linked)
@@ -483,7 +488,7 @@ def test_a_blob_unused_for_over_the_touch_interval_goes_under_the_cap(
 def test_blob_of_a_proposal_written_mid_sweep_survives(
     root: Path, tmp_path: Path
 ) -> None:
-    mirror = root / "proj-aaaaaaaa"
+    mirror = root / PROJECT
     control = mirror / ".pypsa-app/runs/j1"
     control.mkdir(parents=True)
     out = mirror / "out.nc"
@@ -604,3 +609,74 @@ def test_a_leftover_trash_of_an_env_in_the_keep_set_is_still_cleared(
     _run(root, keep_envs=[KEEP_HASH])
 
     assert not trash.exists()
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "proj-1a2b3c4d",
+        "my-results",
+        PROJECT.upper(),
+        "-" * 36,
+        f"{PROJECT}.bak",
+        "--------" + PROJECT[8:],
+    ],
+    ids=["basename-digest", "other", "upper", "dashes", "suffixed", "short"],
+)
+def test_a_directory_not_named_by_a_project_id_is_never_removed(
+    root: Path, name: str
+) -> None:
+    (root / name / "data").mkdir(parents=True)
+
+    report = _run(root)
+
+    assert (root / name / "data").is_dir()
+    assert report.mirrors == 0
+
+
+def test_nothing_outside_the_remote_root_is_removed(root: Path, tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    (outside / "data").mkdir(parents=True)
+    (outside / "data/a.nc").write_text("x")
+    (root / PROJECT).symlink_to(outside)
+    stale = root / OTHER_PROJECT
+    stale.mkdir()
+    (stale / "linked").symlink_to(outside)
+    sibling = tmp_path / OTHER_PROJECT
+    sibling.mkdir()
+
+    report = _run(root)
+
+    assert not stale.exists()
+    assert report.mirrors == 1
+    assert (root / PROJECT).is_symlink()
+    assert (outside / "data/a.nc").read_text() == "x"
+    assert sibling.is_dir()
+
+
+@pytest.mark.parametrize("configured", ["", ".", "remote"], ids=["empty", "dot", "rel"])
+def test_a_remote_root_that_is_not_absolute_is_not_swept(
+    root: Path, tmp_path: Path, configured: str
+) -> None:
+    cwd_mirror = tmp_path / PROJECT
+    inside = root / PROJECT
+    for m in (cwd_mirror, inside):
+        m.mkdir()
+    plan = tmp_path / "plan"
+    plan.write_text(plan_text([], []))
+    command = sweep_command(
+        configured,
+        str(plan),
+        budget=30,
+        cap_bytes=None,
+        idle_days=IDLE_DAYS,
+        now=LATER,
+    )
+
+    out = subprocess.run(
+        command, shell=True, cwd=tmp_path, capture_output=True, text=True, check=True
+    )
+
+    assert parse_report(out.stdout).skip_reason == "remote root is not absolute"
+    assert cwd_mirror.is_dir()
+    assert inside.is_dir()

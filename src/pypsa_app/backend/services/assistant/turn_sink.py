@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import logging
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, assert_never
+from typing import TYPE_CHECKING, Any, NamedTuple, assert_never
 
 from sqlalchemy import select
 
@@ -56,7 +56,10 @@ from pypsa_app.backend.services.assistant.turn_changes import (
     attempt_ids,
 )
 from pypsa_app.backend.services.assistant.turn_open import queue_handover
-from pypsa_app.backend.services.projects.history import commit_pending
+from pypsa_app.backend.services.projects.history import (
+    commit_pending,
+    record_outside,
+)
 from pypsa_app.backend.services.projects.publish import request_publish
 from pypsa_app.backend.services.projects.template import is_unfilled
 from pypsa_app.backend.workdir import history
@@ -66,7 +69,7 @@ from pypsa_app.backend.workdir.git import (
     commit_tree_of,
     snapshot_tree,
 )
-from pypsa_app.backend.workdir.paths import has_workflow
+from pypsa_app.backend.workdir.paths import has_git
 from pypsa_app.backend.workdir.tree import changed_after
 
 if TYPE_CHECKING:
@@ -195,39 +198,52 @@ def place(parts: Sequence[MessagePart], part: MessagePart) -> int:
     return len(parts)
 
 
-def workdir_tree(project_id: uuid.UUID) -> str | None:
-    """Snapshot the workflow tree, None for a project without one.
+class Base(NamedTuple):
+    """What a turn's changes are measured from."""
+
+    tip: str | None
+    tree: str
+
+
+def workdir_tree(project_id: uuid.UUID) -> Base | None:
+    """Snapshot the project's tree, None for a project without git.
 
     An unfilled project has none, though a failed fill can leave a checkout.
     """
+    record_outside(project_id)
     with new_session() as db:
         project = db.get(Project, project_id)
-        if project is None or is_unfilled(project) or not has_workflow(project):
+        if project is None or is_unfilled(project) or not has_git(project):
             return None
-        return snapshot_tree(project, history.tip(project) or "HEAD")
+        head = history.tip(project)
+        return Base(head, snapshot_tree(project, head or "HEAD"))
 
 
-def tip_tree(project_id: uuid.UUID) -> str | None:
+def tip_tree(project_id: uuid.UUID) -> Base | None:
     """Return the tree of the last commit, None for a project without one."""
     with new_session() as db:
         project = db.get(Project, project_id)
-        if project is None or is_unfilled(project) or not has_workflow(project):
+        if project is None or is_unfilled(project) or not has_git(project):
             return None
         head = history.tip(project)
-        return commit_tree_of(project, head) if head else None
+        return Base(head, commit_tree_of(project, head)) if head else None
 
 
-def paths_since(project_id: uuid.UUID, before: str, message_id: uuid.UUID) -> set[str]:
+def paths_since(project_id: uuid.UUID, before: Base, message_id: uuid.UUID) -> set[str]:
     """Return the workflow paths the reply changed since the ``before`` snapshot.
 
     A path someone else wrote through the app is theirs, unless it changed after.
+    What a move of the user's HEAD brought is not the reply's either.
     """
+    record_outside(project_id)
     with new_session() as db:
         project = db.get(Project, project_id)
-        if project is None or not has_workflow(project):
+        if project is None or not has_git(project):
             return set()
         tree = snapshot_tree(project, history.tip(project) or "HEAD")
-        changed = changed_paths(project, before, tree)
+        changed = changed_paths(project, before.tree, tree)
+        if before.tip is not None:
+            changed -= history.outside_paths(project, before.tip, tree)
         writes = db.scalars(
             select(WorkdirWrite)
             .where(WorkdirWrite.project_id == project_id)
@@ -245,7 +261,7 @@ def paths_since(project_id: uuid.UUID, before: str, message_id: uuid.UUID) -> se
 def _turn_diff(db: Session, row: AgentMessage) -> history.TurnDiff | None:
     """Return what the commits of the reply and those it replaced changed."""
     project = row.session.project
-    if project is None or not has_workflow(project):
+    if project is None or not has_git(project):
         return None
     return history.turn_diff(project, attempt_ids(db, row))
 

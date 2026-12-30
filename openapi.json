@@ -10189,7 +10189,7 @@
     "type": "object"
    },
    "ProjectRegisterRequest": {
-    "description": "Adopt the checkout at ``path`` as a project.\n\nSynchronous, the directory must already be a git checkout.",
+    "description": "Adopt the directory at ``path`` as a project.\n\nSynchronous, the directory must already exist.",
     "properties": {
      "path": {
       "maxLength": 4096,
@@ -10325,28 +10325,6 @@
       "default": false,
       "title": "Via Admin",
       "type": "boolean"
-     },
-     "workflow_sha": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Workflow Sha"
-     },
-     "workflow_url": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Workflow Url"
      }
     },
     "required": [
@@ -19420,7 +19398,7 @@
   },
   "/api/v1/projects/register": {
    "post": {
-    "description": "Adopt a local directory that is already a checkout as a project.",
+    "description": "Adopt a local directory as a project, with or without git.",
     "operationId": "register_project_api_v1_projects_register_post",
     "requestBody": {
      "content": {
@@ -22734,7 +22712,7 @@
   },
   "/api/v1/runs/{run_id}/config/deviations": {
    "get": {
-    "description": "How the run's frozen config deviates from the workflow's stock default.\n\nThe user side is the run's frozen snapshot, the default side is read from\nthe project's pinned commit, so the baseline never moves under later edits.",
+    "description": "How the run's frozen config deviates from the workflow's stock default.\n\nThe user side is the run's frozen snapshot, the default side is read from\nthe project's pinned commit, or in a registered folder the user's HEAD at\ndispatch, so the baseline never moves under later edits.",
     "operationId": "get_run_config_deviations_api_v1_runs__run_id__config_deviations_get",
     "parameters": [
      {

@@ -41,6 +41,7 @@ from pypsa_app.backend.schemas.study import BundleReview, ReviewFinding
 from pypsa_app.backend.services.assistant.turn_actions import submit_session_bundle
 from pypsa_app.backend.services.katalog import attach
 from pypsa_app.backend.services.projects import publish as hub
+from pypsa_app.backend.services.projects.project import current_workflow
 from pypsa_app.backend.services.runs.dispatch import RunCreateParams, dispatch_run
 from pypsa_app.backend.services.runs.folder import run_folder_for
 from pypsa_app.backend.services.study.gate import gate
@@ -169,6 +170,7 @@ async def _submit(
 def _detach_workdir(db: Session, project: Project) -> None:
     """Drop the checkout path so the workdir comes from the store, not the repo."""
     checkout = Path(project.path)
+    project.workflow_url = current_workflow(project).url
     project.path = None
     project.workflow_sha = "a" * 40
     db.commit()
@@ -329,7 +331,7 @@ async def test_a_failing_gate_or_no_draft_dispatches_nothing(
     assert db.scalars(select(Run)).all() == []
     _assert_nothing_submitted(db, project)
     repo = Path(project.path)
-    assert git("for-each-ref", "refs/pypsa-app/history", cwd=repo) == ""
+    assert git("for-each-ref", "refs/pypsa-app/", cwd=repo) == ""
 
 
 async def test_a_reference_that_cannot_be_read_dispatches_nothing(
@@ -512,7 +514,7 @@ async def test_a_registered_project_with_a_missing_directory_is_refused(
     project.path = str(tmp_path / "gone")
     db.commit()
 
-    with pytest.raises(ConflictError, match="project directory unavailable"):
+    with pytest.raises(ConflictError, match="project directory is unavailable"):
         await _submit(db, project, user, session)
 
 

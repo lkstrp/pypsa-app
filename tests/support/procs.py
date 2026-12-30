@@ -1,4 +1,6 @@
-"""Liveness checks for processes a test killed, counting zombies as dead.
+"""Liveness checks for processes a test killed, and real local apps to run.
+
+Zombies count as dead.
 
 An orphan reparents to pid 1, and in a container whose pid 1 does not reap
 (a CI job container), a killed orphan stays a zombie, which `os.kill(pid, 0)`
@@ -8,7 +10,13 @@ probe is all there is, and an init that reaps keeps it truthful.
 
 from __future__ import annotations
 
+import contextlib
 import os
+import shlex
+import signal
+import socket
+import subprocess
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -56,6 +64,83 @@ def group_alive(pgid: int) -> bool:
         if fields is not None and fields[0] != "Z" and int(fields[2]) == pgid:
             return True
     return False
+
+
+def app_port() -> int:
+    """A free port, or `PYTEST_APP_PORT` where only one port can be reached.
+
+    With it, tests that start an app run one at a time.
+    """
+    if fixed := os.environ.get("PYTEST_APP_PORT"):
+        return int(fixed)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+class LocalApps:
+    """`pypsa-app` processes over one data folder, all killed at the end."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.data = root / "data"
+        self.port = app_port()
+        self.url = f"http://127.0.0.1:{self.port}/"
+        #: Every link a process handed to the browser.
+        self.browser = root / "browser"
+        self._started: list[tuple[subprocess.Popen[bytes], Path]] = []
+        (root / "home").mkdir()
+
+    def env(self) -> dict[str, str]:
+        record = (
+            shlex.join(["sh", "-c", 'echo "$1" >> "$0"', str(self.browser)]) + " %s"
+        )
+        return {
+            **{k: v for k, v in os.environ.items() if not k.startswith("PYPSA_APP_")},
+            "PYPSA_APP_APP_DATA_DIR": str(self.data),
+            "HOME": str(self.root / "home"),
+            "BROWSER": record,
+            "PYTHONUNBUFFERED": "1",
+        }
+
+    def start(self, *args: str, cwd: Path | None = None) -> subprocess.Popen[bytes]:
+        log = self.root / f"app-{len(self._started)}.log"
+        with log.open("wb") as out:
+            # A group of its own, so that a kill takes reload children along.
+            proc = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-m",
+                    "pypsa_app.cli",
+                    "--port",
+                    str(self.port),
+                    *args,
+                ],
+                cwd=cwd or self.root,
+                env=self.env(),
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        self._started.append((proc, log))
+        return proc
+
+    def output(self, proc: subprocess.Popen[bytes]) -> str:
+        log = next(log for started, log in self._started if started is proc)
+        return log.read_text(errors="replace")
+
+    def finished(self, proc: subprocess.Popen[bytes], timeout: float = 120) -> int:
+        try:
+            return proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise AssertionError(self.output(proc)) from None
+
+    def close(self) -> None:
+        for proc, _ in self._started:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait(timeout=30)
 
 
 def wait_dead(pid: int, timeout: float = 10.0) -> None:

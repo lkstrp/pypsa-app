@@ -77,7 +77,6 @@ class Cluster:
         self.before_rsync = []
         self.transfer = RsyncTransfer(
             tier=self.tier,
-            name_of=lambda _workdir: "mirror",
             commit=self._commit,
         )
         real = self.session.rsync

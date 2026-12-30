@@ -3,6 +3,7 @@
 import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import httpx
 import pytest
@@ -54,6 +55,7 @@ from pypsa_app.backend.services.documents import service as document_service
 from pypsa_app.backend.services.documents.chat_uses import chat_uses
 from pypsa_app.backend.services.study.asks import open_batch
 from pypsa_app.backend.workdir.paths import (
+    NO_GIT_DETAIL,
     session_dir,
 )
 from tests.backend.api.routes.agent.helpers import (
@@ -1508,6 +1510,19 @@ def test_fork_refusals(agent_client, db: Session, other_user_client) -> None:
     assert open_turn.status_code == 409
     assert open_turn.json()["detail"] == "A turn is already running in this session"
     assert _fork(other_user_client, sid, done.id).status_code == 404
+
+
+def test_a_session_in_a_folder_without_git_is_not_forked(
+    agent_client, db: Session, tmp_path: Path
+) -> None:
+    sid, _first, done, _side = _session_with_side_row(agent_client, db)
+    project = db.get(AgentSession, uuid.UUID(str(sid))).project
+    project.path = str(tmp_path)
+    db.commit()
+
+    refused = _fork(agent_client, sid, done.id)
+
+    assert (refused.status_code, refused.json()["detail"]) == (409, NO_GIT_DETAIL)
 
 
 def test_fork_copies_documents_and_moves_them_to_the_copied_messages(

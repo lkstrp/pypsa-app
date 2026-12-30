@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable
 
 from pypsa_app.backend.errors import UnavailableError
@@ -20,7 +21,9 @@ __all__ = [
 ]
 
 
-def compute_backend_for(row: ComputeBackendRow) -> ComputeBackend:
+def compute_backend_for(
+    row: ComputeBackendRow, project_id: uuid.UUID
+) -> ComputeBackend:
     """Return the `ComputeBackend` for a row, built by its kind.
 
     A file-configured kind reads its settings from the backends file entry of
@@ -28,22 +31,22 @@ def compute_backend_for(row: ComputeBackendRow) -> ComputeBackend:
     """
     kind = require_kind(row.type)
     if not kind.caps.file_configured:
-        return kind.build(row, kind.spec())
+        return kind.build(row, kind.spec(), project_id)
 
     for spec in load_backends_file(settings.backends_file_path):
         if isinstance(spec, kind.spec) and spec.name == row.name:
-            return kind.build(row, spec)
+            return kind.build(row, spec, project_id)
     msg = f"backend {row.name!r} is not declared in the backends file"
     raise UnavailableError(msg)
 
 
-type BackendResolver = Callable[[ComputeBackendRow], ComputeBackend]
+type BackendResolver = Callable[[ComputeBackendRow, uuid.UUID], ComputeBackend]
 
 resolver: Holder[BackendResolver] = Holder(lambda: compute_backend_for)
 
 
 def resolve_backend(
-    row: ComputeBackendRow, *, include_inactive: bool = False
+    row: ComputeBackendRow, project_id: uuid.UUID, *, include_inactive: bool = False
 ) -> ComputeBackend:
     """Return the `ComputeBackend` for a row through the installed resolver.
 
@@ -52,4 +55,4 @@ def resolve_backend(
     if not row.is_active and not include_inactive:
         msg = f"backend {row.name} is inactive"
         raise UnavailableError(msg)
-    return resolver.current()(row)
+    return resolver.current()(row, project_id)

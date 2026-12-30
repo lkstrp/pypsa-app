@@ -6,6 +6,7 @@ returned result, never on ssh flag order.
 """
 
 import os
+import uuid
 from pathlib import Path
 
 import pytest
@@ -77,7 +78,7 @@ async def test_add_backend_writes_and_syncs(db: Session, shim_dir: Path) -> None
     assert spec.host == "z3"
     row = _rows(db)["z3"]
     assert row.is_active is True
-    assert isinstance(compute_backend_for(row), ComputeAdapter)
+    assert isinstance(compute_backend_for(row, uuid.uuid4()), ComputeAdapter)
 
 
 async def test_add_backend_keeps_comments_and_existing_entries(

@@ -29,7 +29,12 @@ from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Run, RunDelivery, RunStatus, RunTransfer, User
 from pypsa_app.backend.services.projects.local import register_project_dir
 from pypsa_app.backend.services.runs import control, delivery, transfer
-from pypsa_app.backend.services.runs.dispatch import refuse_undelivered
+from pypsa_app.backend.services.runs.dispatch import (
+    RunCreateParams,
+    dispatch_run,
+    refuse_undelivered,
+    resolve_run_target,
+)
 from pypsa_app.backend.services.runs.live import require_workdir_writable
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import local_store
@@ -42,8 +47,9 @@ from pypsa_app.worker.jobs.run._outcome import (
     WorkflowFailedError,
 )
 from pypsa_app.worker.timing import REAL
-from tests.support.git import git
+from tests.support.git import add_worktree, git, history_ref_of
 from tests.support.pixi import write_fake_pixi
+from tests.support.settings import data_dir_apart, settings_override
 from tests.support.slurm_shim import (
     cut_rsync,
     record_sends,
@@ -71,8 +77,8 @@ _TIMING = dataclasses.replace(
 
 
 @pytest.fixture
-def settings_overrides() -> dict[str, object]:
-    return {"mode": "local"}
+def settings_overrides(tmp_path_factory: pytest.TempPathFactory) -> dict[str, object]:
+    return {"mode": "local", "app": data_dir_apart(tmp_path_factory)}
 
 
 class World:
@@ -232,7 +238,6 @@ def world(
 
 def _new_process() -> None:
     """Forget what a worker process holds in memory."""
-    delivery._mirror_names.clear()
     transfer._transfer.reset()
 
 
@@ -507,7 +512,7 @@ async def test_edits_after_the_queue_commit_go_into_one_commit(world: World) -> 
     assert not before.exists()
     assert not during.exists()
     # The history ref starts at the user's HEAD, which the app never moves.
-    history = "refs/pypsa-app/history"
+    history = history_ref_of(project.id)
     assert git("rev-list", "--count", f"HEAD..{history}", cwd=world.folder) == "1"
     assert run.git_sha == git("rev-parse", history, cwd=world.folder)
     changed = git("show", "--name-only", "--format=", run.git_sha, cwd=world.folder)
@@ -525,7 +530,8 @@ async def test_edits_after_the_queue_commit_go_into_one_commit(world: World) -> 
             id="unreadable-file",
         ),
         pytest.param(
-            "printf new > a.txt && touch .git/refs/pypsa-app/history.lock",
+            "printf new > a.txt && mkdir -p .git/${APP_REF%/*} && "
+            "touch .git/$APP_REF.lock",
             REASON_COMMIT_FAILED,
             id="locked-ref",
         ),
@@ -541,7 +547,7 @@ async def test_a_commit_refused_during_the_send_fails_the_run(
     folder = shlex.quote(str(world.folder))
     world.on_ssh(
         f'case "$*" in *--server*) rm {once} 2>&- && '
-        f"(cd {folder} && mkdir -p .git/refs/pypsa-app && {breaks}) ;; esac"
+        f"(cd {folder} && APP_REF={history_ref_of(project.id)} && {breaks}) ;; esac"
     )
     run = world.queue_run()
 
@@ -555,7 +561,7 @@ async def test_a_commit_refused_during_the_send_fails_the_run(
     assert world.job(run) is None
     refuse_undelivered(world.db, project)
     (world.folder / "secret.yaml").unlink(missing_ok=True)
-    (world.folder / ".git/refs/pypsa-app/history.lock").unlink(missing_ok=True)
+    (world.folder / f".git/{history_ref_of(project.id)}.lock").unlink(missing_ok=True)
     assert (await world.run()).status is RunStatus.COMPLETED
 
 
@@ -877,3 +883,55 @@ async def test_a_started_run_whose_send_record_vanished_says_so(
     assert row.delivery == RunDelivery.NONE
     assert "the record of what was sent is gone" in row.delivery_note
     assert world.read("made.txt") is None
+
+
+def _linked_worktree(world: World) -> None:
+    """Make the world's folder a linked worktree of its repository, registered."""
+    world.folder = add_worktree(world.folder, world.tmp / "worktree")
+
+
+async def test_a_local_run_in_a_linked_worktree_keeps_its_commit(
+    world: World,
+) -> None:
+    _linked_worktree(world)
+    project = world.register()
+    (world.tmp / "local-pixi").mkdir()
+    pixi = write_fake_pixi(world.tmp / "local-pixi", script="printf run > made.txt")
+    settings_override(runs={"pixi_path": str(pixi)})
+    access = editor_access(project, world.user)
+    backend, workflow = resolve_run_target(
+        world.db, access=access, backend_name=add_backend(world.db).name
+    )
+    dot_git = (world.folder / ".git").read_bytes()
+
+    run = await dispatch_run(
+        world.db,
+        access=access,
+        backend=backend,
+        params=RunCreateParams(workflow=workflow),
+    )
+    await world.execute(run)
+    run = world.row(run)
+
+    assert run.status is RunStatus.COMPLETED, run.status_reason
+    assert world.read("made.txt") == "run"
+    assert run.git_sha
+    assert git("cat-file", "-t", run.git_sha, cwd=world.folder) == "commit"
+    assert (world.folder / ".git").read_bytes() == dot_git
+
+
+async def test_a_linked_worktrees_git_file_stays_off_the_cluster(
+    world: World,
+) -> None:
+    _linked_worktree(world)
+    world.register()
+    dot_git = (world.folder / ".git").read_bytes()
+    world.cluster_does("test ! -e .git", "printf run > made.txt")
+
+    run = await world.run()
+
+    assert run.status is RunStatus.COMPLETED, run.status_reason
+    assert run.transfer is RunTransfer.RSYNC
+    assert world.read("made.txt") == "run"
+    assert (world.folder / ".git").read_bytes() == dot_git
+    assert not list(world.remote.rglob(".git"))

@@ -2,9 +2,13 @@
 
 An app-owned project has a branch of its own with HEAD on it, and no branch
 with commits outside HEAD is moved or deleted. A registered
-folder is the user's checkout, so only a ref of the app's moves there and their
-HEAD, branches and index stay as they are. Commits are built from trees, never
+folder is the user's checkout, so only refs of the app's move there and their
+HEAD, branches and index stay as they are. The refs name the project, as the
+worktrees of a repository share them. Commits are built from trees, never
 through `git add` or `commit`. Callers hold the project's history lock.
+
+The app ref of a registered folder does not follow the user's HEAD. Each move of
+HEAD becomes an outside commit on that ref, with the new HEAD as second parent.
 """
 
 from __future__ import annotations
@@ -27,7 +31,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_HISTORY_REF = "refs/pypsa-app/history"
+_PROJECT_REFS = "refs/pypsa-app/projects/"
 _BRANCHES = "refs/heads/pypsa-app/"
 _SUBJECT_CHARS = 72
 _SLUG_CHARS = 48
@@ -72,14 +76,103 @@ class TurnDiff(NamedTuple):
 
 def history_ref(project: Project) -> str | None:
     """Return the app's own ref in a registered folder, None for an app-owned one."""
-    return _HISTORY_REF if project.path is not None else None
+    return _project_ref(project, "history")
+
+
+def seen_head_ref(project: Project) -> str | None:
+    """Return the ref for the HEAD last seen in a registered folder, else None."""
+    return _project_ref(project, "head")
+
+
+def seen_head(project: Project) -> str | None:
+    """Return the HEAD last seen in a registered folder, else None."""
+    ref = seen_head_ref(project)
+    return git.resolve_ref(project, ref) if ref else None
+
+
+def _project_ref(project: Project, name: str) -> str | None:
+    return f"{_PROJECT_REFS}{project.id}/{name}" if project.path is not None else None
 
 
 def tip(project: Project) -> str | None:
-    """Return the latest commit of the history, None without any commit."""
-    ref = history_ref(project)
-    found = git.resolve_ref(project, ref) if ref else None
-    return found or git.resolve_ref(project, "HEAD")
+    """Return the latest commit of the history, None without any commit.
+
+    Until the app commits in a registered folder, that is the HEAD last seen there.
+    """
+    for ref in (history_ref(project), seen_head_ref(project)):
+        if ref and (found := git.resolve_ref(project, ref)):
+            return found
+    return git.resolve_ref(project, "HEAD")
+
+
+def outside_head(project: Project) -> str | None:
+    """Return the user's HEAD commit when it differs from the seen one, else None."""
+    ref = seen_head_ref(project)
+    head = git.resolve_ref(project, "HEAD") if ref else None
+    if ref is None or head is None or head == git.resolve_ref(project, ref):
+        return None
+    return head
+
+
+def commit_outside(
+    project: Project, head: str, *, keep: set[str], author: Identity
+) -> str:
+    """Record that a registered folder's HEAD moved to `head`, return the new tip.
+
+    The commit takes from `head` what the working tree holds as `head` does, and the
+    moved submodule pins and sparse files that no snapshot reads, without the paths
+    in `keep`. A HEAD seen for the first time is only noted.
+    """
+    history, seen = (f"{_PROJECT_REFS}{project.id}/{n}" for n in ("history", "head"))
+    for last_try in (False, True):
+        last = git.resolve_ref(project, seen)
+        recorded = git.resolve_ref(project, history)
+        if last == head:
+            break
+        if last is None:
+            updates = [(seen, head, "")]
+        else:
+            parent = recorded or last
+            tree = git.snapshot_tree(project, parent)
+            changed = git.changed_paths(project, parent, tree)
+            own = changed - git.changed_paths(project, head, tree)
+            # The snapshot has these as `parent` does, whatever `head` holds.
+            own |= git.unread_paths(project, last, head) - changed
+            own -= keep
+            base = git.commit_tree_of(project, parent)
+            new = git.commit_tree(
+                project,
+                git.graft_paths(project, base, head, sorted(own)),
+                [parent, head],
+                _message("Outside change", [], ""),
+                _signature(author),
+            )
+            updates = [(history, new, recorded or ""), (seen, head, last)]
+        try:
+            git.update_refs(project, updates)
+            break
+        except UnprocessableError as exc:
+            if last_try:
+                # git's own words can name a host path.
+                msg = "The project's history could not be updated"
+                raise UnprocessableError(msg) from exc
+    return tip(project) or head
+
+
+def outside_paths(project: Project, since: str, tree: str) -> set[str]:
+    """Return what outside commits after `since` brought and `tree` still holds."""
+    head = tip(project)
+    if history_ref(project) is None or head is None:
+        return set()
+    brought: dict[str, str] = {}
+    for commit in git.merge_commits(project, since, head):
+        paths = git.changed_paths(project, f"{commit}^1", commit)
+        brought |= dict.fromkeys(paths, commit)
+    changed = {
+        commit: git.changed_paths(project, commit, tree)
+        for commit in set(brought.values())
+    }
+    return {path for path, commit in brought.items() if path not in changed[commit]}
 
 
 def tracked_paths(project: Project) -> set[str]:
@@ -126,32 +219,46 @@ def commit_paths(
     if tree == git.commit_tree_of(project, parent):
         return None
     message = _message(subject, trailers, body)
-    signature = (author.name or author.email or "unknown", author.email)
+    signature = _signature(author)
     if ref is not None:
-        new = git.commit_tree(project, tree, parent, message, signature)
+        new = git.commit_tree(project, tree, [parent], message, signature)
         git.update_ref(project, ref, new, recorded or "")
         return new
     branch = _own_branch(project, parent)
-    new = git.commit_tree(project, tree, parent, message, signature)
+    new = git.commit_tree(project, tree, [parent], message, signature)
     git.update_ref(project, branch, new, parent)
     _load_index(project, new)
     return new
 
 
-def adopt_copy(project: Project) -> None:
-    """Stand an app-owned copy of a checkout on the history it was copied with.
+def _signature(author: Identity) -> tuple[str, str]:
+    return author.name or author.email or "unknown", author.email
 
-    The copy of a registered folder has that on the app's ref, which an app-owned
-    project does not read.
+
+def adopt_copy(project: Project, source: Project) -> None:
+    """Stand an app-owned copy of `source`'s checkout on the history of `source`.
+
+    A registered folder has that on a ref of the app's, which an app-owned project
+    does not read. The copy keeps none of those refs.
     """
-    copied = git.resolve_ref(project, _HISTORY_REF)
+    ref = history_ref(source)
+    copied = git.resolve_ref(project, ref) if ref else None
     head = copied or git.resolve_ref(project, "HEAD")
-    if head is None:
-        return
-    _own_branch(project, head)
-    if copied:
-        git.delete_ref(project, _HISTORY_REF)
-    _load_index(project, head)
+    if head is not None:
+        _own_branch(project, head)
+    _delete_refs(project, _PROJECT_REFS)
+    if head is not None:
+        _load_index(project, head)
+
+
+def drop_refs(project: Project) -> None:
+    """Delete the project's own refs from its folder."""
+    _delete_refs(project, f"{_PROJECT_REFS}{project.id}/")
+
+
+def _delete_refs(project: Project, prefix: str) -> None:
+    for ref in git.list_refs(project, prefix):
+        git.delete_ref(project, ref)
 
 
 def _load_index(project: Project, commit: str) -> None:

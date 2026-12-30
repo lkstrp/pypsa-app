@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
+import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -35,7 +36,7 @@ from runner._transports.slurm_ssh import (
 )
 from tests.support.git import git
 from tests.support.pixi import write_fake_pixi
-from tests.support.runner import build_slurm_transport
+from tests.support.runner import SLURM_PROJECT, build_slurm_transport
 from tests.support.settings import settings_override
 from tests.support.slurm_shim import write_slurm_profile, write_slurm_shims
 
@@ -127,7 +128,7 @@ backends:
 """)
     row = ComputeBackendRow(name="cluster", type="slurm-ssh", is_active=True)
 
-    backend = compute_backend_for(row)
+    backend = compute_backend_for(row, uuid.uuid4())
 
     assert isinstance(backend, ComputeAdapter)
     shell = backend._shell
@@ -146,7 +147,7 @@ def test_the_control_dir_sits_under_ssh_control_root_not_the_data_dir(
 ) -> None:
     monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
 
-    transport = slurm_transport(_spec(tmp_path))
+    transport = slurm_transport(_spec(tmp_path), SLURM_PROJECT)
 
     control_dir = transport._session._control_dir
     assert control_dir == tmp_path / f"pypsa-app-ssh-{os.getuid()}"
@@ -160,7 +161,7 @@ def test_slurm_transport_maps_a_refused_control_root_to_unavailable(
     (tmp_path / f"pypsa-app-ssh-{os.getuid()}").write_text("planted")
 
     with pytest.raises(UnavailableError, match="refusing ssh control root"):
-        slurm_transport(_spec(tmp_path))
+        slurm_transport(_spec(tmp_path), SLURM_PROJECT)
 
 
 def test_the_spec_reaches_the_ssh_target_and_the_transport(tmp_path: Path) -> None:
@@ -168,7 +169,7 @@ def test_the_spec_reaches_the_ssh_target_and_the_transport(tmp_path: Path) -> No
         tmp_path, pixi_cache_dir="/scratch/pixi-cache", snakemake_args=["--cores", "2"]
     )
 
-    transport = slurm_transport(spec)
+    transport = slurm_transport(spec, SLURM_PROJECT)
     backend = slurm_backend(transport, spec, "slurm")
 
     target = transport._session.target
@@ -187,7 +188,7 @@ async def test_the_slurm_backend_installs_with_the_specs_site_tier(
     _, built = build_slurm_transport(tmp_path, monkeypatch)
     cache = tmp_path / "pixi-cache"
     spec = built.model_copy(update={"pixi_cache_dir": str(cache)})
-    backend = slurm_backend(slurm_transport(spec), spec, "slurm")
+    backend = slurm_backend(slurm_transport(spec, SLURM_PROJECT), spec, "slurm")
     pixi_dir = tmp_path / "remote" / ".pixi" / "bin"
     pixi_dir.mkdir(parents=True)
     write_fake_pixi(pixi_dir)
@@ -234,7 +235,7 @@ async def test_create_on_the_slurm_backend_probes_the_profile_and_pixi_once(
 ) -> None:
     _fake_pixi(tmp_path)
     spec = _spec(tmp_path)
-    backend = slurm_backend(slurm_transport(spec), spec, "slurm")
+    backend = slurm_backend(slurm_transport(spec, SLURM_PROJECT), spec, "slurm")
 
     await backend.create(JOB_ID, _job(workdir))
     await backend.cancel(JOB_ID, str(workdir))
@@ -256,7 +257,7 @@ async def test_env_without_a_profile_refuses_422_and_pushes_nothing(
         pytest.skip("host carries /etc/xdg/snakemake/slurm")
     _fake_pixi(tmp_path)
     spec = _spec(tmp_path)
-    transport = slurm_transport(spec)
+    transport = slurm_transport(spec, SLURM_PROJECT)
     backend = slurm_backend(transport, spec, "slurm")
     (workdir / "pixi.lock").write_text("version: 6\n")
 
@@ -267,7 +268,7 @@ async def test_env_without_a_profile_refuses_422_and_pushes_nothing(
     assert exc.value.detail == REASON_PROFILE_MISSING.format(
         name="slurm", host="cluster"
     )
-    mirror = Path(await transport.mirror(str(workdir)))
+    mirror = Path(await transport.mirror())
     assert not (mirror / "Snakefile").exists()
     assert not (mirror / control.APP_DIR).exists()
 
@@ -276,7 +277,7 @@ async def test_mirror_verbs_map_an_ssh_failure_to_unavailable(
     tmp_path: Path, shim_dir: Path, workdir: Path
 ) -> None:
     spec = _spec(tmp_path)
-    backend = slurm_backend(slurm_transport(spec), spec, "slurm")
+    backend = slurm_backend(slurm_transport(spec, SLURM_PROJECT), spec, "slurm")
     (shim_dir / "ssh").write_text(
         "#!/bin/sh\necho 'Connection reset by peer' >&2\nexit 255\n"
     )
@@ -291,7 +292,9 @@ async def test_an_unreachable_hosts_health_is_degraded_not_raised(
     (shim_dir / "ssh").write_text("#!/bin/sh\necho 'no route to host' >&2\nexit 255\n")
     spec = _spec(tmp_path)
 
-    health = await slurm_backend(slurm_transport(spec), spec, "slurm").health()
+    health = await slurm_backend(
+        slurm_transport(spec, SLURM_PROJECT), spec, "slurm"
+    ).health()
 
     assert health.status == "degraded"
     assert health.transport is False
@@ -301,7 +304,9 @@ async def test_an_unreachable_hosts_health_is_degraded_not_raised(
 async def test_health_is_ok_over_the_shim(tmp_path: Path, shim_dir: Path) -> None:
     spec = _spec(tmp_path)
 
-    health = await slurm_backend(slurm_transport(spec), spec, "slurm").health()
+    health = await slurm_backend(
+        slurm_transport(spec, SLURM_PROJECT), spec, "slurm"
+    ).health()
 
     assert health.status == "ok"
     assert health.runtime == "slurm"

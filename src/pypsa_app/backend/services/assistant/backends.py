@@ -103,7 +103,7 @@ async def add_backend(
         )
         raise ConflictError(msg)
 
-    transport = slurm_transport(spec)
+    transport = slurm_transport(spec, None)
     backend = slurm_backend(transport, spec, kind.runtime)
     health = await backend.health()
     if health.status != "ok":

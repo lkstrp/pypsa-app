@@ -77,8 +77,12 @@ def open_slurm_site(  # noqa: PLR0913 every knob is a distinct deployment settin
     remote_root: str,
     profile: str,
     transfer: SiteTransfer,
+    project: str | None,
 ) -> SlurmSshTransport:
-    """Return a `SlurmSshTransport` over a fresh `SshSession`."""
+    """Return a `SlurmSshTransport` over a fresh `SshSession`.
+
+    `project` is the id of the project whose mirror it works in, None for none.
+    """
     target = SshTarget(
         name=name, host=host, user=user, key_path=key_path, known_hosts=known_hosts
     )
@@ -88,4 +92,5 @@ def open_slurm_site(  # noqa: PLR0913 every knob is a distinct deployment settin
         remote_root=remote_root,
         profile=profile,
         transfer=transfer,
+        project=project,
     )

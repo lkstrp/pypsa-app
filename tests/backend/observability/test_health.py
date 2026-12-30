@@ -291,7 +291,7 @@ class TestLocalSmoke:
         return {"mode": "local", "runs": {"pixi_path": str(write_fake_pixi(tmp_path))}}
 
     def test_local_health_over_real_probes(self, engine_db) -> None:
-        app = create_app(worker_factory=IdleWorker)
+        app = create_app(worker_factory=IdleWorker, require_local_token=False)
 
         with TestClient(app, base_url=LOCAL_BASE_URL) as client:
             response = client.get("/health")

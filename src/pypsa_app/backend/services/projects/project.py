@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import re
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from sqlalchemy import func, select, update
@@ -40,9 +39,11 @@ from pypsa_app.backend.services.documents import store
 from pypsa_app.backend.services.projects.members import ensure_owner
 from pypsa_app.backend.services.projects.template import bind_template
 from pypsa_app.backend.settings import settings
-from pypsa_app.backend.workdir.git import head_sha_at
+from pypsa_app.backend.workdir.folders import folder_identity
+from pypsa_app.backend.workdir.git import head_sha_at, origin_url
 from pypsa_app.backend.workdir.paths import (
     ensure_app_dir,
+    has_git,
     project_dir,
     write_project_identity,
 )
@@ -50,6 +51,7 @@ from pypsa_app.backend.workdir.paths import (
 if TYPE_CHECKING:
     import uuid
     from collections.abc import Callable, Sequence
+    from pathlib import Path
 
     from sqlalchemy import CursorResult
     from sqlalchemy.orm import Session
@@ -145,10 +147,23 @@ def _next_untitled_project_name(db: Session, owner: User) -> str:
 
 
 class WorkflowPin(NamedTuple):
-    """The workflow a registered checkout is on, read off its git state."""
+    """A project's workflow origin and commit."""
 
     url: str | None
     sha: str | None
+
+
+def current_workflow(project: Project) -> WorkflowPin:
+    """Return the project's workflow origin and commit.
+
+    A registered folder is asked each time, as its user moves it on.
+    """
+    if project.path is None:
+        return WorkflowPin(project.workflow_url, project.workflow_sha)
+    if not has_git(project):
+        return WorkflowPin(None, None)
+    root = project_dir(project)
+    return WorkflowPin(origin_url(root), head_sha_at(root))
 
 
 def model_listing(registry: Registry | None = None) -> ModelListResponse:
@@ -199,8 +214,8 @@ def create_project(
     *,
     description: str | None = None,
     path: Path | None = None,
-    workflow: WorkflowPin | None = None,
     model_id: str | None = None,
+    project_id: uuid.UUID | None = None,
 ) -> Project:
     """Create a project and its owner membership row in one commit.
 
@@ -210,8 +225,8 @@ def create_project(
 
     ``model_id`` is the registry model the project is bound to, null for none.
 
-    ``path`` registers an existing checkout, with ``workflow`` landing on the row
-    in the same commit, and the checkout is stamped with the project identity. A
+    ``path`` registers an existing folder, which is stamped with the project
+    identity, ``project_id`` if one is given. A
     provisioned project (no ``path``) gets its app-owned `.pypsa-app/` container
     the moment the row exists, before the workflow is filled, so the assistant's
     session artifacts work with no source.
@@ -219,12 +234,12 @@ def create_project(
     name_is_default = name is None
     resolved_name = name if name is not None else _next_untitled_project_name(db, owner)
     project = Project(
+        id=project_id,
         name=resolved_name,
         description=description,
         name_is_default=name_is_default,
         path=str(path) if path is not None else None,
-        workflow_url=workflow.url if workflow else None,
-        workflow_sha=workflow.sha if workflow else None,
+        folder_identity=folder_identity(path) if path is not None else None,
         model_id=model_id,
     )
     ensure_owner(project, owner.id)
@@ -247,16 +262,15 @@ def add_fork_project(db: Session, source: Project, owner: User) -> Project:
     of a registered folder is pinned at its `HEAD`, so the user's commits are part of
     the workflow there too.
     """
+    workflow = current_workflow(source)
     project = Project(
         name=f"{source.name[:248]} (fork)",
         name_is_default=False,
         description=source.description,
         model_id=source.model_id,
-        workflow_url=source.workflow_url,
+        workflow_url=workflow.url,
         workflow_ref=source.workflow_ref,
-        workflow_sha=source.workflow_sha
-        if source.path is None
-        else head_sha_at(Path(source.path)),
+        workflow_sha=workflow.sha,
         workflow_error=source.workflow_error,
         template_id=source.template_id,
         source_state=source.source_state,
@@ -383,8 +397,6 @@ def project_response(project: Project, access: Access) -> ProjectResponse:
         path=project.path,
         path_missing=project.path is not None and not project_dir(project).is_dir(),
         model_id=project.model_id,
-        workflow_url=project.workflow_url,
-        workflow_sha=project.workflow_sha,
         instance_visible=instance_visible_enabled and project.instance_visible,
         name_is_default=project.name_is_default,
         effective_role=role,

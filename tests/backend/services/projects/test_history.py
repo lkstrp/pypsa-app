@@ -20,6 +20,8 @@ from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.models import (
     MessageStatus,
     Project,
+    ProjectMember,
+    ProjectRole,
     RunStatus,
     StorePublishRequest,
     User,
@@ -45,7 +47,15 @@ from pypsa_app.backend.workdir.paths import store_dir
 from pypsa_app.backend.workdir.tree import write_app_text
 from runner.sitetier import tier_root
 from tests.support.agent_monitors import add_run, add_session
-from tests.support.git import clone_seeded, commits_on_top, git
+from tests.support.git import (
+    checkout_state,
+    clone_seeded,
+    commits_on_top,
+    git,
+    history_ref_of,
+    parents_of,
+    user_commit,
+)
 from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
 from tests.support.turns import add_prompt, add_reply, own_paths
@@ -724,3 +734,209 @@ def test_a_temp_file_a_crash_left_enters_no_commit(
     assert len(list((wd / folder).iterdir())) == 1
     changed = git("show", "--name-only", "--format=", "HEAD", cwd=wd).split()
     assert changed == ["notes.md"]
+
+
+@pytest.fixture
+def mine(
+    engine_db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[Session, User, Project, Path]]:
+    """A registered folder the app has seen once."""
+    for _ in hub_bucket(monkeypatch):
+        user = engine_db.scalars(sa.select(User)).one()
+        project = Project(name="Mine", path=str(tmp_path / "mine"))
+        project.members.append(ProjectMember(user_id=user.id, role=ProjectRole.OWNER))
+        engine_db.add(project)
+        engine_db.commit()
+        wd = clone_seeded(project, tmp_path, FILES)
+        commit_pending(project.id, user_id=user.id)
+        yield engine_db, user, project, wd
+
+
+def _app_log(wd: Path, project: Project, fmt: str = "%an|%s") -> list[str]:
+    """The commits of the app's ref that the user's HEAD lacks, oldest first."""
+    ref = history_ref_of(project.id)
+    args = ("log", "--reverse", "--first-parent", f"--format={fmt}")
+    return git(*args, f"HEAD..{ref}", cwd=wd).splitlines()
+
+
+def _refs(wd: Path) -> str:
+    return git("for-each-ref", "refs/heads", cwd=wd)
+
+
+def test_the_commit_after_a_users_commit_has_it_as_second_parent(mine) -> None:
+    _db, user, project, wd = mine
+    base = git("rev-parse", "HEAD", cwd=wd)
+    (wd / "notes.md").write_text("mine\n")
+    theirs = user_commit(wd)
+    (wd / "config.yaml").write_text("uncommitted\n")
+
+    tip = commit_pending(project.id, user_id=user.id)
+
+    assert tip is not None
+    assert parents_of(wd, f"{tip}^") == [base, theirs]
+    assert _app_log(wd, project, "%an|%s") == [
+        f"{user.username}|Outside change",
+        f"{user.username}|Changes made outside the app",
+    ]
+
+
+def test_a_commit_of_recorded_files_alone_is_still_seen(mine) -> None:
+    db, user, project, wd = mine
+    upload_workdir_file(db, editor_access(project, user), "new.md", [b"new\n"])
+    commit_pending(project.id, user_id=user.id)
+    theirs = user_commit(wd)
+
+    tip = commit_pending(project.id, user_id=user.id)
+
+    assert tip is not None
+    assert parents_of(wd, tip)[1] == theirs
+
+
+def test_a_branch_switch_leaves_the_checkout_as_the_user_left_it(mine) -> None:
+    _db, user, project, wd = mine
+    git("switch", "-c", "other", cwd=wd)
+    (wd / "config.yaml").write_text("other\n")
+    (wd / "notes.md").unlink()
+    user_commit(wd)
+    git("switch", "main", cwd=wd)
+    commit_pending(project.id, user_id=user.id)
+    git("switch", "other", cwd=wd)
+    (wd / "Snakefile").write_text("uncommitted\n")
+    before = checkout_state(wd), _refs(wd), _files(wd)
+
+    commit_pending(project.id, user_id=user.id)
+
+    assert (checkout_state(wd), _refs(wd), _files(wd)) == before
+    assert _app_log(wd, project, "%s")[-2:] == [
+        "Outside change",
+        "Changes made outside the app",
+    ]
+    ref = history_ref_of(project.id)
+    assert git("diff", "--name-only", f"{ref}^", ref, cwd=wd) == "Snakefile"
+    assert git("diff", "--name-only", "HEAD", f"{ref}^", cwd=wd) == ""
+
+
+def _files(wd: Path) -> dict[str, bytes]:
+    return {
+        str(path.relative_to(wd)): path.read_bytes()
+        for path in wd.rglob("*")
+        if path.is_file() and ".git" not in path.relative_to(wd).parts
+    }
+
+
+def test_a_file_the_assistant_wrote_and_the_user_committed_stays_the_turns(
+    mine,
+) -> None:
+    db, user, project, wd = mine
+    reply = _reply(db, project, user, TurnChanges())
+    write_workdir_file(
+        db,
+        editor_access(project, user),
+        "config.yaml",
+        "by the turn\n",
+        turn_id=reply.id,
+    )
+    theirs = user_commit(wd)
+
+    commit_pending(project.id, user_id=user.id, turn_id=reply.id)
+
+    assert _app_log(wd, project, "%an|%s")[-1] == "PyPSA assistant|Edit config.yaml"
+    ref = history_ref_of(project.id)
+    assert parents_of(wd, f"{ref}^")[1] == theirs
+    assert git("diff", "--name-only", f"{ref}^^", f"{ref}^", cwd=wd) == ""
+
+
+@pytest.mark.parametrize("status", [MessageStatus.STREAMING, MessageStatus.ERROR])
+def test_a_file_a_command_changed_and_the_user_committed_stays_the_turns(
+    mine, status: MessageStatus
+) -> None:
+    db, user, project, wd = mine
+    (wd / "config.yaml").write_text("by a command\n")
+    reply = _reply(db, project, user, own_paths("config.yaml"), status=status)
+    user_commit(wd)
+
+    commit_pending(project.id, user_id=user.id)
+
+    ref = history_ref_of(project.id)
+    assert _app_log(wd, project, "%an|%s")[-1] == "PyPSA assistant|Edit config.yaml"
+    assert git("log", "-1", "--format=%B", ref, cwd=wd).count(str(reply.id)) == 1
+
+
+def test_a_turn_already_committed_keeps_no_claim_on_the_users_commit(mine) -> None:
+    db, user, project, wd = mine
+    changes = own_paths("config.yaml")
+    reply = _reply(db, project, user, changes, status=MessageStatus.COMPLETE)
+    reply.turn_changes = {**reply.turn_changes, "committed": True}
+    db.commit()
+    (wd / "config.yaml").write_text("mine\n")
+    user_commit(wd)
+
+    commit_pending(project.id, user_id=user.id)
+
+    assert _app_log(wd, project, "%an|%s") == [f"{user.username}|Outside change"]
+
+
+@pytest.mark.parametrize("move", ["amend", "detach", "reset"])
+def test_a_rewritten_or_detached_head_is_an_outside_change(mine, move: str) -> None:
+    _db, user, project, wd = mine
+    (wd / "notes.md").write_text("two\n")
+    user_commit(wd)
+    commit_pending(project.id, user_id=user.id)
+    if move == "amend":
+        (wd / "notes.md").write_text("amended\n")
+        git("commit", "-a", "--amend", "-m", "again", cwd=wd)
+    elif move == "detach":
+        git("switch", "--detach", "HEAD~1", cwd=wd)
+    else:
+        git("reset", "--hard", "HEAD~1", cwd=wd)
+    head = git("rev-parse", "HEAD", cwd=wd)
+
+    tip = commit_pending(project.id, user_id=user.id)
+
+    assert tip is not None
+    assert parents_of(wd, tip)[1] == head
+    assert git("diff", "--name-only", "HEAD", tip, cwd=wd) == ""
+
+
+def test_two_parallel_calls_write_one_outside_commit(mine) -> None:
+    _db, user, project, wd = mine
+    git("commit", "--allow-empty", "-m", "mine", cwd=wd)
+    project_id, user_id = project.id, user.id
+
+    with ThreadPoolExecutor(2) as pool:
+        tips = list(
+            pool.map(lambda _: commit_pending(project_id, user_id=user_id), range(2))
+        )
+
+    assert _app_log(wd, project, "%s") == ["Outside change"]
+    assert tips[0] == tips[1]
+
+
+@pytest.mark.parametrize(
+    ("claim", "settled"),
+    [("turn", "pass"), ("turn", "commit"), ("write", "commit"), ("write", "force")],
+)
+def test_a_claimed_file_that_a_switch_replaced_is_the_outside_change(
+    mine, claim: str, settled: str
+) -> None:
+    db, user, project, wd = mine
+    git("switch", "-c", "other", cwd=wd)
+    (wd / "config.yaml").write_text("other branch\n")
+    user_commit(wd)
+    git("switch", "main", cwd=wd)
+    if claim == "turn":
+        (wd / "config.yaml").write_text("by a command\n")
+        _reply(db, project, user, own_paths("config.yaml"))
+    else:
+        access = editor_access(project, user)
+        write_workdir_file(db, access, "config.yaml", "by the app\n")
+    if settled == "pass":
+        commit_pending(project.id, user_id=user.id)
+    elif settled == "commit":
+        user_commit(wd)
+    git("switch", "--force", "other", cwd=wd)
+
+    commit_pending(project.id, user_id=user.id)
+
+    assert _app_log(wd, project)[-1] == f"{user.username}|Outside change"
+    assert git("diff", "--name-only", "HEAD", history_ref_of(project.id), cwd=wd) == ""

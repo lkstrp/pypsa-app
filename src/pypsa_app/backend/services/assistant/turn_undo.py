@@ -59,7 +59,11 @@ from pypsa_app.backend.workdir.history import (
     turn_commits,
     turn_diff,
 )
-from pypsa_app.backend.workdir.paths import has_workflow, is_half_rebuilt
+from pypsa_app.backend.workdir.paths import (
+    has_git,
+    is_half_rebuilt,
+    require_git,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -92,15 +96,11 @@ def undo_turn(
     if session is None or row is None or row.session_id != session_id:
         msg = "Message not found"
         raise NotFoundError(msg)
+    # An app-owned project without a checkout still undoes documents and runs.
+    if session.project.path is not None:
+        require_git(session.project)
     _require_last_reply(session, row)
-    if row.status in OPEN_STATUSES:
-        msg = "The turn is still running"
-        raise TurnRunningError(msg)
-    record = row.turn_changes
-    if not record:
-        msg = "This turn recorded no changes"
-        raise ConflictError(msg)
-    _refuse_undone(record)
+    record = _require_record(row)
 
     changes = TurnChanges.from_record(record)
     envelope = AgentMessageParts.model_validate(row.parts)
@@ -113,7 +113,7 @@ def undo_turn(
         and card.restorable
         and card.commit is not None
         and project is not None
-        and (has_workflow(project) or is_half_rebuilt(project))
+        and (has_git(project) or is_half_rebuilt(project))
     )
     # The cancel commits, so it stands when the guard refuses and a retry can pass.
     _undo_runs(db, access, row, changes, undone)
@@ -154,6 +154,19 @@ def undo_turn(
         session.updated_at = utcnow()
         db.commit()
     return TurnUndoResponse(undone=undone)
+
+
+def _require_record(row: AgentMessage) -> dict:
+    """Return the record of a settled turn that was not undone yet."""
+    if row.status in OPEN_STATUSES:
+        msg = "The turn is still running"
+        raise TurnRunningError(msg)
+    record = row.turn_changes
+    if not record:
+        msg = "This turn recorded no changes"
+        raise ConflictError(msg)
+    _refuse_undone(record)
+    return record
 
 
 def _request_publish_if_current(

@@ -82,15 +82,6 @@ async def test_is_alive_an_empty_pid_file_falls_back_to_the_launch_window(
     assert await transport.is_alive(JOB_ID, str(workdir)) is True
 
 
-@pytest.mark.parametrize("variant", ["/hub/p/", "/hub//p", "/hub/./p"])
-async def test_mirror_normalizes_the_workdir_first(
-    make_transport: Callable[..., SlurmSshTransport], variant: str
-) -> None:
-    transport = make_transport()
-
-    assert await transport.mirror(variant) == await transport.mirror("/hub/p")
-
-
 @pytest.mark.parametrize(
     "path",
     [

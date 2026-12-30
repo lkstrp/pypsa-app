@@ -28,7 +28,9 @@ def build(**overrides: object) -> FastAPI:
     would not survive a revalidation."""
     # No listener: route tests bind no ports. create_app seeds the origin from settings.
     return create_app(
-        settings_override(**overrides) if overrides else None, serve_file_host=False
+        settings_override(**overrides) if overrides else None,
+        serve_file_host=False,
+        require_local_token=False,
     )
 
 
@@ -74,7 +76,9 @@ def build_both_modes(root: Path) -> dict[str, FastAPI]:
         },
         runs={"backends_file": str(backends)},
     )
-    local = create_app(Settings(mode="local"), worker_factory=IdleWorker)
+    local = create_app(
+        Settings(mode="local"), worker_factory=IdleWorker, require_local_token=False
+    )
     return {"server": server, "local": local}
 
 

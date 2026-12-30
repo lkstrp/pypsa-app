@@ -58,7 +58,7 @@ async def test_create_queues_a_run_with_its_script_in_the_mirrors_control_dir(
 
     assert created is True
     assert status.state == "queued"
-    mirror = await make_transport().mirror(str(workdir))
+    mirror = await make_transport().mirror()
     run_sh = _rctl(mirror) / "run.sh"
     assert f"CTL={_rctl(mirror)}" in run_sh.read_text()
     await shell.cancel(JOB_ID, str(workdir))

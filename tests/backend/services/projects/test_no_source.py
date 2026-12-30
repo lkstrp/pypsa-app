@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
@@ -31,6 +32,7 @@ from pypsa_app.backend.workdir.paths import (
     no_source_detail,
     not_ready_error,
 )
+from tests.support.git import git
 from tests.support.study import add_backend, bundle_doc, fail_codes, study_of
 from tests.support.users import add_user, editor_access
 
@@ -203,6 +205,11 @@ def test_a_registered_project_gets_no_such_message(registered_env) -> None:
     db, user, project = registered_env
     backend = add_backend(db)
     access = editor_access(project, user)
+    # A run needs a commit, a ready workflow its Snakefile.
+    owned = Path(project.path)
+    (owned / "Snakefile").write_text("rule all:\n")
+    git("add", "Snakefile", cwd=owned)
+    git("commit", "-q", "-m", "workflow", cwd=owned)
 
     assert has_source(project) is True
     assert prepare_source(db, access) is False

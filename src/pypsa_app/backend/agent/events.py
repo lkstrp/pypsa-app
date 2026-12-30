@@ -36,6 +36,7 @@ from pypsa_app.backend.schemas.agent import (
 from pypsa_app.backend.services.assistant.turn_changes import TurnChanges, live_card
 from pypsa_app.backend.services.assistant.turn_scope import turn_scope
 from pypsa_app.backend.services.assistant.turn_sink import (
+    Base,
     ChangesRecorded,
     NewPart,
     TextDelta,
@@ -261,14 +262,14 @@ class _Window:
         self._deps = deps
         self._opened = False
         self._writing = False
-        self._before: str | None = None
+        self._before: Base | None = None
 
     async def open(self) -> list[ChangesRecorded | NewPart]:
         if self._opened:
             return []
         self._opened = True
         project = self._deps.project
-        if project.workflow_url is None and project.source_state is None:
+        if project.folder_kind != "checkout":
             return []
         self._writing = True
         self._deps.turn_changes.start_writing()

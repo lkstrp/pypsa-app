@@ -76,7 +76,8 @@ async def create_run(
     """
     access = resolve_body_project(db, user, body.project_id, request=request)
 
-    backend, workflow = resolve_run_target(
+    backend, workflow = await run_in_threadpool(
+        resolve_run_target,
         db,
         access=access,
         backend_id=body.backend_id,
@@ -162,7 +163,8 @@ def get_run_config_deviations(
     """How the run's frozen config deviates from the workflow's stock default.
 
     The user side is the run's frozen snapshot, the default side is read from
-    the project's pinned commit, so the baseline never moves under later edits.
+    the project's pinned commit, or in a registered folder the user's HEAD at
+    dispatch, so the baseline never moves under later edits.
     """
     return run_config_deviations(auth.model)
 

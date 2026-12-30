@@ -32,10 +32,10 @@ _NOT_YAML = re.compile(
 )
 
 
-async def guest_image(row: ComputeBackendRow) -> str | None:
+async def guest_image(row: ComputeBackendRow, project_id: uuid.UUID) -> str | None:
     """Return the digest of the image a run on `row` uses, None without one."""
     try:
-        backend = resolve_backend(row)
+        backend = resolve_backend(row, project_id)
         try:
             if (
                 not backend.shares_storage

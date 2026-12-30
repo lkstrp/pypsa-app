@@ -113,6 +113,7 @@ def _assert_retried_until_confirmed(run: Run) -> None:
     assert job.entry(run.id) == Outcome.SETTLED
     assert not _open(run)
     assert fake.cancelled == [str(run.id)] * 2
+    assert set(fake.resolved_for) == {run.project_id}
 
 
 def test_the_job_meters_and_retries_until_the_cancel_lands(db: Session) -> None:

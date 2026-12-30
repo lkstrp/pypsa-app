@@ -152,6 +152,6 @@ def test_write_publishes_the_settings_nudge(db: Session) -> None:
 def test_create_app_installs_a_stored_restart_override_at_boot(db: Session) -> None:
     _store_behind_the_back("app.cors_origins", "https://stored.example")
 
-    create_app()
+    create_app(require_local_token=False)
 
     assert settings.app.cors_origins == "https://stored.example"

@@ -21,7 +21,7 @@ from pypsa_app.backend.workdir.paths import project_dir
 from tests.support.git import git
 from tests.support.hubstore import hub_bucket
 from tests.support.knowledge import FIXTURE_TREE
-from tests.support.settings import settings_override
+from tests.support.settings import data_dir_apart, settings_override
 from tests.support.study import local_git_repo
 from tests.support.users import add_user, admin_user
 
@@ -53,6 +53,11 @@ def _published(db: Session) -> WorkflowTemplate:
     db.add(template)
     db.commit()
     return template
+
+
+@pytest.fixture
+def settings_overrides(tmp_path_factory: pytest.TempPathFactory) -> dict[str, object]:
+    return {"app": data_dir_apart(tmp_path_factory)}
 
 
 @pytest.fixture

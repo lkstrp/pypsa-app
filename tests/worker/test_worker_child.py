@@ -112,6 +112,7 @@ def test_adopts_a_running_row(db: Session) -> None:
     assert child.main(["run", str(run.id)]) == 0
 
     assert fake.created == []
+    assert set(fake.resolved_for) == {run.project_id}
     assert _settled(db, run).status is RunStatus.COMPLETED
     assert queue.open_job(db, "run", run.id) is None
 
@@ -514,8 +515,8 @@ def test_a_stored_exec_host_reaches_the_run_child(db: Session) -> None:
     run = _run(db, RunStatus.RUNNING, kind="local")
     built: list[object] = []
 
-    def recording(row: ComputeBackendRow) -> FakeComputeBackend:
-        built.append(compute_backend_for(row))
+    def recording(row: ComputeBackendRow, project_id: uuid.UUID) -> FakeComputeBackend:
+        built.append(compute_backend_for(row, project_id))
         return _fake_exited()
 
     resolver.install(recording)

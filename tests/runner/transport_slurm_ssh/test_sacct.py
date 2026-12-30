@@ -66,7 +66,7 @@ class TestTransportUsage:
     @staticmethod
     async def _mirror(transport: SlurmSshTransport, workdir: Path) -> str:
         """The mirror as Slurm records it, resolved and present as on a real node."""
-        mirror = Path(await transport.mirror(str(workdir)))
+        mirror = Path(await transport.mirror())
         mirror.mkdir(parents=True, exist_ok=True)
         marker = Path(
             await transport._remote(
@@ -162,7 +162,7 @@ class TestTransportUsage:
         shim_dir: Path,
     ) -> None:
         transport = make_transport()
-        mirror = Path(await transport.mirror(str(workdir)))
+        mirror = Path(await transport.mirror())
         mirror.mkdir(parents=True, exist_ok=True)
         self._answer(shim_dir, f"101|4|60|{mirror.resolve()}\n")
 

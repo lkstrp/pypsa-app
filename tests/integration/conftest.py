@@ -28,6 +28,7 @@ from tests.integration.helpers import (
     REQUEST_TIMEOUT,
     find_user_id,
     is_sandboxed,
+    local_token,
     stack_health,
 )
 
@@ -69,9 +70,12 @@ def _new_client(base_url: str) -> httpx.Client:
 def _authenticate(client: httpx.Client) -> None:
     """Bootstrap the first admin, or sign in when the stack already has one.
 
-    A warm stack (a re-run, or one the e2e suite already touched) answers 409 to
-    setup, which is the expected path rather than an error.
+    A local-mode stack has no accounts and takes its token instead. A warm stack
+    (a re-run, or one the e2e suite already touched) answers 409 to setup, which is
+    the expected path rather than an error.
     """
+    if stack_health(client)["mode"] == "local":
+        client.headers["Authorization"] = f"Bearer {local_token()}"
     version = client.get("/api/v1/version/")
     if version.status_code == 200 and not version.json()["auth_enabled"]:
         return  # local mode: the synthetic system user is already signed in

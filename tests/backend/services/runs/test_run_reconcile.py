@@ -320,7 +320,9 @@ def test_lifespan_server_boot_with_a_backends_file_syncs_the_slurm_ssh_backend(
     cache_module.service.install(SimpleNamespace(ping=lambda: True))
     install_fake_backend(FakeComputeBackend())
 
-    app = create_app(worker_factory=IdleWorker, serve_file_host=False)
+    app = create_app(
+        worker_factory=IdleWorker, serve_file_host=False, require_local_token=False
+    )
     with TestClient(app):
         assert _active_backend_names() == {"cluster", LOCAL_BACKEND_NAME}
 
@@ -351,7 +353,9 @@ def test_lifespan_server_boot_with_no_backends_file_deactivates_stale_rows(
         db.commit()
     cache_module.service.install(SimpleNamespace(ping=lambda: True))
 
-    app = create_app(worker_factory=IdleWorker, serve_file_host=False)
+    app = create_app(
+        worker_factory=IdleWorker, serve_file_host=False, require_local_token=False
+    )
     with caplog.at_level(logging.INFO, logger=boot.__name__), TestClient(app):
         assert _active_backend_names() == set()
     assert "No compute backends configured" in caplog.text
@@ -393,7 +397,11 @@ def test_lifespan_server_boot_with_local_off_fails_a_queued_local_run(
     engine_db.get(Run, run_id).backend_id = local.id
     engine_db.commit()
 
-    with TestClient(create_app(worker_factory=IdleWorker, serve_file_host=False)):
+    with TestClient(
+        create_app(
+            worker_factory=IdleWorker, serve_file_host=False, require_local_token=False
+        )
+    ):
         assert _active_backend_names() == {"cluster"}
 
     engine_db.expire_all()
@@ -422,7 +430,9 @@ def test_lifespan_server_boot_with_an_explicit_missing_backends_file_refuses_to_
     )
     cache_module.service.install(SimpleNamespace(ping=lambda: True))
 
-    app = create_app(worker_factory=IdleWorker, serve_file_host=False)
+    app = create_app(
+        worker_factory=IdleWorker, serve_file_host=False, require_local_token=False
+    )
     with pytest.raises(UnavailableError, match=str(missing_path)), TestClient(app):
         pass
 
@@ -445,7 +455,9 @@ class TestLocalBoot:
 
         monkeypatch.setattr(boot, "verify_exec_host_runtime", _raise)
 
-        app = create_app(worker_factory=IdleWorker, serve_file_host=False)
+        app = create_app(
+            worker_factory=IdleWorker, serve_file_host=False, require_local_token=False
+        )
         with (
             pytest.raises(RuntimeError, match="PYPSA_APP_RUNS_EXEC_RUNTIME"),
             TestClient(app),
@@ -483,7 +495,11 @@ def test_lifespan_server_boot_with_local_off_stops_a_running_local_run(
     engine_db.get(Run, run_id).backend_id = local.id
     engine_db.commit()
 
-    with TestClient(create_app(worker_factory=IdleWorker, serve_file_host=False)):
+    with TestClient(
+        create_app(
+            worker_factory=IdleWorker, serve_file_host=False, require_local_token=False
+        )
+    ):
         pass
 
     engine_db.expire_all()

@@ -25,7 +25,7 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.services.runs.status import TERMINAL_STATUSES
 from tests.support.fakes.compute import install_in_process_backend
-from tests.support.git import git
+from tests.support.git import git, history_ref_of
 from tests.support.jobs import drain_jobs
 from tests.support.users import (
     admin_user,
@@ -108,7 +108,7 @@ def test_registered_project_runs_its_directory_in_place(
     assert res.json()["workflow"] == str(repo)
     row = _settled_run(uuid.UUID(res.json()["id"]))
     assert row.status is RunStatus.FAILED
-    assert row.git_sha == git("rev-parse", "refs/pypsa-app/history", cwd=repo)
+    assert row.git_sha == git("rev-parse", history_ref_of(project.id), cwd=repo)
     assert git("rev-parse", "HEAD", cwd=repo) == head
     assert "edited" in (repo / "Snakefile").read_text()
     db.expire_all()

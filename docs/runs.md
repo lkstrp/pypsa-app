@@ -253,7 +253,8 @@ Runs are created via `POST /api/v1/runs/` with a JSON body. The `Accept: applica
 is required, otherwise the SPA catch-all serves HTML. Every run belongs to a project and executes in
 that project's workdir. In server mode dispatch fills an unfilled project from its template, so a new
 project of a registered model needs no setup call. In local mode the project must be a registered
-checkout. `GET /api/v1/projects/{id}/workflow` reports its status.
+folder that is a git repository with a commit and holds a workflow (see
+[workdirs](workdirs.md#folders-without-git)). `GET /api/v1/projects/{id}/workflow` reports its status.
 
 Dispatch commits pending changes, writes the [run folder](workdirs.md#run-folder) with the config
 and a record of the command, image and data inputs, and commits it, unless the workflow ignores
@@ -270,8 +271,18 @@ A **validation run** is a normal run using `config/test/config.validator.yaml` a
 a lightweight pypsa-eur config for quick validation. It is not a special app mode, just a config
 choice.
 
-In local mode auth is off and no auth header is needed; in server mode log in through
-`POST /api/v1/auth/login` and send the session cookie.
+In local mode send the token of the running app as `Authorization: Bearer <token>`. It is in the
+file `token` in the data folder (`--data-dir`, by default `~/.local/share/pypsa-app` on Linux and
+`~/Library/Application Support/pypsa-app` on macOS), exists while the app runs and changes on every
+start. `-H @-` reads the header from stdin, which keeps the token off the command line that other
+accounts can read:
+
+```bash
+printf 'Authorization: Bearer %s' "$(cat ~/.local/share/pypsa-app/token)" |
+  curl -H @- -H "Accept: application/json" http://127.0.0.1:8000/api/v1/projects/
+```
+
+In server mode log in through `POST /api/v1/auth/login` and send the session cookie.
 
 ```bash
 # server mode: log in first

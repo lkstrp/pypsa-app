@@ -40,6 +40,7 @@ from pypsa_app.backend.services.assistant.turn_actions import start_session_run
 from pypsa_app.backend.services.study.facts import study_facts
 from pypsa_app.backend.workdir.paths import run_config_path
 from tests.support.agent_monitors import add_session
+from tests.support.git import git
 from tests.support.knowledge import FIXTURE_TREE
 from tests.support.settings import EXEC_HOST_SETTINGS
 from tests.support.users import add_user, editor_access
@@ -209,13 +210,14 @@ def registered_project(
     project = Project(
         name="p",
         path=str(repo),
-        workflow_url=workflow_url,
         model_id="alpha" if workflow_url == ALPHA_URL else None,
     )
     project.members.append(ProjectMember(user_id=user.id, role=ProjectRole.OWNER))
     db.add(project)
     db.commit()
     db.refresh(project)
+    if (repo / ".git").exists():
+        git("remote", "add", "origin", workflow_url, cwd=repo)
     return project
 
 

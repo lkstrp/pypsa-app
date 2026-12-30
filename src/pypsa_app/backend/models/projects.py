@@ -92,7 +92,10 @@ class Project(Base):
     # Null means provisioned under projects_path/{id}. Unique per directory.
     path: Mapped[str | None] = mapped_column(Text, unique=True)
 
-    # Read from origin/HEAD at checkout or registration.
+    # The device and inode of the folder at `path`, by which a move is told.
+    folder_identity: Mapped[str | None] = mapped_column(String(64))
+
+    # An app-owned project's origin. Read both through `current_workflow`.
     workflow_url: Mapped[str | None] = mapped_column(Text)
 
     # The registry model bound to the project, fixed at creation.
@@ -103,7 +106,7 @@ class Project(Base):
 
     workflow_error: Mapped[str | None] = mapped_column(Text)
 
-    # Immutable commit the diff story measures against, read from origin/HEAD.
+    # An app-owned project's immutable commit, which the diff story measures against.
     workflow_sha: Mapped[str | None] = mapped_column(String(40))
 
     # The template this project's source comes from, null outside the scheme.

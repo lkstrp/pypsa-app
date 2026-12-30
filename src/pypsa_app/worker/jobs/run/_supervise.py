@@ -166,7 +166,7 @@ async def execute_run(
             "Run adoption started" if adoption else "Run started",
             extra={"workflow": spec.workflow_url, "configfile": spec.configfile},
         )
-        backend = _resolve_backend(spec.backend_id)
+        backend = _resolve_backend(spec.backend_id, spec.project_id)
         _gate.settled = False
         _gate.stopping = False
         try:
@@ -288,10 +288,10 @@ def _shares_storage(run_id: uuid.UUID) -> bool:
     try:
         with new_session() as db:
             run = db.get(Run, run_id)
-            backend_id = None if run is None else run.backend_id
-        if backend_id is None:
-            return True
-        return _resolve_backend(backend_id).shares_storage
+            if run is None or run.backend_id is None:
+                return True
+            backend_id, project_id = run.backend_id, run.project_id
+        return _resolve_backend(backend_id, project_id).shares_storage
     except RunNotFoundError:
         return True
 

@@ -395,6 +395,7 @@ def unfilled_deps(unfilled_env: tuple[Session, User, Project]) -> TurnDeps:
         project_id=str(project.id),
         workdir=str(project_dir(project)),
         model_id=project.model_id,
+        folder_kind="checkout",
         source_state="unfilled",
         workflow_sha=project.workflow_sha,
     )

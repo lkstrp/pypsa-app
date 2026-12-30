@@ -62,6 +62,7 @@ from tests.support.settings import settings_override
 from tests.support.workdir import add_live_run, link_cached_output, materialize
 
 if TYPE_CHECKING:
+    import uuid
     from collections.abc import Iterator
 
     from sqlalchemy.orm import Session
@@ -299,13 +300,13 @@ def test_the_phase_is_paced_and_stamps_after_a_failure(
 
 
 class _FakeTransport:
-    """Records what the sweep hands the login node, mirrors named after the workdir."""
+    """Records what the sweep hands the login node."""
 
     calls: ClassVar[list[dict]] = []
     fail = False
 
-    async def mirror(self, workdir: str) -> str:
-        return f"/remote/{Path(workdir).name}"
+    async def mirror_of(self, project: str) -> str:
+        return f"/remote/{project}"
 
     async def sweep(self, protect_mirrors, keep_envs, budget, **limits):
         if _FakeTransport.fail:
@@ -315,6 +316,11 @@ class _FakeTransport:
             {"mirrors": sorted(protect_mirrors), "envs": keep_envs, **limits}
         )
         return SweepReport(objects=1)
+
+
+def _fake_transport(spec, project_id: uuid.UUID | None) -> _FakeTransport:
+    assert project_id is None, "a sweep is bound to no project"
+    return _FakeTransport()
 
 
 @pytest.fixture
@@ -340,7 +346,7 @@ def z3(hub_world, tmp_path: Path):
             kind.name: kind
             for kind in (
                 LocalKind(),
-                SlurmSshKind(transport_for=lambda _: _FakeTransport()),
+                SlurmSshKind(transport_for=_fake_transport),
             )
         }
     )
@@ -377,13 +383,26 @@ def test_each_backend_gets_its_live_mirrors_env_keep_set_and_limits(z3) -> None:
     by_cap = {c["cap_bytes"]: c for c in _FakeTransport.calls}
     z3_call = by_cap[2 * 1024 * 1024]
     assert z3_call["mirrors"] == sorted(
-        f"/remote/{project_dir(p).name}" for p in (project, unpublished, elsewhere)
+        f"/remote/{p.id}" for p in (project, unpublished, elsewhere)
     )
     assert keep in z3_call["envs"]
     assert z3_call["idle_days"] == 5
     assert by_cap[None]["mirrors"] == z3_call["mirrors"]
     assert by_cap[None]["idle_days"] == 14
     assert result.z3_deleted == 2
+
+
+def test_a_live_project_whose_folder_is_gone_keeps_its_mirror(z3) -> None:
+    db, _project, rows = z3
+    gone = Project(name="gone", path="/nowhere/model")
+    db.add(gone)
+    db.flush()
+    add_live_run(db, gone, RunStatus.RUNNING, backend=rows["z3"])
+
+    _hub_sweep()
+
+    mirrors = [c["mirrors"] for c in _FakeTransport.calls]
+    assert mirrors == [[f"/remote/{gone.id}"]] * 2
 
 
 def test_a_run_admitted_at_the_clock_read_is_protected(z3) -> None:
@@ -402,7 +421,7 @@ def test_a_run_admitted_at_the_clock_read_is_protected(z3) -> None:
 
     site_sweep._sweep_backends(site_sweep.plan_sweep(), clock)
 
-    late_mirror = f"/remote/{project_dir(late).name}"
+    late_mirror = f"/remote/{late.id}"
     assert all(late_mirror in c["mirrors"] for c in _FakeTransport.calls)
     assert {c["now"] for c in _FakeTransport.calls} == {1234}
 
@@ -436,16 +455,18 @@ class _FakeKind(BackendKind):
 
     def __init__(self, backend: FakeComputeBackend) -> None:
         self.backend = backend
-        self.swept: list[tuple[str, list[Path], float | None]] = []
+        self.swept: list[tuple[str, list[uuid.UUID], float | None]] = []
 
-    def build(self, row: ComputeBackendRow, spec: _FakeSettings) -> FakeComputeBackend:
+    def build(
+        self, row: ComputeBackendRow, spec: _FakeSettings, project_id: uuid.UUID
+    ) -> FakeComputeBackend:
         return self.backend
 
     def meter(self, row: ComputeBackendRow) -> MeterSpec:
         return MeterSpec(Meter.COMPUTE, "fake-resource", UsageSource.BACKEND)
 
-    def sweep(self, spec, workdirs, plan, now) -> tuple[int, str | None]:
-        self.swept.append((spec.name, list(workdirs), now))
+    def sweep(self, spec, project_ids, plan, now) -> tuple[int, str | None]:
+        self.swept.append((spec.name, list(project_ids), now))
         return 3, None
 
 
@@ -465,7 +486,7 @@ def test_a_kind_added_through_the_holder_is_resolved_metered_and_swept(
     run.user_id = db.scalars(select(User.id)).first()
     db.commit()
 
-    assert resolve_backend(row) is kind.backend
+    assert resolve_backend(row, project.id) is kind.backend
 
     sample = UsageSample(job_id="j1", unit="core_second", quantity=5, watermark=5)
     assert record_run_samples(db, run, [sample]) == 1
@@ -476,4 +497,4 @@ def test_a_kind_added_through_the_holder_is_resolved_metered_and_swept(
     result = _hub_sweep()
 
     assert result.z3_deleted == 3
-    assert [(n, w) for n, w, _now in kind.swept] == [("lab", [project_dir(project)])]
+    assert [(n, w) for n, w, _now in kind.swept] == [("lab", [project.id])]

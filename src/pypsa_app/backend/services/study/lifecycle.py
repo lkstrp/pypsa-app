@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend.models import AgentSession, Project, Study, StudyRun, utcnow
 from pypsa_app.backend.workdir import git
-from pypsa_app.backend.workdir.paths import has_workflow
+from pypsa_app.backend.workdir.paths import has_git
 
 logger = logging.getLogger(__name__)
 
@@ -37,10 +37,8 @@ def open_study(db: Session, session: AgentSession) -> Study:
 
 
 def _registered_head(project: Project) -> str | None:
-    """Return the `HEAD` of a registered folder with a workflow, else None."""
-    if project.path is None:
-        return None
-    if not has_workflow(project):
+    """Return the `HEAD` of a registered folder with git, else None."""
+    if project.path is None or not has_git(project):
         return None
     head = git.resolve_ref(project, "HEAD")
     if head is None:

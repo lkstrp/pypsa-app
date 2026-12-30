@@ -105,7 +105,7 @@ def _spec(workdir: Path, api: RefusableApi) -> JobCreate:
 async def _mirror_ctl(
     make_transport: Callable[..., SlurmSshTransport], workdir: Path
 ) -> tuple[Path, Path]:
-    mirror = await make_transport().mirror(str(workdir))
+    mirror = await make_transport().mirror()
     return Path(mirror), _rctl(mirror)
 
 

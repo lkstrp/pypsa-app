@@ -21,7 +21,8 @@ from pypsa_app.backend.services.runs.compute.kinds.base import (
 from runner.snakemake_args import parse as parse_snakemake_args
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    import uuid
+    from collections.abc import Callable, Sequence
 
     from pypsa_app.backend.models import ComputeBackendRow
     from pypsa_app.backend.services.runs.compute import ComputeBackend
@@ -140,12 +141,12 @@ class SlurmSshBackendSpec(BaseModel):
         return self
 
 
-def _default_transport(spec: SlurmSshBackendSpec) -> Any:
+def _default_transport(spec: SlurmSshBackendSpec, project_id: uuid.UUID | None) -> Any:
     from pypsa_app.backend.services.runs.compute import (  # noqa: PLC0415 cycle
         slurm_transport,
     )
 
-    return slurm_transport(spec)
+    return slurm_transport(spec, project_id)
 
 
 class SlurmSshKind(BackendKind):
@@ -156,38 +157,43 @@ class SlurmSshKind(BackendKind):
 
     def __init__(
         self,
-        transport_for: Callable[[SlurmSshBackendSpec], Any] | None = None,
+        transport_for: Callable[[SlurmSshBackendSpec, uuid.UUID | None], Any]
+        | None = None,
     ) -> None:
         self._transport_for = transport_for or _default_transport
 
     def build(
-        self, row: ComputeBackendRow, spec: SlurmSshBackendSpec
+        self,
+        row: ComputeBackendRow,
+        spec: SlurmSshBackendSpec,
+        project_id: uuid.UUID,
     ) -> ComputeBackend:
         from pypsa_app.backend.services.runs.compute.adapter import (  # noqa: PLC0415 cycle
             slurm_backend,
         )
 
-        return slurm_backend(self._transport_for(spec), spec, self.runtime)
+        transport = self._transport_for(spec, project_id)
+        return slurm_backend(transport, spec, self.runtime)
 
     def sweep(
         self,
         spec: SlurmSshBackendSpec,
-        workdirs: Any,
+        project_ids: Sequence[uuid.UUID],
         plan: Any,
         now: float | None,
     ) -> tuple[int, str | None]:
         """Prune the login node's cache: items deleted and the reason it did not run."""
-        return asyncio.run(self._sweep(spec, workdirs, plan, now))
+        return asyncio.run(self._sweep(spec, project_ids, plan, now))
 
     async def _sweep(
         self,
         spec: SlurmSshBackendSpec,
-        workdirs: Any,
+        project_ids: Sequence[uuid.UUID],
         plan: Any,
         now: float | None,
     ) -> tuple[int, str | None]:
-        transport = self._transport_for(spec)
-        mirrors = [await transport.mirror(str(w)) for w in workdirs]
+        transport = self._transport_for(spec, None)
+        mirrors = [await transport.mirror_of(str(p)) for p in project_ids]
         cap = spec.cache_cap_mib * MIB if spec.cache_cap_mib else None
         keep = None if plan.env_keep is None else sorted(plan.env_keep)
         report = await transport.sweep(

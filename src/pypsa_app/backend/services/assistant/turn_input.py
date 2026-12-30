@@ -54,13 +54,16 @@ from pypsa_app.backend.services.llm import (
     node_model,
     resolve_connection,
 )
+from pypsa_app.backend.services.projects.project import WorkflowPin, current_workflow
 from pypsa_app.backend.services.study.facts import change_path
 from pypsa_app.backend.services.study.lifecycle import open_study_of
 from pypsa_app.backend.services.study.specs import specs_block
 from pypsa_app.backend.settings import settings
+from pypsa_app.backend.workdir.folders import inside_repository
 from pypsa_app.backend.workdir.paths import (
+    folder_present,
     has_source,
-    has_workflow,
+    is_checkout,
     no_source_detail,
     project_dir,
 )
@@ -176,6 +179,23 @@ def _view(
 _HISTORY = TypeAdapter(list[HistoryEntry])
 
 
+def _folder_kind(
+    project: Project | None, workflow: WorkflowPin | None
+) -> Literal["checkout", "plain", "empty"]:
+    if project is None or workflow is None:
+        return "empty"
+    if project.path is not None:
+        # From the pin, so the kind and the commit come from one read of git.
+        return "checkout" if workflow.sha is not None else "plain"
+    return "checkout" if has_source(project) else "empty"
+
+
+def _below_a_repository(project: Project) -> bool:
+    """Whether a folder without a repository of its own lies inside one."""
+    root = project_dir(project)
+    return not is_checkout(root, follow_gitfile=True) and inside_repository(root)
+
+
 def build_turn_input(
     db: Session, message: AgentMessage, networks: list[dict[str, str]]
 ) -> TurnInput:
@@ -190,10 +210,15 @@ def build_turn_input(
     project = db.get(Project, session.project_id)
     assert message.prompt_id is not None, "a queued turn always has a prompt"  # noqa: S101
     prompt_row = db.get(AgentMessage, message.prompt_id)
+    # Read once, so the turn keeps the commit it began with.
+    workflow = current_workflow(project) if project is not None else None
     # Only the checkout-facing fields below wait for the filled source.
     workflow_url = (
-        project.workflow_url if project is not None and has_workflow(project) else None
+        workflow.url
+        if project is not None and workflow is not None and folder_present(project)
+        else None
     )
+    folder_kind = _folder_kind(project, workflow)
     profile = profile_for_project(project) if project is not None else None
     exec_config = exec_payload()
     study = open_study_of(db, session.id)
@@ -223,6 +248,12 @@ def build_turn_input(
         project=ProjectDirInfo.model_validate(
             {
                 "project_id": str(session.project_id),
+                "folder_kind": folder_kind,
+                "inside_repository": (
+                    project is not None
+                    and folder_kind == "plain"
+                    and _below_a_repository(project)
+                ),
                 "workflow_url": workflow_url,
                 "model_id": project.model_id if project is not None else None,
                 "source_state": (
@@ -230,7 +261,7 @@ def build_turn_input(
                     if project is not None and project.source_state is not None
                     else None
                 ),
-                "workflow_sha": project.workflow_sha if project is not None else None,
+                "workflow_sha": workflow.sha if workflow is not None else None,
                 "no_source": (
                     no_source_detail(project)
                     if project is not None and not has_source(project)

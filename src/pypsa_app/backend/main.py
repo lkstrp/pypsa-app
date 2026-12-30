@@ -13,11 +13,15 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import Response
 
-from pypsa_app.backend import boot, spa
+from pypsa_app.backend import boot, local_instance, spa
 from pypsa_app.backend.__version__ import __description__, __version__
 from pypsa_app.backend.api.error_handlers import install_exception_handlers
 from pypsa_app.backend.api.framing import FramingMiddleware
 from pypsa_app.backend.api.local_host import LocalHostMiddleware
+from pypsa_app.backend.api.local_token import (
+    LocalTokenMiddleware,
+    redact_access_log,
+)
 from pypsa_app.backend.api.no_store import NoStoreMiddleware
 from pypsa_app.backend.api.nul_text import refuse_nul_text
 from pypsa_app.backend.api.openapi_merge import fold_mode_pairs
@@ -63,8 +67,18 @@ from pypsa_app.backend.settings import (
 logger = logging.getLogger(__name__)
 
 
-def _add_middleware(app: FastAPI, settings: Settings) -> None:
+def _add_middleware(app: FastAPI, settings: Settings, token: str | None) -> None:
     """Middleware, outermost last, since Starlette runs the last one added first."""
+    # Innermost, so the host check, CORS preflights and response headers go first.
+    if token is not None:
+        redact_access_log()
+        app.add_middleware(
+            LocalTokenMiddleware,
+            token=token,
+            data_dir=settings.data_dir_path,
+            # The CLI's default, for a factory run that named no port.
+            port=settings.app.port or 8000,
+        )
     origins = [o.strip() for o in settings.app.cors_origins.split(",") if o.strip()]
     if origins:
         app.add_middleware(
@@ -204,11 +218,14 @@ def create_app(
     *,
     worker_factory: Callable[..., object] | None = None,
     serve_file_host: bool = True,
+    require_local_token: bool = True,
 ) -> FastAPI:
     """Assemble the application, installing the given settings if any.
 
     ``worker_factory`` builds the local in-process worker, `Worker` when None.
     ``serve_file_host`` False skips the file-host listener, so tests bind no port.
+    ``require_local_token`` False leaves a local app's API open, for tests and the
+    spec dump.
     """
     if settings is not None:
         install(settings)
@@ -221,6 +238,12 @@ def create_app(
     if settings.infra.redis_url:
         # The clients built below quote a URL they cannot parse.
         check_redis_password(settings.infra.redis_url)
+    token = None
+    if require_local_token and settings.is_local:
+        token = local_instance.read_token(settings.data_dir_path)
+        if token is None:
+            msg = "No local token in the data folder. Start the app with `pypsa-app`."
+            raise RuntimeError(msg)
 
     app = FastAPI(
         title="PyPSA App",
@@ -248,7 +271,7 @@ def create_app(
     boot.install_health_probes(app)
     _fold_openapi_pairs(app)
 
-    _add_middleware(app, settings)
+    _add_middleware(app, settings, token)
     install_exception_handlers(app)
     _include_routers(app, settings)
     _add_service_routes(app, settings)

@@ -89,6 +89,7 @@ _ONE_PANE = StagePane(type="pane", tabs=[StageTab(kind="home", id="home")], acti
 def project() -> ProjectDirInfo:
     return ProjectDirInfo(
         project_id=PROJECT_ID,
+        folder_kind="checkout",
         workflow_url="http://repo",
         workdir=f"/nonexistent/projects/{PROJECT_ID}",
     )
@@ -109,6 +110,7 @@ def _full_request(node_id: str = "chat") -> TurnInput:
         exec=EXEC_CONFIG,
         project=ProjectDirInfo(
             project_id=PROJECT_ID,
+            folder_kind="checkout",
             workflow_url="http://repo",
             workdir=f"/nonexistent/projects/{PROJECT_ID}",
             model_id="alpha",
@@ -496,6 +498,7 @@ def test_an_unfilled_bound_project_names_its_model_and_commit_without_clone() ->
     project = ProjectDirInfo(
         project_id=PROJECT_ID,
         workdir="/nonexistent/x",
+        folder_kind="checkout",
         model_id="alpha",
         source_state="unfilled",
         workflow_sha="abc123",
@@ -513,6 +516,7 @@ def test_a_filled_bound_project_renders_the_checkout_line() -> None:
     project = ProjectDirInfo(
         project_id=PROJECT_ID,
         workdir="/nonexistent/x",
+        folder_kind="checkout",
         workflow_url="http://repo",
         model_id="alpha",
         source_state="filled",

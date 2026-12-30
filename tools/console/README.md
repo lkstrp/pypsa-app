@@ -33,6 +33,7 @@ All settings are environment variables with the `CONSOLE_` prefix, loaded by `co
 | `CONSOLE_APP_USER` | unset | Server-mode login only; set all three of user/email/password or none |
 | `CONSOLE_APP_EMAIL` | unset | |
 | `CONSOLE_APP_PASSWORD` | unset | |
+| `CONSOLE_APP_TOKEN` | unset | Local mode only: the token of the running app, the content of `token` in its data folder (`$(cat ~/.local/share/pypsa-app/token)`). Each start of the app makes a new one |
 | `CONSOLE_NODE_MODELS` | unset | JSON map of node id to catalogue model id (`{"chat": "model-id"}`), sent as the session's `model_overrides`; unset nodes use the instance's own model |
 | `CONSOLE_ASSISTANT_BASE_URL` | unset | Sim fallback: the OpenAI-compatible endpoint the sim uses while `CONSOLE_SIM_API_KEY` is unset |
 | `CONSOLE_ASSISTANT_API_KEY` | unset | Sim fallback: its key |
@@ -167,13 +168,14 @@ level sends is in `docs/assistant.md`.
 - An assistant model configured (server mode: env-level model config; local mode: instance default).
 - The assistant's knowledge base reachable (fetched in place on first tool use).
 - `pixi` available in the snakedispatch/local-run container, so a batch with `until results` can run.
-- Auth on (server mode) or off (local mode) - the harness works against either.
+- Auth on (server mode, with the app account above) or local mode with `CONSOLE_APP_TOKEN` set to the
+  app's token. A restarted app has a new token, so restart the console with it.
 - For `study` personas, a server-mode app with the default model's workflow template published. A
   project created in local mode has no workflow source, so a study there ends as `infra` before
   its first turn.
 
 The harness never touches the target's filesystem or database: HTTP only, cookie login in
-server mode, no auth header in local mode. Sessions and projects it creates are kept until the
+server mode, a bearer token in local mode. Sessions and projects it creates are kept until the
 sweep deletes them after the retention days, which needs an app account with admin rights.
 
 ## CLI

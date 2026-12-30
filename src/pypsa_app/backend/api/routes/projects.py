@@ -157,7 +157,7 @@ async def register_project(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(get_active_user)],
 ) -> ProjectResponse:
-    """Adopt a local directory that is already a checkout as a project."""
+    """Adopt a local directory as a project, with or without git."""
     project = await run_in_threadpool(register_project_dir, db, body.path, user)
     return owner_project_response(project, user)
 

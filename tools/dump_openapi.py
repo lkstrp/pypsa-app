@@ -72,7 +72,7 @@ def _merge(base: dict[str, Any], extra: dict[str, Any]) -> None:
 
 
 spec = create_app(_SERVER).openapi()
-_merge(spec, create_app(_LOCAL).openapi())
+_merge(spec, create_app(_LOCAL, require_local_token=False).openapi())
 
 # Pin the version, the setuptools_scm dev version changes every commit and only
 # churns the diff. The frontend types don't use it.

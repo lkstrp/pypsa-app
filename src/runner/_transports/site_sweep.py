@@ -4,7 +4,7 @@ The login node has no python, so the Task 6 rules of `runner._sitesweep` are
 restated in `sh`: an object's last use is the later of its use record's mtime and its
 ctime, idle objects go first and then the least recently used down to the cap. The
 rules apply to three things under the remote root: the cluster tier's blobs in
-`.cache/objects`, the mirrors, named `<name>-<digest>` or by project id, and the pixi
+`.cache/objects`, the mirrors, named by project id, and the pixi
 envs in `envs/<hash>`.
 
 The worker supplies what is live as a plan file, `M <mirror>` per live mirror and
@@ -30,6 +30,7 @@ ENVS_KNOWN = "ENVS"
 
 SCRIPT = r"""
 root=$1 budget=$2 cap=$3 idle=$4 plan=$5 now=$6
+case $root in /*) ;; *) echo "SKIP remote root is not absolute"; exit 0 ;; esac
 cd "$root" 2>/dev/null || exit 0
 [ -f "$plan" ] || { echo "SKIP no plan file"; exit 0; }
 case $cap$idle in *[!0-9]*) echo "SKIP bad limits"; exit 0 ;; esac
@@ -56,12 +57,11 @@ busy() {
 is_mirror() {
     [ -d "$1" ] && [ ! -L "$1" ] || return 1
     case ${1#./} in
-    ????????-????-????-????-????????????)
-        case ${1#./} in *[!0-9a-f-]*) return 1 ;; esac ;;
-    *-????????)
-        case ${1##*-} in *[!0-9a-f]*) return 1 ;; esac ;;
+    ????????-????-????-????-????????????) ;;
     *) return 1 ;;
     esac
+    hex=$(printf %s "${1#./}" | tr -dc 0-9a-f)
+    [ ${#hex} -eq 32 ]
 }
 # Blobs named by an undelivered proposal, in any mirror.
 scan_proposals() {

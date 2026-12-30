@@ -42,7 +42,11 @@ from pypsa_app.backend.services.projects.fork import (
     copy_project_files,
 )
 from pypsa_app.backend.services.projects.project import owner_project_response
-from pypsa_app.backend.workdir.paths import create_session_dir, project_dir
+from pypsa_app.backend.workdir.paths import (
+    create_session_dir,
+    project_dir,
+    require_git,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -182,6 +186,9 @@ def fork_session(
         msg = "A turn is already running in this session"
         raise ConflictError(msg)
     kept = _thread_to(session, target)
+    # The copy is app-owned, and without git it would refuse every file write.
+    if session.project.path is not None:
+        require_git(session.project)
 
     new_session_id = uuid.uuid4()
     id_map = IdMap()

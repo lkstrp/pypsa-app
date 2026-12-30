@@ -50,6 +50,9 @@ BOUNDARY: frozenset[tuple[str, str]] = frozenset(
         ("pypsa_app.backend.workdir.paths", "bucket"),
         # The SMTP send, the fake-SMTP seam of `tests/support/mail.py`.
         ("pypsa_app.backend.services.accounts.email", "_smtp_send"),
+        # The CLI's listening port and the server it runs on it.
+        ("pypsa_app.cli", "_bind"),
+        ("pypsa_app.cli", "_run_uvicorn"),
         # The content hash, stubbed to fail where a listing or mint must never hash.
         ("runner.contentstore", "stream_digest"),
     }
@@ -135,11 +138,10 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("pypsa_app.backend.services.study.asks", "uuid4"): 1,
     ("pypsa_app.backend.services.study.settle", "_compute"): 1,
     ("pypsa_app.backend.workdir.record", "write_network_record"): 1,
-    ("pypsa_app.backend.workdir.tree", "has_workflow"): 1,
+    ("pypsa_app.backend.workdir.tree", "folder_present"): 1,
     ("pypsa_app.backend.workdir.tree", "resolve_visible"): 1,
     ("pypsa_app.backend.workdir.uploads", "list_staging_ids"): 1,
     ("pypsa_app.cli.threading", "Thread"): 1,
-    ("pypsa_app.cli.uvicorn", "run"): 1,
     ("pypsa_app.worker.child", "child_entry"): 2,
     ("pypsa_app.worker.jobs.reconcile", "reconcile"): 1,
     ("pypsa_app.worker.jobs.run._launch", "apply_backend_status"): 1,

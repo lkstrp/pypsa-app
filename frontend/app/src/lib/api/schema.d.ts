@@ -1085,7 +1085,7 @@ export interface paths {
         put?: never;
         /**
          * Register Project
-         * @description Adopt a local directory that is already a checkout as a project.
+         * @description Adopt a local directory as a project, with or without git.
          */
         post: operations["register_project_api_v1_projects_register_post"];
         delete?: never;
@@ -2031,7 +2031,8 @@ export interface paths {
          * @description How the run's frozen config deviates from the workflow's stock default.
          *
          *     The user side is the run's frozen snapshot, the default side is read from
-         *     the project's pinned commit, so the baseline never moves under later edits.
+         *     the project's pinned commit, or in a registered folder the user's HEAD at
+         *     dispatch, so the baseline never moves under later edits.
          */
         get: operations["get_run_config_deviations_api_v1_runs__run_id__config_deviations_get"];
         put?: never;
@@ -6356,9 +6357,9 @@ export interface components {
         };
         /**
          * ProjectRegisterRequest
-         * @description Adopt the checkout at ``path`` as a project.
+         * @description Adopt the directory at ``path`` as a project.
          *
-         *     Synchronous, the directory must already be a git checkout.
+         *     Synchronous, the directory must already exist.
          */
         ProjectRegisterRequest: {
             /** Path */
@@ -6441,10 +6442,6 @@ export interface components {
              * @default false
              */
             via_admin: boolean;
-            /** Workflow Sha */
-            workflow_sha?: string | null;
-            /** Workflow Url */
-            workflow_url?: string | null;
         };
         /**
          * ProjectRole

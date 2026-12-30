@@ -419,7 +419,7 @@ async def test_write_tools_return_the_workflow_not_ready_guidance(
         return {"error": "workflow not ready, wait"}
 
     monkeypatch.setattr(calls, "workflow_not_ready", not_ready)
-    monkeypatch.setattr(tree, "has_workflow", lambda _project: False)
+    monkeypatch.setattr(tree, "folder_present", lambda _project: False)
 
     with pytest.raises(ModelRetry, match="workflow not ready, wait"):
         await exec_tools.write_file(run_context(deps), "a.txt", "x")

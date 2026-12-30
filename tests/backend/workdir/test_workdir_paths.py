@@ -13,6 +13,8 @@ from pypsa_app.backend.workdir.paths import (
     delete_project_files,
     ensure_app_dir,
     exclude_app_dir,
+    has_git,
+    is_checkout,
     project_dir,
     read_project_identity,
     session_dir,
@@ -20,7 +22,7 @@ from pypsa_app.backend.workdir.paths import (
     write_project_identity,
 )
 from runner.plugin.pypsa_app_snapshot._rules import is_excluded
-from tests.support.git import mark_checkout
+from tests.support.git import add_worktree, git, mark_checkout
 from tests.support.settings import settings_override
 from tests.support.workdir import (
     put_file,
@@ -88,6 +90,53 @@ def test_exclude_app_dir_is_idempotent(tmp_path: Path) -> None:
     assert lines.count(".script-*") == 1
     # Anchored: a `katalog/` folder the project has further down stays tracked.
     assert lines.count("/katalog/") == 1
+
+
+# --- worktrees and git ---------------------------------------------------------
+
+
+def _repo(path: Path) -> Path:
+    path.mkdir()
+    git("init", "-b", "main", cwd=path)
+    git("commit", "--allow-empty", "-m", "init", cwd=path)
+    return path
+
+
+def test_a_linked_worktree_is_a_checkout_only_when_followed(tmp_path: Path) -> None:
+    linked = add_worktree(_repo(tmp_path / "repo"), tmp_path / "linked")
+
+    assert is_checkout(linked, follow_gitfile=True)
+    assert not is_checkout(linked)
+    assert has_git(Project(id=uuid.uuid4(), name="w", path=str(linked)))
+
+
+def test_a_git_file_with_a_missing_target_is_no_checkout(tmp_path: Path) -> None:
+    (tmp_path / ".git").write_text("gitdir: ../gone\n")
+
+    assert not is_checkout(tmp_path, follow_gitfile=True)
+
+
+def test_a_registered_repository_without_a_commit_has_no_git(tmp_path: Path) -> None:
+    git("init", "-b", "main", cwd=tmp_path)
+
+    assert not has_git(Project(id=uuid.uuid4(), name="e", path=str(tmp_path)))
+
+
+def test_exclude_lines_of_a_worktree_land_in_the_common_git_dir(
+    tmp_path: Path,
+) -> None:
+    repo = _repo(tmp_path / "repo")
+    linked = add_worktree(repo, tmp_path / "linked")
+
+    exclude_app_dir(linked, follow_gitfile=True)
+
+    assert ".pypsa-app/" in (repo / ".git" / "info" / "exclude").read_text()
+
+
+def test_exclude_app_dir_does_nothing_without_a_checkout(tmp_path: Path) -> None:
+    exclude_app_dir(tmp_path)
+
+    assert list(tmp_path.iterdir()) == []
 
 
 # --- sessions ---------------------------------------------------------------

@@ -10,7 +10,7 @@ On an instance with a bucket, files may live only on the cluster. `read_file` fe
 
 The app writes `runs/<run id>/` for each run: read it to see what a run assumed, and never edit it.
 
-The app commits the files you change or add, except ignored ones, at the end of your turn and before a run, so never commit yourself; `.git` is read-only. Check `git status` first, and use `git log` and `git diff` to see earlier work. In a project that is the user's own checkout, the app's commits are on `refs/pypsa-app/history`, not on HEAD. Validate a workflow with `dry_run`, then dispatch it with `run_config`, never the shell, where it is rejected and would time out anyway. While any run on the project is queued
+In a folder with git, the app commits the files you change or add, except ignored ones, at the end of your turn and before a run, so never commit yourself; `.git` is read-only. Check `git status` first, and use `git log` and `git diff` to see earlier work. In a project that is the user's own checkout, the app's commits are on `refs/pypsa-app/projects/<project id>/history`, not on HEAD, with the id from `.pypsa-app/project.json`. Validate a workflow with `dry_run`, then dispatch it with `run_config`, never the shell, where it is rejected and would time out anyway. While any run on the project is queued
 or running, edits and uploads are refused with
 a conflict naming the blocking run_id, and the refusal says whether you can cancel it.
 

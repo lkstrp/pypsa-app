@@ -56,7 +56,7 @@ async def _archive(run_id: uuid.UUID, spec: RunSpec | None) -> bool:
     window = timedelta(seconds=settings.runs.log_archive_window)
     if spec is None:
         return await archive(run_id, None, window=window)
-    backend = _resolve_backend(spec.backend_id)
+    backend = _resolve_backend(spec.backend_id, spec.project_id)
     try:
         return await archive(run_id, _tail_of(backend, spec, "console"), window=window)
     finally:

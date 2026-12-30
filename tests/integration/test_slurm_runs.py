@@ -55,12 +55,8 @@ _CACHED_OUTPUTS = ["results/shared.txt", "results/shared-run/nested/shared.txt"]
 
 
 def _mirror(project: dict[str, Any]) -> str:
-    """The project's workdir mirror on the cluster, `<remote_root>/<id>-<digest>`."""
-    found = service_shell(
-        "slurm", 'ls -d "$1"/"$2"-*', _REMOTE_ROOT, str(project["id"])
-    ).split()
-    assert len(found) == 1, found
-    return found[0]
+    """The project's mirror on the cluster, `<remote_root>/<id>`."""
+    return f"{_REMOTE_ROOT}/{project['id']}"
 
 
 def _current_snapshot(api: httpx.Client, project: dict[str, Any]) -> dict[str, Any]:
@@ -128,7 +124,7 @@ def test_round_trip_and_rerun_are_both_clean(
     # on top of the template's.
     assert body["git_sha"], body
     assert body["git_sha"] != fixture_workflow_sha(), body
-    pinned = api.get(f"/api/v1/projects/{project['id']}")
+    pinned = api.get(f"/api/v1/projects/{project['id']}/workflow")
     assert pinned.status_code == 200, pinned.text
     assert pinned.json()["workflow_sha"] == fixture_workflow_sha(), pinned.text
     assert ".git" not in service_shell("slurm", 'ls -A "$1"', _mirror(project)).split()

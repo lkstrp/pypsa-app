@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import pytest
 from sqlalchemy import select
 
-from pypsa_app.backend.errors import UnavailableError
+from pypsa_app.backend.errors import UnavailableError, UnprocessableError
 from pypsa_app.backend.models import (
     AgentMessage,
     AgentSession,
@@ -36,6 +36,7 @@ from pypsa_app.backend.workdir.paths import (
     read_project_identity,
     rebuild_marker,
 )
+from tests.support.git import add_worktree, checkout_state, history_ref_of
 from tests.support.settings import settings_override
 from tests.support.users import add_user
 
@@ -485,6 +486,133 @@ def test_a_fork_of_a_linked_git_dir_leaves_the_source_alone(
     dest = project_dir(copy)
     assert not (dest / ".git").is_symlink()
     assert _git(dest, "symbolic-ref", "HEAD") == "refs/heads/pypsa-app/src-fork"
+
+
+@pytest.mark.parametrize("sparse", [False, True], ids=["full", "sparse"])
+def test_a_fork_of_a_linked_worktree_gets_a_repository_of_its_own(
+    db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, sparse: bool
+) -> None:
+    config = tmp_path / "gitconfig"
+    config.write_text("[clone]\n\tdefaultRemoteName = upstream\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    owner, source = _source(db, tmp_path)
+    main = tmp_path / "main"
+    main.mkdir()
+    _git(main, "init", "-q", "-b", "main")
+    for name in ("a", "b"):
+        (main / name).mkdir()
+        (main / name / "x.txt").write_text(name)
+    _git(main, "add", "a", "b")
+    _git(main, "commit", "-qm", "pin")
+    _git(main, "remote", "add", "origin", "https://example.org/wf.git")
+    (main / ".git" / "info" / "exclude").write_text("private.txt\n")
+    src_dir = add_worktree(main, tmp_path / "mine")
+    if sparse:
+        _git(src_dir, "sparse-checkout", "set", "a")
+    source.path = str(src_dir)
+    db.commit()
+    (src_dir / "a" / "x.txt").write_text("one")
+    history.commit_paths(
+        source, None, author=history.ASSISTANT, subject="one", trailers=[]
+    )
+    (src_dir / "a" / "x.txt").write_text("pending")
+    (src_dir / "private.txt").write_text("secret")
+    log = _git(src_dir, "log", "--format=%H %s", history.tip(source))
+    refs = _git(main, "for-each-ref")
+    index = main / ".git" / "worktrees" / "mine" / "index"
+    before = (
+        checkout_state(main),
+        _git(src_dir, "rev-parse", "HEAD"),
+        _git(src_dir, "symbolic-ref", "HEAD"),
+        index.read_bytes(),
+    )
+    copy, _ = fork.copy_project(db, source, owner)
+
+    fork.copy_project_files(source, copy, session_ids={})
+
+    dest = project_dir(copy)
+    assert (dest / ".git").is_dir()
+    assert _git(dest, "log", "--format=%H %s") == log
+    assert _git(dest, "symbolic-ref", "HEAD") == "refs/heads/pypsa-app/src-fork"
+    assert _git(dest, "for-each-ref", "refs/pypsa-app/") == ""
+    assert _git(dest, "remote", "get-url", "origin") == "https://example.org/wf.git"
+    assert history.pending_paths(copy) == {"a/x.txt"}
+    assert (dest / "a" / "x.txt").read_text() == "pending"
+    assert (
+        checkout_state(main),
+        _git(src_dir, "rev-parse", "HEAD"),
+        _git(src_dir, "symbolic-ref", "HEAD"),
+        index.read_bytes(),
+    ) == before
+    assert _git(main, "for-each-ref") == refs
+    assert _git(main, "for-each-ref", history_ref_of(source.id))
+
+
+def _commit_two_versions(repo: Path) -> None:
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    for text in ("one", "two"):
+        (repo / "x.txt").write_text(text)
+        _git(repo, "add", "x.txt")
+        _git(repo, "commit", "-qm", text)
+
+
+def _fork_worktree(db: Session, tmp_path: Path, main: Path):
+    """Fork a project registered on a new linked worktree of `main`."""
+    owner, source = _source(db, tmp_path)
+    source.path = str(add_worktree(main, tmp_path / "mine"))
+    db.commit()
+    copy, _ = fork.copy_project(db, source, owner)
+    fork.copy_project_files(source, copy, session_ids={})
+    return copy
+
+
+@pytest.mark.parametrize("complete", [False, True], ids=["lacking", "complete"])
+def test_a_fork_of_a_partial_clone_needs_all_its_objects(
+    db: Session, tmp_path: Path, *, complete: bool
+) -> None:
+    origin, main = tmp_path / "origin", tmp_path / "main"
+    _commit_two_versions(origin)
+    _git(origin, "config", "uploadpack.allowFilter", "true")
+    _git(tmp_path, "clone", "-q", "--filter=blob:none", origin.as_uri(), str(main))
+    if complete:
+        # Reading the old version fetches the one blob the filter left out.
+        _git(main, "show", "HEAD~1:x.txt")
+
+    if complete:
+        copy = _fork_worktree(db, tmp_path, main)
+        assert _git(project_dir(copy), "show", "HEAD~1:x.txt") == "one"
+        return
+    with pytest.raises(UnprocessableError, match="partial clone") as refused:
+        _fork_worktree(db, tmp_path, main)
+    assert str(tmp_path) not in refused.value.detail
+    assert not list((tmp_path / "p").rglob("x.txt"))
+
+
+def test_a_failed_clone_names_no_path(db: Session, tmp_path: Path) -> None:
+    main = tmp_path / "main"
+    _commit_two_versions(main)
+    blob = _git(main, "rev-parse", "HEAD~1:x.txt")
+    (main / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+
+    with pytest.raises(UnprocessableError, match="could not be cloned") as refused:
+        _fork_worktree(db, tmp_path, main)
+    assert str(tmp_path) not in refused.value.detail
+
+
+def test_a_fork_of_an_app_owned_project_follows_no_gitfile(
+    db: Session, tmp_path: Path
+) -> None:
+    owner, source = _source(db, tmp_path)
+    other = tmp_path / "other"
+    _commit_two_versions(other)
+    src_dir = project_dir(source)
+    (src_dir / ".git").write_text(f"gitdir: {other / '.git'}\n")
+    copy, _ = fork.copy_project(db, source, owner)
+
+    fork.copy_project_files(source, copy, session_ids={})
+
+    assert not (project_dir(copy) / ".git").exists()
 
 
 def test_copy_project_files_removes_partial_dest_on_failure(

@@ -1,0 +1,1 @@
+This session works in $root, a folder without a git repository that has a commit; tool paths are relative to it. Files, networks and chat work here. Runs, diffs and undo need a git repository with a commit. Do not run `git init` unless the user asks for it.$inside

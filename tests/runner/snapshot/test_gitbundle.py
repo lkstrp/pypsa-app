@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from runner.plugin.pypsa_app_snapshot import _gitbundle as gitbundle
-from tests.support.git import git
+from tests.support.git import add_worktree, git
 from tests.support.gitstate import (
     PIN_BYTES,
     assert_fsck_clean,
@@ -300,6 +300,18 @@ def test_a_missing_object_is_never_fetched_from_a_configured_remote(
     assert marker.exists()
 
 
+def test_a_linked_worktree_is_read_only_when_its_git_file_is_followed(
+    origin: Path, tmp_path: Path
+) -> None:
+    linked = add_worktree(origin, tmp_path / "linked")
+
+    assert gitbundle.head_commit(linked, follow_gitfile=True) == git(
+        "rev-parse", "HEAD", cwd=origin
+    )
+    with pytest.raises(gitbundle.GitError):
+        gitbundle.head_commit(linked)
+
+
 def test_a_new_branch_without_a_commit_has_no_head_commit(origin: Path) -> None:
     git("symbolic-ref", "HEAD", "refs/heads/new", cwd=origin)
 
@@ -431,9 +443,9 @@ def test_a_failed_thin_bundle_leaves_no_file(tmp_path: Path) -> None:
     assert not out.exists() or list(out.iterdir()) == []
 
 
-def test_a_missing_app_ref_reads_head_on_a_git_without_newer_options(
-    tmp_path: Path, origin: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.fixture
+def older_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A git without the options that 2.43 added."""
     old = tmp_path / "bin" / "git"
     old.parent.mkdir()
     real = shlex.quote(str(shutil.which("git")))
@@ -443,6 +455,20 @@ def test_a_missing_app_ref_reads_head_on_a_git_without_newer_options(
     old.chmod(0o755)
     monkeypatch.setenv("PATH", f"{old.parent}{os.pathsep}{os.environ['PATH']}")
 
+
+@pytest.mark.usefixtures("older_git")
+def test_a_missing_app_ref_reads_head_on_a_git_without_newer_options(
+    origin: Path,
+) -> None:
     found = gitbundle.head_commit(origin, "refs/pypsa-app/history")
 
     assert found == git("rev-parse", "HEAD", cwd=origin)
+
+
+@pytest.mark.usefixtures("older_git")
+def test_a_new_branch_has_no_head_commit_on_a_git_without_newer_options(
+    origin: Path,
+) -> None:
+    git("symbolic-ref", "HEAD", "refs/heads/new", cwd=origin)
+
+    assert gitbundle.head_commit(origin) is None

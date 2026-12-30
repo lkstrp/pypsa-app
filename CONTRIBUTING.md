@@ -21,8 +21,11 @@ The deeper docs for contributors live here:
 ## Developer loop
 
 `make local` runs the app in local mode with reload on SQLite plus the vite dev
-server, with no Docker, at <http://localhost:5173>. State lives in the
-gitignored `.local-data/` (`LOCAL_DATA_DIR=<dir> make local` picks another
+server, with no Docker. It opens <http://localhost:5173> through a one-use link, so ports 5173, 8000
+and 8001 must be free. The project it opens is `.local-project/`, a folder without git: set
+`LOCAL_PROJECT_DIR=<checkout>` to try runs, diffs and undo. If the `pypsa-app`
+process is killed with SIGKILL, its reload child keeps port 8000, so stop it before the next start.
+State lives in the gitignored `.local-data/` (`LOCAL_DATA_DIR=<dir> make local` picks another
 one); delete it to start from an empty database. Settings whose Mode column in
 [docs/configuration.md](docs/configuration.md) reads `both` or `local` come
 from the environment or an env file. No file is read unless `--env-file` or

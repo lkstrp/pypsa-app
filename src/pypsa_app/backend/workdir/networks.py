@@ -243,8 +243,9 @@ def exclude_records(project: Project) -> None:
     wedge the fill.
     """
     root = project_dir(project)
-    if is_checkout(root):
-        exclude_app_dir(root, best_effort=True)
+    registered = project.path is not None
+    if is_checkout(root, follow_gitfile=registered):
+        exclude_app_dir(root, best_effort=True, follow_gitfile=registered)
 
 
 def upload_listing_rel(filename: str) -> str:

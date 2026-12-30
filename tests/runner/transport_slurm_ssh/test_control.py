@@ -60,7 +60,7 @@ async def test_terminate_scancels_the_runs_own_allocations_and_signals_the_group
     live_group: subprocess.Popen[bytes],
 ) -> None:
     transport = make_transport()
-    mirror = await transport.mirror(str(workdir))
+    mirror = await transport.mirror()
     await transport.write_file(
         str(control.control_file(str(workdir), JOB_ID, "pid")), str(live_group.pid)
     )
@@ -323,7 +323,7 @@ async def test_stage_without_a_site_store_only_creates_the_mirror_and_control_di
     make_transport: Callable[..., SlurmSshTransport], workdir: Path
 ) -> None:
     transport = make_transport()
-    mirror = await transport.mirror(str(workdir))
+    mirror = await transport.mirror()
 
     await transport.stage(JOB_ID, str(workdir), JobCreate(workdir_path=str(workdir)))
 
@@ -568,7 +568,7 @@ async def test_delete_keeps_the_recorded_names_while_the_stop_is_unconfirmed(
     shim_dir: Path,
 ) -> None:
     transport = make_transport()
-    mirror = await transport.mirror(str(workdir))
+    mirror = await transport.mirror()
     await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
     (shim_dir / "squeue.fail").touch()
     shell = _running_shell(transport)

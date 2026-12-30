@@ -5,12 +5,37 @@
  * (authenticated) or 401 (anonymous). Anything else is `error` rather than a
  * splash that spins forever. A page restored from the back-forward cache
  * re-reads /auth/me, so Back after logout lands on login rather than the
- * cached signed-in page.
+ * cached signed-in page. A local app opened without its link gets only the
+ * message saying so.
  */
 import { useQueryClient } from "@tanstack/react-query"
+import { Unlink } from "lucide-react"
 import { useEffect, type ReactNode } from "react"
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
+import { ShellCard } from "@/components/ui/shell-card"
+import { ApiError, LOCAL_TOKEN_REQUIRED } from "@/lib/api/errors"
 import { authKeys, useMe, useVersion } from "@/lib/api/queries"
 import { AuthContext, capabilities, type AuthMode, type AuthState } from "@/lib/stores/auth"
+
+function OpenedWithoutLink() {
+  return (
+    <div className="flex h-full p-(--stage-gap)">
+      <ShellCard className="flex-1">
+        <Empty className="border-0">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Unlink />
+            </EmptyMedia>
+            <EmptyTitle>This app was opened without its link.</EmptyTitle>
+            <EmptyDescription>
+              Open the link that pypsa-app printed in the terminal.
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      </ShellCard>
+    </div>
+  )
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient()
@@ -22,7 +47,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("pageshow", onPageShow)
   }, [queryClient])
 
-  const { data: version, isError: versionError } = useVersion({ throwOnError: false })
+  const {
+    data: version,
+    error: versionFailure,
+    isError: versionError,
+  } = useVersion({ throwOnError: false })
   // Only an explicit enabled:false means auth is off, so stubs without the block still consult /auth/me.
   const auth = version?.auth
   const authDisabled = auth?.enabled === false
@@ -74,6 +103,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     oidcProviderName,
     sharing,
     ...capabilities(mode, user, modelManagement),
+  }
+
+  if (versionFailure instanceof ApiError && versionFailure.code === LOCAL_TOKEN_REQUIRED) {
+    return <OpenedWithoutLink />
   }
 
   return <AuthContext value={value}>{children}</AuthContext>

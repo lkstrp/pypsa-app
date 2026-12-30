@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
+from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import (
     BoardEntry,
     Document,
@@ -20,6 +21,7 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.services.projects.history import refuse_half_rebuilt
 from pypsa_app.backend.services.projects.project import add_fork_project
 from pypsa_app.backend.workdir import history
+from pypsa_app.backend.workdir.git import clone_worktree
 from pypsa_app.backend.workdir.paths import (
     is_checkout,
     project_dir,
@@ -190,12 +192,15 @@ def _as_uuid(value: str | None) -> uuid.UUID | None:
 
 
 def _copy_checkout(
-    src: Path, dst: Path, ignore: Callable[[str, list[str]], list[str]]
+    src: Path,
+    dst: Path,
+    ignore: Callable[[str, list[str]], list[str]],
+    *,
+    ref: str | None,
 ) -> None:
-    """Copy a working directory, the git objects after everything that names them.
+    """Copy a working directory, git objects last so no ref lacks its object.
 
-    A commit made meanwhile then leaves no ref without its object. A linked git
-    dir is copied as a real one, so no write to the copy reaches the source.
+    No write to the copy may reach the source, so a `.git` file is never copied.
     """
     git_dir, objects = src / ".git", src / ".git" / "objects"
 
@@ -206,13 +211,22 @@ def _copy_checkout(
             skipped.append("objects")
         return skipped
 
+    linked = git_dir.is_file()
+
     def ignore_tree(directory: str, names: list[str]) -> list[str]:
-        if Path(directory) == src and git_dir.is_dir():
-            return [".git"]
-        return ignore(directory, names)
+        skipped = ignore(directory, names)
+        here = Path(directory)
+        # A nested `.git` file points into the source's repository, which a clone lacks.
+        nested = linked and ".git" in names and (here / ".git").is_file()
+        if nested or (here == src and (linked or git_dir.is_dir())):
+            skipped.append(".git")
+        return skipped
 
     dst.mkdir(parents=True)
-    if git_dir.is_dir():
+    # Only a registered folder has a `ref`, and no guest-written `.git` file counts.
+    if linked and is_checkout(src, follow_gitfile=ref is not None):
+        clone_worktree(src, dst, ref)
+    elif git_dir.is_dir():
         shutil.copytree(
             git_dir,
             dst / ".git",
@@ -258,14 +272,21 @@ def copy_project_files(
         return []
 
     try:
-        _copy_checkout(src, dst, ignore)
+        _copy_checkout(src, dst, ignore, ref=history.history_ref(source))
         for old, new in session_ids.items():
             kept = session_dir(dest, old)
             if kept.exists():
                 kept.rename(session_dir(dest, new))
         write_project_identity(dest)
-        if is_checkout(dst):
-            history.adopt_copy(dest)
-    except BaseException:
+        if is_checkout(dst, follow_gitfile=dest.path is not None):
+            history.adopt_copy(dest, source)
+    except BaseException as exc:
+        if isinstance(exc, UnprocessableError):
+            # The cause holds git's own words, which the client does not get.
+            logger.warning(
+                "The working directory was not copied",
+                exc_info=True,
+                extra={"project_id": str(source.id)},
+            )
         shutil.rmtree(dst, ignore_errors=True)
         raise

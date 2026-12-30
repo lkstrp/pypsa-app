@@ -39,7 +39,7 @@ from pypsa_app.backend.workdir.paths import (
 )
 from pypsa_app.backend.workdir.tree import register_tier_fetcher, write_workdir_file
 from runner.sitetier import tier_root
-from tests.support.git import clone_seeded, git
+from tests.support.git import add_worktree, clone_seeded, git
 from tests.support.nested_repo import commit_gitlink, plant_filter
 from tests.support.settings import settings_override
 from tests.support.xattr import plant_guest_stat
@@ -474,6 +474,37 @@ def test_origin_url_is_none_without_a_remote(tmp_path: Path) -> None:
     git("init", "-b", "main", cwd=solo)
 
     assert origin_url(solo) is None
+
+
+def test_a_linked_worktree_reads_its_own_head_branch_and_origin(
+    project: tuple[Project, Path], tmp_path: Path
+) -> None:
+    _proj, wd = project
+    linked = add_worktree(wd, tmp_path / "linked")
+    git("commit", "--allow-empty", "-m", "ahead", cwd=linked)
+    registered = Project(id=uuid.uuid4(), name="w", path=str(linked))
+    head = git("rev-parse", "HEAD", cwd=linked)
+
+    assert current_branch(registered) == "linked"
+    assert head_sha_at(linked) == head
+    assert checkout_commit(linked, follow_gitfile=True) == head
+    assert origin_url(linked) == str(tmp_path / "origin")
+    assert show_file(registered, "HEAD", "config.yaml") is not None
+
+
+def test_a_subfolder_of_a_repository_reads_nothing_from_it(
+    project: tuple[Project, Path],
+) -> None:
+    _proj, wd = project
+    sub = wd / "sub"
+    sub.mkdir()
+    registered = Project(id=uuid.uuid4(), name="s", path=str(sub))
+
+    assert origin_url(sub) is None
+    assert head_sha_at(sub) is None
+    assert checkout_commit(sub, follow_gitfile=True) is None
+    assert current_branch(registered) is None
+    assert show_file(registered, "HEAD", "config.yaml") is None
 
 
 def test_host_git_ignores_a_planted_fsmonitor_and_hooks(

@@ -7,7 +7,6 @@ slurm-ssh transport (needs rsync).
 
 from __future__ import annotations
 
-import hashlib
 import shutil
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -24,6 +23,7 @@ from tests.support.fakes.transport import FakeTransport
 from tests.support.git import git
 from tests.support.pixi import write_fake_pixi
 from tests.support.runner import (
+    SLURM_PROJECT,
     build_slurm_transport,
     wait_for_exit,
     wait_for_state,
@@ -116,8 +116,7 @@ def _seed_mirror(workdir: Path, remote_root: Path) -> None:
     The transport pushes nothing without a site store, and these cases test the
     job surface, not staging. The path matches `SlurmSshTransport.mirror`.
     """
-    digest = hashlib.sha256(str(workdir).encode()).hexdigest()[:8]
-    shutil.copytree(workdir, remote_root / f"{workdir.name}-{digest}", symlinks=True)
+    shutil.copytree(workdir, remote_root / str(SLURM_PROJECT), symlinks=True)
 
 
 @pytest.fixture
@@ -137,7 +136,7 @@ def make_rig(
             pixi_dir = tmp_path / "remote" / ".pixi" / "bin"
             pixi_dir.mkdir(parents=True)
             write_fake_pixi(pixi_dir, lines=LINES, **pixi_kwargs)
-            # The site-store transfer names the mirror without a project row.
+            # The site-store transfer sends nothing, so it needs no run row.
             settings_override(mode="server")
             slurm, spec = build_slurm_transport(tmp_path, monkeypatch)
             _seed_mirror(workdir, tmp_path / "remote")

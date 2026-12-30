@@ -301,7 +301,7 @@ class TestLifespanInLocalMode:
         shutdown, and syncs the configured backends into the DB.
         """
 
-        real_app = create_app(worker_factory=IdleWorker)
+        real_app = create_app(worker_factory=IdleWorker, require_local_token=False)
         with TestClient(real_app):
             running = real_app.state.worker_task
             assert running is not None

@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import hashlib
 import shlex
 from dataclasses import dataclass
-from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Literal, Protocol
 
 from runner import _control as control
@@ -34,7 +32,7 @@ _DELIVER_TIMEOUT = 3600.0
 
 @dataclass(frozen=True)
 class Site:
-    """One workdir's place on a login node, its paths already resolved there."""
+    """One project's place on a login node, its paths already resolved there."""
 
     session: SshSession
     mirror: str
@@ -47,10 +45,6 @@ class SiteTransfer(Protocol):
     @property
     def kind(self) -> Literal["bucket", "rsync"]:
         """How the project reaches the cluster."""
-        ...
-
-    def mirror_name(self, workdir: str) -> str:
-        """Return the name of `workdir`'s mirror under the remote root."""
         ...
 
     async def send(self, site: Site, job_id: str, spec: JobCreate) -> str | None:
@@ -72,12 +66,6 @@ class BucketTransfer:
     """The cluster reads from and publishes to the bucket itself."""
 
     kind: Literal["bucket"] = "bucket"
-
-    def mirror_name(self, workdir: str) -> str:
-        """Return `<basename>-<digest>` of the workdir's path."""
-        workdir = str(PurePosixPath(workdir))
-        digest = hashlib.sha256(workdir.encode()).hexdigest()[:8]
-        return f"{PurePosixPath(workdir).name}-{digest}"
 
     async def send(self, site: Site, job_id: str, spec: JobCreate) -> None:
         """Send nothing: the wrapper materialises the project on the cluster."""

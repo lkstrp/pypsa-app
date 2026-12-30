@@ -24,7 +24,7 @@ from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.git import checkout_commit
 from pypsa_app.backend.workdir.paths import (
     KATALOG_DIR,
-    has_workflow,
+    folder_present,
     run_config_path,
     run_record_path,
 )
@@ -77,7 +77,9 @@ class TransferUnit(Protocol):
 def _checkout_commit(spec: RunSpec) -> str | None:
     """Return the workdir's latest commit, None before its first one."""
     try:
-        return checkout_commit(spec.workdir, spec.history_ref)
+        return checkout_commit(
+            spec.workdir, spec.history_ref, follow_gitfile=spec.in_place
+        )
     except UnprocessableError as exc:
         raise GitUnreadableError(exc.detail) from exc
 
@@ -89,7 +91,7 @@ def _put_run_folder_back(run_id: uuid.UUID) -> None:
     """
     with new_session() as db:
         run = db.get(Run, run_id)
-        if run is None or not has_workflow(run.project):
+        if run is None or not folder_present(run.project):
             return
         for path, text in (
             (run_config_path(run_id), run.config_snapshot),

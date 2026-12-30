@@ -246,6 +246,7 @@ def _add_run(
             workflow=WORKFLOW,
             configfile=configfile,
             config_snapshot=config_snapshot,
+            git_sha=db.get_one(Project, project_id).workflow_sha,
             status=RunStatus.COMPLETED,
         )
         db.add(run)
@@ -337,7 +338,8 @@ def local_app(tmp_path, monkeypatch: pytest.MonkeyPatch):
 
     settings_override(mode="local", app={"data_dir": str(tmp_path)})
     with TestClient(
-        create_app(worker_factory=IdleWorker), base_url=LOCAL_BASE_URL
+        create_app(worker_factory=IdleWorker, require_local_token=False),
+        base_url=LOCAL_BASE_URL,
     ) as client:
         yield client
 
@@ -367,8 +369,8 @@ def test_second_run_never_moves_the_pin(local_app: TestClient) -> None:
     second = _submit(local_app, project_id)
     poll_run_status(local_app, second, "COMPLETED")
 
-    project = local_app.get(f"{API}/projects/{project_id}", headers=JSON)
-    assert project.json()["workflow_sha"] == "pinned-first"
+    status = local_app.get(f"{API}/projects/{project_id}/workflow", headers=JSON)
+    assert status.json()["workflow_sha"] == "pinned-first"
 
 
 def test_run_deviations_without_a_model_use_the_generic_config_layout(

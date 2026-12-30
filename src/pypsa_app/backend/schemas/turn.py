@@ -56,6 +56,11 @@ class Leftovers(BaseModel):
 
 
 class ProjectDirInfo(ExecProject):
+    # `plain` is a registered folder without git or without a commit, `empty` an
+    # app-owned project without a source.
+    folder_kind: Literal["checkout", "plain", "empty"] = "empty"
+    # A `plain` folder below a repository's root.
+    inside_repository: bool = False
     workflow_url: str | None = None
     # The registry model the project is bound to, `None` for an unbound project.
     model_id: str | None = None

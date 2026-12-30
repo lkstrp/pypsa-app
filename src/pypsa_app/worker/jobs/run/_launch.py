@@ -140,15 +140,15 @@ def prepare(spec: RunSpec) -> None:
     A run that finds no checkout fails preparation, dispatch fills the project first.
     A registered project's directory runs as-is.
     """
-    if not is_checkout(spec.workdir):
-        # Raises for a damaged `.git`, so the reason names it.
-        _checkout_commit(spec)
+    # Raises for a damaged `.git`, so the reason names it.
+    _checkout_commit(spec)
+    if not is_checkout(spec.workdir, follow_gitfile=spec.in_place):
         if spec.in_place:
             msg = f"project directory is not a git repository: {spec.workdir}"
         else:
             msg = f"project workdir {spec.workdir} has no workflow checkout"
         raise PreparationError(msg)
-    exclude_app_dir(spec.workdir)
+    exclude_app_dir(spec.workdir, follow_gitfile=spec.in_place)
     # A stale log from an earlier attempt must not be appended to, since monitor
     # tails console output from offset 0.
     console.reset(spec.run_id)

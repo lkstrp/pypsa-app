@@ -26,16 +26,67 @@ writes are:
   deleted;
 - the idempotent `.pypsa-app/`, `*.record/`, `/katalog/`, `.script-*` and run folder lines in
   `.git/info/exclude`;
-- the [history](#history) on `refs/pypsa-app/history`, with the git objects it needs;
+- the [history](#history) on `refs/pypsa-app/projects/<project id>/history`, with the git objects it needs;
 - after a run on a remote backend, the files that run created or changed, never over a local edit
   or deletion and never deleting a file. This is the local-mode path (see
   [backends.md](backends.md#without-a-bucket-the-project-folder)). With a bucket configured, a
   cluster run proposes its tree to the hub instead (see
   [backends.md](backends.md#with-a-bucket-configured)).
 
-Delete removes the rows and the `.pypsa-app/` dir inside a registered directory, nothing else.
+Delete removes the rows, the `.pypsa-app/` dir inside a registered directory and the project's
+refs under `refs/pypsa-app/projects/<project id>/`, nothing else. A ref that cannot be removed
+stays, with a warning in the log.
 Identity lives in `.pypsa-app/project.json`, so a moved directory reattaches to the same project
 row on re-registration.
+
+### Which folders open
+
+Any folder the user can read and write can be a project, except `/`, the home folder and the folders
+above it, and the app's data folder with the folders above and inside it. Links are resolved first.
+A read-only folder is refused, as the app keeps its files in `.pypsa-app/` inside it. The command
+line and the API apply the same rule.
+
+### Folders without git
+
+The app asks three things of a folder separately:
+
+- **Is it there?** Viewing networks, uploads and chat need only this.
+- **Does it have git?** A git repository with a commit, at the folder itself. Runs, turn diffs,
+  [history](#history), undo and forking a chat need it. A linked worktree counts.
+- **Does it have a workflow?** A `Snakefile` or `snakefile` at the root or in `workflow/`.
+
+A [plain folder](glossary.md#plain-folder) lacks git. That includes a subfolder of a repository: no
+git command reaches the surrounding repository, and the app says that its root is the place for runs.
+The app never runs `git init` and leaves no `.git` entry. A repository without a commit is opened
+like a checkout, but stays without runs, diffs, undo and forks until it has one. A repository without an
+`origin` is a normal checkout.
+
+The commit and `origin` of a registered directory are read when they are needed, so a commit or
+branch switch counts at once. A run keeps the commit it ran, and a turn the one it began with.
+
+### Worktrees
+
+A linked worktree works like any checkout, as a project of its own with its own history ref. All
+worktrees of a repository share one `info/exclude`, so the app's lines there apply to each of them.
+A fork of a worktree gets a repository of its own with the current branch only. Forking a worktree of
+a partial clone that lacks objects is refused: fetch the missing objects first.
+
+### Copies and moves
+
+The app stores the file-system identity of each registered folder.
+
+- A moved or renamed folder keeps its project.
+- A copy of a project's folder, made while the original still exists, becomes a new project with a
+  new id and its own history ref. The original keeps its chats.
+- If the original path no longer holds the project, the folder counts as moved. An original on an
+  unmounted drive is therefore taken for a move.
+- A folder registered before at the same path opens that project.
+- A folder with an id the database does not know, for example after the database was recreated, keeps
+  that id.
+
+The data folder must be on a local disk with file locks, and synced or network drives are not
+supported for it. They are risky for projects too: a folder's identity can change there, and two
+computers can write to it at once.
 
 ## Unfilled and filled projects
 
@@ -68,8 +119,8 @@ source are fixed once set.
 
 The app keeps the project's changes as git commits on top of the commit it started from. An
 app-owned project has them on its own branch, `pypsa-app/<project slug>` (numbered if that name is
-taken), with HEAD on it. A registered directory has them on `refs/pypsa-app/history`. Commits the
-user makes there are not part of the app's history beyond being its starting point.
+taken), with HEAD on it. A registered directory has them on `refs/pypsa-app/projects/<project id>/history`. That history does
+not follow the user's HEAD: each move of it becomes an outside commit, described below.
 
 - **Turn commit.** The files an assistant turn changed or added, except ignored ones, are committed
   when it ends. A turn that starts a run also commits before that run, so it can have more than one
@@ -82,6 +133,13 @@ user makes there are not part of the app's history beyond being its starting poi
   committed them, else the app. The subject names the upload, edit or run where known, and a run
   that is still going counts for what changed since it started. A file written through the app after
   a running turn last changed it belongs here, not to the turn, also while a tool call runs.
+  In a registered directory, a commit, branch switch, amend or reset by the user also gives an
+  outside commit, with the subject `Outside change`, credited to the project's owner, with the new
+  HEAD as second parent. It takes what HEAD brought, except files written through the app or by a
+  turn that are not committed yet and have not changed since. A file that the user's git command
+  rewrote belongs to the outside commit. A commit made while a tool call runs cannot be told apart
+  from a branch switch, so what that call wrote and the commit took is left out of the turn's
+  changes.
 - **Runs.** A dispatch commits pending changes first, then the [run folder](#run-folder) alone,
   authored by the dispatching user with the subject `Run <name>` and a `Run` trailer. A run may
   have waited for a free slot, so pending changes are committed again when its job starts. They are

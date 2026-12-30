@@ -12,10 +12,12 @@ import yaml
 from sqlalchemy import select
 
 from pypsa_app.backend.errors import (
+    ConflictError,
     DeliveryPendingError,
     UnavailableError,
     UnprocessableError,
 )
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     AgentMessage,
     MessageStatus,
@@ -24,8 +26,12 @@ from pypsa_app.backend.models import (
     RunInput,
     Study,
 )
+from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
 from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
+from pypsa_app.backend.services.assistant.turn_sink import TurnSink
+from pypsa_app.backend.services.projects import fork
 from pypsa_app.backend.services.projects.history import commit_pending
+from pypsa_app.backend.services.projects.workdir import write_workdir_file
 from pypsa_app.backend.services.runs.config_deviations import run_config_deviations
 from pypsa_app.backend.services.runs.dispatch import (
     RunCreateParams,
@@ -34,11 +40,28 @@ from pypsa_app.backend.services.runs.dispatch import (
 )
 from pypsa_app.backend.workdir import history
 from pypsa_app.backend.workdir.git import ProjectFileError
-from pypsa_app.backend.workdir.paths import exclude_app_dir, project_dir
+from pypsa_app.backend.workdir.paths import (
+    NO_GIT_DETAIL,
+    create_session_dir,
+    exclude_app_dir,
+    project_dir,
+    write_project_identity,
+)
+from pypsa_app.backend.workdir.uploads import (
+    finish_staged_upload,
+    partial_upload_path,
+    stage_upload,
+)
 from runner._models import HealthResponse
+from tests.support.agent import handover_line
 from tests.support.agent_monitors import add_run, add_session
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
-from tests.support.git import block_app_ref, checkout_state, git
+from tests.support.git import (
+    block_app_ref,
+    checkout_state,
+    git,
+    history_ref_of,
+)
 from tests.support.settings import EXEC_HOST_SETTINGS, settings_override
 from tests.support.study import add_backend, local_git_repo, registered_project
 from tests.support.template import downloads_fail
@@ -116,8 +139,6 @@ def _registered(db: Session, tmp_path: Path) -> tuple[User, Project, Path]:
     user = add_user(db)
     repo = local_git_repo(tmp_path)
     project = registered_project(db, user, repo)
-    project.workflow_sha = git("rev-parse", "HEAD", cwd=repo)
-    db.commit()
     return user, project, repo
 
 
@@ -154,11 +175,27 @@ async def test_a_dispatch_commits_pending_changes_and_runs_that_commit(
 
     run = await _dispatch(db, user, project)
 
-    recorded = git("rev-parse", "refs/pypsa-app/history", cwd=repo)
+    recorded = git("rev-parse", history_ref_of(project.id), cwd=repo)
     assert run.git_sha == recorded
-    assert recorded != project.workflow_sha
+    assert recorded != git("rev-parse", "HEAD", cwd=repo)
     assert git("show", f"{recorded}:Snakefile", cwd=repo) == "rule changed:"
     assert checkout_state(repo) == before
+
+
+async def test_an_uncommitted_edit_of_the_default_config_is_a_deviation(
+    db: Session, tmp_path: Path
+) -> None:
+    user, project, repo = _registered(db, tmp_path)
+    default = repo / "config" / "config.default.yaml"
+    head = git("rev-parse", "HEAD", cwd=repo)
+    default.write_text(default.read_text().replace("name: gurobi", "name: highs"))
+
+    run = await _dispatch(db, user, project, configfile="config/config.default.yaml")
+    git("commit", "-am", "move on", cwd=repo)
+    found = run_config_deviations(run)
+
+    assert found.base_sha == head
+    assert [d.path for d in found.deviations] == ["solving.solver.name"]
 
 
 def _show(repo: Path, spec: str) -> bytes:
@@ -239,7 +276,9 @@ async def test_a_clean_projects_run_is_one_commit_on_the_pin(
 
     run = await _dispatch(db, user, project)
 
-    assert git("rev-parse", f"{run.git_sha}^", cwd=repo) == project.workflow_sha
+    assert git("rev-parse", f"{run.git_sha}^", cwd=repo) == git(
+        "rev-parse", "HEAD", cwd=repo
+    )
     assert _committed(repo, run.git_sha) == [f"runs/{run.id}/record.yaml"]
     record = _record(repo, run)
     assert record["command"] == "snakemake"
@@ -271,7 +310,7 @@ async def test_a_missing_config_file_refuses_and_leaves_nothing(
 
     assert db.query(Run).count() == 0
     assert not (repo / "runs").exists()
-    assert history.tip(project) == project.workflow_sha
+    assert history.tip(project) == git("rev-parse", "HEAD", cwd=repo)
 
 
 async def test_a_linked_runs_folder_is_refused_and_nothing_is_written_through_it(
@@ -321,7 +360,7 @@ async def test_a_failing_run_commit_removes_the_run_folder(
     db: Session, tmp_path: Path
 ) -> None:
     user, project, repo = _registered(db, tmp_path)
-    block_app_ref(repo)
+    block_app_ref(repo, project.id)
 
     with pytest.raises(UnavailableError, match="could not be committed"):
         await _dispatch(db, user, project)
@@ -348,7 +387,7 @@ async def test_a_run_left_unpublished_meanwhile_refuses_before_the_run_commit(
         await _dispatch(db, user, project)
 
     assert not (repo / "runs").exists()
-    assert history.tip(project) == project.workflow_sha
+    assert history.tip(project) == git("rev-parse", "HEAD", cwd=repo)
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
@@ -417,21 +456,6 @@ async def test_the_record_names_the_guest_image_the_exec_host_reports(
     assert backend.stop_calls == 1
 
 
-async def test_config_deviations_still_compare_against_the_pin(
-    db: Session, tmp_path: Path
-) -> None:
-    user, project, repo = _registered(db, tmp_path)
-    default = repo / "config" / "config.default.yaml"
-    default.write_text(default.read_text().replace("clusters:\n  - 5", "clusters: [9]"))
-
-    run = await _dispatch(db, user, project, configfile="config/config.default.yaml")
-
-    assert run.git_sha != project.workflow_sha
-    found = run_config_deviations(run)
-    assert found.base_sha == project.workflow_sha
-    assert [d.path for d in found.deviations] == ["scenario.clusters"]
-
-
 def _streaming_reply(
     db: Session, user: User, project: Project, changes: TurnChanges
 ) -> AgentMessage:
@@ -457,7 +481,7 @@ async def test_a_turns_dispatch_and_its_end_each_commit_as_the_turn(
     first, second = history.turn_commits(project, [reply.id])
     assert git("rev-parse", f"{run.git_sha}^", cwd=repo) == first
     diff = history.turn_diff(project, [reply.id])
-    assert (diff.parent, diff.commit) == (project.workflow_sha, second)
+    assert (diff.parent, diff.commit) == (git("rev-parse", "HEAD", cwd=repo), second)
 
 
 async def test_a_users_own_edit_is_not_the_dispatching_turns(
@@ -496,7 +520,7 @@ async def test_a_dispatch_commits_beside_rows_its_session_has_not_committed(
         params=RunCreateParams(workflow=project.path),
     )
 
-    assert run.git_sha != project.workflow_sha
+    assert run.git_sha != git("rev-parse", "HEAD", cwd=repo)
 
 
 async def test_a_failing_commit_refuses_the_dispatch(
@@ -504,7 +528,7 @@ async def test_a_failing_commit_refuses_the_dispatch(
 ) -> None:
     user, project, repo = _registered(db, tmp_path)
     (repo / "Snakefile").write_text("rule changed:\n")
-    block_app_ref(repo)
+    block_app_ref(repo, project.id)
 
     with pytest.raises(UnavailableError, match="could not be committed"):
         await _dispatch(db, user, project)
@@ -522,3 +546,157 @@ async def test_a_file_the_app_may_not_read_is_named_to_the_user(
 
     with pytest.raises(UnprocessableError, match=r"'config/secret\.yaml'"):
         await _dispatch(db, user, project)
+
+
+def _plain_subfolder(db: Session, tmp_path: Path) -> tuple[User, Project, Path]:
+    user = add_user(db)
+    outer = local_git_repo(tmp_path)
+    folder = outer / "sub"
+    folder.mkdir()
+    (folder / "Snakefile").write_text("rule all:\n")
+    git("add", "-A", cwd=outer)
+    git("commit", "-m", "sub", cwd=outer)
+    return user, registered_project(db, user, folder), outer
+
+
+def _outer_state(outer: Path) -> tuple[object, ...]:
+    return (
+        *checkout_state(outer),
+        git("status", "--porcelain", "--untracked-files=all", cwd=outer),
+        git("for-each-ref", cwd=outer),
+        (outer / ".git" / "info" / "exclude").read_bytes(),
+    )
+
+
+def _refused(db: Session, user: User, project: Project) -> str:
+    """The reason the run is refused with, after checking none was queued."""
+    access = editor_access(project, user)
+    with pytest.raises(ConflictError) as refused:
+        resolve_run_target(db, access=access, backend_name=add_backend(db).name)
+    assert db.scalars(select(Run)).all() == []
+    return refused.value.detail
+
+
+def test_a_plain_folder_refuses_a_run(db: Session, tmp_path: Path) -> None:
+    user = add_user(db)
+    folder = tmp_path / "plain"
+    folder.mkdir()
+    (folder / "Snakefile").write_text("rule all:\n")
+    project = registered_project(db, user, folder)
+
+    assert _refused(db, user, project) == NO_GIT_DETAIL
+
+
+def test_a_repository_without_a_commit_refuses_a_run(
+    db: Session, tmp_path: Path
+) -> None:
+    user = add_user(db)
+    folder = tmp_path / "unborn"
+    folder.mkdir()
+    git("init", "-b", "main", cwd=folder)
+    (folder / "Snakefile").write_text("rule all:\n")
+    project = registered_project(db, user, folder)
+
+    assert _refused(db, user, project) == NO_GIT_DETAIL
+
+
+async def test_a_fork_of_a_repository_without_an_origin_runs(
+    db: Session, tmp_path: Path
+) -> None:
+    user, project, repo = _registered(db, tmp_path)
+    git("remote", "remove", "origin", cwd=repo)
+    copy, _ = fork.copy_project(db, project, user)
+    fork.copy_project_files(project, copy, session_ids={})
+    db.commit()
+    access = editor_access(copy, user)
+
+    backend, workflow = resolve_run_target(
+        db, access=access, backend_name=add_backend(db).name
+    )
+    run = await dispatch_run(
+        db, access=access, backend=backend, params=RunCreateParams(workflow=workflow)
+    )
+
+    assert copy.workflow_url is None
+    assert db.get(Run, run.id).project_id == copy.id
+
+
+async def _turn(db: Session, user: User, project: Project) -> None:
+    session = add_session(db, user, project)
+    create_session_dir(project, session.id)
+    prompt = add_prompt(db, session)
+    row = add_reply(db, prompt, None, status=MessageStatus.STREAMING)
+    queue.enqueue(db, "turn", row.id, group_key=f"session:{session.id}")
+    db.commit()
+    sink = TurnSink(
+        MemorySessionLog(),
+        session.id,
+        row.id,
+        parts=(),
+        handover_line=handover_line,
+    )
+    assert await sink.finish("complete")
+
+
+async def test_a_plain_subfolder_leaves_the_outer_repository_alone(
+    db: Session, tmp_path: Path
+) -> None:
+    user, project, outer = _plain_subfolder(db, tmp_path)
+    access = editor_access(project, user)
+    before = _outer_state(outer)
+
+    # What registration does, then an upload's staging and a session.
+    write_project_identity(project)
+    _, staged = stage_upload(project, "model.nc")
+    partial_upload_path(staged).write_text("data")
+    finish_staged_upload(staged)
+    await _turn(db, user, project)
+    assert commit_pending(project.id, user_id=user.id) is None
+    assert _refused(db, user, project) == NO_GIT_DETAIL
+    assert _outer_state(outer) == before
+
+    # The user's own upload shows like any file of theirs, and nothing else does.
+    write_workdir_file(db, access, "model.nc", "data")
+    after = _outer_state(outer)
+    assert after[3] == "?? sub/model.nc"
+    assert (*after[:3], *after[4:]) == (*before[:3], *before[4:])
+
+
+@pytest.mark.parametrize(
+    "args",
+    [None, ["--keep-going"], ["--", "-s", "other.smk"]],
+    ids=["none", "other", "targets"],
+)
+async def test_a_checkout_without_a_snakefile_refuses_a_run(
+    db: Session, tmp_path: Path, args: list[str] | None
+) -> None:
+    user, project, repo = _registered(db, tmp_path)
+    (repo / "Snakefile").unlink()
+
+    with pytest.raises(ConflictError, match="folder has no Snakefile") as refused:
+        await _dispatch(db, user, project, snakemake_args=args)
+    # The assistant answers a not-ready code from the status, which is ready here.
+    assert refused.value.code is None
+
+    assert db.scalars(select(Run)).all() == []
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["-s", "other.smk"],
+        ["-psother.smk"],
+        ["--snakefile=other.smk"],
+        ["--snakef", "other.smk"],
+    ],
+    ids=["short", "cluster", "long", "abbreviated"],
+)
+async def test_a_run_that_names_its_snakefile_needs_no_default_one(
+    db: Session, tmp_path: Path, args: list[str]
+) -> None:
+    user, project, repo = _registered(db, tmp_path)
+    (repo / "Snakefile").rename(repo / "other.smk")
+
+    run = await _dispatch(db, user, project, snakemake_args=args)
+
+    assert db.get(Run, run.id).snakemake_args == args

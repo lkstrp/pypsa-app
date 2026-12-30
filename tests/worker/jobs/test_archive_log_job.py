@@ -80,13 +80,14 @@ def test_the_job_archives_the_console_and_a_second_run_is_a_no_op(
     db: Session, bucket: Bucket
 ) -> None:
     run = _settled(db)
-    install_fake_backend(_exited("hello\n"))
+    fake = install_fake_backend(_exited("hello\n"))
 
     assert job.entry(run.id) == Outcome.SETTLED
 
     row = _state(db, run)
     assert row.log_state is RunLogState.ARCHIVED
     assert row.log_hash is not None
+    assert fake.resolved_for == [run.project_id]
     assert bucket.head_blob(row.log_hash) == len(b"hello\n")
     assert not _open(run)
     digest = row.log_hash

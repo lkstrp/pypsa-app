@@ -34,26 +34,54 @@ for the field reference and a compose example.
 
 ### Local mode
 
-Single-user, no Docker: one process on SQLite with auth off. Starting it is the whole CLI; API docs are at
-[`http://localhost:8000/docs`](http://localhost:8000/docs).
-From a source checkout, build the frontend once first with
+Single-user, no Docker: one process on SQLite, open only to the user who started it. It runs on
+macOS and Linux (on Windows use WSL). From a source checkout, build the frontend once first with
 `cd frontend/app && npm install && npm run build` (installs from a wheel ship it prebuilt).
 
 ```bash
-uv run pypsa-app                 # serve at http://127.0.0.1:8000 and open a browser
-uv run pypsa-app ~/my-study      # register a workflow checkout as a project, then serve
-uv run pypsa-app ~/base.nc       # register a network file (.nc, .h5, .xlsx), then serve
-uv run pypsa-app --no-browser --port 8080
-uv run pypsa-app --info          # version, interpreter, and the data/database env vars
+pypsa-app                 # open the current folder (from a source checkout: uv run pypsa-app)
+pypsa-app ~/my-study      # open this folder
+pypsa-app ~/base.nc       # open a network file (.nc, .h5, .xlsx) in a new project
+pypsa-app --yes           # open a folder without git without being asked
+pypsa-app --no-browser --port 8080
+pypsa-app --info          # version, interpreter, and the data/database env vars
+```
+
+**Which folder opens.** A folder that is already a project, or a git checkout, opens directly. Any
+other folder is opened only after you confirm on the command line (the default is no). Without a
+terminal to ask on, `pypsa-app` prints the command with `--yes` instead. Viewing networks and chat
+work without git, while runs, diffs and undo need a git repository with a commit. Started in `/`,
+your home folder or another [folder that cannot be a project](docs/workdirs.md#which-folders-open),
+the app shows the project list; naming such a folder as the argument is an error. It also shows the
+list when you answer no.
+
+**The link.** The app prints a link with a token, and opens the browser unless `--no-browser` is
+passed. Every API request needs that token, so open the app through the link. Treat the printed link
+like a password: it works until the app stops. Each start makes a new token, so after a restart use
+the new link. A browser that cannot read the data folder, such as one installed as a snap, shows an
+error instead of the app: open the printed link then. Scripts send the token as a [bearer header](docs/runs.md#creating-runs-via-api). The API
+docs are at `/docs`.
+
+**Second start.** One app runs per data folder. `pypsa-app` or `pypsa-app <folder>` in another
+terminal opens that folder in the running app, prints its link and exits. `--host`, `--port` and
+`--reload` have no effect then. With another app version it stops and asks you to stop the running
+one first.
+
+**Over ssh.** Forward the app port and the file host port, which is the app port plus one, under the
+same numbers, then open the printed link on your computer:
+
+```bash
+ssh -L 8000:127.0.0.1:8000 -L 8001:127.0.0.1:8001 user@host
+pypsa-app --no-browser    # on the remote host
 ```
 
 A registered directory is used in place, never copied (a run on a remote backend writes its
-results back into it, never overwriting a newer local file); a registered network file is read where
-it lies and converted into the app's own record, leaving the original untouched. Local mode
-reads env vars (`--data-dir` overrides `PYPSA_APP_APP_DATA_DIR`). No env file is read, not even a
-`.env` in the working directory, unless `--env-file` or `PYPSA_APP_ENV_FILE` names one. The Mode
-column of [docs/configuration.md](docs/configuration.md) lists which settings apply, and a
-server-only one is refused. The data directory and database are private to your user (0700 and 0600).
+results back into it, never overwriting a newer local file); a registered network file is copied into
+its new project and left untouched. Local mode reads env vars (`--data-dir` overrides
+`PYPSA_APP_APP_DATA_DIR`). No env file is read, not even a `.env` in the working directory, unless
+`--env-file` or `PYPSA_APP_ENV_FILE` names one. The Mode column of
+[docs/configuration.md](docs/configuration.md) lists which settings apply, and a server-only one is
+refused. The data directory and database are private to your user (0700 and 0600).
 
 Contributors working on the assistant or project context run `make local` instead: the same local
 mode with reload and the vite dev server, no Docker. See

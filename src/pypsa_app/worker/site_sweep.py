@@ -52,6 +52,7 @@ from runner.pixi import PixiLayout, lock_hash
 from runner.sitetier import tier_root
 
 if TYPE_CHECKING:
+    import uuid
     from collections.abc import Callable
 
     from pypsa_app.backend.services.runs.compute.kinds.base import BackendKind
@@ -152,22 +153,19 @@ def _prune_envs(plan: SitePlan, now: float | None) -> int:
     return len(prune_envs(envs, plan.env_keep, current().store.site_idle_days, now))
 
 
-def _live_workdirs(backend_id: object) -> list[Path]:
-    """Return project workdirs with a run on the backend.
+def _live_projects(backend_id: object) -> list[uuid.UUID]:
+    """Return the ids of projects with a run on the backend.
 
     The run is not settled or its delivery is pending.
     """
     with new_session() as db:
-        projects = db.scalars(
-            select(Project)
-            .join(Run, Run.project_id == Project.id)
-            .where(
-                Run.backend_id == backend_id,
-                LIVE_RUN,
+        return list(
+            db.scalars(
+                select(Run.project_id)
+                .where(Run.backend_id == backend_id, LIVE_RUN)
+                .distinct()
             )
-            .distinct()
         )
-        return [project_dir(p) for p in projects]
 
 
 def _remote_cache_backends() -> list[tuple[object, BackendKind, Any]]:
@@ -197,8 +195,8 @@ def _remote_cache_backends() -> list[tuple[object, BackendKind, Any]]:
 def _sweep_backends(plan: SitePlan, clock: Callable[[], float] = time.time) -> int:
     """Sweep each active remote-cache backend, a failure logged per backend.
 
-    Every backend protects the live workdirs of all remote-cache backends, as two of
-    them on one cluster share a cache. The clock is read before the live workdirs, so
+    Every backend protects the live projects of all remote-cache backends, as two of
+    them on one cluster share a cache. The clock is read before the live projects, so
     a run that links a blob after that read stamps later than the sweep's start.
 
     Returns the number of items deleted.
@@ -208,9 +206,9 @@ def _sweep_backends(plan: SitePlan, clock: Callable[[], float] = time.time) -> i
     for _backend_id, kind, spec in backends:
         try:
             now = int(clock())
-            live: dict[Path, None] = {}
+            live: dict[uuid.UUID, None] = {}
             for other_id, _other_kind, _other in backends:
-                live.update(dict.fromkeys(_live_workdirs(other_id)))
+                live.update(dict.fromkeys(_live_projects(other_id)))
             deleted, skipped = kind.sweep(spec, list(live), plan, now)
         except Exception:
             logger.warning("Site sweep: backend %s failed", spec.name, exc_info=True)
