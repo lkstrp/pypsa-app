@@ -14,10 +14,12 @@ from pypsa_app.backend.models import (
     AgentSession,
     MessageStatus,
     Project,
+    ProjectRole,
     TitleSource,
     utcnow,
 )
 from pypsa_app.backend.schemas.turn import TitlePlan
+from pypsa_app.backend.services.access.resolve import holds_role
 from pypsa_app.backend.services.assistant.versions import active_messages
 from pypsa_app.backend.services.projects.project import apply_generated_project_name
 
@@ -124,7 +126,9 @@ def _first_plan(db: Session, session: AgentSession) -> TitlePlan | None:
     return TitlePlan(
         kind="first",
         user_text=user_text,
-        name_project=project is not None and project.name_is_default,
+        name_project=project is not None
+        and project.name_is_default
+        and holds_role(db, session.owner, session.project_id, ProjectRole.OWNER),
     )
 
 
@@ -155,6 +159,7 @@ def apply_title(
             db, session.project_id, proposed.project_name, commit=False
         )
         if proposed.project_name is not None
+        and holds_role(db, session.owner, session.project_id, ProjectRole.OWNER)
         else None
     )
     return applied_session, applied_project

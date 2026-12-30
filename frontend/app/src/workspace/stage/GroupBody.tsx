@@ -1,17 +1,14 @@
 import { Suspense, useEffect, useEffectEvent, useRef, useState } from "react"
 import { dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter"
 import { QueryBoundary } from "@/components/QueryBoundary"
-import type { RequestFailure } from "@/lib/api/errors"
 import { useIsMobile } from "@/lib/hooks/use-mobile"
-import { kindOf } from "../kinds"
 import { TabProvider } from "../TabProvider"
 import { Inspector, InspectorSheet } from "./Inspector"
 import { useInspectorShowing } from "../window-fit"
-import { PaneSkeleton } from "./PaneSkeleton"
-import { PaneState } from "./PaneState"
 import type { DragSource, DropTarget } from "./resolve-drop"
 import { isDragSource } from "./use-stage-drop"
-import { nounOf, type ResolvedSurface } from "./surface"
+import type { ResolvedSurface } from "./surface"
+import { MissingSurface, OwnerCheck, SurfaceContent } from "./SurfaceContent"
 
 /** Whether the phone's inspector sheet is up. */
 interface SheetState {
@@ -76,38 +73,12 @@ function Surface({
   sheet: SheetState
 }) {
   const { desc } = surface
-  const noun = nounOf(surface.renderer)
-  const missing = (
-    <PaneState
-      kind="missing"
-      noun={noun}
-      token={surface.token}
-      icon={surface.renderer?.Icon}
-      onClose={onClose}
-    />
-  )
-  if (!desc) return missing
-  const kind = kindOf(desc)
-  const Content = kind.content
-  const renderError = (error: RequestFailure, retry: () => void) => (
-    <PaneState kind="error" noun={noun} error={error} onRetry={retry} />
-  )
+  if (!desc) return <MissingSurface surface={surface} onClose={onClose} />
   return (
     // Keyed by the surface: content never has to handle its artifact changing under it.
     <TabProvider key={surface.token} groupId={groupId} desc={desc}>
       <SurfaceRow groupId={groupId} surface={surface} gone={gone} onGone={onGone} sheet={sheet}>
-        <QueryBoundary notFound={missing} onNotFound={onGone} renderError={renderError}>
-          {/* The owner read can suspend too, so the skeleton covers it as well as the content. */}
-          <Suspense fallback={<PaneSkeleton />}>
-            <OwnerCheck surface={surface} placeholder={missing}>
-              <QueryBoundary notFound={missing} onNotFound={onGone} renderError={renderError}>
-                <Suspense fallback={<PaneSkeleton />}>
-                  <Content />
-                </Suspense>
-              </QueryBoundary>
-            </OwnerCheck>
-          </Suspense>
-        </QueryBoundary>
+        <SurfaceContent surface={surface} onClose={onClose} onGone={onGone} />
       </SurfaceRow>
     </TabProvider>
   )
@@ -174,21 +145,6 @@ function ReportGone({ onGone }: { onGone: () => void }) {
   const report = useEffectEvent(onGone)
   useEffect(() => report(), [])
   return null
-}
-
-/** A surface owned by another project renders the placeholder; it is never relocated. */
-function OwnerCheck({
-  surface,
-  placeholder,
-  children,
-}: {
-  surface: ResolvedSurface
-  placeholder: React.ReactNode
-  children: React.ReactNode
-}) {
-  const desc = surface.desc!
-  const { projectId } = kindOf(desc).useOwner(desc)
-  return projectId && projectId !== desc.projectId ? placeholder : children
 }
 
 export function GroupBody({

@@ -282,7 +282,13 @@ class Bucket:
         )
 
     def presign_get(self, digest: str) -> str:
-        return self._presign("get_object", digest)
+        """Return a GET URL whose response a browser saves instead of rendering."""
+        return self._presign(
+            "get_object",
+            digest,
+            ResponseContentType="application/octet-stream",
+            ResponseContentDisposition="attachment",
+        )
 
     def presign_put(self, digest: str) -> str:
         """Return a PUT URL that signs ``x-amz-checksum-sha256`` over ``digest``.

@@ -199,7 +199,8 @@ later requests are pending, a second publish without the run id follows. With a 
 also publishes a project's pending changes before it launches a run, so a run that overwrites an
 input leaves the old content in the bucket. A failed publish fails the run. The hub drives the snapshot
 library in-process; the HTTP routes under `/api/v1/store/projects/<id>/snapshots`
-exist for phase 2 and #790.
+exist for phase 2 and #790. While a run is queued or running, a session's publish on these routes is
+refused with 409 `run_in_progress`; a run token and the hub's own publish are exempt.
 
 **Local mode.** With no bucket there are no snapshots and no versions. Nothing is published or
 rebuilt, and the workdir on disk is the only copy of the project. A cluster run sends the folder

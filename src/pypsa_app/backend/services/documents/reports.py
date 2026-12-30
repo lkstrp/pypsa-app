@@ -13,6 +13,7 @@ from pypsa_app.backend.schemas.chart_inputs import normalized_path
 from pypsa_app.backend.schemas.directive import (
     cited_address,
     directive_networks,
+    fenced_spans,
     parse_chart_directives,
     parse_entity_ref_offsets,
     parse_leaf_lines,
@@ -175,12 +176,17 @@ _ATX_HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$")
 
 def first_heading(markdown: str) -> str | None:
     """Return the text of the first ATX heading of any level outside a code fence."""
-    fence = False
-    for line in markdown.splitlines():
-        if line.lstrip().startswith(("```", "~~~")):
-            fence = not fence
-        elif not fence and (m := _ATX_HEADING.match(line)) and m.group(1):
-            return m.group(1)
+    # Spans and lines both come in document order, so one pass over each is enough.
+    spans = iter(fenced_spans(markdown))
+    span = next(spans, range(0))
+    offset = 0
+    for line in markdown.splitlines(keepends=True):
+        while span and span.stop <= offset:
+            span = next(spans, range(0))
+        fenced = offset in span
+        offset += len(line)
+        if not fenced and (m := _ATX_HEADING.match(line.rstrip("\r\n"))) and m[1]:
+            return m[1]
     return None
 
 

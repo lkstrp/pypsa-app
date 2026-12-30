@@ -3,6 +3,7 @@
 import logging
 import re
 import smtplib
+import ssl
 from email.message import EmailMessage
 from pathlib import Path
 from typing import NamedTuple
@@ -66,15 +67,19 @@ def _smtp_send(msg: EmailMessage) -> None:
         # send() already gates on smtp_enabled, which requires a host.
         msg_text = "SMTP host is not configured"
         raise RuntimeError(msg_text)
+    # Built per send so that each one reads SSL_CERT_FILE.
+    context = ssl.create_default_context()
     server: smtplib.SMTP
     if settings.auth.smtp_port == 465:  # noqa: PLR2004
-        server = smtplib.SMTP_SSL(host, settings.auth.smtp_port, timeout=10)
+        server = smtplib.SMTP_SSL(
+            host, settings.auth.smtp_port, timeout=10, context=context
+        )
     else:
         server = smtplib.SMTP(host, settings.auth.smtp_port, timeout=10)
 
     with server:
         if settings.auth.smtp_port != 465 and settings.auth.smtp_use_tls:  # noqa: PLR2004
-            server.starttls()
+            server.starttls(context=context)
         if settings.auth.smtp_username and settings.auth.smtp_password:
             server.login(settings.auth.smtp_username, settings.auth.smtp_password)
         server.send_message(msg)

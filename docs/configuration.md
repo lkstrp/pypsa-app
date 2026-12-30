@@ -182,7 +182,7 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 | `PYPSA_APP_AUTH_SMTP_PORT` | SMTP server port | `587` | server | live |
 | `PYPSA_APP_AUTH_SMTP_USERNAME` | SMTP authentication username | - | server | live |
 | `PYPSA_APP_AUTH_SMTP_PASSWORD` | SMTP authentication password | - | server | live |
-| `PYPSA_APP_AUTH_SMTP_USE_TLS` | Use TLS/STARTTLS for SMTP connection | `true` | server | live |
+| `PYPSA_APP_AUTH_SMTP_USE_TLS` | Use TLS/STARTTLS for SMTP connection. The client verifies the server certificate on each connection, and you name a private CA through SSL_CERT_FILE. | `true` | server | live |
 | `PYPSA_APP_AUTH_SMTP_FROM_ADDRESS` | Sender email address for notifications | `noreply@pypsa-app.local` | server | live |
 
 ## Sharing

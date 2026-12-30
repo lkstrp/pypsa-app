@@ -471,12 +471,13 @@ def seed_first_exchange_session(
     user_text: str = "What is the peak load?",
     *,
     project_name_is_default: bool = False,
+    role: ProjectRole = ProjectRole.OWNER,
 ) -> tuple[User, AgentSession, AgentMessage]:
     """A session shaped exactly like a fresh first exchange: one user message
     then a streaming assistant message, still under its app-set default name."""
     user = add_user(db)
     project = Project(name="p", name_is_default=project_name_is_default)
-    project.members.append(ProjectMember(user_id=user.id, role=ProjectRole.OWNER))
+    project.members.append(ProjectMember(user_id=user.id, role=role))
     db.add(project)
     db.flush()
     session = AgentSession(

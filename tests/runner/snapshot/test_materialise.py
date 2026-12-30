@@ -1218,3 +1218,20 @@ def test_a_thin_bundle_without_a_base_or_the_pin_is_refused(
 
     with pytest.raises(gitbundle.GitError, match="prerequisite"):
         materialise(orphan, work, tmp_path / "tier", store)
+
+
+def test_a_row_with_special_bits_is_placed_without_them_and_stays_in_place(
+    tmp_path: Path, store: HttpStore
+) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    data = b"#!/bin/sh\n"
+    blob = tier_object(tier, sha(data))
+    blob.parent.mkdir(parents=True)
+    blob.write_bytes(data)
+    row = FileRow("run.sh", sha(data), len(data), 1_600_000_000 * SECOND, 0o7755)
+    snap = Snapshot(Header(version=1, base_version=0), [row])
+
+    materialise(snap, work, tier, store)
+
+    assert stat.S_IMODE((work / "run.sh").stat().st_mode) == 0o755
+    assert materialise(snap, work, tier, store).kept == 1

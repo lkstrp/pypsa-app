@@ -101,8 +101,7 @@ def membered(p: Project, u: User, role: ProjectRole) -> Project:
             UserStatus.ACTIVE,
             (ProjectRole.OWNER, True),
         ),
-        # an explicit membership row wins over the admin bypass, at every rank,
-        # for both a plain member and an admin
+        # for a plain member an explicit membership row wins, at every rank
         (
             ProjectRole.VIEWER,
             False,
@@ -129,14 +128,22 @@ def membered(p: Project, u: User, role: ProjectRole) -> Project:
             False,
             UserRole.ADMIN,
             UserStatus.ACTIVE,
-            (ProjectRole.VIEWER, False),
+            (ProjectRole.OWNER, True),
         ),
         (
             ProjectRole.EDITOR,
             False,
             UserRole.ADMIN,
             UserStatus.ACTIVE,
-            (ProjectRole.EDITOR, False),
+            (ProjectRole.OWNER, True),
+        ),
+        # an admin's owner row is no override
+        (
+            ProjectRole.OWNER,
+            False,
+            UserRole.ADMIN,
+            UserStatus.ACTIVE,
+            (ProjectRole.OWNER, False),
         ),
         (
             ProjectRole.OWNER,

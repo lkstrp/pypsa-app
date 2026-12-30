@@ -105,12 +105,21 @@ def test_admin_delete_emits_the_audit_event(
 
 
 @pytest.mark.parametrize(
-    "role", [ProjectRole.EDITOR, ProjectRole.VIEWER], ids=["editor", "viewer"]
+    ("role", "audited"),
+    [
+        (ProjectRole.OWNER, 0),
+        (ProjectRole.EDITOR, 1),
+        (ProjectRole.VIEWER, 1),
+    ],
+    ids=["owner", "editor", "viewer"],
 )
-def test_admin_deleting_with_a_membership_row_is_not_audited(
-    app: FastAPI, db: Session, caplog: pytest.LogCaptureFixture, role: ProjectRole
+def test_admin_deleting_with_a_membership_row_is_audited_below_owner(
+    app: FastAPI,
+    db: Session,
+    caplog: pytest.LogCaptureFixture,
+    role: ProjectRole,
+    audited: int,
 ) -> None:
-    """The membership row wins in ``effective_role``, so no override is logged."""
     admin = admin_user(db)
     owner = add_user(db)
     project = add_project(db, owner)
@@ -122,7 +131,8 @@ def test_admin_deleting_with_a_membership_row_is_not_audited(
         res = TestClient(app).delete(f"/admin/sessions/{session_id}")
 
     assert res.status_code == 204
-    assert not [r for r in caplog.records if r.message == "admin.override"]
+    overrides = [r for r in caplog.records if r.message == "admin.override"]
+    assert len(overrides) == audited
     with new_session() as fresh:
         assert fresh.get(AgentSession, session_id) is None
 

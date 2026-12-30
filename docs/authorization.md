@@ -58,10 +58,11 @@ owner. The ladder resolves the role that governs a given
 caller on a given project, in this order:
 
 1. A non-`active` account holds nothing, full stop — status gates before role does.
-2. An explicit membership row, if one exists, wins outright.
-3. Absent a row, an admin resolves to `owner` through the instance capability
-   (`via_admin=True`, see below).
-4. Absent both, `instance_visible` opens a `viewer` role to every active
+2. An admin is always at least `owner`. Without an owner membership row the role
+   comes from the instance capability (`via_admin=True`, see below), whatever
+   lower row the admin holds.
+3. For everyone else, an explicit membership row, if one exists, wins.
+4. Absent a row, `instance_visible` opens a `viewer` role to every active
    user — but only while `sharing_instance_visible_enabled` is on (see Sharing
    settings below).
 5. Otherwise, no role at all.
@@ -129,20 +130,22 @@ merely invisible to the caller.
 
 ## Admin override and its audit event
 
-An admin who resolves access to a project purely through the instance capability —
-no membership row of their own — is doing something a plain member could not, and
-the ladder logs it as `admin.override`
+An admin who resolves access to a project through the instance capability —
+no membership row of their own, or a viewer or editor one — may do what their row
+does not grant, and the ladder logs it as `admin.override`
 (fields `actor_id`, `project_id`, `action`), except for a read (`GET`, `HEAD`, `OPTIONS`, or an agent tool call that writes nothing) on a project that
 is already open to everyone *and* stays exempt from the audit: that exemption only
 holds while `sharing_instance_visible_enabled` is on. With it off,
 the ladder grants no implicit viewer from `instance_visible` at all (rule 4 above), so there is no such thing as "already open to everyone"
-anymore — every admin `GET` on a project they hold no membership on is a genuine
+anymore — every admin `GET` on a project they do not own by membership is a genuine
 override on something nobody else can see, and gets audited like any other action.
 The two dedicated admin resource routes (`DELETE /admin/runs/{id}`,
 `DELETE /admin/sessions/{id}`) go through the same ladder as writes, so they audit when
-the admin has no membership row at all (`via_admin`). An admin holding any explicit
-membership row, even a viewer one, deletes without an audit line: the membership row
-wins on the ladder.
+the admin holds no owner row on the project (`via_admin`). With an owner row they
+delete without an audit line.
+
+The row still decides what the admin's project list holds, so a project they have a
+lower row on is listed with the role `owner`.
 
 ## Sharing settings
 

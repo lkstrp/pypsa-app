@@ -4,7 +4,7 @@ import contextlib
 import uuid
 from bisect import bisect_left
 from collections import defaultdict, deque
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from typing import Any
 
 from pydantic import ValidationError
@@ -365,8 +365,25 @@ def lock_project(db: Session, project_id: uuid.UUID) -> Project:
     return project
 
 
+def _lock_guarded(
+    db: Session,
+    project_id: uuid.UUID,
+    guard: Callable[[Session, Project], None] | None,
+) -> Project:
+    """Lock the project, then let ``guard`` refuse the publish."""
+    project = lock_project(db, project_id)
+    if guard is not None:
+        guard(db, project)
+    return project
+
+
 def publish_snapshot(
-    db: Session, tier: BlobTier, project_id: uuid.UUID, body: SnapshotPublish
+    db: Session,
+    tier: BlobTier,
+    project_id: uuid.UUID,
+    body: SnapshotPublish,
+    *,
+    guard: Callable[[Session, Project], None] | None = None,
 ) -> SnapshotPublished:
     """Record ``body`` as the project's next snapshot.
 
@@ -374,6 +391,8 @@ def publish_snapshot(
 
     ``body.run_id`` only attributes the snapshot, as an exact-version publish never
     flags a run delivered, only a proposal its deliverer commits does.
+
+    ``guard`` runs under the project lock, ahead of any replay, and raises to refuse.
     """
     if body.version is None:
         msg = "publish_snapshot needs a version"
@@ -381,7 +400,7 @@ def publish_snapshot(
     _check_body_counts(body)
     _check_files(body.files, body.entries)
     _check_tracked_links(body.tracked_links)
-    project = lock_project(db, project_id)
+    project = _lock_guarded(db, project_id, guard)
     current = project.snapshot_version or 0
 
     existing = _header(db, project_id, body.version)
@@ -931,7 +950,7 @@ def _git_side(
     return latest or empty, rows
 
 
-def commit_proposal(
+def commit_proposal(  # noqa: PLR0913 one publish, named by its parts
     db: Session,
     tier: BlobTier,
     project_id: uuid.UUID,
@@ -940,6 +959,7 @@ def commit_proposal(
     caller_run_id: uuid.UUID | None,
     acknowledge: bool,
     site_held: Mapping[str, int] = {},
+    guard: Callable[[Session, Project], None] | None = None,
 ) -> SnapshotPublished:
     """Merge a site's proposal into the project's current snapshot by path ownership.
 
@@ -954,6 +974,8 @@ def commit_proposal(
     Its proposal records the run's verify evidence; a replay records none, a
     no-change retry at the same version keeps it, a no-change acknowledgement at a
     newer version or a written snapshot replaces it.
+
+    ``guard`` runs under the project lock, ahead of any replay, and raises to refuse.
     """
     if body.base_version is None:
         msg = "commit_proposal needs a base_version"
@@ -964,7 +986,7 @@ def commit_proposal(
     if not from_site:
         _check_tracked_links(body.tracked_links)
     _check_held(body.held)
-    project = lock_project(db, project_id)
+    project = _lock_guarded(db, project_id, guard)
     current_version = project.snapshot_version or 0
     base_version = body.base_version
     if base_version > current_version:

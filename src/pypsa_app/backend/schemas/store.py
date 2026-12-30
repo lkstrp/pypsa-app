@@ -4,7 +4,13 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, Field, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 from pypsa_app.backend.schemas.limits import Name, PathText
 
@@ -15,6 +21,8 @@ MAX_VERSION = 2**31 - 1
 MAX_SNAPSHOT_FILES = 100_000
 
 LinkTarget = Annotated[str, Field(max_length=1024)]
+# Permission bits only: setuid, setgid and sticky are dropped.
+Mode = Annotated[int, AfterValidator(lambda mode: mode & 0o777)]
 
 
 class StoreFile(BaseModel):
@@ -97,7 +105,7 @@ class SnapshotFile(BaseModel):
     hash: Digest
     size: int = Field(ge=0)
     mtime_ns: int | None = None
-    mode: int | None = None
+    mode: Mode | None = None
     # Whether git tracks the path where the snapshot was published.
     tracked: bool = False
 
@@ -109,7 +117,7 @@ class SnapshotEntry(BaseModel):
     kind: Literal["dir", "link"]
     target: LinkTarget | None = None
     mtime_ns: int | None = None
-    mode: int | None = None
+    mode: Mode | None = None
 
     @model_validator(mode="after")
     def _target_fits_kind(self) -> Self:

@@ -1,9 +1,14 @@
 import type { SingleDescriptor } from "@/workspace"
 import { act, cleanup, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { QueryClient } from "@tanstack/react-query"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import "@/workspace/kinds"
+import { documentKeys } from "@/lib/api/queries"
+import { queryClientOptions } from "@/lib/api/query-client"
 import { compareCommands } from "@/shell/commands"
+import { mapDoc } from "@/test/fixtures/documents"
+import { renderApp, RUN, stubFetch, type FetchStub } from "@/test/query-harness"
 import {
   focusedGroup,
   focusedRef,
@@ -95,6 +100,7 @@ function Probe() {
 const original = rendererOf("network")!
 const realContent = original.content
 const realUseName = original.useName
+const realUseOwner = original.useOwner
 
 describe("compare tab", () => {
   const desc = compare(network("n1.nc"), network("n2.nc"))
@@ -102,6 +108,7 @@ describe("compare tab", () => {
   beforeEach(() => {
     original.content = Probe
     original.useName = (d) => (d as unknown as { path: string }).path
+    original.useOwner = (d) => ({ projectId: (d as unknown as SingleDescriptor).projectId })
     seedTabs([desc])
   })
   afterEach(() => {
@@ -109,6 +116,7 @@ describe("compare tab", () => {
     cleanup()
     original.content = realContent
     original.useName = realUseName
+    original.useOwner = realUseOwner
     resetLayoutStore()
     localStorage.clear()
   })
@@ -119,6 +127,63 @@ describe("compare tab", () => {
         <CompareView />
       </TabProvider>,
     )
+
+  /** The compare tab of a good network half beside `other`, under the app's providers. */
+  const viewBeside = (other: SingleDescriptor, stub: FetchStub, client?: QueryClient) => {
+    const pair = compare(network("n1.nc"), other)
+    resetLayoutStore()
+    seedTabs([pair])
+    renderApp(
+      <TabProvider groupId="g1" desc={pair}>
+        <CompareView />
+      </TabProvider>,
+      { stub, client, auth: { version: { runs_enabled: true } } },
+    )
+  }
+  const half = (kind: string) =>
+    within(document.querySelector<HTMLElement>(`[data-compare-half="${kind}"]`)!)
+
+  it("shows a run of another project as missing and closes the whole tab from it", async () => {
+    const stub = stubFetch()
+    stub.route("/api/v1/runs/j1", { ...RUN, project_id: "p2" })
+    viewBeside(run("j1"), stub)
+    expect(await screen.findByText("This run no longer exists")).toBeInTheDocument()
+    expect(half("network").getByRole("button", { name: "n1.nc:none" })).toBeInTheDocument()
+
+    await userEvent.click(half("run").getByRole("button", { name: "Close tab" }))
+    expect(focusedRef(useLayoutStore.getState())).toBeFalsy()
+  })
+
+  it("never mounts a cached map of another project", async () => {
+    const map = rendererOf("map")!
+    const content = map.content
+    const mounted = vi.fn()
+    map.content = () => {
+      mounted()
+      return null
+    }
+    try {
+      const client = new QueryClient({ defaultOptions: queryClientOptions.defaultOptions })
+      client.setQueryData(documentKeys.detail("m1"), mapDoc({ project_id: "p2" }))
+      viewBeside({ kind: "map", mapId: "m1", projectId: "p1" }, stubFetch(), client)
+      expect(await screen.findByText("This map no longer exists")).toBeInTheDocument()
+      expect(mounted).not.toHaveBeenCalled()
+    } finally {
+      map.content = content
+    }
+  })
+
+  it("shows a failed half's own error beside a working one", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const stub = stubFetch()
+    stub.route("/api/v1/runs/j1", { detail: "boom" }, 500)
+    viewBeside(run("j1"), stub)
+    expect(await screen.findByText("Could not load this run")).toBeInTheDocument()
+    expect(half("run").getByText("Run")).toBeInTheDocument()
+
+    await userEvent.click(half("network").getByRole("button", { name: "n1.nc:none" }))
+    expect(half("network").getByRole("button", { name: "n1.nc:picked" })).toBeInTheDocument()
+  })
 
   it("renders both halves under a header naming each", async () => {
     view()

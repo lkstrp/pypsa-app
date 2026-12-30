@@ -345,6 +345,18 @@ def test_a_publish_behind_current_merges_and_leaves_the_marker(world) -> None:
     assert hub._marker_version(project_dir(project)) == 1
 
 
+def test_the_hub_publishes_while_a_run_is_live(world) -> None:
+    db, project, _ = world
+    add_live_run(db, project)
+    put_file(project, "a.txt", b"a")
+    hub.request_publish(db, project.id, cause="write")
+    db.commit()
+
+    result = hub.publish_project(project.id)
+
+    assert (result.version, result.written) == (1, True)
+
+
 def test_an_unchanged_tree_publishes_nothing(world) -> None:
     db, project, _ = world
     put_file(project, "a.txt", b"same")

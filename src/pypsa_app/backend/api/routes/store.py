@@ -37,6 +37,7 @@ from pypsa_app.backend.schemas.store import (
     UploadSingle,
 )
 from pypsa_app.backend.services import store
+from pypsa_app.backend.services.runs.live import require_workdir_writable
 from pypsa_app.backend.services.runs.tokens import RunGrant
 
 router = APIRouter()
@@ -139,6 +140,8 @@ def post_snapshot(
     # A fill reads a template snapshot as its own earlier attempt.
     if body.cause == "template":
         raise ForbiddenError(TEMPLATE_CAUSE_MSG)
+    # A run publishes its own results while it is live, a session waits.
+    guard = require_workdir_writable if caller.run_id is None else None
     if body.base_version is not None:
         return store.commit_proposal(
             db,
@@ -147,10 +150,11 @@ def post_snapshot(
             body,
             caller_run_id=caller.run_id,
             acknowledge=caller.run_id is not None,
+            guard=guard,
         )
     if caller.run_id is not None:
         raise ForbiddenError(PROPOSALS_ONLY_MSG)
-    return store.publish_snapshot(db, require_bucket(), project_id, body)
+    return store.publish_snapshot(db, require_bucket(), project_id, body, guard=guard)
 
 
 @router.get("/projects/{project_id}/snapshots/current")

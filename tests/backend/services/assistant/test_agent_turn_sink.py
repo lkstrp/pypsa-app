@@ -27,6 +27,7 @@ from pypsa_app.backend.models import (
     Job,
     MessageStatus,
     Project,
+    ProjectRole,
     StorePublishRequest,
     TitleSource,
     WorkdirWrite,
@@ -602,6 +603,27 @@ async def test_a_title_proposal_writes_the_name_and_publishes_session_then_proje
     assert isinstance(wire[2], SessionFrame)
     assert wire[2].name == "Peak load"
     assert wire[3] == ProjectFrame(project_id=turn.project.id, name="Grid study")
+
+
+async def test_a_title_proposal_in_an_editors_session_names_the_session_alone(
+    turn: _Turn, sink: TurnSink, log: MemorySessionLog, engine_db: Session
+) -> None:
+    turn.project.name_is_default = True
+    turn.project.members[0].role = ProjectRole.EDITOR
+    engine_db.commit()
+    name = turn.project.name
+    sink.put(TextDelta("x"))
+    sink.put(TitleProposed("Peak load", "Grid study"))
+    sink.put(_call())
+
+    await sink.finish("complete")
+
+    engine_db.expire_all()
+    session = engine_db.get(AgentSession, turn.session.id)
+    assert session is not None
+    assert session.name == "Peak load"
+    assert (turn.project.name, turn.project.name_is_default) == (name, True)
+    assert await _events(log, turn) == ["text-delta", "part", "session", "message"]
 
 
 async def test_a_title_refused_by_a_user_rename_publishes_nothing(

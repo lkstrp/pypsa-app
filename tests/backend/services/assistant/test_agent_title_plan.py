@@ -3,15 +3,19 @@
 import uuid
 from typing import Any
 
+import pytest
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.models import (
     AgentMessage,
     AgentSession,
     MessageStatus,
+    Project,
+    ProjectRole,
     TitleSource,
 )
-from pypsa_app.backend.services.assistant.titles import title_plan
+from pypsa_app.backend.services.assistant.titles import apply_title, title_plan
+from pypsa_app.backend.services.assistant.turn_sink import TitleProposed
 from tests.support.agent import seed_first_exchange_session
 
 
@@ -43,11 +47,37 @@ def test_a_first_exchange_gets_a_first_plan(db: Session) -> None:
     )
 
 
-def test_the_plan_names_a_default_named_project(db: Session) -> None:
+@pytest.mark.parametrize(
+    ("role", "name_project"),
+    [(ProjectRole.OWNER, True), (ProjectRole.EDITOR, False)],
+)
+def test_only_an_owners_plan_names_a_default_named_project(
+    db: Session, role: ProjectRole, *, name_project: bool
+) -> None:
+    _, session, _ = seed_first_exchange_session(
+        db, project_name_is_default=True, role=role
+    )
+    plan = _plan(db, session.id)
+    assert plan is not None
+    assert plan.name_project is name_project
+
+
+def test_an_owner_demoted_after_the_plan_names_no_project(db: Session) -> None:
     _, session, _ = seed_first_exchange_session(db, project_name_is_default=True)
     plan = _plan(db, session.id)
     assert plan is not None
     assert plan.name_project is True
+    project = db.get(Project, session.project_id)
+    assert project is not None
+    project.members[0].role = ProjectRole.EDITOR
+    db.commit()
+
+    applied = apply_title(db, session.id, TitleProposed("Peak load", "Grid study"))
+    db.commit()
+
+    assert applied == ("Peak load", None)
+    db.expire_all()
+    assert (project.name, project.name_is_default) == ("p", True)
 
 
 def test_a_regenerate_of_the_first_reply_is_still_a_first_exchange(
