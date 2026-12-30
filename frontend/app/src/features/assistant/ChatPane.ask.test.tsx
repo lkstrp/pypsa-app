@@ -513,6 +513,28 @@ describe("ChatPane ask cards", () => {
       expect(bodies[1]).toMatchObject({ answers: [{ question_id: "q1", values: ["de"] }] })
     })
 
+    it("shows a partly filled number as skipped once the answer arrives", async () => {
+      start({ messages: [prompt, askMessage([number, text])] })
+      await userEvent.type(await screen.findByLabelText("2030"), "5")
+      await userEvent.type(ownAnswer(), "Only wind")
+      await userEvent.click(footerSend())
+      expect(await answersOf()).toEqual([
+        { question_id: "q2", values: [] },
+        { question_id: "q3", values: ["Only wind"] },
+      ])
+      const answer = answerMessage([
+        { question_id: "q2", key: "horizons", values: [], other: false },
+        { question_id: "q3", key: "extras", values: ["Only wind"], other: true },
+      ])
+      act(() => source().emit({ event: "message", message: answer }))
+      const compact = await screen.findByTestId("answer-cards")
+      expect(within(compact).getByText("skipped")).toBeInTheDocument()
+      for (const label of ["2030", "2040"]) {
+        expect(screen.getByLabelText(label)).toBeDisabled()
+        expect(screen.getByLabelText(label)).toHaveValue(null)
+      }
+    })
+
     it("sends a lone number on Continue", async () => {
       start({
         messages: [prompt, askMessage([{ ...number, position: null, total: null }])],

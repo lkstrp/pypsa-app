@@ -95,7 +95,7 @@ function AskRow({
       </div>
       {/* Keyed by state, so an answered card shows the stored answer over text typed while live. */}
       {q.kind === "choice" && <ChoiceBody key={state} {...body} q={q} />}
-      {q.kind === "number" && <NumberBody {...body} q={q} />}
+      {q.kind === "number" && <NumberBody key={state} {...body} q={q} />}
       {q.kind === "text" && <TextBody key={state} {...body} q={q} />}
     </div>
   )
