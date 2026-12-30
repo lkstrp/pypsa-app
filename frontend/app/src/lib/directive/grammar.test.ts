@@ -1,14 +1,30 @@
 import { describe, expect, it } from "vitest"
+import { fastestMs } from "@/test/fastest-ms"
 import {
   chartLineIndexes,
+  containerCloses,
+  entityRefOpener,
   entityRefPattern,
   findContainer,
+  parseAttrs,
   parseEntityRef,
   parseLeafLine,
   trailingRefPattern,
+  type SourceScope,
 } from "."
 
 const KINDS = ["run", "network", "report"]
+
+describe("attrs", () => {
+  it("takes no key from the middle of a word", () => {
+    expect(parseAttrs('1a="x" -b=y c="z"')).toEqual({ c: "z" })
+  })
+
+  it("reads a long word in linear time", () => {
+    const src = "a".repeat(200_000)
+    expect(fastestMs(() => parseAttrs(src))).toBeLessThan(1000)
+  }, 60_000)
+})
 
 describe("leaf line", () => {
   it("accepts whitespace after the closing brace", () => {
@@ -96,6 +112,27 @@ describe("findContainer", () => {
   it("keeps attrs text", () => {
     expect(findContainer(':::row{a="1"}\nx\n:::')?.attrsText).toBe('{a="1"}')
   })
+
+  it("answers from one scope for openers at any depth", () => {
+    const source = ":::a\n:::b\n~~~\n:::\n~~~\n:::\ny\n:::\n:::c\nz"
+    const scope: SourceScope = { source }
+    const from = (marker: string) => source.slice(source.indexOf(marker))
+    expect(findContainer(source, scope)?.inner).toBe(":::b\n~~~\n:::\n~~~\n:::\ny")
+    expect(findContainer(from(":::b"), scope)?.inner).toBe("~~~\n:::\n~~~")
+    expect(findContainer(from(":::c"), scope)).toBeNull()
+    expect(containerCloses(from(":::b"), scope)).toBe(true)
+    expect(containerCloses(from(":::c"), scope)).toBe(false)
+    expect(containerCloses(from("y\n"), scope)).toBe(false)
+  })
+
+  it("answers many unclosed openers of one scope in linear time", () => {
+    const source = ":::a\n\n".repeat(Math.ceil(200_000 / 6))
+    const took = fastestMs(() => {
+      const scope = { source }
+      for (let at = 0; at < source.length; at += 6) containerCloses(source.slice(at), scope)
+    })
+    expect(took).toBeLessThan(1000)
+  }, 60_000)
 })
 
 describe("entity ref", () => {
@@ -111,6 +148,15 @@ describe("entity ref", () => {
   it("finds refs with a global pattern", () => {
     const found = [...'x :run{id="a"} y :report{id=\'b"\'}'.matchAll(entityRefPattern(KINDS, "g"))]
     expect(found.map((m) => m[1])).toEqual(["run", "report"])
+  })
+
+  it("takes a brace in a quoted value only", () => {
+    expect(parseEntityRef(':run{x={ id="a"}', KINDS)).toBeNull()
+    expect(parseEntityRef(':run{id="a{b"}', KINDS)?.id).toBe("a{b")
+  })
+
+  it("finds where a ref may open", () => {
+    expect(entityRefOpener(KINDS).exec("a :runs{ :report{")?.index).toBe(9)
   })
 
   it("matches a trailing partial ref only", () => {

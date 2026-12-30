@@ -7,7 +7,7 @@
  * transaction API rather than simulated typing.
  */
 import { act, renderHook, waitFor } from "@testing-library/react"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { isDirtyKey, useLayoutStore } from "@/workspace"
 import { clearStash, peekStash, stashDraft } from "./drafts"
 import {
@@ -894,6 +894,83 @@ describe("useReportDoc", () => {
     await waitFor(() => expect(result.current.editor).toBeTruthy())
     const { result: pill } = renderHook(() => REPORT_KIND.useRename!(DESC))
     expect(pill.current).toBeNull()
+  })
+})
+
+describe("useReportDoc a body that fails to parse", () => {
+  const broken = `${">".repeat(2000)}\n\n\n\nafter\n`
+  const path = "/api/v1/projects/p1/documents/r1"
+  const shown = (result: { current: ReturnType<typeof useReportDoc> }) =>
+    editorMarkdown(result.current.editor!)
+  const idle = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+
+  beforeEach(() => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it("opens as source and arms no save", async () => {
+    http.route(path, report({ markdown: broken }))
+    const { result } = setup()
+    await waitFor(() => expect(result.current.editor).toBeTruthy())
+
+    expect(shown(result)).toBe(broken)
+    await idle()
+    expect(puts()).toHaveLength(0)
+  })
+
+  it("is adopted from a refetch as source and arms no save", async () => {
+    http.route(path, report())
+    const { result, client } = setup()
+    await waitFor(() => expect(result.current.editor).toBeTruthy())
+
+    http.route(path, report({ markdown: broken, version: 7 }))
+    await act(async () => {
+      await client.refetchQueries({ queryKey: documentKeys.detail("r1") })
+    })
+
+    await waitFor(() => expect(shown(result)).toBe(broken))
+    await idle()
+    expect(puts()).toHaveLength(0)
+  })
+
+  it("is adopted after a conflict as source and arms no further save", async () => {
+    http.route(path, report())
+    const { result } = setup()
+    await waitFor(() => expect(result.current.editor).toBeTruthy())
+
+    type(result, " Mine.")
+    const theirs = report({ markdown: broken, version: 6 })
+    http.reply({ detail: "This report changed since you opened it.", document: theirs }, 409)
+    await idle()
+
+    await waitFor(() => expect(shown(result)).toBe(broken))
+    await idle()
+    expect(puts()).toHaveLength(1)
+    expect(peekStash("r1")?.markdown).toContain("Mine.")
+  })
+
+  it("is restored from a draft as source and saved unchanged", async () => {
+    stashDraft("r1", { markdown: broken })
+    http.route(path, report({ version: 7 }))
+    const { result } = setup()
+    await waitFor(() => expect(result.current.draft).toBeTruthy())
+
+    http.reply(report({ markdown: broken, version: 8 }))
+    await act(async () => {
+      result.current.draft?.restore()
+      await vi.advanceTimersByTimeAsync(900)
+    })
+
+    expect(shown(result)).toBe(broken)
+    expect(result.current.draft).toBeNull()
+    expect(puts()).toHaveLength(1)
+    expect(puts()[0]).toMatchObject({ body: { version: 7, body: { markdown: broken } } })
   })
 })
 

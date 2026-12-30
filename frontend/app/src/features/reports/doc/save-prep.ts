@@ -11,6 +11,7 @@
 import type { JSONContent } from "@tiptap/core"
 import { opensMath } from "./math-node"
 import { OPAQUE_INLINE_NAME, opensEquals } from "./opaque-inline"
+import { capWhitespace, replaceLongWhitespace } from "./report-marked"
 
 /** `next` is a cheap test on the following char, so most delimiters skip the full check. */
 const ESCAPES: Record<
@@ -24,6 +25,21 @@ const ESCAPES: Record<
 const BACKSLASH = "\\"
 
 type Sentinels = Record<string, string>
+
+/** The whitespace runs taken out of code, each written as its index between two `mark` characters. */
+interface HiddenRuns {
+  mark: string
+  runs: string[]
+}
+
+const hideRuns = (text: string, { mark, runs }: HiddenRuns) =>
+  replaceLongWhitespace(text, (run) => `${mark}${runs.push(run) - 1}${mark}`)
+
+const restoreRuns = (markdown: string, { mark, runs }: HiddenRuns) =>
+  markdown.replace(
+    new RegExp(`${mark}(\\d+)${mark}`, "g"),
+    (_, index: string) => runs[Number(index)],
+  )
 
 // ponytail: how far an opener check looks ahead, so a long line saves in linear time. A typed
 // span longer than this stays unescaped and reloads as a chip or highlight with the same source.
@@ -117,7 +133,8 @@ function loosenMarksAtAtoms(nodes: JSONContent[]): JSONContent[] {
     if (node.type !== "text" || marks.every((m) => m.type === "code")) return [node]
     const text = node.text ?? ""
     const lead = atom(nodes[i - 1]) ? /^\s*/.exec(text)![0].length : 0
-    const trail = atom(nodes[i + 1]) ? /\s*$/.exec(text.slice(lead))![0].length : 0
+    // `trimEnd`, since a `\s*$` pattern is quadratic on an inner run.
+    const trail = atom(nodes[i + 1]) ? text.length - lead - text.slice(lead).trimEnd().length : 0
     if (lead === 0 && trail === 0) return [node]
     const bare = marks.filter((m) => m.type === "code")
     const piece = (t: string, m: typeof marks) =>
@@ -229,21 +246,28 @@ const startsItemAsText = (item: JSONContent, index: number) =>
 function prepare(
   node: JSONContent,
   sentinels: Sentinels,
+  hidden: HiddenRuns,
   within: string[] = [],
   opensDoc = false,
   keepLetter = false,
 ): JSONContent {
+  const inCell = within.includes("tableCell") || within.includes("tableHeader")
+  // The serializer's trailing-whitespace pattern is quadratic on a long inner run. A table cell
+  // collapses its runs anyway, other code keeps them.
+  if (node.type === "text") {
+    const text = node.text ?? ""
+    return { ...node, text: isCode(node) && !inCell ? hideRuns(text, hidden) : capWhitespace(text) }
+  }
   if (!node.content) return node
   if (node.type === "codeBlock") return node
   const inner = [...within, node.type ?? ""]
   // One blank paragraph at the start is trimmed away too, a second one is written as `&nbsp;`.
   const first = node.type !== "doc" ? -1 : isBlank(node.content[0]) ? 1 : 0
   const content = node.content.map((child, i) =>
-    prepare(child, sentinels, inner, i === first, startsItemAsText(node, i)),
+    prepare(child, sentinels, hidden, inner, i === first, startsItemAsText(node, i)),
   )
   if (!content.some((child) => child.type === "text")) return { ...node, content }
   const inline = escapeOpeners(loosenMarksAtAtoms(content), sentinels)
-  const inCell = within.includes("tableCell") || within.includes("tableHeader")
   if (node.type !== "paragraph" || inCell) return { ...node, content: inline }
   const inListItem = within.includes("listItem") || within.includes("taskItem")
   return {
@@ -261,13 +285,15 @@ export function serializeForSave(
   const taken = JSON.stringify(doc)
   const sentinels: Sentinels = {}
   let code = 0xe000
-  for (const c of [...Object.keys(ESCAPES), BACKSLASH]) {
+  const unused = () => {
     while (taken.includes(String.fromCharCode(code))) code++
-    sentinels[c] = String.fromCharCode(code++)
+    return String.fromCharCode(code++)
   }
-  let markdown = serialize(prepare(doc, sentinels))
+  for (const c of [...Object.keys(ESCAPES), BACKSLASH]) sentinels[c] = unused()
+  const hidden: HiddenRuns = { mark: unused(), runs: [] }
+  let markdown = serialize(prepare(doc, sentinels, hidden))
   for (const [c, sentinel] of Object.entries(sentinels)) {
     markdown = markdown.replaceAll(sentinel, ESCAPES[c]?.escaped ?? c)
   }
-  return markdown
+  return restoreRuns(markdown, hidden)
 }

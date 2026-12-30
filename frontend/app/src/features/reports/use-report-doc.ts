@@ -42,7 +42,7 @@ import { copyToClipboard } from "@/lib/clipboard"
 import { useAtItems } from "./at-items"
 import { clearStash, peekStash, stashDraft } from "./drafts"
 import { adoptChartLines } from "./doc/chart-node"
-import { editorMarkdown, newReportEditor } from "./doc/editor"
+import { editorMarkdown, newReportEditor, setReportMarkdown } from "./doc/editor"
 import { endReplay, replayPlan, startReplay } from "./doc/agent-caret"
 import { useReducedMotion } from "@/lib/hooks/use-reduced-motion"
 import { clearAgentEdit, onAgentEdit, takeAgentEdit } from "@/lib/report-edits"
@@ -216,7 +216,7 @@ export function useReportDoc(
           // behind what the server actually holds.
           // Read fresh, not the `markdown` this save was queued with: a
           // keystroke typed while the PUT above was in flight lives only in
-          // the editor, and `setContent` below is about to overwrite it with
+          // the editor, and `setReportMarkdown` below is about to overwrite it with
           // the server's copy, so it has to be captured before that happens.
           // A hidden or closed report has no live editor, its text is parked.
           const liveEditor = editorRef.current
@@ -245,10 +245,7 @@ export function useReportDoc(
           clearAgentEdit(server.id)
           if (liveEditor && !liveEditor.isDestroyed) {
             endReplay(liveEditor)
-            liveEditor.commands.setContent(server.body.markdown, {
-              contentType: "markdown",
-              emitUpdate: false,
-            })
+            setReportMarkdown(liveEditor, server.body.markdown, { emitUpdate: false })
             savedMarkdown.current = [editorMarkdown(liveEditor)]
           }
           setSaveError(null)
@@ -441,7 +438,7 @@ export function useReportDoc(
   // Adopt a newer server copy that arrives idle — an assistant save invalidates
   // this report's query and the refetch lands here. Quieter than the conflict
   // path in `send`: no toast, no stash, no `conflictGen` bump, since nothing of
-  // the user's was at risk. `emitUpdate: false` means `setContent` fires no
+  // the user's was at risk. `emitUpdate: false` means `setReportMarkdown` fires no
   // `onUpdate`, so this arms no save, exactly the "adoption arms no save"
   // requirement.
   //
@@ -487,10 +484,7 @@ export function useReportDoc(
     if (liveEditor && !liveEditor.isDestroyed) {
       endReplay(liveEditor)
       const before = liveEditor.state.doc
-      liveEditor.commands.setContent(fetched.body.markdown, {
-        contentType: "markdown",
-        emitUpdate: false,
-      })
+      setReportMarkdown(liveEditor, fetched.body.markdown, { emitUpdate: false })
       savedMarkdown.current = [editorMarkdown(liveEditor)]
       // Taken on every arrival so a hidden or reduced-motion edit never plays later.
       if (takeAgentEdit(fetched.id, fetched.version.number)) {
@@ -579,7 +573,7 @@ export function useReportDoc(
     // Apply the draft the banner offered, not whatever the stash holds now.
     if (stashedMarkdown !== null && liveEditor && !liveEditor.isDestroyed) {
       // emitUpdate arms the debounced save, which runs under the fetched token.
-      liveEditor.commands.setContent(stashedMarkdown, { contentType: "markdown", emitUpdate: true })
+      setReportMarkdown(liveEditor, stashedMarkdown, { emitUpdate: true })
     }
     if (id) clearStash(id)
     draftOpen.current = false

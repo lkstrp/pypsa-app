@@ -1,7 +1,7 @@
 import type { Root, Text } from "mdast"
 import type { Node } from "unist"
 import { visit } from "unist-util-visit"
-import { entityRefPattern, parseEntityRef, trailingRefPattern } from "@/lib/directive"
+import { entityRefOpener, parseEntityRef, REF_WINDOW, trailingRefPattern } from "@/lib/directive"
 import { REF_KINDS } from "./kinds"
 
 /**
@@ -25,19 +25,21 @@ declare module "mdast" {
   }
 }
 
-const REF_PATTERN = entityRefPattern(REF_KINDS, "g")
-const TRAILING_REF = trailingRefPattern(REF_KINDS)
+const REF_OPENER = new RegExp(entityRefOpener(REF_KINDS), "g")
+// Global so that `lastIndex` starts the search mid-text, where the lookbehind still sees behind it.
+const TRAILING_REF = new RegExp(trailingRefPattern(REF_KINDS), "g")
 
 /** Split one text node's value on directives that carry a non-empty `id`. `null` when the
  * text has nothing to split, so the caller can leave the original node in place. */
 function splitEntityRefs(value: string): (Text | EntityRefNode)[] | null {
   const nodes: (Text | EntityRefNode)[] = []
   let cursor = 0
-  for (const match of value.matchAll(REF_PATTERN)) {
-    const ref = parseEntityRef(match[0], REF_KINDS)
+  for (const { index: start } of value.matchAll(REF_OPENER)) {
+    // An opener inside the previous ref's quoted id.
+    if (start < cursor) continue
+    const ref = parseEntityRef(value.slice(start, start + REF_WINDOW), REF_KINDS)
     if (!ref) continue
     const { raw: directive, kind, id } = ref
-    const start = match.index
     if (start > cursor) nodes.push({ type: "text", value: value.slice(cursor, start) })
     nodes.push({
       type: "entityRef",
@@ -84,5 +86,7 @@ export function remarkEntityRefs() {
  * the last text part mid-stream, once the turn settles the literal text should show as-is.
  */
 export function hideTrailingRef(text: string): string {
-  return text.replace(TRAILING_REF, "")
+  TRAILING_REF.lastIndex = Math.max(0, text.length - REF_WINDOW)
+  const partial = TRAILING_REF.exec(text)
+  return partial ? text.slice(0, partial.index) : text
 }

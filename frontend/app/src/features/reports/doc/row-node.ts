@@ -3,6 +3,8 @@ import { Node } from "@tiptap/core"
 import type { JSONContent, MarkdownToken, MarkdownTokenizer } from "@tiptap/core"
 import { findContainer } from "@/lib/directive"
 import { opaqueToken } from "./opaque-block"
+import { blockScope } from "./report-marked"
+import { blockStart } from "./tokenizer-start"
 
 export const ROW_NAME = "rowContainer"
 
@@ -18,13 +20,10 @@ const containerDirectiveTokenizer: MarkdownTokenizer = {
   name: "containerDirective",
   level: "block",
 
-  start(src: string) {
-    const match = /^:::[A-Za-z]/m.exec(src.slice(1))
-    return match ? match.index + 1 : -1
-  },
+  start: blockStart(/:::[A-Za-z]/),
 
   tokenize(src: string, _tokens, lexer): MarkdownToken | undefined {
-    const found = findContainer(src)
+    const found = findContainer(src, blockScope())
     if (!found) {
       return undefined
     }

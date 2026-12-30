@@ -1,12 +1,12 @@
 /**
- * hideTrailingRef strips a half-written directive off the end of streaming
- * text. Its boundary must agree with REF_PATTERN, which has none of its own:
- * a directive starting right after punctuation is a real partial ref too,
- * not just one after whitespace or at the start of the string.
+ * hideTrailingRef must also strip a half-written directive right after punctuation, since the
+ * complete ref needs no boundary.
  */
 import { describe, expect, it } from "vitest"
 import remarkParse from "remark-parse"
 import { unified } from "unified"
+import { REF_WINDOW } from "@/lib/directive"
+import { fastestMs } from "@/test/fastest-ms"
 import { hideTrailingRef, remarkEntityRefs } from "./remark-entity-refs"
 
 describe("hideTrailingRef", () => {
@@ -59,5 +59,36 @@ describe("strict refs", () => {
     const para = (tree as unknown as { children: { children: { type: string }[] }[] }).children[0]
       .children
     expect(para.some((n) => n.type === "entityRef")).toBe(false)
+  })
+})
+
+describe("long text", () => {
+  it.each([":run{", String.raw`:run{\"`])(
+    "reads repeated %s in linear time",
+    (part) => {
+      const text = part.repeat(Math.ceil(200_000 / part.length))
+      const transform = remarkEntityRefs()
+      // Built by hand, so the time is the plugin's and not the markdown parser's.
+      const run = () =>
+        transform({
+          type: "root",
+          children: [{ type: "paragraph", children: [{ type: "text", value: text }] }],
+        })
+      expect(fastestMs(run)).toBeLessThan(1000)
+    },
+    120_000,
+  )
+
+  it("hides a trailing ref in linear time", () => {
+    const part = String.raw`:run{\"`
+    const text = `${part.repeat(Math.ceil(200_000 / part.length))}"}x`
+    expect(fastestMs(() => hideTrailingRef(text))).toBeLessThan(1000)
+  }, 120_000)
+
+  it("keeps the character before the window in sight", () => {
+    // The window starts at the colon, right after the word character.
+    const ref = `:run{id="${"b".repeat(REF_WINDOW - 10)}`
+    const text = `a${ref}`
+    expect(hideTrailingRef(text)).toBe(text)
   })
 })

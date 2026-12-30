@@ -4,9 +4,10 @@ import type { MarkdownToken, MarkdownTokenizer } from "@tiptap/core"
 import { ReactNodeViewRenderer } from "@tiptap/react"
 import { Plugin } from "@tiptap/pm/state"
 import type { Node as ProseNode } from "@tiptap/pm/model"
-import { LEAF_LINE, parseLeafLine } from "@/lib/directive"
+import { LEAF_LINE, LEAF_OPENER, parseLeafLine } from "@/lib/directive"
 import { TableNodeView } from "../TableNodeView"
 import { inRowSource, ROW_NAME } from "./row-node"
+import { blockStart } from "./tokenizer-start"
 
 export interface TableDirectiveOptions {
   /** The project the table renders against. */
@@ -25,20 +26,24 @@ export function claimsTableLine(line: string): boolean {
   )
 }
 
+/** `raw` without its trailing newlines, in one pass where `/\n+$/` rescans each inner run. */
+export function stripTrailingNewlines(raw: string): string {
+  let end = raw.length
+  while (raw[end - 1] === "\n") end -= 1
+  return raw.slice(0, end)
+}
+
 /** Block tokenizer for the `::table` lines it claims, the rest being the opaque block's. */
 const tableTokenizer: MarkdownTokenizer = {
   name: TABLE_NAME,
   level: "block",
 
-  start(src: string) {
-    const match = /(?<=\n)::table\b/.exec(src)
-    return match ? match.index : -1
-  },
+  start: blockStart(LEAF_OPENER),
 
   tokenize(src: string): MarkdownToken | undefined {
     const match = LEAF_LINE.exec(src)
     if (!match || !claimsTableLine(match[0])) return undefined
-    return { type: TABLE_NAME, raw: match[0], attributes: { raw: match[0].replace(/\n+$/, "") } }
+    return { type: TABLE_NAME, raw: match[0], attributes: { raw: stripTrailingNewlines(match[0]) } }
   },
 }
 

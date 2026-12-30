@@ -9,6 +9,7 @@ import { ReactNodeViewRenderer } from "@tiptap/react"
 import { CHART_ATTRS } from "@/features/charts"
 import {
   LEAF_LINE,
+  LEAF_OPENER,
   chartLineIndexes,
   formatLeafLine,
   parseAttrs,
@@ -17,6 +18,7 @@ import {
 import { ChartNodeView } from "../ChartNodeView"
 import { OPAQUE_NAME } from "./opaque-block"
 import { ROW_NAME } from "./row-node"
+import { blockStart } from "./tokenizer-start"
 
 export interface ChartDirectiveOptions {
   /** The project the chart renders against; the node view reads it. */
@@ -114,10 +116,7 @@ const chartTokenizer: MarkdownTokenizer = {
   name: CHART_NAME,
   level: "block",
 
-  start(src: string) {
-    const match = /^::chart\b/m.exec(src.slice(1))
-    return match ? match.index + 1 : -1
-  },
+  start: blockStart(LEAF_OPENER),
 
   tokenize(src: string): MarkdownToken | undefined {
     const match = LEAF_LINE.exec(src)

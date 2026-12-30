@@ -1,11 +1,20 @@
 export { formatAttrs, parseAttrs } from "./attrs"
-export { findContainer } from "./container"
+export { containerCloses, findContainer } from "./container"
+export type { SourceScope } from "./container"
 export {
   chartLineIndexes,
   citesAddress,
   formatLeafLine,
   LEAF_LINE,
+  LEAF_OPENER,
   parseLeafLine,
   tableDirective,
 } from "./leaf"
-export { entityRefPattern, formatEntityRef, parseEntityRef, trailingRefPattern } from "./ref"
+export {
+  entityRefOpener,
+  entityRefPattern,
+  formatEntityRef,
+  parseEntityRef,
+  REF_WINDOW,
+  trailingRefPattern,
+} from "./ref"
