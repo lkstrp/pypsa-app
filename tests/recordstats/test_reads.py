@@ -685,6 +685,21 @@ def test_port_attribute_returns_the_negative_efficiency_port(reader_of: Any) -> 
     assert list(negative["value"]) == [-0.5]
 
 
+def test_positive_members_reads_scalar_and_varying_values(
+    ac_network: Any, reader_of: Any
+) -> None:
+    n = ac_network
+    n.add("StorageUnit", "scalar", bus="b0", inflow=80.0)
+    n.add("StorageUnit", "series", bus="b0", inflow=[0.0, 0.0, 5.0, 0.0, 0.0, 0.0])
+    n.add("StorageUnit", "zeros", bus="b0", inflow=[0.0] * 6)
+    n.add("StorageUnit", "unset", bus="b0")
+    n.add("Generator", "g0", bus="b0")
+    reader = reader_of(n)
+
+    assert reader.positive_members("StorageUnit", "inflow") == {"scalar", "series"}
+    assert reader.positive_members("Generator", "inflow") == frozenset()
+
+
 def test_relation_pages_with_duckdb_limit(shared: Shared) -> None:
     reader = shared("dispatch")
 
