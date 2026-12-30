@@ -166,7 +166,6 @@ class MicroVMTransport(LocalFiles):
             detached=True,
             labels={LABEL_KIND: KIND_RUN, LABEL_JOB: job_id, LABEL_WORKDIR: workdir},
             max_duration=max_duration,
-            idle_timeout=None,
             shadow_root=None,
             busy=RunnerBusyError,
             wait=0,

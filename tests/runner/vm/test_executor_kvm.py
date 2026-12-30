@@ -17,6 +17,10 @@ from runner._errors import VmBusyError, VmStartError
 from runner._vm import VmCap
 from runner.calls._call import Call, ExecResult, collect
 from runner.calls._policy import MountPolicy
+from runner.plugin.pypsa_app_snapshot._guest_stat import (
+    guest_symlink_target,
+    raw_link_target,
+)
 from tests.support.vm_env import NO_NESTED_EGRESS
 from tests.support.waiting import async_wait_for
 
@@ -538,6 +542,30 @@ async def test_symlink_escape_does_not_leak_onto_the_host(
     assert not escape_dir.is_symlink()
     leaked_text = leak.read_text() if leak.exists() else ""
     assert not leaked_text.startswith("root:")
+
+
+async def test_a_guest_symlink_decodes_to_its_target_on_the_host(
+    microvm_runtime, tmp_path: Path
+) -> None:
+    cwd = tmp_path / "project"
+    cwd.mkdir()
+    (cwd / "target.txt").write_text("target")
+    executor = microvm_runtime.surface().executor
+
+    script = "mkdir sub && ln -s ../target.txt sub/link && ln -s /etc/passwd abs"
+    result = await collect(
+        executor,
+        _call(["/bin/sh", "-c", script], cwd, job="tool"),
+    )
+
+    assert result.exit_code == 0
+    for link, target in (
+        (cwd / "sub" / "link", "../target.txt"),
+        (cwd / "abs", "/etc/passwd"),
+    ):
+        assert not link.is_symlink()
+        assert guest_symlink_target(link) == target
+        assert raw_link_target(link) == target
 
 
 async def test_dotdot_traversal_does_not_escape_the_workdir(
