@@ -19,13 +19,25 @@ from runner.pixi import (
 DOCKERFILE = Path(__file__).resolve().parents[2] / "Dockerfile"
 
 
-def test_pin_matches_the_dockerfile():
+def _dockerfile() -> str:
     if not DOCKERFILE.exists():
         pytest.skip("no repository Dockerfile (installed wheel)")
+    return re.sub(r"\\\n\s*", " ", DOCKERFILE.read_text())
+
+
+def test_pin_matches_the_dockerfile():
     pins = re.findall(
-        r"^ARG PIXI_VERSION=(\S+)\s*$", DOCKERFILE.read_text(), flags=re.MULTILINE
+        r"^FROM ghcr\.io/prefix-dev/pixi:([^@\s]+)@sha256:[0-9a-f]{64} AS pixi$",
+        _dockerfile(),
+        flags=re.MULTILINE,
     )
     assert pins == [PIXI_VERSION]
+
+
+def test_the_dockerfile_fetches_no_unverified_script():
+    text = _dockerfile()
+    assert re.findall(r"^ADD\s+(?:--\S+\s+)*https?://.*", text, re.MULTILINE) == []
+    assert re.findall(r"\b(?:curl|wget)\b[^\n]*\|\s*(?:ba|da|z)?sh\b.*", text) == []
 
 
 def test_release_base_is_the_github_asset_host():

@@ -5,8 +5,9 @@ from, and the lock hash that identifies an installed environment.
 
 Assets are named `pixi-<arch>-unknown-linux-musl.tar.gz` under `<base>/v<version>/`.
 
-`PIXI_VERSION` is bumped by hand together with the root `Dockerfile`'s
-`ARG PIXI_VERSION`, which `tests/runner/test_pixi.py` keeps equal.
+`PIXI_VERSION` is bumped by hand together with the pixi image tag in the root
+`Dockerfile` and the tarball checksum in the checks workflow, which the tests keep
+equal.
 """
 
 from __future__ import annotations

@@ -37,6 +37,10 @@ include = ["console*"]
 "console.evals" = ["personas/*.yaml"]
 "console" = ["static/**"]
 
+[tool.uv]
+# Dependabot may not find the root config when it updates this lock.
+exclude-newer = "3 days"
+
 [tool.ty.environment]
 python-version = "3.13"
 # tools/__init__.py would otherwise make this `tools.console.console`.

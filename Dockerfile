@@ -1,10 +1,9 @@
 # syntax=docker/dockerfile:1
 
-# Pinned once, re-declared in every stage that installs pixi, so the app and the
-# guest image share one version.
-ARG PIXI_VERSION=0.84.2
-
 FROM ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 AS uv
+
+# The app and the guest image copy pixi from here, so both share one version.
+FROM ghcr.io/prefix-dev/pixi:0.84.2@sha256:8201f134655a8261f382ee565ddf1498e5f215887bb14e812e1f47c09f4f7196 AS pixi
 
 # Stage 1: Frontend stage (builds the SPA the image serves)
 FROM node:26-slim@sha256:ec7758ee051e457b468b32bde57b0879010b325bb9862718e9615225ce4aaae1 AS frontend
@@ -73,8 +72,6 @@ RUN python3 scripts/fetch_pins.py
 # Stage 4: Runtime stage (pypsa-app backend)
 FROM python:3.13-slim@sha256:09a17cad02668ae61ece136b4fd36ac3849e14f670ebedb637ea3e15580525bc AS backend
 
-ARG PIXI_VERSION
-
 WORKDIR /app
 
 # openssh-client and rsync are the binaries the slurm-ssh compute backend
@@ -105,9 +102,7 @@ COPY --from=pins --chown=appuser:appuser /app/workflows /app/workflows
 COPY --from=frontend --chown=appuser:appuser /app/src/pypsa_app/backend/static/app /app/src/pypsa_app/backend/static/app
 
 # Pixi resolves the conda env of dispatched Snakemake workflows (pypsa-eur et al).
-ADD https://pixi.sh/install.sh /pixi-installer.sh
-RUN PIXI_VERSION="$PIXI_VERSION" PIXI_NO_PATH_UPDATE=1 PIXI_HOME=/usr/local \
-    sh /pixi-installer.sh && rm /pixi-installer.sh
+COPY --from=pixi /usr/local/bin/pixi /usr/local/bin/pixi
 
 COPY --chown=appuser:appuser alembic.ini ./
 
@@ -143,8 +138,6 @@ CMD ["pypsa-app"]
 # jobs only).
 FROM debian:trixie-slim@sha256:a99cfc517144bc59b1978475ec53b46ecabec7e43635402ee5b77cc54cd1b20a AS guest
 
-ARG PIXI_VERSION
-
 RUN apt-get update && apt-get install -y --no-install-recommends \
     bash \
     ca-certificates \
@@ -153,16 +146,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     procps \
     && rm -rf /var/lib/apt/lists/*
 
-ADD https://pixi.sh/install.sh /pixi-installer.sh
-RUN PIXI_VERSION="$PIXI_VERSION" PIXI_NO_PATH_UPDATE=1 PIXI_HOME=/usr/local \
-    sh /pixi-installer.sh && rm /pixi-installer.sh
+COPY --from=pixi /usr/local/bin/pixi /usr/local/bin/pixi
 
-# The assistant's tool-call jobs' own interpreter and scientific stack,
-# resolved once from docker/guest/tools/pixi.lock (pinned to the same
-# PIXI_VERSION above) so the build never re-solves. World-readable: the guest
-# uid mirrors the host caller (`runner._vm.host.VmHost.create`), never this
-# stage's own `appuser`. Pixi's own package cache is cleaned in the same
-# layer so it never bloats the image.
+# World-readable because the guest uid mirrors the host caller
+# (`runner._vm.host.VmHost.create`), and pixi's cache is cleaned in the same layer
+# so it never bloats the image.
 COPY docker/guest/tools/ /opt/tools/
 RUN pixi install --manifest-path /opt/tools/pixi.toml --locked \
     && chmod -R a+rX /opt/tools \

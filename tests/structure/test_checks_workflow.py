@@ -8,6 +8,7 @@ A push to main publishes the images and seeds the pixi caches the queue restores
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from typing import TYPE_CHECKING, Any
@@ -15,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import yaml
 
+from runner.pixi import PIXI_VERSION
 from tests.structure.walker import REPO_ROOT
 
 if TYPE_CHECKING:
@@ -123,9 +125,17 @@ def test_the_merge_queue_runs_every_integration_leg(workflow: dict[Any, Any]) ->
 
 def test_push_images_publish_on_main(workflow: dict[Any, Any]) -> None:
     job = workflow["jobs"]["push-images"]
-    assert _needs(job) == set()
+    assert _needs(job) == {"version"}
     assert "github.event_name == 'push'" in job["if"]
     assert job["permissions"] == {"contents": "read", "packages": "write"}
+
+
+def test_the_version_job_only_reads_and_runs_on_main(
+    workflow: dict[Any, Any],
+) -> None:
+    jobs = workflow["jobs"]
+    assert jobs["version"]["permissions"] == {"contents": "read"}
+    assert jobs["version"]["if"] == jobs["push-images"]["if"]
 
 
 def _steps_using(job: dict[Any, Any], action: str) -> list[dict[Any, Any]]:
@@ -287,6 +297,44 @@ def test_a_seeded_lockfile_skips_the_install(workflow: dict[Any, Any]) -> None:
     guard = f"steps.{lookup['id']}.outputs.cache-hit != 'true'"
     assert len(after) == 3
     assert [s.get("if") for s in after] == [guard] * 3
+
+
+def test_the_pixi_checksum_names_the_pinned_version() -> None:
+    pins = re.findall(
+        r"^\s*PIXI_SHA256: [0-9a-f]{64}  # (\S+)$",
+        CHECKS.read_text(encoding="utf-8"),
+        flags=re.MULTILINE,
+    )
+    assert pins == [PIXI_VERSION]
+
+
+def test_a_tarball_off_its_checksum_is_never_unpacked(
+    workflow: dict[Any, Any], tmp_path: Path
+) -> None:
+    step = _named_step(workflow["jobs"]["seed-pixi-cache"], "Install pixi")
+    calls = tmp_path / "calls"
+    stubs = (
+        'curl() { echo "curl $*" >> "$CALLS"; '
+        'while [ "$1" != -o ]; do shift; done; echo tampered > "$2"; }\n'
+        'sudo() { echo "sudo $*" >> "$CALLS"; }\n'
+    )
+    result = subprocess.run(
+        ["bash", "-e", "-c", stubs + step["run"]],
+        cwd=REPO_ROOT,
+        env={
+            "PATH": os.environ["PATH"],
+            "CALLS": str(calls),
+            "RUNNER_TEMP": str(tmp_path),
+            **step["env"],
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "FAILED" in result.stdout
+    (download,) = calls.read_text().splitlines()
+    assert f"/v{PIXI_VERSION}/" in download
 
 
 def _playwright_output_dirs() -> set[str]:

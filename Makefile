@@ -74,7 +74,7 @@ deps:
 # only (no tsc/vitest); `make check` gates commits.
 # setuptools_scm reads git on the host (worktree-safe) and the version is passed
 # into the image build, so the container never needs .git.
-SCM_VERSION = uv run --quiet --with setuptools-scm --no-project python -c 'from setuptools_scm import get_version; print(get_version())'
+SCM_VERSION = uv run --quiet --isolated --locked --only-group version python -m setuptools_scm
 
 dev: $(GUEST_IMAGE_DEP)
 	mkdir -p data/projects data-exec/guest-image data-exec/runner

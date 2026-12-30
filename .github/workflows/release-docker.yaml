@@ -13,8 +13,43 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
+  version:
+    name: Compute version
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.scm.outputs.version }}
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      with:
+        fetch-depth: 0   # Needed for setuptools_scm
+
+    - name: Check this commit is on main
+      run: |
+        git merge-base --is-ancestor HEAD origin/main || {
+          echo "::error::Images are published only from commits on main."
+          exit 1
+        }
+
+    - name: Install uv
+      uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7  # v10.2.0
+      with:
+        enable-cache: false
+        python-version: "3.13"
+
+    # Assigned first, so a failing command fails the step.
+    - name: Compute version
+      id: scm
+      run: |
+        version=$(uv run --quiet --isolated --locked --only-group version python -m setuptools_scm)
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+
   push-image:
     name: Build and push image
+    needs: version
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -23,8 +58,21 @@ jobs:
     steps:
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      with:
-        fetch-depth: 0    # Fetch tags for setuptools_scm
+
+    # Re-running an older tag's push must not move `latest` back. The suffix setting sorts
+    # `-alpha` before its final release. `refs` is assigned first, so a failed lookup fails the step.
+    - name: Check this tag is still the newest release
+      id: newest
+      run: |
+        refs=$(git -c versionsort.suffix=- ls-remote --refs --sort=-version:refname \
+          origin 'refs/tags/v*')
+        newest=$(head -n 1 <<< "$refs" | cut -f2)
+        if [ "$newest" = "$GITHUB_REF" ]; then
+          echo "latest=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "latest=false" >> "$GITHUB_OUTPUT"
+          echo "::notice::This is not the newest release tag, so the latest tag stays where it is."
+        fi
 
     - uses: ./.github/actions/docker-mirror
 
@@ -45,31 +93,26 @@ jobs:
       uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302  # v6.2.0
       with:
         images: ghcr.io/${{ steps.owner.outputs.owner }}/pypsa-app
+        flavor: latest=false
         tags: |
           type=ref,event=tag
           type=semver,pattern={{version}}
           type=semver,pattern={{major}}.{{minor}}
           type=sha,prefix=sha-
-          type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+          type=raw,value=latest,enable=${{ github.event_name == 'push' && steps.newest.outputs.latest == 'true' }}
 
     - name: Extract metadata for the guest image
       id: meta-guest
       uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302  # v6.2.0
       with:
         images: ghcr.io/${{ steps.owner.outputs.owner }}/pypsa-app-vm
+        flavor: latest=false
         tags: |
           type=ref,event=tag
           type=semver,pattern={{version}}
           type=semver,pattern={{major}}.{{minor}}
           type=sha,prefix=sha-
-          type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
-
-    - name: Compute version
-      id: scm
-      run: |
-        python -m venv /tmp/scmenv
-        /tmp/scmenv/bin/pip install --quiet setuptools-scm
-        echo "version=$(/tmp/scmenv/bin/python -m setuptools_scm)" >> "$GITHUB_OUTPUT"
+          type=raw,value=latest,enable=${{ github.event_name == 'push' && steps.newest.outputs.latest == 'true' }}
 
     - name: Build and push Docker image
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
@@ -81,7 +124,7 @@ jobs:
         tags: ${{ steps.meta.outputs.tags }}
         labels: ${{ steps.meta.outputs.labels }}
         build-args: |
-          SETUPTOOLS_SCM_PRETEND_VERSION_FOR_PYPSA_APP=${{ steps.scm.outputs.version }}
+          SETUPTOOLS_SCM_PRETEND_VERSION_FOR_PYPSA_APP=${{ needs.version.outputs.version }}
         cache-from: type=gha,scope=backend
         cache-to: type=gha,mode=max,scope=backend
         provenance: mode=max
@@ -104,6 +147,7 @@ jobs:
   # The console builds from the repo root for the app's UI primitives.
   push-console:
     name: Build and push console image
+    needs: version
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -112,6 +156,21 @@ jobs:
     steps:
     - name: Checkout repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+    # Re-running an older tag's push must not move `latest` back. The suffix setting sorts
+    # `-alpha` before its final release. `refs` is assigned first, so a failed lookup fails the step.
+    - name: Check this tag is still the newest release
+      id: newest
+      run: |
+        refs=$(git -c versionsort.suffix=- ls-remote --refs --sort=-version:refname \
+          origin 'refs/tags/v*')
+        newest=$(head -n 1 <<< "$refs" | cut -f2)
+        if [ "$newest" = "$GITHUB_REF" ]; then
+          echo "latest=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "latest=false" >> "$GITHUB_OUTPUT"
+          echo "::notice::This is not the newest release tag, so the latest tag stays where it is."
+        fi
 
     - uses: ./.github/actions/docker-mirror
 
@@ -132,12 +191,13 @@ jobs:
       uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302  # v6.2.0
       with:
         images: ghcr.io/${{ steps.owner.outputs.owner }}/pypsa-app-console
+        flavor: latest=false
         tags: |
           type=ref,event=tag
           type=semver,pattern={{version}}
           type=semver,pattern={{major}}.{{minor}}
           type=sha,prefix=sha-
-          type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+          type=raw,value=latest,enable=${{ github.event_name == 'push' && steps.newest.outputs.latest == 'true' }}
 
     - name: Build and push console image
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
