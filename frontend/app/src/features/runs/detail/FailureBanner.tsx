@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import type { RunJob, RunResponse } from "@/lib/api/types"
 import { copyToClipboard } from "@/lib/clipboard"
-import { formatSeconds } from "@/lib/format"
+import { formatEventValue, formatSeconds } from "@/lib/format"
 import { causeClassBadge, formatWildcards, jobDurationNow } from "./timeline-model"
 
 /**
@@ -34,7 +34,7 @@ export function FailureBanner({
       <Alert variant="destructive">
         <CircleAlert />
         <AlertTitle>This run failed</AlertTitle>
-        <AlertDescription className="space-y-1.5">
+        <AlertDescription className="min-w-0 space-y-1.5">
           <div>
             This run failed without reporting a rule error. The reason is usually near the end of
             the log.
@@ -88,13 +88,13 @@ export function FailureBanner({
         )}
         {causeBadge && <Badge variant={causeBadge.variant}>{causeBadge.label}</Badge>}
       </AlertTitle>
-      <AlertDescription className="space-y-1.5">
+      <AlertDescription className="min-w-0 space-y-1.5">
         {wildcardEntries.length > 0 && (
           <div className="flex flex-wrap gap-1">
             {wildcardEntries.map(([k, v]) => (
-              <Badge key={k} variant="outline">
-                <span className="font-mono">
-                  {k}={String(v)}
+              <Badge key={k} variant="outline" className="max-w-full">
+                <span className="truncate font-mono">
+                  {formatEventValue(k)}={formatEventValue(v)}
                 </span>
               </Badge>
             ))}

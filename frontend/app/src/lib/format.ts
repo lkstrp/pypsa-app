@@ -16,6 +16,24 @@ export function formatNumber(value: unknown, digits = 4): string {
   return n.toLocaleString("en-US", { maximumSignificantDigits: digits })
 }
 
+const MAX_EVENT_VALUE_CHARS = 200
+
+/** A guest-written event value as display text, cut to 200 characters. */
+export function formatEventValue(value: unknown): string {
+  let text: string
+  if (typeof value === "string") text = value
+  else if (typeof value === "number" || typeof value === "boolean") text = String(value)
+  else {
+    try {
+      text = JSON.stringify(value) ?? ""
+    } catch {
+      // Too deep to serialise on some engines, which disagree on the error class.
+      return "…"
+    }
+  }
+  return text.length > MAX_EVENT_VALUE_CHARS ? `${text.slice(0, MAX_EVENT_VALUE_CHARS)}…` : text
+}
+
 /** Every integer digit and at least ten significant ones, which leaves out float noise. */
 export function formatExact(n: number): string {
   if (n === 0) return "0"

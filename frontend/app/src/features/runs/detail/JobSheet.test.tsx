@@ -148,4 +148,11 @@ describe("JobSheet", () => {
     })
     expect(screen.getByText("python solve.py --x 1")).toBeInTheDocument()
   })
+
+  it("shows a hostile resource as text", () => {
+    mount({ job: { ...job, resources: { mem_mb: { toString: 1 } } } })
+    expect(screen.getByText("Resources").nextElementSibling).toHaveTextContent(
+      'mem_mb={"toString":1}',
+    )
+  })
 })

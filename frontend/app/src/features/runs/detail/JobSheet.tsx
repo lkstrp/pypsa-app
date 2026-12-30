@@ -17,7 +17,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { copyToClipboard } from "@/lib/clipboard"
 import type { RunJob, RunResponse } from "@/lib/api/types"
-import { formatMb, formatSeconds } from "@/lib/format"
+import { formatEventValue, formatMb, formatSeconds } from "@/lib/format"
 import type { ExecutionState } from "../scratch"
 import { DataCard } from "./DataCard"
 import { useDataFiles, type DataFile } from "./data-card-model"
@@ -105,7 +105,11 @@ function Summary({ job, now }: { job: RunJob; now: number }) {
         <Row label="Threads">{job.threads ?? "–"}</Row>
         {resources.length > 0 && (
           <Row label="Resources">
-            <Mono>{resources.map(([k, v]) => `${k}=${String(v)}`).join(", ")}</Mono>
+            <Mono>
+              {resources
+                .map(([k, v]) => `${formatEventValue(k)}=${formatEventValue(v)}`)
+                .join(", ")}
+            </Mono>
           </Row>
         )}
         {job.log_path && (
@@ -317,7 +321,7 @@ export function JobSheet({
         <SheetHeader className="pr-12">
           <SheetTitle className="font-mono">{shown.rule}</SheetTitle>
           <SheetDescription className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            {wildcards && <span className="font-mono">{wildcards}</span>}
+            {wildcards && <span className="min-w-0 font-mono wrap-anywhere">{wildcards}</span>}
             <RunStatusBadge status={shown.status} />
             {wall !== null && <span className="tabular-nums">{formatSeconds(wall)}</span>}
             <span className="font-mono">#{shown.snakemake_job_id}</span>

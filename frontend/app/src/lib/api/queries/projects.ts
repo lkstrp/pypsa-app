@@ -209,8 +209,9 @@ export function useRunFileComparison(
   })
 }
 
-/** Poll every 5s while the run is live. */
-export const workdirPollInterval = (live: boolean) => (live ? 5000 : false)
+/** Poll while the run is live, every 5s and slower the more directories are read. */
+export const workdirPollInterval = (live: boolean, dirs: number) =>
+  live ? Math.max(5000, dirs * 2000) : false
 
 /** Marks a just-created project as holding nothing, so it mounts chat-only without a loading flash. */
 export function seedEmptyProject(qc: QueryClient, id: string) {

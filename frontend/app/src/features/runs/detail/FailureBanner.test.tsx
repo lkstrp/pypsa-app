@@ -172,4 +172,19 @@ describe("FailureBanner", () => {
     expect(screen.queryByText("External outage")).not.toBeInTheDocument()
     expect(screen.queryByText("unknown")).not.toBeInTheDocument()
   })
+
+  it("shows a hostile wildcard as text", () => {
+    render(
+      <FailureBanner
+        run={{
+          ...RUN,
+          failed_job: { ...FAILED_JOB_BASE, wildcards: { region: { toString: 1 } } },
+        }}
+        job={undefined}
+        onOpenLogs={vi.fn()}
+        onShowJob={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('region={"toString":1}')).toBeInTheDocument()
+  })
 })

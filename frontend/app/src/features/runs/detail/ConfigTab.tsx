@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox"
+import { Separator } from "@/components/ui/separator"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Toolbar } from "@/workspace"
 import { diffOptions } from "@/lib/diff-theme"
@@ -16,6 +17,11 @@ import type { ConfigLens } from "../scratch"
 import { DetailSkeleton } from "@/components/skeletons"
 import { useProjectRuns, useRunConfig, useRunConfigDeviations } from "@/lib/api/queries"
 import { ConfigDeviations } from "./ConfigDeviations"
+
+// Diff time grows superlinearly.
+const MAX_DIFF_LINES = 6000
+
+const lineCount = (text: string) => text.split("\n").length - (text.endsWith("\n") ? 1 : 0)
 
 const runLabel = (r: { workflow: string; id: string }) => `${r.workflow} · ${r.id.slice(0, 8)}`
 
@@ -175,15 +181,55 @@ function ComparedDiff({
   options: ReturnType<typeof diffOptions>
 }) {
   const compared = useRunConfig(compareId)
+  const tooLarge =
+    compared.data !== undefined && lineCount(compared.data) + lineCount(current) > MAX_DIFF_LINES
   // Diffing walks both configs, so recompute only when a side actually changes.
   const fileDiff = useMemo(() => {
-    if (compared.data === undefined) return null
+    if (compared.data === undefined || tooLarge) return null
     return parseDiffFromFile(
       { name: comparedLabel, contents: compared.data, lang: "yaml" },
       { name: currentLabel, contents: current, lang: "yaml" },
     )
-  }, [compared.data, current, comparedLabel, currentLabel])
+  }, [compared.data, tooLarge, current, comparedLabel, currentLabel])
 
+  if (compared.data === undefined) return <DetailSkeleton />
+  if (tooLarge) {
+    return (
+      <>
+        <Empty className="border-0">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <FileText />
+            </EmptyMedia>
+            <EmptyTitle>Too large to compare</EmptyTitle>
+            <EmptyDescription>
+              More than {MAX_DIFF_LINES.toLocaleString("en-US")} lines in total.
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+        <div className="flex">
+          {/* The code layer rounds up to a whole pixel and would cover the divider. */}
+          <div className="min-w-0 flex-1 pr-px">
+            <File
+              file={{
+                name: comparedLabel,
+                contents: compared.data,
+                lang: "yaml",
+              }}
+              options={options}
+            />
+          </div>
+          <Separator orientation="vertical" />
+          <div className="min-w-0 flex-1">
+            <File
+              file={{ name: currentLabel, contents: current, lang: "yaml" }}
+              options={options}
+            />
+          </div>
+        </div>
+      </>
+    )
+  }
   if (!fileDiff) return <DetailSkeleton />
   return <FileDiff fileDiff={fileDiff} options={{ ...options, diffStyle: "split" }} />
 }

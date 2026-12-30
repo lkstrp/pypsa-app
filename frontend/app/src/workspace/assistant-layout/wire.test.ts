@@ -132,6 +132,25 @@ describe("viewContext", () => {
   })
 })
 
+describe("viewContext with an overlong id", () => {
+  it("leaves out that tab alone and keeps the others of the stage", () => {
+    seedLayout(
+      {
+        groups: [
+          {
+            id: "g1",
+            size: 100,
+            active: 1,
+            tabs: [tab("run", "u".repeat(1025)), tab("map", "m1")],
+          },
+        ],
+      },
+      "g1",
+    )
+    expect(viewContext(P).stage).toEqual(wirePane(0, [wireTab("map", "m1")]))
+  })
+})
+
 describe("focusedReportId", () => {
   it("is the focused group's active report, else null", () => {
     seedLayout(threeGroups(), "g3")
@@ -162,6 +181,12 @@ describe("wire surfaces", () => {
   it("round-trips a compare that holds a report", () => {
     const s = { kind: "compare", id: `report:${REPORT}|map:m1` }
     expect(toWireSurface(fromWireSurface(s, P)!, P)).toEqual(s)
+  })
+
+  it("has no surface for a wire id over 1,024 characters", () => {
+    const id = "u".repeat(1024)
+    expect(toWireSurface({ kind: "run", id }, P)).toEqual({ kind: "run", id })
+    expect(toWireSurface({ kind: "run", id: `${id}u` }, P)).toBeNull()
   })
 
   it("round-trips every kind and drops an unknown one", () => {

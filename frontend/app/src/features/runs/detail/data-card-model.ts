@@ -15,10 +15,14 @@ import { dirName, fileKind, KIND_LABEL, type FileKind } from "@/lib/file-kind"
 /** `gone`: the server no longer keeps the run's version of the files, only the current ones. */
 type CardState = "ready" | "not_produced" | "pending" | "missing" | "gone"
 
+/** A run's job graph can name any number of directories, so only the first ones are read. */
+const MAX_DIRS = 30
+
 export interface DataFile {
   path: string
   kind: FileKind
-  state: CardState
+  /** `null`: the file's directory was not read. */
+  state: CardState | null
   size: number | null
   /** The snakemake job id that writes this file, when the run knows one. */
   producer: number | null
@@ -49,7 +53,16 @@ function stateOf(
   return "missing"
 }
 
-/** The cards' data for `paths`: one shared directory query per distinct directory.
+/** The paths the project lists as ready networks. */
+export function useNetworkPaths(projectId: string | undefined): ReadonlySet<string> {
+  const { data: listing } = useProjectNetworks(projectId)
+  return useMemo(
+    () => new Set((listing?.data ?? []).filter((n) => n.state === "ready").map((n) => n.path)),
+    [listing],
+  )
+}
+
+/** The cards' data for `paths`, one shared query per distinct directory up to `MAX_DIRS`.
  * A path's producer is the job in `jobs` that lists it among its outputs. `delivery` is the
  * run's flag, false while its snapshot is not yet the project's version. */
 export function useDataFiles(
@@ -65,16 +78,12 @@ export function useDataFiles(
     return map
   }, [jobs])
   useRereadOnSettled(projectId, live, delivery === "pending")
-  const { data: listing } = useProjectNetworks(projectId)
-  const networkPaths = useMemo(
-    () => new Set((listing?.data ?? []).filter((n) => n.state === "ready").map((n) => n.path)),
-    [listing],
-  )
-  const dirs = useMemo(() => [...new Set(paths.map(dirName))], [paths])
+  const networkPaths = useNetworkPaths(projectId)
+  const dirs = useMemo(() => [...new Set(paths.map(dirName))].slice(0, MAX_DIRS), [paths])
   const listings = useQueries({
     queries: dirs.map((dir) => ({
       ...projectFilesQuery(projectId, dir, at),
-      refetchInterval: workdirPollInterval(live),
+      refetchInterval: workdirPollInterval(live, dirs.length),
       ...gated(projectFilesQuery(projectId, dir, at)),
       // A directory no job has written yet answers 404, which reads as empty here. A dropped
       // run version also answers 404 but is read off the query's error as the `gone` state.
@@ -95,11 +104,16 @@ export function useDataFiles(
     live ? [] : dirs.filter((d, i) => !goneDirs.has(d) && listings[i]?.data?.source === "current"),
   )
 
+  const readDirs = new Set(dirs)
+
   return paths.map((path) => {
     const kind = fileKind(path, networkPaths)
     const entry = entries.get(path)
     const producerJob = producerOf.get(path)
-    const state = !entry && goneDirs.has(dirName(path)) ? "gone" : stateOf(entry, producerJob, live)
+    let state: CardState | null = null
+    if (readDirs.has(dirName(path))) {
+      state = !entry && goneDirs.has(dirName(path)) ? "gone" : stateOf(entry, producerJob, live)
+    }
     const size = entry?.size ?? null
     return {
       path,

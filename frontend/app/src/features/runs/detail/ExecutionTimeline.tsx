@@ -1,4 +1,4 @@
-import type { ReactNode } from "react"
+import { useMemo, type ReactNode } from "react"
 import type { RunJob } from "@/lib/api/types"
 import { formatSeconds } from "@/lib/format"
 import { useBoxSize } from "@/features/charts"
@@ -78,7 +78,10 @@ export function ExecutionTimeline({
 
   const picked = selectedJob === null ? null : (byId.get(selectedJob) ?? null)
   const peekIndex = picked && peek ? (rowIndex.get(picked.snakemake_job_id) ?? null) : null
-  const layout = timelineLayout(rows, now, peekIndex, PEEK_HEIGHT_PX)
+  const layout = useMemo(
+    () => timelineLayout(rows, now, peekIndex, PEEK_HEIGHT_PX),
+    [rows, now, peekIndex],
+  )
   const chartHeight = layout.height
 
   const pct = (t: number) => ((t - domain.start) / domain.span) * 100

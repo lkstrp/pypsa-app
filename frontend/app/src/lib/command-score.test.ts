@@ -35,6 +35,21 @@ describe("commandScore", () => {
     expect(exact).toBeGreaterThan(partial)
   })
 
+  it("searches only the first 256 characters of the label, each alias and the query", () => {
+    const long = "a".repeat(256)
+    expect(commandScore(`${long}z`, "z", [])).toBe(0)
+    expect(commandScore("2", "z", [`${long}z`])).toBe(0)
+    expect(commandScore(long, `${long}zzz`, [])).toBe(1)
+  })
+
+  it("returns a finite score for a huge label of one repeated letter", () => {
+    expect(Number.isFinite(commandScore("a".repeat(60_000), "aaaa", []))).toBe(true)
+  })
+
+  it("still matches an alias behind a huge label", () => {
+    expect(commandScore("a".repeat(60_000), "zeta", ["zeta"])).toBeGreaterThan(0)
+  })
+
   it("matches against aliases", () => {
     expect(commandScore("2", "eur", ["pypsa-eur"])).toBeGreaterThan(0)
     expect(commandScore("2", "zzz", ["pypsa-eur"])).toBe(0)

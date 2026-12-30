@@ -1,4 +1,6 @@
 export const MAX_GROUPS = 3
+/** The most tabs a layout link or a stored layout holds. */
+export const MAX_TABS = 50
 /** How many recently opened surfaces a project remembers. */
 export const RECENT_CAP = 8
 

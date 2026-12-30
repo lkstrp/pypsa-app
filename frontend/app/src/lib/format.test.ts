@@ -5,6 +5,7 @@ import {
   compactTokens,
   formatClock,
   formatDuration,
+  formatEventValue,
   formatExact,
   formatMb,
   formatMoney,
@@ -364,5 +365,41 @@ describe("formatRelativeShort", () => {
     expect(formatRelativeShort(ago(5 * 60_000))).toBe("5 min ago")
     expect(formatRelativeShort(ago(2 * 3_600_000))).toBe("2 h ago")
     expect(formatRelativeShort(ago(3 * 86_400_000))).toBe("3 d ago")
+  })
+})
+
+describe("formatEventValue", () => {
+  it("keeps strings and turns scalars into text", () => {
+    expect(formatEventValue("DE")).toBe("DE")
+    expect(formatEventValue(2030)).toBe("2030")
+    expect(formatEventValue(false)).toBe("false")
+  })
+
+  it("writes everything else as JSON", () => {
+    expect(formatEventValue({ a: { b: [1, "c"] } })).toBe('{"a":{"b":[1,"c"]}}')
+    expect(formatEventValue({ toString: 1 })).toBe('{"toString":1}')
+    expect(formatEventValue(null)).toBe("null")
+    expect(formatEventValue(undefined)).toBe("")
+  })
+
+  it("cuts after 200 characters", () => {
+    expect(formatEventValue("a".repeat(200))).toBe("a".repeat(200))
+    expect(formatEventValue("a".repeat(201))).toBe(`${"a".repeat(200)}…`)
+  })
+
+  it("gives up on a value nested too deep to serialise", () => {
+    // Newer V8 serialises any depth, so the overflow is thrown by hand.
+    const tooDeep = {
+      toJSON() {
+        throw new RangeError("Maximum call stack size exceeded")
+      },
+    }
+    expect(formatEventValue(tooDeep)).toBe("…")
+  })
+
+  it("stays short for a deeply nested value on every engine", () => {
+    let deep: unknown[] = []
+    for (let i = 0; i < 100_000; i++) deep = [deep]
+    expect(["…", `${"[".repeat(200)}…`]).toContain(formatEventValue(deep))
   })
 })

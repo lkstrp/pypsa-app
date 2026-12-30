@@ -69,7 +69,28 @@ const DAG: RunJob[] = [
   job(10, "all", [8, 9], 61, 62),
 ]
 
+/** A complete job for the large-run cases. */
+const bulkJob = (id: number, over: Partial<RunJob> = {}): RunJob => ({
+  ...RUN_JOBS.jobs[0]!,
+  snakemake_job_id: id,
+  upstream: [],
+  ...over,
+})
+
 describe("jobDepths", () => {
+  it("walks a 20,000 job chain given in either order", () => {
+    const chain = Array.from({ length: 20_000 }, (_, i) =>
+      bulkJob(i, { upstream: i === 0 ? [] : [i - 1] }),
+    )
+    expect(jobDepths(chain).get(19_999)).toBe(19_999)
+    expect(jobDepths(chain.toReversed()).get(19_999)).toBe(19_999)
+  })
+
+  it("counts an upstream still being walked in a cycle as 0", () => {
+    const d = jobDepths([bulkJob(1, { upstream: [2] }), bulkJob(2, { upstream: [1] })])
+    expect([d.get(1), d.get(2)]).toEqual([2, 1])
+  })
+
   it("is the longest upstream chain", () => {
     const d = jobDepths(DAG)
     expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((id) => d.get(id))).toEqual([
@@ -157,6 +178,12 @@ describe("firstFailure", () => {
       job(3, "c", [1], 10, 25, "FAILED"),
     ]
     expect(firstFailure(jobs)).toEqual({ at: T0 + 25_000, count: 2 })
+  })
+  it("takes 200,000 failed jobs", () => {
+    const jobs = Array.from({ length: 200_000 }, (_, i) =>
+      bulkJob(i, { status: "FAILED", finished_at: iso(10 + i) }),
+    )
+    expect(firstFailure(jobs)).toEqual({ at: T0 + 10_000, count: 200_000 })
   })
 })
 
@@ -259,6 +286,13 @@ describe("isCached", () => {
 })
 
 describe("timeDomain", () => {
+  it("takes 200,000 jobs", () => {
+    const jobs = Array.from({ length: 200_000 }, (_, i) =>
+      bulkJob(i, { started_at: iso(i), finished_at: iso(i + 1) }),
+    )
+    expect(timeDomain(jobs, NOW)).toEqual({ start: T0, end: T0 + 200_000_000, span: 200_000_000 })
+  })
+
   it("runs from the first start to the last finish", () => {
     const domain = timeDomain([job(1, "a", [], 0, 5), job(2, "b", [], 2, 9)], NOW)
     expect(domain).toEqual({ start: T0, end: T0 + 9000, span: 9000 })
@@ -453,6 +487,14 @@ describe("formatWildcards", () => {
 })
 
 describe("axisTicks", () => {
+  it.each([2, 8])("caps the ticks at %i for a span from year 1 to 9999", (maxTicks) => {
+    const start = Date.parse("0001-01-01T00:00:00Z")
+    const end = Date.parse("9999-12-31T00:00:00Z")
+    const ticks = axisTicks({ start, end, span: end - start }, maxTicks)
+    expect(ticks.length).toBeLessThanOrEqual(maxTicks)
+    expect(ticks[1]!.label).toMatch(/^\d+ h$/)
+  })
+
   it("picks 5 minute steps for a 37 minute span", () => {
     const ticks = axisTicks({ start: 0, end: 37 * 60 * 1000, span: 37 * 60 * 1000 })
     expect(ticks[0]?.label).toBe("0 min")
@@ -537,6 +579,18 @@ describe("assignLanes", () => {
     expect(lanes.get(1)).toBe(0)
     expect(lanes.get(2)).toBe(1)
     expect(lanes.get(3)).toBe(0)
+  })
+  it("reuses the lowest free lane, not the one freed first", () => {
+    const { lanes } = assignLanes([at(1, 0, 20), at(2, 1, 10), at(3, 30, 40)], 0)
+    expect(lanes.get(3)).toBe(0)
+  })
+  it("gives 20,000 overlapping jobs their own lanes", () => {
+    const jobs = Array.from({ length: 20_000 }, (_, i) =>
+      bulkJob(i, { started_at: iso(i), finished_at: iso(100_000) }),
+    )
+    const { lanes, count } = assignLanes(jobs, 0)
+    expect(count).toBe(20_000)
+    expect(new Set(lanes.values()).size).toBe(20_000)
   })
   it("uses one lane when nothing overlaps", () => {
     expect(assignLanes([at(1, 0, 5), at(2, 5, 9)], 0).count).toBe(1)

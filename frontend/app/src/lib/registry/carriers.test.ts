@@ -232,6 +232,11 @@ describe("untrusted record values", () => {
     expect(cssColor("red".padEnd(65, " "))).toBeNull()
   })
 
+  it.each(["constructor", "__proto__"])("finds no token for a carrier named %s", (id) => {
+    expect(carrierColor(id, {}, false)).toBe(hashColor(id))
+    expect(carrierName(id, {})).toBe(displayName(id, "carrier"))
+  })
+
   it("names a carrier by its key when the facets hold a number", () => {
     const facets = { Foo: { color: 7, nice_name: 42 } } as unknown as Record<string, object>
     for (const rows of [undefined, table(["color", "nice_name"], ["Foo"], [[null, null]])]) {

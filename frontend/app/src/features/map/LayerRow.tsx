@@ -72,7 +72,7 @@ export function LayerRow({
     handle: grip,
     enabled: !!edit,
   })
-  const Icon = TYPE_ICONS[row.type] ?? Shapes
+  const Icon = Object.hasOwn(TYPE_ICONS, row.type) ? TYPE_ICONS[row.type]! : Shapes
   // Missing and changed rows use their mark, any other state is written out.
   const showState = !!row.stateText && row.status === "ok"
   const muted = row.hidden || row.status === "missing" || !!row.note

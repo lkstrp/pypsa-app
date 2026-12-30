@@ -1,13 +1,6 @@
 import { describe, expect, it } from "vitest"
 import "../kinds"
-import {
-  MIGRATORS,
-  decodeLayout,
-  encodeLayout,
-  parseLayout,
-  printLayout,
-  type TokenTable,
-} from "./codec"
+import { decodeLayout, encodeLayout, parseLayout, printLayout, type TokenTable } from "./codec"
 import { listTabs, type Layout } from "./model"
 
 const table: TokenTable = {
@@ -158,96 +151,38 @@ describe("codec v2", () => {
   })
 })
 
-it.each(Object.keys(MIGRATORS))("still reads a %s link", (version) => {
-  expect(parseLayout(`#${version}/map.a`, table)).toEqual({
-    layout: L(group(1, [["map", "a"]], 100)),
-    unresolved: [],
-    retired: false,
-  })
-})
+describe("layout link limits", () => {
+  const tabs = (from: number, n: number) =>
+    Array.from({ length: n }, (_, i) => `map.${from + i}`).join("~")
 
-describe("codec v1 links", () => {
-  const groupsOf = (hash: string) => {
+  it.each([
+    ["one group", `#v2/${tabs(0, 50)}`],
+    ["three groups", `#v2/${tabs(0, 20)},${tabs(20, 20)},${tabs(40, 10)}`],
+  ])("accepts 50 tabs in %s", (_n, hash) => {
     const r = parseLayout(hash, table)
-    if (!("layout" in r)) throw new Error(`did not parse: ${r.error}`)
-    return r.layout.groups.map((g) => ({
-      keys: g.tabs.map((t) => `${t.ref.kind}:${t.ref.id}`),
-      size: g.size,
-      active: g.active,
-    }))
-  }
-
-  it("decodes a single pane to one group", () => {
-    expect(groupsOf("#v1/map.a~net.b*")).toEqual([
-      { keys: ["map:a", "network:b"], size: 100, active: 1 },
-    ])
-  })
-
-  it("decodes each child of an h split to a group, with its size", () => {
-    expect(groupsOf("#v1/h(map.a:40,report.b:30,map.c)")).toEqual([
-      { keys: ["map:a"], size: 40, active: 0 },
-      { keys: ["report:b"], size: 30, active: 0 },
-      { keys: ["map:c"], size: 30, active: 0 },
-    ])
-  })
-
-  it("flattens a nested child into one group in reading order, showing its first pane's active tab", () => {
-    expect(groupsOf("#v1/h(v(map.a~net.b*,report.c)58,report.d)")).toEqual([
-      { keys: ["map:a", "network:b", "report:c"], size: 58, active: 1 },
-      { keys: ["report:d"], size: 42, active: 0 },
-    ])
-  })
-
-  it("decodes a v split to one group", () => {
-    expect(groupsOf("#v1/v(map.a,report.b,map.c)")).toEqual([
-      { keys: ["map:a", "report:b", "map:c"], size: 100, active: 0 },
-    ])
-  })
-
-  it("folds four panes into three groups instead of failing", () => {
-    expect(groupsOf("#v1/h(map.a,map.b,map.c,map.d)")).toEqual([
-      { keys: ["map:a"], size: 25, active: 0 },
-      { keys: ["map:b"], size: 25, active: 0 },
-      { keys: ["map:c", "map:d"], size: 50, active: 0 },
-    ])
-  })
-
-  it("closes a truncated run of closing brackets", () => {
-    const full = parseLayout("#v1/h(v(map.a,report.c)58,report.d)", table)
-    expect(parseLayout("#v1/h(v(map.a,report.c)58,report.d", table)).toEqual(full)
-    expect(parseLayout("#v1/h(v(map.a,report.c", table)).toHaveProperty("layout")
-  })
-
-  it("reports unresolved refs", () => {
-    const r = parseLayout("#v1/h(chart.q~map.bad,report.ok)", table)
-    expect("unresolved" in r && r.unresolved).toEqual([
-      { kind: "chart", id: "q" },
-      { kind: "map", id: "bad" },
-    ])
+    if (!("layout" in r)) throw new Error(r.error)
+    expect(listTabs(r.layout)).toHaveLength(50)
   })
 
   it.each([
-    ["extra closing bracket", "#v1/h(map.a,report.b))"],
-    ["empty pane", "#v1/h(map.a,,report.b)"],
-    ["trailing comma", "#v1/h(map.a,"],
-    ["empty split", "#v1/h()"],
-    ["empty input", "#v1/"],
-    ["bad size", "#v1/h(map.a:x,report.b)"],
-    ["zero size", "#v1/h(map.a:0,report.b)"],
-    ["sizes over 100", "#v1/h(map.a:70,report.b:50,map.c)"],
-    ["missing middle size", "#v1/h(map.a:30,report.b,map.c:20)"],
-    ["tab without dot", "#v1/map"],
-    ["two active marks", "#v1/map.a*~report.b*"],
-    ["unescaped paren in id", "#v1/map.a(b"],
-    ["size on root", "#v1/map.a:50"],
-    ["bad escape", "#v1/map.a%zz"],
-    ["trailing junk", "#v1/map.a)x"],
-  ])("rejects %s", (_n, str) => {
-    expect(parseLayout(str, table)).toHaveProperty("error")
+    ["one group", `#v2/${tabs(0, 51)}`],
+    ["three groups", `#v2/${tabs(0, 20)},${tabs(20, 20)},${tabs(40, 11)}`],
+    ["repeats of one tab", `#v2/${Array(51).fill("map.a").join("~")}`],
+  ])("refuses 51 tabs in %s", (_n, hash) => {
+    expect(parseLayout(hash, table)).toHaveProperty("error")
   })
 
-  it("rejects splits nested past any real layout instead of overflowing the stack", () => {
-    expect(parseLayout(`#v1/${"h(".repeat(20000)}map.a`, table)).toHaveProperty("error")
+  it("refuses a fragment over 8,192 characters", () => {
+    const hash = (length: number) => "#v2/map.".padEnd(length, "a")
+    expect(parseLayout(hash(8192), table)).toHaveProperty("layout")
+    expect(parseLayout(hash(8193), table)).toHaveProperty("error")
+  })
+
+  it.each([
+    ["a v1 link", "#v1/map.a"],
+    ["splits nested past any real layout", `#v1/${"h(".repeat(20000)}map.a`],
+  ])("refuses %s", (_n, hash) => {
+    expect(parseLayout(hash, table)).toHaveProperty("error")
   })
 })
 
@@ -279,11 +214,8 @@ describe("retired panels", () => {
     }
   }
 
-  it.each([
-    ["v2", "#v2/lib.:30,net.n1"],
-    ["v1", "#v1/h(lib.:30,net.n1:70)"],
-  ])("drops a %s group left empty and shares out its width", (_v, hash) => {
-    expect(read(hash)).toEqual({
+  it("drops a group left empty and shares out its width", () => {
+    expect(read("#v2/lib.:30,net.n1")).toEqual({
       retired: true,
       unresolved: [],
       groups: [{ tabs: ["network:n1"], active: 0, size: 100 }],

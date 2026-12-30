@@ -1,4 +1,4 @@
-/** Journey 7: Mod+Backslash on a single tab, edge drops up to the group cap and an old link. */
+/** Journey 7: Mod+Backslash on a single tab, edge drops up to the group cap. */
 import { randomUUID } from "node:crypto"
 import { expect, test, type Page } from "@playwright/test"
 
@@ -60,7 +60,7 @@ async function dragPillToRightEdge(page: Page, pill: string) {
   await page.mouse.move(stage.x + stage.width - 12, y, { steps: 10 })
 }
 
-test("edge drops open up to three groups, a narrow window folds them until widened, an old link opens as groups", async ({
+test("edge drops open up to three groups, a narrow window folds them until widened", async ({
   page,
   request,
 }) => {
@@ -132,13 +132,4 @@ test("edge drops open up to three groups, a narrow window folds them until widen
   // The cap follows the resize through an effect, so a restore would not show at once.
   await page.waitForTimeout(300)
   await expect(page.locator("[data-group-id]")).toHaveCount(2)
-
-  // An old #v1 link h(a, v(b, c)) opens as two groups, [a] and [b, c].
-  await page.setViewportSize({ width: 1920, height: 1000 })
-  await page.goto("about:blank")
-  await page.goto(`/projects/${projectId}#v1/h(report.${a},v(report.${b},report.${c}))`)
-  await expect(page.locator("[data-group-id]")).toHaveCount(2)
-  await expect
-    .poll(async () => await groups(page))
-    .toEqual([[`report:${a}`], [`report:${b}`, `report:${c}`]])
 })

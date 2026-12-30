@@ -155,17 +155,14 @@ function formatInput(string: string): string {
   return string.toLowerCase().replace(COUNT_SPACE_REGEXP, " ")
 }
 
+// Scoring cost is quadratic and labels are untrusted.
+const MAX_INPUT = 256
+const cut = (input: string) => input.slice(0, MAX_INPUT)
+
 export function commandScore(string: string, abbreviation: string, aliases: string[]): number {
   // Lower-casing on each recursive call dominated the cost in the original,
   // so both cases are passed down instead.
-  const haystack = aliases.length > 0 ? `${string} ${aliases.join(" ")}` : string
-  return commandScoreInner(
-    haystack,
-    abbreviation,
-    formatInput(haystack),
-    formatInput(abbreviation),
-    0,
-    0,
-    {},
-  )
+  const haystack = [string, ...aliases].map(cut).join(" ")
+  const query = cut(abbreviation)
+  return commandScoreInner(haystack, query, formatInput(haystack), formatInput(query), 0, 0, {})
 }

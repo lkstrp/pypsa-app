@@ -44,3 +44,10 @@ describe("LayerRow clock note", () => {
     expect(screen.queryByRole("img")).toBeNull()
   })
 })
+
+describe("LayerRow type icon", () => {
+  it.each(["constructor", "__proto__"])("draws the default icon for the type %s", (type) => {
+    const { container } = renderRow({ type })
+    expect(container.querySelector("svg.lucide-shapes")).not.toBeNull()
+  })
+})

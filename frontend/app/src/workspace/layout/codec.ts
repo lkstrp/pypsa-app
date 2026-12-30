@@ -1,6 +1,13 @@
 import { rendererOf, renderers } from "../registry"
-import { fromTree, type TreeNode, type TreePane } from "./legacy"
-import { MAX_GROUPS, normalize, type Layout, type SurfaceRef, type Tab } from "./model"
+import {
+  MAX_GROUPS,
+  MAX_TABS,
+  listTabs,
+  normalize,
+  type Layout,
+  type SurfaceRef,
+  type Tab,
+} from "./model"
 import { dropRetired, isRetired } from "./retired"
 
 /** Token table the parse and print core runs against. */
@@ -75,6 +82,9 @@ interface Parsed {
   unresolved: SurfaceRef[]
 }
 
+/** The longest layout fragment a link may carry. */
+const MAX_HASH_LENGTH = 8192
+
 /** One `tok.id` tab, with the registry deciding whether it resolves. */
 function parseRef(raw: string, table: TokenTable, unresolved: SurfaceRef[]): SurfaceRef {
   const dot = raw.indexOf(".")
@@ -117,12 +127,14 @@ function parseV2(body: string, table: TokenTable): Parsed {
   const segments = body.split(",")
   if (segments.length > MAX_GROUPS) fail(`More than ${MAX_GROUPS} groups`)
   const sizes: (number | undefined)[] = []
+  let count = 0
   const groups = segments.map((seg) => {
     const colon = seg.indexOf(":")
     sizes.push(colon < 0 ? undefined : parseSize(seg.slice(colon + 1)))
     const tabs: Tab[] = []
     let active = -1
     for (let raw of (colon < 0 ? seg : seg.slice(0, colon)).split("~")) {
+      if (++count > MAX_TABS) fail(`More than ${MAX_TABS} tabs`)
       if (raw.endsWith("*")) {
         if (active >= 0) fail("More than one active tab")
         active = tabs.length
@@ -137,101 +149,13 @@ function parseV2(body: string, table: TokenTable): Parsed {
   return { layout: normalize({ groups }), unresolved }
 }
 
-/** v1 trees nest at most this deep; the cap keeps recursion bounded. */
-const MAX_TREE_DEPTH = 8
-
-function parseV1(body: string, table: TokenTable): Parsed {
-  let pos = 0
-  const unresolved: SurfaceRef[] = []
-
-  const readSize = (): number => {
-    const start = pos
-    while (pos < body.length && body[pos] >= "0" && body[pos] <= "9") pos++
-    if (pos === start) fail(`Bad size at ${pos}`)
-    return parseSize(body.slice(start, pos))
-  }
-
-  const readTab = (): { ref: SurfaceRef; active: boolean } => {
-    const start = pos
-    while (pos < body.length && !"~,()*:".includes(body[pos])) pos++
-    if (body[pos] === "(") fail(`Unexpected "(" at ${pos}`)
-    const ref = parseRef(body.slice(start, pos), table, unresolved)
-    let active = false
-    if (body[pos] === "*") {
-      active = true
-      pos++
-    }
-    return { ref, active }
-  }
-
-  const readPane = (): TreePane => {
-    const tabs: Tab[] = []
-    let active = -1
-    for (;;) {
-      const t = readTab()
-      if (t.active) {
-        if (active >= 0) fail("More than one active tab")
-        active = tabs.length
-      }
-      tabs.push({ ref: t.ref, pinned: false, byAssistant: false })
-      if (body[pos] !== "~") break
-      pos++
-    }
-    return { type: "pane", id: "", tabs, active: Math.max(active, 0) }
-  }
-
-  const readNode = (depth = 0): { node: TreeNode; size?: number } => {
-    const c = body[pos]
-    if ((c === "h" || c === "v") && body[pos + 1] === "(") {
-      if (depth >= MAX_TREE_DEPTH) fail("Splits nested too deep")
-      pos += 2
-      const kids: { node: TreeNode; size?: number }[] = []
-      for (;;) {
-        kids.push(readNode(depth + 1))
-        if (body[pos] === ",") {
-          pos++
-          continue
-        }
-        if (body[pos] === ")") {
-          pos++
-          break
-        }
-        if (pos >= body.length) break // truncated closing brackets
-        fail(`Unexpected "${body[pos]}" at ${pos}`)
-      }
-      const sizes = resolveSizes(kids.map((k) => k.size))
-      const node: TreeNode = {
-        type: "split",
-        id: "",
-        dir: c,
-        children: kids.map((k, i) => ({ node: k.node, size: sizes[i] })),
-      }
-      const size = body[pos] >= "0" && body[pos] <= "9" ? readSize() : undefined
-      return { node, size }
-    }
-    const node = readPane()
-    const size = body[pos] === ":" ? (pos++, readSize()) : undefined
-    return { node, size }
-  }
-
-  const root = readNode()
-  if (pos < body.length) fail(`Unexpected "${body[pos]}" at ${pos}`)
-  if (root.size !== undefined) fail("A size needs a split to sit in")
-  return { layout: fromTree(root.node), unresolved }
-}
-
-type Migrator = (body: string, table: TokenTable) => Parsed
-
-/** One parser per version prefix. */
-export const MIGRATORS: Record<string, Migrator> = { v1: parseV1, v2: parseV2 }
-
 export function parseLayout(hash: string, table: TokenTable): DecodeResult {
+  if (hash.length > MAX_HASH_LENGTH) return { error: "Layout link too long" }
   const m = /^#?(v\d+)\/(.*)$/s.exec(hash)
   if (!m) return { error: "Not a layout link" }
-  const migrate = Object.hasOwn(MIGRATORS, m[1]) ? MIGRATORS[m[1]] : undefined
-  if (!migrate) return { error: `Unknown version "${m[1]}"` }
+  if (m[1] !== "v2") return { error: `Unknown version "${m[1]}"` }
   try {
-    const parsed = migrate(m[2], table)
+    const parsed = parseV2(m[2], table)
     const { layout, dropped } = dropRetired(parsed.layout)
     const unresolved = parsed.unresolved.filter((ref) => !isRetired(ref))
     return { layout, unresolved, retired: dropped }
@@ -251,12 +175,13 @@ function registryTable(projectId: string): TokenTable {
   }
 }
 
-/** Layout to its `#v2/...` hash, or null for an empty stage. */
+/** Layout to its `#v2/...` hash, or null for an empty stage or one with more tabs than a link may carry. */
 export function encodeLayout(layout: Layout): string | null {
+  if (listTabs(layout).length > MAX_TABS) return null
   return printLayout(layout, registryTable(""))
 }
 
-/** A `#v2/...` (or older `#v1/...`) hash to a layout. `projectId` is what the renderers' `decodeId` checks ids against. */
+/** A `#v2/...` hash to a layout, with ids checked against `projectId`. */
 export function decodeLayout(hash: string, projectId: string): DecodeResult {
   return parseLayout(hash, registryTable(projectId))
 }

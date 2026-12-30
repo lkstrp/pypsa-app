@@ -777,7 +777,7 @@ describe("persistence", () => {
   it("rejects malformed stored layouts", () => {
     const parsed = parseStored({
       projects: {
-        p1: { layout: { root: { type: "pane", tabs: "x" } }, viewState: 3 },
+        p1: { layout: { groups: [{ tabs: "x" }] }, viewState: 3 },
         p2: 7,
       },
     })

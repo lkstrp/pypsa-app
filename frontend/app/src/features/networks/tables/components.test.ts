@@ -19,6 +19,12 @@ describe("getComponentSpec", () => {
   })
 })
 
+describe("getComponentSpec with an inherited property name", () => {
+  it.each(["constructor", "__proto__"])("gives the unknown spec for %s", (name) => {
+    expect(getComponentSpec(name)).toEqual({ fieldGroups: {} })
+  })
+})
+
 describe("groupFields", () => {
   const spec = {
     fieldGroups: { Topology: ["bus0", "bus1"], Capacity: ["p_nom", "p_max"] },

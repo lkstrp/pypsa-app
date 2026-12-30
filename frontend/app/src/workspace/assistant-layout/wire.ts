@@ -15,9 +15,14 @@ export function descriptorOf(kind: string, id: string, projectId: string): TabDe
   return KINDS.compare.decodeId(id, projectId)
 }
 
+/** Longest tab id sent to the server. */
+const MAX_WIRE_ID = 1024
+
 export function toWireSurface(ref: M.SurfaceRef, projectId: string): StageSurface | null {
   const desc = descOf(ref, projectId)
-  return desc ? { kind: desc.kind, id: wireId(desc) } : null
+  if (!desc) return null
+  const id = wireId(desc)
+  return id.length > MAX_WIRE_ID ? null : { kind: desc.kind, id }
 }
 
 /** Goes through the renderer's descriptor and `refOf`, so paths come out encoded. */

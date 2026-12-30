@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { renderAppHook, stubFetch } from "@/test/query-harness"
 import type { RunDelivery, RunJob } from "@/lib/api/types"
 import { baseName } from "@/lib/file-kind"
+import { workdirPollInterval } from "@/lib/api/queries"
 import { useDataFiles } from "./data-card-model"
 
 const PID = "p1"
@@ -247,5 +248,52 @@ describe("useDataFiles when a cached current directory turns gone", () => {
     await result.current.qc.refetchQueries()
     await waitFor(() => expect(result.current.files[0].state).toBe("gone"))
     expect(result.current.files[0].current).toBe(false)
+  })
+})
+
+describe("useDataFiles with more directories than it reads", () => {
+  const paths = Array.from({ length: 100 }, (_, i) => `d${i}/x.csv`)
+  const filesRequests = (http: ReturnType<typeof stubFetch>) =>
+    http.requests.filter((r) => r.path.endsWith("/files"))
+
+  it("reads the first 30 directories in path order and leaves the rest unread", async () => {
+    const http = stubFetch()
+    http.route(`/api/v1/projects/${PID}/networks`, { data: [] })
+    http.route(`/api/v1/projects/${PID}/files`, () => dirListing("d", []))
+    const jobs = [job("FAILED", 7, ["d30/x.csv"])]
+    const { result } = renderAppHook(
+      () => ({
+        files: useDataFiles(PID, paths, { jobs, live: true, runId: "r1" }),
+        qc: useQueryClient(),
+      }),
+      { stub: http },
+    )
+    await waitFor(() => expect(result.current.files[29].state).toBe("missing"))
+    const asked = filesRequests(http).map((r) =>
+      new URL(r.url, "http://x").searchParams.get("path"),
+    )
+    expect(new Set(asked)).toEqual(new Set(paths.slice(0, 30).map((p) => p.split("/")[0])))
+    expect(result.current.files[30]).toEqual({
+      path: "d30/x.csv",
+      kind: "table",
+      state: null,
+      size: null,
+      producer: 7,
+      gist: "Table",
+      current: false,
+      directory: false,
+    })
+    const intervals = result.current.qc
+      .getQueryCache()
+      .getAll()
+      .flatMap((q) => q.observers.map((o) => o.options.refetchInterval))
+    expect(intervals.filter((i) => typeof i === "number")).toEqual(Array(30).fill(60_000))
+  })
+
+  it("polls a live run less often the more directories it reads", () => {
+    expect(workdirPollInterval(true, 1)).toBe(5000)
+    expect(workdirPollInterval(true, 10)).toBe(20_000)
+    expect(workdirPollInterval(true, 30)).toBe(60_000)
+    expect(workdirPollInterval(false, 30)).toBe(false)
   })
 })

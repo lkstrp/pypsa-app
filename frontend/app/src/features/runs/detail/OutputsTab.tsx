@@ -5,11 +5,17 @@ import { DetailSkeleton } from "@/components/skeletons"
 import { useRunJobs } from "@/lib/api/queries"
 import type { RunDelivery, RunJob } from "@/lib/api/types"
 import { DataCard } from "./DataCard"
-import { useDataFiles } from "./data-card-model"
+import { useDataFiles, useNetworkPaths } from "./data-card-model"
 import { buildRows, producedFiles } from "./timeline-model"
 
 /** A network before its listing says so: a .nc under a networks/ directory. */
 const looksLikeNetwork = (path: string) => path.endsWith(".nc") && path.includes("/networks/")
+
+/** Card order: networks first, then by path. */
+const inCardOrder = (paths: string[], networkPaths: ReadonlySet<string>) => {
+  const rank = (path: string) => Number(networkPaths.has(path) || looksLikeNetwork(path))
+  return paths.toSorted((a, b) => rank(b) - rank(a) || a.localeCompare(b))
+}
 
 /** The run's produced files from the job graph, last stage first, networks leading each stage. */
 export function OutputsTab({
@@ -28,7 +34,20 @@ export function OutputsTab({
   const { data, isPending } = useRunJobs(runId, live)
   const jobs: RunJob[] = useMemo(() => data?.jobs ?? [], [data])
   const stages = useMemo(() => producedFiles(jobs), [jobs])
-  const paths = useMemo(() => stages.flatMap((s) => s.paths.map((p) => p.path)), [stages])
+  const networkPaths = useNetworkPaths(projectId)
+  const ordered = useMemo(
+    () =>
+      stages.map((s) => ({
+        depth: s.depth,
+        paths: inCardOrder(
+          s.paths.map((p) => p.path),
+          networkPaths,
+        ),
+      })),
+    [stages, networkPaths],
+  )
+  // The hook reads only the first directories, so it gets the paths in card order.
+  const paths = useMemo(() => ordered.flatMap((s) => s.paths), [ordered])
   const files = useDataFiles(projectId, paths, { jobs, live, delivery, runId })
   const fileByPath = useMemo(() => new Map(files.map((f) => [f.path, f])), [files])
   const labels = useMemo(() => new Map(buildRows(jobs).map((r) => [r.depth, r.label])), [jobs])
@@ -53,15 +72,8 @@ export function OutputsTab({
   return (
     <ScrollArea className="h-full">
       <div className="flex flex-col gap-6 p-4">
-        {stages.map((stage) => {
-          const cards = stage.paths
-            .map((p) => fileByPath.get(p.path)!)
-            .sort(
-              (a, b) =>
-                Number(b.kind === "network" || looksLikeNetwork(b.path)) -
-                  Number(a.kind === "network" || looksLikeNetwork(a.path)) ||
-                a.path.localeCompare(b.path),
-            )
+        {ordered.map((stage) => {
+          const cards = stage.paths.map((path) => fileByPath.get(path)!)
           return (
             <section key={stage.depth}>
               <h3 className="mb-2 font-mono text-sm font-medium">{labels.get(stage.depth)}</h3>

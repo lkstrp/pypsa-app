@@ -1,6 +1,6 @@
 import type { BadgeVariant } from "@/components/ui/badge-variants"
 import type { RuleAggregate, RunJob } from "@/lib/api/types"
-import { parseServerDate } from "@/lib/format"
+import { formatEventValue, parseServerDate } from "@/lib/format"
 import { fileHref } from "@/lib/api/project-files"
 
 export interface TimelineRow {
@@ -23,12 +23,18 @@ const MIN_SPAN_MS = 1000
 
 /** The chart's time axis: first start to last finish (to `now` while a job runs), at least one second wide. */
 export function timeDomain(jobs: RunJob[], now: number): TimeDomain {
-  const starts = jobs.map((job) => ms(job.started_at)).filter((t): t is number => t !== null)
-  if (starts.length === 0) return { start: now, end: now + MIN_SPAN_MS, span: MIN_SPAN_MS }
-  const finishes = jobs.map((job) => ms(job.finished_at)).filter((t): t is number => t !== null)
-  const anyRunning = jobs.some((job) => job.status === "RUNNING")
-  const start = Math.min(...starts)
-  const rawEnd = anyRunning ? now : finishes.length > 0 ? Math.max(...finishes) : now
+  let start = Infinity
+  let lastFinish = -Infinity
+  let anyRunning = false
+  for (const job of jobs) {
+    const startedAt = ms(job.started_at)
+    if (startedAt !== null && startedAt < start) start = startedAt
+    const finishedAt = ms(job.finished_at)
+    if (finishedAt !== null && finishedAt > lastFinish) lastFinish = finishedAt
+    if (job.status === "RUNNING") anyRunning = true
+  }
+  if (start === Infinity) return { start: now, end: now + MIN_SPAN_MS, span: MIN_SPAN_MS }
+  const rawEnd = anyRunning || lastFinish === -Infinity ? now : lastFinish
   const end = Math.max(rawEnd, start + MIN_SPAN_MS)
   return { start, end, span: end - start }
 }
@@ -69,20 +75,35 @@ export function jobDepths(jobs: RunJob[]): Map<number, number> {
   const byId = new Map(jobs.map((job) => [job.snakemake_job_id, job]))
   const depths = new Map<number, number>()
   const visiting = new Set<number>()
-  const depthOf = (id: number): number => {
-    const known = depths.get(id)
-    if (known !== undefined) return known
-    if (visiting.has(id)) return 0
+  // An explicit stack, so a long upstream chain cannot overflow the call stack.
+  const stack: { id: number; next: number; depth: number }[] = []
+  const enter = (id: number) => {
     visiting.add(id)
-    let depth = 0
-    for (const up of byId.get(id)?.upstream ?? []) {
-      if (byId.has(up)) depth = Math.max(depth, depthOf(up) + 1)
-    }
-    visiting.delete(id)
-    depths.set(id, depth)
-    return depth
+    stack.push({ id, next: 0, depth: 0 })
   }
-  for (const job of jobs) depthOf(job.snakemake_job_id)
+  for (const job of jobs) {
+    if (!depths.has(job.snakemake_job_id)) enter(job.snakemake_job_id)
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1]!
+      const upstream = byId.get(frame.id)?.upstream ?? []
+      if (frame.next === upstream.length) {
+        stack.pop()
+        visiting.delete(frame.id)
+        depths.set(frame.id, frame.depth)
+        continue
+      }
+      const up = upstream[frame.next]!
+      const known = depths.get(up)
+      if (byId.has(up) && known === undefined && !visiting.has(up)) {
+        // `next` stays, so this upstream is read again once its depth is known.
+        enter(up)
+        continue
+      }
+      // An upstream still being walked closes a cycle and counts as depth 0.
+      if (byId.has(up)) frame.depth = Math.max(frame.depth, (known ?? 0) + 1)
+      frame.next++
+    }
+  }
   return depths
 }
 
@@ -159,6 +180,42 @@ export function buildRows(jobs: RunJob[]): TimelineRow[] {
     })
 }
 
+function minHeap<T>(key: (item: T) => number) {
+  const items: T[] = []
+  const less = (a: number, b: number) => key(items[a]!) < key(items[b]!)
+  const swap = (a: number, b: number) => {
+    ;[items[a], items[b]] = [items[b]!, items[a]!]
+  }
+  return {
+    peek: (): T | undefined => items[0],
+    push(item: T) {
+      let i = items.push(item) - 1
+      while (i > 0) {
+        const parent = (i - 1) >> 1
+        if (!less(i, parent)) break
+        swap(i, parent)
+        i = parent
+      }
+    },
+    pop(): T | undefined {
+      const top = items[0]
+      const last = items.pop()
+      if (items.length === 0) return top
+      items[0] = last!
+      let i = 0
+      for (;;) {
+        let least = i
+        for (const child of [2 * i + 1, 2 * i + 2]) {
+          if (child < items.length && less(child, least)) least = child
+        }
+        if (least === i) return top
+        swap(i, least)
+        i = least
+      }
+    },
+  }
+}
+
 /**
  * Greedy lane per job so jobs overlapping in time never share a lane. Jobs without a start get no lane.
  * Pass the jobs in start order (as `buildRows` returns them).
@@ -168,17 +225,20 @@ export function assignLanes(
   now: number,
 ): { lanes: Map<number, number>; count: number } {
   const lanes = new Map<number, number>()
-  const laneEnds: number[] = []
+  const busy = minHeap<{ end: number; lane: number }>((entry) => entry.end)
+  const free = minHeap<number>((lane) => lane)
+  let count = 0
   for (const job of jobs) {
     const start = ms(job.started_at)
     if (start === null) continue
     const end = Math.max(job.finished_at ? (ms(job.finished_at) ?? now) : now, start)
-    let lane = laneEnds.findIndex((laneEnd) => laneEnd <= start)
-    if (lane === -1) lane = laneEnds.length
-    laneEnds[lane] = end
+    // Jobs arrive in start order, so a lane that is free now stays free for every later job.
+    while ((busy.peek()?.end ?? Infinity) <= start) free.push(busy.pop()!.lane)
+    const lane = free.pop() ?? count++
+    busy.push({ end, lane })
     lanes.set(job.snakemake_job_id, lane)
   }
-  return { lanes, count: Math.max(1, laneEnds.length) }
+  return { lanes, count: Math.max(1, count) }
 }
 
 /** Height (px) of one lane, one per parallel job, the same in every row. */
@@ -258,11 +318,15 @@ export function neighbours(
 
 /** The earliest failed finish (epoch ms) and the number of failed jobs. */
 export function firstFailure(jobs: RunJob[]): { at: number; count: number } | null {
-  const failed = jobs.filter((job) => job.status === "FAILED")
-  if (failed.length === 0) return null
-  const times = failed.map((job) => ms(job.finished_at)).filter((t): t is number => t !== null)
-  if (times.length === 0) return null
-  return { at: Math.min(...times), count: failed.length }
+  let count = 0
+  let at = Infinity
+  for (const job of jobs) {
+    if (job.status !== "FAILED") continue
+    count++
+    const finishedAt = ms(job.finished_at)
+    if (finishedAt !== null && finishedAt < at) at = finishedAt
+  }
+  return at === Infinity ? null : { at, count }
 }
 
 /** Approximate glyph width (px) of the 11px axis font. */
@@ -378,7 +442,7 @@ export function formatWildcards(
   if (!wildcards) return null
   const entries = Object.entries(wildcards)
   if (entries.length === 0) return null
-  return entries.map(([k, v]) => `${k}=${String(v)}`).join(", ")
+  return entries.map(([k, v]) => `${formatEventValue(k)}=${formatEventValue(v)}`).join(", ")
 }
 
 interface AxisStep {
@@ -420,9 +484,13 @@ export function axisTicks(
   maxTicks = MAX_TICKS,
 ): { percent: number; label: string }[] {
   const spanSeconds = domain.span / 1000
-  const step =
-    AXIS_STEPS.find((candidate) => Math.floor(spanSeconds / candidate.seconds) <= maxTicks) ??
-    AXIS_STEPS[AXIS_STEPS.length - 1]!
+  let step = AXIS_STEPS.find((candidate) => Math.floor(spanSeconds / candidate.seconds) <= maxTicks)
+  if (!step) {
+    // Multiples of the last step, so a span of any length draws at most `maxTicks` ticks.
+    const last = AXIS_STEPS[AXIS_STEPS.length - 1]!
+    const factor = Math.ceil(spanSeconds / 86400 / (maxTicks - 1))
+    step = { ...last, seconds: last.seconds * factor, amount: last.amount * factor }
+  }
 
   const ticks: { percent: number; label: string }[] = []
   const count = Math.floor(spanSeconds / step.seconds)

@@ -35,6 +35,8 @@ describe("assistantStatus", () => {
     ["list_networks", "reading the project"],
     ["write_file", "editing files"],
     ["something_else", "working"],
+    ["constructor", "working"],
+    ["__proto__", "working"],
   ])("names the running tool %s", (name, phrase) => {
     expect(assistantStatus({ ...base, messages: streaming(toolCall("t1", name)) })).toEqual({
       phrase,

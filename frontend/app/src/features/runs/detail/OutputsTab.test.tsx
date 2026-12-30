@@ -1,5 +1,5 @@
 /** The outputs tab: the files a run produced, by stage. */
-import { screen, within } from "@testing-library/react"
+import { screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 import {
   PROJECT_ID,
@@ -170,5 +170,34 @@ describe("RunPage outputs tab", () => {
     await userEvent.click(screen.getByRole("tab", { name: /outputs/i }))
     expect(await screen.findByText("not produced")).toBeInTheDocument()
     expect(screen.queryByText(/page not found/i)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    { known: "by its directory", path: "zz/networks/base.nc", listed: [] },
+    { known: "only from the listing", path: "zz/solved.nc", listed: ["zz/solved.nc"] },
+  ])("reads the directory of a network known $known when it sorts last", async (row) => {
+    const outputs = [...Array.from({ length: 40 }, (_, i) => `results/d${i}/x.csv`), row.path]
+    await openOutputs(() => {
+      http.route(`/api/v1/runs/${RUN_ID}/jobs`, () => ({
+        jobs: [job(1, "solve", [], [], outputs)],
+        rules: [],
+        rulegraph: null,
+      }))
+      http.route(`/api/v1/projects/${PROJECT_ID}/networks`, {
+        data: row.listed.map((path) => ({
+          path,
+          name: "Solved",
+          state: "ready" as const,
+          origin: "workflow" as const,
+          run_id: RUN_ID,
+          version: "v1",
+        })),
+      })
+    })
+    const asked = () =>
+      http.requests
+        .filter((r) => r.path.endsWith("/files"))
+        .map((r) => new URL(r.url, "http://x").searchParams.get("path"))
+    await waitFor(() => expect(asked()).toContain(row.path.split("/").slice(0, -1).join("/")))
   })
 })

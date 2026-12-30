@@ -182,7 +182,7 @@ const COMPONENT_REGISTRY: Record<string, ComponentSpec> = {
 
 /** Spec for a component name, with a generic fallback for unknown types. */
 export function getComponentSpec(name: string): ComponentSpec {
-  return COMPONENT_REGISTRY[name] ?? UNKNOWN_SPEC
+  return Object.hasOwn(COMPONENT_REGISTRY, name) ? COMPONENT_REGISTRY[name]! : UNKNOWN_SPEC
 }
 
 /**

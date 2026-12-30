@@ -83,17 +83,17 @@ export function JobPeek({
       <div className="flex shrink-0 items-center gap-2 px-3 py-1.5 text-xs">
         <RunStatusBadge status={job.status} />
         <span className="font-mono font-medium">{job.rule}</span>
-        {wildcards && <span className="font-mono text-muted-foreground">{wildcards}</span>}
+        {wildcards && <span className="truncate font-mono text-muted-foreground">{wildcards}</span>}
         {facts.map(
           (fact) =>
             fact.text && (
-              <span key={fact.key} className="tabular-nums">
+              <span key={fact.key} className="shrink-0 tabular-nums">
                 {fact.text}
               </span>
             ),
         )}
         {isCached(job) && <span className="text-muted-foreground">cached</span>}
-        <span className="ml-auto flex items-center gap-1">
+        <span className="ml-auto flex shrink-0 items-center gap-1">
           <Button variant="outline" size="xs" className="max-md:min-h-11" onClick={onDetails}>
             Details
           </Button>

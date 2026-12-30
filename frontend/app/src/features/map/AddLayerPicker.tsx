@@ -167,8 +167,10 @@ export function AddLayerPicker({
               <CommandGroup key={group.value} heading={group.value} items={group.items}>
                 {group.items.map((entry) => {
                   // A network entry shows the explorer's network icon, whatever layer type it opens as.
-                  const Icon =
-                    entry.source.kind === "network" ? PypsaIcon : (TYPE_ICONS[entry.type] ?? Shapes)
+                  const typeIcon = Object.hasOwn(TYPE_ICONS, entry.type)
+                    ? TYPE_ICONS[entry.type]!
+                    : Shapes
+                  const Icon = entry.source.kind === "network" ? PypsaIcon : typeIcon
                   return (
                     <CommandItem
                       key={`${entry.source.kind}:${entry.source.path}`}

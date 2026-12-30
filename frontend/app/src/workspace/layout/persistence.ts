@@ -9,12 +9,12 @@ import {
 } from "../kinds"
 import { rendererOf } from "../registry"
 import type { TabState } from "../types"
-import { fromTree, parseStoredTree } from "./legacy"
-import { isString, parseTab } from "./parse-tab"
 import {
   EMPTY_LAYOUT,
+  MAX_TABS,
   RECENT_CAP,
   normalize,
+  refKey,
   type Group,
   type Layout,
   type SurfaceRef,
@@ -30,11 +30,23 @@ export interface StoredProject {
   recent: SurfaceRef[]
 }
 
+const isString = (v: unknown): v is string => typeof v === "string" && v !== ""
+
+function parseTab(raw: unknown): Tab | null {
+  if (!isRecord(raw) || !isRecord(raw.ref)) return null
+  const { kind, id } = raw.ref
+  if (!isString(kind) || typeof id !== "string") return null
+  return {
+    ref: { kind, id },
+    pinned: raw.pinned === true,
+    byAssistant: raw.byAssistant === true,
+  }
+}
+
 function parseGroup(raw: unknown): Group | null {
   if (!isRecord(raw) || !Array.isArray(raw.tabs)) return null
   const tabs = raw.tabs.map(parseTab)
   if (tabs.some((t) => t === null)) return null
-  // A group without a size is a malformed layout, as in the legacy tree parser.
   if (typeof raw.size !== "number" || !Number.isFinite(raw.size)) return null
   return {
     id: "",
@@ -44,16 +56,27 @@ function parseGroup(raw: unknown): Group | null {
   }
 }
 
-/** A stored layout (groups, or a legacy tree), or the empty one when it is malformed. */
+/** The first `MAX_TABS` distinct tabs in reading order, leaving later groups empty. */
+function capTabs(groups: Group[]): Group[] {
+  const seen = new Set<string>()
+  return groups.map((g) => ({
+    ...g,
+    tabs: g.tabs.filter((t) => {
+      const key = refKey(t.ref)
+      if (seen.has(key) || seen.size >= MAX_TABS) return false
+      seen.add(key)
+      return true
+    }),
+  }))
+}
+
+/** A stored layout, or the empty one when it is malformed. */
 function parseStoredLayout(raw: unknown): Layout {
-  if (!isRecord(raw)) return EMPTY_LAYOUT
-  if (Array.isArray(raw.groups)) {
-    const groups = raw.groups.map(parseGroup)
-    if (groups.some((g) => g === null)) return EMPTY_LAYOUT
-    return normalize({ groups: groups as Group[] })
-  }
-  const tree = parseStoredTree(raw.root)
-  return tree ? fromTree(tree) : EMPTY_LAYOUT
+  if (!isRecord(raw) || !Array.isArray(raw.groups)) return EMPTY_LAYOUT
+  const groups = raw.groups.map(parseGroup)
+  if (groups.some((g) => g === null)) return EMPTY_LAYOUT
+  // `normalize` cannot size more than 100 groups, so tabs are cut first.
+  return normalize({ groups: capTabs(groups as Group[]) })
 }
 
 /** Declared fields only, string values through `normalizeField`, so defaults and empties fall out. */

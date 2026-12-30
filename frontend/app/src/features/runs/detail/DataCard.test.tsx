@@ -55,6 +55,16 @@ describe("DataCard", () => {
     expect(screen.getByText("not produced")).toBeInTheDocument()
   })
 
+  it("draws an empty slot for a file whose directory was not read", () => {
+    mount(file({ state: null, size: null }), () => {})
+    expect(screen.getByText("costs.csv")).toBeInTheDocument()
+    expect(screen.getByText("job 3")).toBeInTheDocument()
+    expect(
+      screen.queryByText(/not produced|pending|missing|no longer kept/),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole("link")).not.toBeInTheDocument()
+  })
+
   it("says no longer kept for a dropped run version, and links the current file", () => {
     mount(file({ state: "gone", size: null }))
     expect(screen.getByText("no longer kept")).toBeInTheDocument()

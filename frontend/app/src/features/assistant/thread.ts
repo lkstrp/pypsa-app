@@ -29,8 +29,10 @@ export function assistantStatus(input: {
   const live = liveReply(messages)
   if (live) {
     const running = live.parts.parts?.findLast((p) => p.type === "tool-call" && !p.summary)
-    const phrase =
-      running?.type === "tool-call" ? (TOOL_PHRASES[running.name] ?? "working") : "thinking"
+    let phrase = "thinking"
+    if (running?.type === "tool-call") {
+      phrase = Object.hasOwn(TOOL_PHRASES, running.name) ? TOOL_PHRASES[running.name]! : "working"
+    }
     return { phrase, busy: true }
   }
   if (openBatch(messages, batchStates(messages))) return { phrase: WAITING_PHRASE, busy: false }

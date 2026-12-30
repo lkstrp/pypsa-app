@@ -87,10 +87,9 @@ const TOKENS_LOWER = new Map(
 
 /** The token for an id: exact, then case-insensitive, then through the alias table. */
 function tokenFor(id: string): CarrierToken | undefined {
-  const exact = CARRIER_TOKENS[id]
-  if (exact) return exact
+  if (Object.hasOwn(CARRIER_TOKENS, id)) return CARRIER_TOKENS[id]
   const lower = id.toLowerCase()
-  const alias = CARRIER_ALIASES[lower]
+  const alias = Object.hasOwn(CARRIER_ALIASES, lower) ? CARRIER_ALIASES[lower] : undefined
   return TOKENS_LOWER.get(lower) ?? (alias ? CARRIER_TOKENS[alias] : undefined)
 }
 

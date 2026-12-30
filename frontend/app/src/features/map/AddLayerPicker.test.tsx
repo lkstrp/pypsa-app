@@ -12,6 +12,7 @@ import {
   type FetchStub,
 } from "@/test/query-harness"
 import { useMapDocStore } from "./doc"
+import { LAYER_TYPES } from "./layers/registry"
 import LayersView from "./LayersView"
 import { InMapTab, activeLayer, seedMapTab } from "@/test/fixtures/map/tab-fixture"
 import { useMapUiStore } from "./ui"
@@ -96,6 +97,15 @@ describe("AddLayerPicker", () => {
     expect(activeLayer()).toBe(added.id)
     expect(ui().sheet).toBe(true)
     expect(ui().picker).toBeNull()
+  })
+
+  it.each(["constructor", "__proto__"])("draws the default icon for the type %s", async (type) => {
+    const inferType = vi.spyOn(LAYER_TYPES, "inferType").mockReturnValue(type)
+    setup([])
+    await openAdd()
+    const option = (await screen.findByText("cf.tif")).closest('[role="option"]')!
+    expect(option.querySelector("svg.lucide-shapes")).not.toBeNull()
+    inferType.mockRestore()
   })
 
   it("starts a geometry layer on the form its file draws", async () => {

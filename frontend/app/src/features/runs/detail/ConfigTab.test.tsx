@@ -145,7 +145,10 @@ describe("RunPage config tab", () => {
       runsList: [
         summary({ id: RUN_ID }), // the current run, never offered against itself
         summary({ id: OTHER_ID }), // a candidate
-        summary({ id: "33333333-3333-3333-3333-333333333333", has_config_snapshot: false }),
+        summary({
+          id: "33333333-3333-3333-3333-333333333333",
+          has_config_snapshot: false,
+        }),
         summary({ id: "44444444-4444-4444-4444-444444444444" }), // another candidate
       ],
     })
@@ -210,5 +213,39 @@ describe("RunPage config tab", () => {
     await userEvent.click(screen.getByRole("button", { name: /single file/i }))
     expect(await screen.findByTestId("config-file")).toHaveTextContent("co2limit")
     expect(screen.queryByText(/compared run has no config snapshot/i)).not.toBeInTheDocument()
+  })
+
+  const yaml = (lines: number, key: string) =>
+    Array.from({ length: lines }, (_, i) => `${key}${i}: 1\n`).join("")
+
+  const compareSetup = (currentLines: number) =>
+    setup({
+      runOverrides: { status: "COMPLETED" },
+      config: yaml(currentLines, "current"),
+      otherConfigs: { [OTHER_ID]: yaml(3000, "compared") },
+      runsList: [summary({ id: RUN_ID }), summary({ id: OTHER_ID })],
+      scratch: { config: { compareId: OTHER_ID } },
+    })
+
+  it("diffs two snapshots of 6,000 lines together", async () => {
+    compareSetup(3000)
+    await openConfigTab()
+
+    expect(await screen.findByTestId("config-diff")).toBeInTheDocument()
+    expect(screen.queryByText("Too large to compare")).not.toBeInTheDocument()
+  })
+
+  it("shows both raw files in place of a diff above 6,000 lines together", async () => {
+    compareSetup(3001)
+    await openConfigTab()
+
+    expect(await screen.findByText("Too large to compare")).toBeInTheDocument()
+    expect(screen.getByText("More than 6,000 lines in total.")).toBeInTheDocument()
+    expect(screen.queryByTestId("config-diff")).not.toBeInTheDocument()
+    const [left, right] = screen.getAllByTestId("config-file")
+    expect(left).toHaveAttribute("data-name", expect.stringContaining("22222222"))
+    expect(left).toHaveTextContent("compared2999")
+    expect(right).toHaveTextContent("current3000")
+    expect(screen.getByRole("button", { name: /single file/i })).toBeInTheDocument()
   })
 })

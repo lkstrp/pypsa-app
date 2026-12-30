@@ -406,14 +406,17 @@ describe("workspace page routing", () => {
     await waitFor(() => expect(stageKeys()).toHaveLength(2))
   })
 
-  it("leaves the stage alone and toasts on a malformed layout link", async () => {
+  it.each([
+    ["a malformed", "#v2/h((("],
+    ["a v1", "#v1/h(net.n2:40,net.n1)"],
+  ])("leaves the stage alone and toasts on %s layout link", async (_n, link) => {
     const router = renderAt("/projects/A/networks/n1")
     await within(editorTabStrip()).findByRole("tab")
     await waitFor(() => expect(router.state.location.hash).toMatch(/^#v2\//))
     const before = stageKeys()
 
     await act(async () => {
-      await router.navigate("/projects/A#v1/h(((")
+      await router.navigate(`/projects/A${link}`)
     })
 
     await waitFor(() =>
@@ -421,7 +424,7 @@ describe("workspace page routing", () => {
     )
     expect(stageKeys()).toEqual(before)
     // The unreadable address is not overwritten by the layout that is still showing.
-    expect(router.state.location.hash).toBe("#v1/h(((")
+    expect(router.state.location.hash).toBe(link)
   })
 
   it("asks before a layout link closes a dirty tab, keeping stage and address meanwhile", async () => {
@@ -555,11 +558,8 @@ describe("links naming the retired panels", () => {
     return pathname + hash
   }
 
-  it.each([
-    ["v2", "#v2/lib.:30,net.n1"],
-    ["v1", "#v1/h(lib.:30,net.n1:70)"],
-  ])("opens the Explorer and applies the rest of a %s link", async (_v, hash) => {
-    const router = renderAt(`/projects/A${hash}`)
+  it("opens the Explorer and applies the rest of a link", async () => {
+    const router = renderAt("/projects/A#v2/lib.:30,net.n1")
     await waitFor(() => expect(address(router)).toBe("/projects/A#v2/net.n1"))
     expect(view()).toBe("explorer")
     expect(activeSlice(useLayoutStore.getState())!.history.present.groups).toHaveLength(1)
