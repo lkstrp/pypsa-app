@@ -7,6 +7,7 @@ tree the module isn't allowed to mutate.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import uuid
@@ -726,7 +727,8 @@ def test_snapshot_fetches_a_dangling_store_link_first(
     project: tuple[Project, Path],
 ) -> None:
     proj, wd = project
-    stored = Path(tier_root(str(store_dir()))) / "objects" / "ab" / "abcd"
+    digest = hashlib.sha256(b"fetched\n").hexdigest()
+    stored = Path(tier_root(str(store_dir()))) / "objects" / digest[:2] / digest
     (wd / "big.csv").symlink_to(stored)
 
     def fetch(_digest: str, _size: int | None) -> Path:

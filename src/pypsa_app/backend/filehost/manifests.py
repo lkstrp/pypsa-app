@@ -78,6 +78,7 @@ def _source_json(source: BlobSource | WorkdirRef) -> dict[str, Any]:
         "i": source.ino,
         "n": source.size,
         "m": source.mtime_ns,
+        "c": source.ctime_ns,
         "d": source.digest,
     }
 
@@ -90,6 +91,7 @@ def _source_from_json(data: dict[str, Any]) -> BlobSource | WorkdirRef:
         ino=data["i"],
         size=data["n"],
         mtime_ns=data["m"],
+        ctime_ns=data["c"],
         digest=data["d"],
     )
 

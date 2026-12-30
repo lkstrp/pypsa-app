@@ -21,6 +21,7 @@ from ._rules import (
     climbs_after_name,
     holds_excluded,
     is_excluded,
+    is_hash,
     left_out,
     link_destination,
     matches_any,
@@ -42,6 +43,8 @@ _OPEN_DIR = os.O_RDONLY | os.O_DIRECTORY
 _CHUNK = 1 << 20
 # The mode a link into the tier reports: the blob is shared, so it carries none.
 LINK_MODE = 0o644
+# Inode, size, mtime and digest, to which a tier link's entry adds the mode.
+_FILE_ENTRY = 4
 _LINK_ENTRY = 5
 # The kernel's own limit on links followed in one lookup.
 _MAX_HOPS = 40
@@ -88,14 +91,32 @@ def _hash_walked(file: BinaryIO, _rel: str) -> str:
 
 
 def tier_object(tier: Path, digest: str) -> Path:
+    """Return the tier path of a blob, `ValueError` for a malformed digest."""
+    if not is_hash(digest):
+        msg = f"not a sha256 digest: {digest!r}"
+        raise ValueError(msg)
     return tier / "objects" / digest[:2] / digest
 
 
+def _well_formed(entries: Any) -> dict[str, list[Any]]:
+    """Return the entries holding a real digest, since a run may write the state."""
+    return {
+        path: entry
+        for path, entry in dict(entries).items()
+        if isinstance(entry, list)
+        and len(entry) >= _FILE_ENTRY
+        and is_hash(entry[_FILE_ENTRY - 1])
+    }
+
+
 def load_state(workdir: Path) -> tuple[int, dict[str, list[Any]]]:
-    """Load the saved `(written_ns, entries)`, empty when absent or unreadable."""
+    """Load the saved `(written_ns, entries)`, empty when absent or unreadable.
+
+    An entry with a malformed digest is left out.
+    """
     try:
         state = json.loads((workdir / WALK_STATE).read_text())
-        return int(state["written_ns"]), dict(state["entries"])
+        return int(state["written_ns"]), _well_formed(state["entries"])
     except (OSError, ValueError, KeyError, TypeError):
         return 0, {}
 
@@ -140,11 +161,12 @@ def fs_now_ns(workdir: Path) -> int:
         Path(name).unlink(missing_ok=True)
 
 
-def _tier_digest(target: Path, objects: Path) -> str | None:
+def tier_digest(target: Path, objects: Path) -> str | None:
     """Return the hash a target `<tier>/objects/<aa>/<hash>` names, else None."""
-    if target.parent.parent != objects or target.parent.name != target.name[:2]:
+    name = target.name
+    if target.parent.parent != objects or target.parent.name != name[:2]:
         return None
-    return target.name
+    return name if is_hash(name) else None
 
 
 def walk(
@@ -250,7 +272,7 @@ def _load_live(workdir: Path) -> tuple[int, dict[str, list[Any]]]:
             open_regular(name, dir_fd=state) as f,
         ):
             saved = json.load(f)
-        return int(saved["written_ns"]), dict(saved["entries"])
+        return int(saved["written_ns"]), _well_formed(saved["entries"])
     except (OSError, ValueError, KeyError, TypeError):
         return 0, {}
 
@@ -358,7 +380,7 @@ def _scan_tree(  # noqa: PLR0915 its closures share the lists
             skipped.append(Skipped(rel, "outside_root"))
             return
         target = _lexical_target(workdir / rel, raw_target)
-        digest = _tier_digest(target, objects)
+        digest = tier_digest(target, objects)
         if digest is not None:
             matching = (c[rel] for _, c in caches if c.get(rel, [])[3:4] == [digest])
             known = next(matching, None)
@@ -515,7 +537,7 @@ def _is_tier_link(path: Path, root: str, objects: Path) -> bool:
     return (
         text is not None
         and _under(str(path), root) is not None
-        and _tier_digest(_lexical_target(path, text), objects) is not None
+        and tier_digest(_lexical_target(path, text), objects) is not None
     )
 
 
@@ -546,7 +568,7 @@ def _ends_in_tier(path: Path, objects: Path) -> bool:
             path = _lexical_target(path, text)
         except OSError:
             return False
-        if _tier_digest(path, objects) is not None:
+        if tier_digest(path, objects) is not None:
             return True
     return False
 

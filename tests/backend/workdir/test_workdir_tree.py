@@ -625,6 +625,56 @@ def test_a_directory_archive_walk_fetches_and_keeps_a_dangling_tier_link(
     ]
 
 
+@pytest.fixture
+def no_fetch():
+    """Fail the test when a tier blob is fetched."""
+    from pypsa_app.backend.services.projects.publish import fetch_into_tier
+
+    tree.register_tier_fetcher(lambda *_: pytest.fail("fetched a non-digest"))
+    yield
+    tree.register_tier_fetcher(fetch_into_tier)
+
+
+_MISNAMED = {
+    "host": "ev/evil.example#",
+    "short": "aa/" + "a" * 63,
+    "wrong-shard": "bb/" + "a" * 64,
+}
+
+
+@pytest.mark.parametrize("target", _MISNAMED.values(), ids=_MISNAMED)
+@pytest.mark.parametrize("link", [Path.symlink_to, None], ids=["real", "pseudo"])
+def test_a_dangling_tier_link_not_named_by_a_digest_is_no_blob(
+    lazy_world, no_fetch, target: str, link
+) -> None:
+    project, _hub = lazy_world
+    absolute = Path(tier_root(str(store_dir()))) / "objects" / target
+    if link is None:
+        pseudo_link(project, "results/bad.nc", str(absolute))
+    else:
+        link(project_dir(project) / "results/bad.nc", absolute)
+
+    for fetch in (True, False):
+        with pytest.raises((ForbiddenError, NotFoundError)):
+            resolve_visible(project, "results/bad.nc", must_exist=True, fetch=fetch)
+    walked = [rel for rel, _ in tree.walk_visible(project, "results", fetch=False)]
+    assert walked == ["big.nc"]
+
+
+def test_a_link_to_a_folder_of_tier_blobs_is_refused(lazy_world) -> None:
+    project, _hub = lazy_world
+    objects = Path(tier_root(str(store_dir()))) / "objects"
+    (objects / "aa").mkdir(parents=True, exist_ok=True)
+    (objects / "aa" / ("a" * 64)).write_bytes(b"of another project")
+    root = project_dir(project)
+    (root / "shard").symlink_to(objects / "aa")
+    (root / "all").symlink_to(objects)
+
+    for rel in ("shard", "all"):
+        with pytest.raises(ForbiddenError):
+            list_workdir(project, rel)
+
+
 def test_the_network_sniff_fetches_a_dangling_tier_link(lazy_world) -> None:
     from pypsa_app.backend.services.networks import reconcile
     from pypsa_app.backend.workdir.networks import scan_networks

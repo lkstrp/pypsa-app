@@ -6,7 +6,8 @@ import json
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
-from datetime import timedelta
+from datetime import datetime, timedelta
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import boto3
@@ -16,14 +17,31 @@ from botocore.exceptions import ClientError
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from limits.aio.storage import MemoryStorage
-from sqlalchemy import event, false, select
+from sqlalchemy import event, false, select, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import ORMExecuteState, Session
 
 from pypsa_app.backend import settings as settings_module
 from pypsa_app.backend.api.ratelimit import build_rate_limiter
-from pypsa_app.backend.bucket.client import Bucket
+from pypsa_app.backend.api.routes.project_files import router as project_files_router
+from pypsa_app.backend.api.routes.store import router as store_router
+from pypsa_app.backend.bucket import client as bucket_client
+from pypsa_app.backend.bucket.client import (
+    Bucket,
+    BucketUnavailableError,
+    ChunkList,
+)
+from pypsa_app.backend.database import (
+    STORE_JOIN_NAMESPACE,
+    STORE_PENDING_NAMESPACE,
+    OwnerLock,
+    new_session,
+    try_advisory_xact_lock,
+)
+from pypsa_app.backend.errors import TooManyRequestsError, UnprocessableError
 from pypsa_app.backend.models import (
     Project,
+    ProjectRole,
     Run,
     RunDelivery,
     RunStatus,
@@ -32,13 +50,20 @@ from pypsa_app.backend.models import (
     StoreTier,
 )
 from pypsa_app.backend.models.base import utcnow
-from pypsa_app.backend.schemas.store import MAX_UPLOAD_PARTS
+from pypsa_app.backend.schemas.store import MAX_SNAPSHOT_FILES, MAX_UPLOAD_PARTS
+from pypsa_app.backend.services.projects.publish import HubStore
 from pypsa_app.backend.services.runs.tokens import mint_run_token
-from pypsa_app.backend.services.store import pending_upload_live
+from pypsa_app.backend.services.store import pending as pending_service
+from pypsa_app.backend.services.store.pending import (
+    expire_pending,
+    live_pending_digests,
+)
 from tests.backend.api.routes.store.helpers import NAME
+from tests.support.bucket import WrappedBucket
 from tests.support.hubstore import pending
 from tests.support.settings import settings_override
-from tests.support.users import anonymous
+from tests.support.statements import captured_statements
+from tests.support.users import add_member, add_user, anonymous, authenticate_as
 
 
 def _run(db: Session, status: RunStatus = RunStatus.RUNNING, **kw: object) -> Run:
@@ -618,6 +643,34 @@ def test_a_refused_request_is_422(
         assert bkt.head(digest) == size
 
 
+def test_a_pointer_over_the_file_limit_is_refused_before_the_bucket(
+    client: TestClient, bkt: Bucket, auth: dict[str, str]
+) -> None:
+    counting = _CountingBucket(bkt)
+    bucket_client.install(counting)
+    files = [_file("a" * 64, 1, f"f{i}") for i in range(MAX_SNAPSHOT_FILES + 1)]
+
+    r = client.put("/store/pointers/t", json={"files": files}, headers=auth)
+
+    assert r.status_code == 422
+    assert "at most 100000 items" in str(r.json()["detail"])
+    assert counting.calls == []
+
+
+def test_a_lookup_reads_only_the_columns_it_answers_from(
+    client: TestClient, bkt: Bucket, auth: dict[str, str]
+) -> None:
+    _publish(client, auth, *_put_blob(bkt, b"lean"))
+
+    with captured_statements() as captured:
+        assert client.get("/store/pointers/pub.nc").status_code == 200
+
+    statements = [sql for sql, _ in captured.touching("store_pointers")]
+    assert [sql.split()[0] for sql in statements] == ["SELECT", "UPDATE"]
+    for column in ["producer_run_id", "mtime_ns", "snapshot_id", "store_pointers.id"]:
+        assert not any(column in sql for sql in statements), column
+
+
 @pytest.mark.parametrize("name", ["..", "."])
 def test_dot_names_are_refused(
     client: TestClient, bkt: Bucket, auth: dict[str, str], name: str
@@ -722,19 +775,171 @@ def test_pending_rows_expire_with_the_run_token(db: Session, run: Run) -> None:
     db.add_all([StorePendingUpload(digest="a" * 64, run_id=run.id)])
     db.commit()
 
-    assert pending_upload_live(db, now) == {"a" * 64}  # run still running
+    def kept(at: datetime) -> set[str]:
+        expire_pending(db, at)
+        return set(live_pending_digests(db, at))
+
+    assert kept(now) == {"a" * 64}  # run still running
 
     run.status = RunStatus.COMPLETED
     run.completed_at = now
     db.commit()
-    assert pending_upload_live(db, now) == {"a" * 64}  # inside the grace
+    assert kept(now) == {"a" * 64}  # inside the grace
     run.delivery = RunDelivery.PENDING
     db.commit()
-    assert pending_upload_live(db, now + timedelta(days=9)) == {"a" * 64}
+    assert kept(now + timedelta(days=9)) == {"a" * 64}
     run.delivery = RunDelivery.NONE
     db.commit()
-    assert pending_upload_live(db, now + timedelta(hours=2)) == set()
+    assert kept(now + timedelta(hours=2)) == set()
     assert pending(db) == set()
+
+
+def test_expiry_drops_a_finished_runs_rows_and_keeps_a_live_ones(
+    db: Session, run: Run
+) -> None:
+    now = utcnow()
+    done = _run(db, RunStatus.FAILED)  # no completed_at
+    db.add_all(
+        [
+            StorePendingUpload(digest="a" * 64, run_id=run.id),
+            StorePendingUpload(digest="a" * 64, run_id=done.id),
+            StorePendingUpload(digest="b" * 64, run_id=done.id),
+        ]
+    )
+    db.commit()
+
+    assert expire_pending(db, now) == 2
+    assert pending(db) == {("a" * 64, run.id)}
+
+
+@pytest.fixture
+def pending_limit(monkeypatch: pytest.MonkeyPatch) -> Callable[[int], None]:
+    """Lower the pending upload limit of a run, from the call on."""
+
+    def cap(limit: int) -> None:
+        monkeypatch.setattr(pending_service, "MAX_PENDING_UPLOADS", limit)
+
+    return cap
+
+
+def test_an_upload_over_the_pending_limit_is_422(
+    client: TestClient,
+    bkt: Bucket,
+    db: Session,
+    auth: dict[str, str],
+    pending_limit: Callable[[int], None],
+) -> None:
+    pending_limit(2)
+
+    def upload(char: str) -> requests.Response:
+        body = {"hash": char * 64, "size": 1}
+        return client.post("/store/uploads", json=body, headers=auth)
+
+    assert [upload("a").status_code, upload("b").status_code] == [200, 200]
+
+    over = upload("c")
+
+    assert over.status_code == 422
+    assert over.json()["detail"] == "a run holds at most 2 pending uploads"
+    assert {d for d, _ in pending(db)} == {"a" * 64, "b" * 64}
+    assert upload("a").status_code == 200
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_part_urls_over_the_pending_limit_are_422(
+    client: TestClient,
+    bkt: Bucket,
+    db: Session,
+    auth: dict[str, str],
+    pending_limit: Callable[[int], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def parts(data: bytes) -> requests.Response:
+        hashes = [
+            hashlib.sha256(data[i : i + PART]).hexdigest()
+            for i in range(0, len(data), PART)
+        ]
+        body = {"hash": hashlib.sha256(data).hexdigest(), "size": len(data)}
+        return client.post(
+            "/store/uploads/parts", json={**body, "parts": hashes}, headers=auth
+        )
+
+    pending_limit(3)
+    assert parts(bytes(range(20))).status_code == 200
+    before = pending(db)
+
+    with monkeypatch.context() as m:
+        m.setattr(bkt, "head", lambda _: pytest.fail("headed a part"))
+        over = parts(bytes(range(20, 40)))
+
+    assert over.status_code == 422
+    assert over.json()["detail"] == "a run holds at most 3 pending uploads"
+    assert pending(db) == before
+    assert parts(bytes(range(20))).status_code == 200
+
+
+def _chunked_upload(
+    client: TestClient, auth: dict[str, str], data: bytes
+) -> tuple[str, list[str]]:
+    digest, hashes = _put_parts(client, auth, data)
+    assert _complete(client, auth, digest, len(data), hashes).status_code == 200
+    return digest, hashes
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_a_pointer_write_clears_the_rows_of_a_chunked_blob_and_its_parts(
+    client: TestClient, db: Session, run: Run, auth: dict[str, str]
+) -> None:
+    other = _run(db)
+    other_auth = {"Authorization": f"Bearer {mint_run_token(db, other.id)}"}
+    db.commit()
+    data = bytes(range(25))
+    _chunked_upload(client, other_auth, data)
+    digest, _ = _chunked_upload(client, auth, data)
+    theirs = {row for row in pending(db) if row[1] == other.id}
+    assert len(theirs) == 4
+
+    r = client.put(
+        "/store/pointers/n", json={"files": [_file(digest, len(data))]}, headers=auth
+    )
+
+    assert r.status_code == 200
+    assert pending(db) == theirs
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_a_bucket_error_on_the_part_lookup_leaves_the_part_rows_to_expire(
+    client: TestClient,
+    bkt: Bucket,
+    db: Session,
+    run: Run,
+    auth: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    data = bytes(range(25))
+    digest, hashes = _chunked_upload(client, auth, data)
+
+    real, calls = bkt.chunk_list, []
+
+    def down_after_the_size_check(digest: str) -> ChunkList | None:
+        calls.append(digest)
+        if len(calls) > 1:
+            msg = "down"
+            raise BucketUnavailableError(msg)
+        return real(digest)
+
+    monkeypatch.setattr(bkt, "chunk_list", down_after_the_size_check)
+
+    r = client.put(
+        "/store/pointers/n", json={"files": [_file(digest, len(data))]}, headers=auth
+    )
+
+    assert r.status_code == 200
+    assert pending(db) == {(h, run.id) for h in hashes}
+    warning = next(rec for rec in caplog.records if rec.levelname == "WARNING")
+    assert warning.exc_info
+    assert str(run.id) in warning.getMessage()
 
 
 @pytest.mark.usefixtures("small_parts")
@@ -750,6 +955,116 @@ def test_a_blob_of_identical_parts_completes(
     assert r.json() == {"state": "present"}
     _publish(client, auth, digest, len(data))
     assert client.get(f"/store/objects/{digest}").content == data
+
+
+LIMIT = PART * 2 + 5
+
+
+@pytest.fixture
+def small_blobs(client: TestClient, auth: dict[str, str]) -> None:
+    settings_override(
+        mode="server",
+        infra={
+            "database_url": "postgresql://x/y",
+            "redis_url": "redis://localhost:6379/0",
+        },
+        store={"part_size": PART, "max_blob_bytes": LIMIT},
+    )
+
+
+BUSY = "an upload of this project is being completed, try again"
+
+
+def _needs_postgres(db: Session) -> None:
+    if db.get_bind().dialect.name != "postgresql":
+        pytest.skip("advisory locks need postgres")
+
+
+def test_announcements_of_one_run_count_their_pending_rows_in_turn(
+    bkt: Bucket, db: Session, run: Run
+) -> None:
+    _needs_postgres(db)
+    lock = OwnerLock(STORE_PENDING_NAMESPACE, run.id)
+    with new_session() as holder, new_session() as other:
+        assert try_advisory_xact_lock(holder, lock)
+        other.execute(text("SET LOCAL lock_timeout = '50ms'"))
+        with pytest.raises(OperationalError, match="lock timeout"):
+            pending_service.record_pending(other, bkt, ["a" * 64], run.id)
+
+
+@contextmanager
+def _joining(project_id: uuid.UUID) -> Iterator[Session]:
+    """Hold the project's join lock, as another completion does."""
+    with new_session() as holder:
+        lock = OwnerLock(STORE_JOIN_NAMESPACE, project_id)
+        assert try_advisory_xact_lock(holder, lock)
+        yield holder
+
+
+class _CountingBucket(WrappedBucket):
+    def __init__(self, real: Bucket) -> None:
+        super().__init__(real)
+        self.calls: list[str] = []
+
+    def __getattr__(self, name: str) -> Any:
+        self.calls.append(name)
+        return super().__getattr__(name)
+
+
+@pytest.mark.usefixtures("small_blobs")
+@pytest.mark.parametrize(
+    ("route", "extra"),
+    [
+        ("/store/uploads", {}),
+        ("/store/uploads/parts", {"parts": ["a" * 64] * 3}),
+        ("/store/uploads/complete", {}),
+        ("/store/uploads/complete", {"parts": ["a" * 64] * 3}),
+        ("/store/uploads/complete", {"parts": ["a" * 64] * MAX_UPLOAD_PARTS}),
+    ],
+    ids=["upload", "parts", "complete", "complete-chunked", "repeated-part"],
+)
+def test_a_blob_over_the_limit_is_refused_before_the_bucket(
+    client: TestClient,
+    bkt: Bucket,
+    auth: dict[str, str],
+    route: str,
+    extra: dict[str, list[str]],
+) -> None:
+    counting = _CountingBucket(bkt)
+    bucket_client.install(counting)
+    # The repeated part claims the size its 10,000 parts would add up to.
+    size = max(LIMIT + 1, len(extra.get("parts", [])) * PART)
+
+    r = client.post(route, json={"hash": "c" * 64, "size": size, **extra}, headers=auth)
+
+    assert r.status_code == 422
+    assert r.json()["detail"] == f"a blob holds at most {LIMIT} bytes"
+    assert counting.calls == []
+
+
+@pytest.mark.usefixtures("small_blobs")
+def test_a_blob_at_the_limit_uploads(client: TestClient, auth: dict[str, str]) -> None:
+    data = b"a" * PART + b"b" * PART + b"c" * 5
+    body = {"hash": hashlib.sha256(data).hexdigest(), "size": LIMIT}
+
+    negotiated = client.post("/store/uploads", json=body, headers=auth)
+    digest, hashes = _put_parts(client, auth, data)
+    completed = _complete(client, auth, digest, LIMIT, hashes)
+    single = client.post("/store/uploads/complete", json=body, headers=auth)
+
+    assert negotiated.json() == {"state": "chunked", "part_size": PART}
+    assert completed.json() == {"state": "present"}
+    assert single.json() == {"state": "present"}
+
+
+@pytest.mark.usefixtures("small_blobs")
+def test_the_hub_store_refuses_a_blob_over_the_limit(
+    db: Session, bkt: Bucket, run: Run
+) -> None:
+    store = HubStore(lambda: nullcontext(db), bkt, run.project_id)
+
+    with pytest.raises(UnprocessableError, match=f"at most {LIMIT} bytes"):
+        store.request_upload("c" * 64, LIMIT + 1)
 
 
 @pytest.mark.usefixtures("small_parts")
@@ -839,3 +1154,146 @@ def test_a_refused_call_spends_no_budget(
     assert refused.status_code == 403
     assert "belongs to another project" in refused.json()["detail"]
     assert allowed.status_code == {"parts": 200, "complete": 422}[route], allowed.text
+
+
+@pytest.mark.usefixtures("small_parts")
+@pytest.mark.parametrize("caller", ["run", "session"])
+def test_a_chunked_completion_waits_for_the_projects_other_join(
+    client: TestClient,
+    bkt: Bucket,
+    auth: dict[str, str],
+    run: Run,
+    db: Session,
+    caller: str,
+) -> None:
+    _needs_postgres(db)
+    data = b"0123456789abcdefghij!"
+    digest, hashes = _put_parts(client, auth, data)
+    body = {"hash": digest, "size": len(data), "parts": hashes}
+    headers = auth
+    if caller == "session":
+        headers, body["project_id"] = {}, str(run.project_id)
+    counting = _CountingBucket(bkt)
+
+    with _joining(run.project_id) as holder:
+        bucket_client.install(counting)
+        refused = client.post("/store/uploads/complete", json=body, headers=headers)
+        calls = list(counting.calls)
+        holder.commit()
+        passed = client.post("/store/uploads/complete", json=body, headers=headers)
+
+    assert refused.status_code == 429
+    assert refused.json() == {"detail": BUSY}
+    assert refused.headers["Retry-After"] == "30"
+    assert calls == []
+    assert passed.json() == {"state": "present"}
+
+
+def test_a_completion_without_parts_ignores_the_join_lock(
+    client: TestClient, bkt: Bucket, auth: dict[str, str], run: Run
+) -> None:
+    digest, size = _put_blob(bkt, b"whole")
+
+    with _joining(run.project_id):
+        r = client.post(
+            "/store/uploads/complete",
+            json={"hash": digest, "size": size},
+            headers=auth,
+        )
+
+    assert r.status_code == 200
+
+
+@pytest.mark.usefixtures("small_parts")
+@pytest.mark.parametrize("released_after", [1, None], ids=["released", "held"])
+def test_the_hub_store_waits_for_the_projects_other_join(
+    client: TestClient,
+    bkt: Bucket,
+    auth: dict[str, str],
+    run: Run,
+    db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    released_after: int | None,
+) -> None:
+    _needs_postgres(db)
+    data = b"0123456789abcdefghij!"
+    digest, hashes = _put_parts(client, auth, data)
+    open_sessions: list[Session] = []
+    sleeps: list[tuple[float, int]] = []
+
+    @contextmanager
+    def factory() -> Iterator[Session]:
+        with new_session() as session:
+            open_sessions.append(session)
+            try:
+                yield session
+            finally:
+                open_sessions.remove(session)
+
+    store = HubStore(factory, bkt, run.project_id)
+
+    with _joining(run.project_id) as holder:
+
+        def sleep(seconds: float) -> None:
+            sleeps.append((seconds, len(open_sessions)))
+            if len(sleeps) == released_after:
+                holder.commit()
+
+        monkeypatch.setattr("time.sleep", sleep)
+        if released_after is None:
+            with pytest.raises(TooManyRequestsError):
+                store.complete_upload(digest, len(data), hashes)
+        else:
+            store.complete_upload(digest, len(data), hashes)
+
+    assert sleeps == [(30, 0)] * (released_after or 20)
+    assert (bkt.head_blob(digest) == len(data)) is (released_after is not None)
+
+
+@pytest.mark.usefixtures("small_blobs")
+@pytest.mark.parametrize(
+    "routers", [((store_router, "/store"), (project_files_router, "/projects"))]
+)
+def test_a_run_publishes_a_chunked_blob_of_identical_parts(
+    client: TestClient, app: FastAPI, db: Session
+) -> None:
+    run = _run(db, delivery=RunDelivery.PENDING)
+    auth = {"Authorization": f"Bearer {mint_run_token(db, run.id)}"}
+    db.commit()
+    viewer = add_user(db)
+    add_member(db, db.get(Project, run.project_id), viewer, ProjectRole.VIEWER)
+    authenticate_as(app, viewer)
+    data = b"\0" * PART * 2 + b"tail"
+
+    digest, hashes = _put_parts(client, auth, data)
+    assert len(set(hashes)) < len(hashes)
+    assert _complete(client, auth, digest, len(data), hashes).status_code == 200
+    file = {"path": "out.bin", "hash": digest, "size": len(data)}
+    proposal = {
+        "base_version": 0,
+        "bundle_hash": None,
+        "refs_digest": "a" * 64,
+        "origin_url": None,
+        "pinned_ref": None,
+        "run_id": str(run.id),
+        "message_id": None,
+        "cause": "run",
+        "files": [{**file, "mtime_ns": 5, "mode": 420}],
+    }
+    url = f"/store/projects/{run.project_id}/snapshots"
+    published = client.post(url, json=proposal, headers=auth)
+
+    assert published.status_code == 200, published.text
+    assert pending(db) == set()
+    listing = client.get(f"/projects/{run.project_id}/files", params={"at": "v1"})
+    assert listing.status_code == 200, listing.text
+    assert [(e["name"], e["digest"]) for e in listing.json()["entries"]] == [
+        ("out.bin", digest)
+    ]
+
+    over = b"\0" * PART + data
+    body = {"hash": hashlib.sha256(over).hexdigest(), "size": len(over)}
+    refused = client.post("/store/uploads", json=body, headers=auth)
+
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == f"a blob holds at most {LIMIT} bytes"

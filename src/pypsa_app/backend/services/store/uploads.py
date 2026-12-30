@@ -12,7 +12,12 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend.bucket import require_bucket
 from pypsa_app.backend.bucket.client import Bucket, ChunkList, Part
-from pypsa_app.backend.errors import UnprocessableError
+from pypsa_app.backend.database import (
+    STORE_JOIN_NAMESPACE,
+    OwnerLock,
+    try_advisory_xact_lock,
+)
+from pypsa_app.backend.errors import TooManyRequestsError, UnprocessableError
 from pypsa_app.backend.schemas.store import (
     UploadChunked,
     UploadComplete,
@@ -27,6 +32,16 @@ from pypsa_app.backend.services.store.pointers import is_published
 from pypsa_app.backend.settings import settings
 
 _PUBLISHED = "a public pointer names this object at another size"
+_JOINING = "an upload of this project is being completed, try again"
+# The longest pause both plugin clients honour.
+_JOIN_RETRY_AFTER = 30
+
+
+def _check_size(size: int) -> None:
+    limit = settings.store.max_blob_bytes
+    if size > limit:
+        msg = f"a blob holds at most {limit} bytes"
+        raise UnprocessableError(msg)
 
 
 def _part_count(size: int, part_size: int) -> int:
@@ -59,6 +74,7 @@ def request_upload(
     db: Session, req: UploadRequest, run_id: uuid.UUID | None = None
 ) -> UploadPresent | UploadSingle | UploadChunked:
     """How the caller should get this blob into the bucket."""
+    _check_size(req.size)
     bucket = require_bucket()
     stored = bucket.head_blob(req.hash)
     if stored == req.size:
@@ -86,6 +102,7 @@ def request_part_urls(
 
     A run caller gets a pending row for the blob and each part, signed or present.
     """
+    _check_size(req.size)
     bucket = require_bucket()
     _check_part_layout(req.size, req.parts)
     if run_id is not None:
@@ -98,9 +115,20 @@ def request_part_urls(
     return UploadPartUrls(urls=urls)
 
 
-def complete_upload(db: Session, req: UploadComplete) -> UploadPresent:
-    """Verify the uploaded object's size, or the parts of a chunked blob."""
+def complete_upload(
+    db: Session, req: UploadComplete, project_id: uuid.UUID
+) -> UploadPresent:
+    """Verify the uploaded object's size, or the parts of a chunked blob.
+
+    A project joins one chunked blob at a time, and `db` holds that lock until
+    it closes, so the join must not commit.
+    """
+    _check_size(req.size)
     if req.parts is not None:
+        _check_part_layout(req.size, req.parts)
+        lock = OwnerLock(STORE_JOIN_NAMESPACE, project_id)
+        if not try_advisory_xact_lock(db, lock):
+            raise TooManyRequestsError(_JOIN_RETRY_AFTER, _JOINING)
         return _complete_chunked(db, req.hash, req.size, req.parts)
     bucket = require_bucket()
     if bucket.head_blob(req.hash) != req.size:
@@ -114,7 +142,6 @@ def _complete_chunked(
 ) -> UploadPresent:
     bucket = require_bucket()
     part_size = settings.store.part_size
-    _check_part_layout(size, hashes)
     # Identical chunks repeat a hash: head each distinct part once.
     heads: dict[str, int | None] = {}
     parts: list[Part] = []

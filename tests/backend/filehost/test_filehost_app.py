@@ -9,9 +9,11 @@ from pydantic import SecretStr
 
 from pypsa_app.backend.filehost import sources
 from pypsa_app.backend.filehost.tokens import (
+    BlobSource,
     Claims,
     TokenError,
     WorkdirRef,
+    ZipSource,
     host_for,
     label_for,
     link_url,
@@ -21,6 +23,7 @@ from pypsa_app.backend.filehost.tokens import (
 )
 from pypsa_app.backend.settings import FileHostKey
 from tests.backend.filehost.helpers import APP, BASE, KEY, get, make_client
+from tests.support.waiting import fs_clock_past
 
 OLD = FileHostKey(kid="k0", secret=SecretStr("o" * 32))
 PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 4
@@ -29,7 +32,9 @@ HTML = b"<!doctype html><html><script>1</script></html>"
 
 def ref_for(path: Path, *, digest: str | None = None) -> WorkdirRef:
     st = path.stat()
-    return WorkdirRef(str(path), st.st_ino, st.st_size, st.st_mtime_ns, digest)
+    return WorkdirRef(
+        str(path), st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, digest
+    )
 
 
 def mint(
@@ -234,9 +239,61 @@ def test_digest_label_binds_origin(tmp_path: Path) -> None:
     p = tmp_path / "d.bin"
     p.write_bytes(b"a")
     digest = hashlib.sha256(b"a").hexdigest()
+    blob = label_for(BlobSource(digest, 1), KEY)
     url = mint(p, as_="download", digest=digest)
-    assert url.startswith(f"https://{digest[:32]}.files.example.org/")
+
+    assert blob == digest[:32]
+    assert url.split("//")[1].split(".")[0] != blob
+    assert label_for(ref_for(p, digest=digest), KEY) == label_for(ref_for(p), KEY)
     assert get(make_client(), url).status_code == 200
+
+
+def test_a_rewrite_with_restored_stats_gets_a_new_origin(tmp_path: Path) -> None:
+    p = tmp_path / "page.html"
+    p.write_bytes(HTML)
+    digest = hashlib.sha256(HTML).hexdigest()
+    before = p.stat()
+    old = mint(p, digest=digest)
+    old_label = label_for(ref_for(p, digest=digest), KEY)
+
+    after = before
+    # A rewrite within the kernel's coarse clock tick keeps the ctime.
+    while after.st_ctime_ns == before.st_ctime_ns:
+        p.write_bytes(HTML.replace(b"1", b"2"))
+        os.utime(p, ns=(before.st_atime_ns, before.st_mtime_ns))
+        after = p.stat()
+    assert (after.st_ino, after.st_size, after.st_mtime_ns) == (
+        before.st_ino,
+        before.st_size,
+        before.st_mtime_ns,
+    )
+
+    assert label_for(ref_for(p, digest=digest), KEY) != old_label
+    assert get(make_client(), old).status_code == 404
+
+
+def test_pinning_a_parquet_file_keeps_its_downloads_and_links(tmp_path: Path) -> None:
+    p = tmp_path / "buses.parquet"
+    p.write_bytes(b"PAR1" + b"x" * (3 * sources.CHUNK_SIZE))
+    ref = ref_for(p)
+    old = mint(p)
+    body = sources.WorkdirFile(ref).iter_range(0, ref.size - 1)
+    got = next(body)
+
+    fs_clock_past(ref.ctime_ns, tmp_path / "probe")
+    os.link(p, tmp_path / "pin")
+
+    assert p.stat().st_ctime_ns != ref.ctime_ns
+    assert got + b"".join(body) == p.read_bytes()
+    assert get(make_client(), old).content == p.read_bytes()
+
+
+@pytest.mark.parametrize("source", [BlobSource, ZipSource])
+@pytest.mark.parametrize("digest", ["evil.example#", "", "A" * 64, "a" * 63], ids=repr)
+def test_a_non_digest_never_becomes_a_host(source: type, digest: str) -> None:
+    claims = Claims(source(digest, 1), "download", "f", 1000)
+    with pytest.raises(ValueError, match="digest"):
+        link_url(BASE, claims, [KEY])
 
 
 def test_workdir_label_without_digest_changes_per_edit(tmp_path: Path) -> None:
@@ -276,7 +333,7 @@ def test_a_loopback_base_requires_the_localhost_host(png: Path) -> None:
 
 
 def test_tokens_roundtrip_and_stable() -> None:
-    ref = WorkdirRef("/x/y", 1, 2, 3, None)
+    ref = WorkdirRef("/x/y", 1, 2, 3, 4, None)
     claims = Claims(ref, "inline", "y", 1000)
     assert sign(claims, [KEY]) == sign(claims, [KEY])
     assert verify(sign(claims, [KEY]), [KEY], 0) == claims

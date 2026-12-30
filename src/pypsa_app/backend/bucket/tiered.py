@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import logging
 import os
+import shutil
 import tempfile
 import threading
 from functools import partial
@@ -15,7 +16,7 @@ from typing import TYPE_CHECKING, BinaryIO
 from botocore.exceptions import BotoCoreError, ClientError
 
 from pypsa_app.backend.bucket.client import BucketUnavailableError
-from pypsa_app.backend.errors import BlobCorruptError
+from pypsa_app.backend.errors import BlobCorruptError, UnavailableError
 from runner.contentstore import Busy, DirectoryStore, Fill
 
 if TYPE_CHECKING:
@@ -66,18 +67,37 @@ class TieredStore:
         """Claim `digest` locally, pulling it from the bucket under the claim.
 
         None when it is local or was pulled. The `Fill` otherwise, for the mirror.
+        Raises `UnavailableError` when the blob does not fit on the disk.
         """
         got = self.local.begin(digest, wait=wait)
         if not isinstance(got, Fill):
             return got
         try:
-            if self.bucket.head_blob(digest) is None or not self._pull(digest):
+            size = self.bucket.head_blob(digest)
+            if size is None:
+                return got
+            self._check_free_space(size)
+            if not self._pull(digest):
                 return got
         except BaseException:
             got.close()
             raise
         got.close()
         return None
+
+    def _check_free_space(self, size: int) -> None:
+        scratch = self.tmp_dir()
+        scratch.mkdir(parents=True, exist_ok=True)
+        if size > shutil.disk_usage(scratch).free:
+            msg = "the hub has no free space for this file"
+            raise UnavailableError(msg)
+
+    def _head_size(self, digest: str) -> int:
+        size = self.bucket.head_blob(digest)
+        if size is None:
+            msg = f"blob {digest} is not in the bucket"
+            raise FileNotFoundError(msg)
+        return size
 
     def _pull(self, digest: str) -> bool:
         scratch = self.local.tmp_dir()
@@ -123,7 +143,8 @@ class TieredStore:
 
         The newest piece is held back until the whole blob verified, so a mismatch
         raises `BlobCorruptError` before the final byte. Raises `FileNotFoundError`
-        when the bucket does not hold it.
+        when the bucket does not hold it, and `UnavailableError` when it does not
+        fit on the disk.
         """
         got = self.local.begin(digest, wait=False)
         if got is None:
@@ -134,7 +155,9 @@ class TieredStore:
             yield from self._stream_unclaimed(digest)
             return
         try:
-            pull = _FillThread(self, digest, got)
+            size = self._head_size(digest)
+            self._check_free_space(size)
+            pull = _FillThread(self, digest, size, got)
         except BaseException:
             got.close()
             raise
@@ -146,7 +169,7 @@ class TieredStore:
     def _stream_unclaimed(self, digest: str) -> Iterator[bytes]:
         whole = hashlib.sha256()
         pending: bytes | None = None
-        for piece in self._bucket_pieces(digest):
+        for piece in self._bucket_pieces(digest, self._head_size(digest)):
             whole.update(piece)
             if pending is not None:
                 yield pending
@@ -162,12 +185,8 @@ class TieredStore:
             msg = f"Stored blob {digest} does not match its hash"
             raise BlobCorruptError(msg, digest)
 
-    def _bucket_pieces(self, digest: str) -> Iterator[bytes]:
+    def _bucket_pieces(self, digest: str, expected: int) -> Iterator[bytes]:
         """Bucket bytes of `digest`, ending on exactly its declared size."""
-        expected = self.bucket.head_blob(digest)
-        if expected is None:
-            msg = f"blob {digest} is not in the bucket"
-            raise FileNotFoundError(msg)
         total = 0
         for piece in self._raw_pieces(digest):
             total += len(piece)
@@ -209,9 +228,10 @@ class _FillThread:
     the blob is verified. `cancel` only signals the thread, so it suits the event loop.
     """
 
-    def __init__(self, store: TieredStore, digest: str, fill: Fill) -> None:
+    def __init__(self, store: TieredStore, digest: str, size: int, fill: Fill) -> None:
         self._store = store
         self._digest = digest
+        self._size = size
         self._fill = fill
         scratch = store.local.tmp_dir()
         scratch.mkdir(parents=True, exist_ok=True)
@@ -244,7 +264,8 @@ class _FillThread:
         try:
             whole = hashlib.sha256()
             written = 0
-            for piece in self._store._bucket_pieces(self._digest):  # noqa: SLF001
+            pieces = self._store._bucket_pieces(self._digest, self._size)  # noqa: SLF001
+            for piece in pieces:
                 if self._stop:
                     return
                 whole.update(piece)

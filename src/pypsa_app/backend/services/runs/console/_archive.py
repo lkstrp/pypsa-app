@@ -51,7 +51,7 @@ async def archive(
     started = await asyncio.to_thread(_begin, run_id)
     if started is None:
         return True
-    started_at, completed_at = started
+    started_at, completed_at, project_id = started
 
     await asyncio.to_thread(_restore_segments, run_id, replayable=tail is not None)
     settled = await _drain(
@@ -78,7 +78,7 @@ async def archive(
         await asyncio.to_thread(_finish, run_id, RunLogState.LOCAL, None)
         return True
     final = RunLogState.ARCHIVED if complete else RunLogState.PARTIAL
-    digest = await asyncio.to_thread(_upload_and_claim, run_id, final)
+    digest = await asyncio.to_thread(_upload_and_claim, run_id, project_id, final)
     logger.info("Run %s: console log archived as %s (%s)", run_id, digest, final)
     _files.delete(run_id)
     return True
@@ -155,7 +155,9 @@ async def _drain(
     return not in_window
 
 
-def _begin(run_id: uuid.UUID) -> tuple[datetime | None, datetime | None] | None:
+def _begin(
+    run_id: uuid.UUID,
+) -> tuple[datetime | None, datetime | None, uuid.UUID] | None:
     """Mark the run `archiving`, None when it is gone or already final.
 
     A log already in the bucket drops the local copy an attempt that died between
@@ -171,7 +173,7 @@ def _begin(run_id: uuid.UUID) -> tuple[datetime | None, datetime | None] | None:
                 _files.delete(run_id)
             return None
         run.log_state = RunLogState.ARCHIVING
-        out = (run.started_at, run.completed_at)
+        out = (run.started_at, run.completed_at, run.project_id)
         db.commit()
         return out
 
@@ -190,13 +192,15 @@ def _finish(run_id: uuid.UUID, state: RunLogState, digest: str | None) -> None:
         db.commit()
 
 
-def _upload_and_claim(run_id: uuid.UUID, state: RunLogState) -> str:
+def _upload_and_claim(
+    run_id: uuid.UUID, project_id: uuid.UUID, state: RunLogState
+) -> str:
     """Upload the local log and set `log_hash` and `state` with the digest's claim."""
     shared = bucket()
     assert shared is not None  # noqa: S101
     path = _files.log_path(run_id)
     digest, size = hash_file(path), path.stat().st_size
-    store = HubStore(new_session, shared, uuid.UUID(int=0))
+    store = HubStore(new_session, shared, project_id)
     for _ in range(_CLAIM_TRIES):
         upload_blob(store, digest, size, path)
         checkpoint("runs.console.archive.log_uploaded")

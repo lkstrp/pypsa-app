@@ -15,7 +15,7 @@ import time
 import zlib
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
-from pypsa_app.backend.errors import BlobCorruptError
+from pypsa_app.backend.errors import BlobCorruptError, UnavailableError
 from pypsa_app.backend.filehost.manifests import (
     cache_get,
     cache_set,
@@ -30,6 +30,7 @@ from pypsa_app.backend.filehost.sources import (
     open_source,
 )
 from pypsa_app.backend.filehost.tokens import WorkdirRef, ZipSource
+from runner.contentstore import is_digest
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -178,13 +179,16 @@ def _end_records(count: int, cd_offset: int, cd_size: int) -> bytes:
 
 def _crc_key(entry: ZipEntry) -> str:
     source = entry.source
-    if source.digest:
-        return CRC_PREFIX + source.digest
+    if source.digest is not None:
+        if not is_digest(source.digest):
+            msg = f"not a sha256 digest: {source.digest!r}"
+            raise ValueError(msg)
+        return f"{CRC_PREFIX}{source.digest}:{entry.size}"
     if not isinstance(source, WorkdirRef):
         msg = "a blob source carries a digest"
         raise TypeError(msg)
     material = json.dumps(
-        [source.path, source.ino, source.size, source.mtime_ns],
+        [source.path, source.ino, source.size, source.mtime_ns, source.ctime_ns],
         separators=(",", ":"),
     )
     return CRC_PREFIX + "w" + hashlib.sha256(material.encode()).hexdigest()[:32]
@@ -203,6 +207,8 @@ def _read_entry(entry: ZipEntry, start: int, end: int) -> Generator[bytes]:
         raise _cut(entry, "the entry is gone or changed since the link was made") from e
     except BlobCorruptError as e:
         raise _cut(entry, "blob does not match its digest") from e
+    except UnavailableError as e:
+        raise _cut(entry, e.detail) from e
     pieces = opened.iter_range(start, end)
     try:
         if opened.size != entry.size:
@@ -216,6 +222,9 @@ def _read_entry(entry: ZipEntry, start: int, end: int) -> Generator[bytes]:
 def _crc_of(entry: ZipEntry) -> int:
     """Return the entry's CRC-32, read once and cached.
 
+    An empty entry is opened too, since only that compares its declared size with the
+    real one before the CRC reaches the cache all projects share.
+
     Blocking: runs in a worker thread.
     """
     key = _crc_key(entry)
@@ -224,10 +233,9 @@ def _crc_of(entry: ZipEntry) -> int:
         return cached
     crc = 0
     seen = 0
-    if entry.size:
-        for chunk in _read_entry(entry, 0, entry.size - 1):
-            crc = zlib.crc32(chunk, crc)
-            seen += len(chunk)
+    for chunk in _read_entry(entry, 0, entry.size - 1):
+        crc = zlib.crc32(chunk, crc)
+        seen += len(chunk)
     if seen != entry.size:
         raise _cut(entry, "the entry is shorter than the manifest")
     cache_set(key, crc, CRC_TTL)

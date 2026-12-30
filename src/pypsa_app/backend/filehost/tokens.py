@@ -12,6 +12,8 @@ import urllib.parse
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal
 
+from runner.contentstore import is_digest
+
 if TYPE_CHECKING:
     from pypsa_app.backend.settings import FileHostKey
 
@@ -41,6 +43,7 @@ class WorkdirRef:
     ino: int
     size: int
     mtime_ns: int
+    ctime_ns: int
     digest: str | None
 
 
@@ -105,19 +108,26 @@ def _mac(key: FileHostKey, message: bytes) -> bytes:
     return hmac.new(_key_bytes(key), message, hashlib.sha256).digest()
 
 
+def _digest_label(digest: str) -> str:
+    if not is_digest(digest):
+        msg = f"not a sha256 digest: {digest!r}"
+        raise ValueError(msg)
+    return digest[:LABEL_LENGTH]
+
+
 def label_for(source: Source, key: FileHostKey) -> str:
     """Return the host label naming the content's origin.
 
     A digest label and a `w`/`z` label can never collide, since hex has neither letter.
+    A workdir file never takes the label of its digest, which is cached and may be
+    stale. Raises `ValueError` for a blob or zip not named by a digest.
     """
     if isinstance(source, BlobSource):
-        return source.digest[:LABEL_LENGTH].lower()
+        return _digest_label(source.digest)
     if isinstance(source, ZipSource):
-        return "z" + source.manifest_digest[:LABEL_LENGTH].lower()
-    if source.digest:
-        return source.digest[:LABEL_LENGTH].lower()
+        return "z" + _digest_label(source.manifest_digest)
     material = json.dumps(
-        [source.path, source.ino, source.size, source.mtime_ns],
+        [source.path, source.ino, source.size, source.mtime_ns, source.ctime_ns],
         separators=(",", ":"),
     ).encode()
     mac = hmac.new(_key_bytes(key), _LABEL_DOMAIN + material, hashlib.sha256)
@@ -135,6 +145,7 @@ def _source_to_json(source: Source) -> dict[str, object]:
         "i": source.ino,
         "n": source.size,
         "m": source.mtime_ns,
+        "c": source.ctime_ns,
         "d": source.digest,
     }
 
@@ -162,6 +173,7 @@ def _source_from_json(data: dict[str, object]) -> Source:
             ino=_as_int(data["i"]),
             size=_as_int(data["n"]),
             mtime_ns=_as_int(data["m"]),
+            ctime_ns=_as_int(data["c"]),
             digest=None if digest is None else str(digest),
         )
     raise TokenError(MALFORMED)

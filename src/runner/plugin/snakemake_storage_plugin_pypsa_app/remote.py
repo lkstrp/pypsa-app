@@ -28,6 +28,8 @@ _CHUNK = 1 << 20
 
 
 RETRIES = 3
+# A completion waits out the joins of the project's other uploads.
+COMPLETE_RETRIES = 20
 MAX_RETRY_AFTER = 30.0
 
 
@@ -131,6 +133,7 @@ class StoreClient:
         headers: dict[str, str] | None = None,
         auth: bool = False,
         expected: tuple[int, ...] = (200,),
+        retries: int = RETRIES,
     ) -> _Response:
         """Send `body` as JSON, or as is when it is bytes or a binary file."""
         headers = {"User-Agent": USER_AGENT, **(headers or {})}
@@ -145,7 +148,7 @@ class StoreClient:
             headers["Authorization"] = f"Bearer {self.token}"
         request = urllib.request.Request(url, data=data, method=method, headers=headers)  # noqa: S310
         start = _body_start(data)
-        for attempt in range(RETRIES + 1):
+        for attempt in range(retries + 1):
             try:
                 with urllib.request.urlopen(request, timeout=TIMEOUT) as resp:  # noqa: S310
                     status, payload, hdrs = resp.status, resp.read(), resp.headers
@@ -157,7 +160,7 @@ class StoreClient:
             if (
                 status != HTTPStatus.TOO_MANY_REQUESTS
                 or status in expected
-                or attempt == RETRIES
+                or attempt == retries
                 or (isinstance(data, io.BufferedIOBase) and start is None)
             ):
                 break
@@ -289,7 +292,13 @@ class StoreClient:
         self._complete({"hash": digest, "size": size, "parts": hashes})
 
     def _complete(self, body: dict[str, Any]) -> None:
-        self._request("POST", f"{self.base}/uploads/complete", body=body, auth=True)
+        self._request(
+            "POST",
+            f"{self.base}/uploads/complete",
+            body=body,
+            auth=True,
+            retries=COMPLETE_RETRIES,
+        )
 
     def _put(
         self,

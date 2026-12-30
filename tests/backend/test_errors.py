@@ -205,6 +205,12 @@ def test_too_many_requests_carries_retry_after() -> None:
     assert TooManyRequestsError(7).headers == {"Retry-After": "7"}
 
 
+def test_too_many_requests_keeps_a_callers_sentence() -> None:
+    error = TooManyRequestsError(30, "busy, try again")
+
+    assert (error.detail, error.headers) == ("busy, try again", {"Retry-After": "30"})
+
+
 def test_a_coded_conflict_renders_its_code_beside_the_detail(app: FastAPI) -> None:
     response = TestClient(app).get("/coded")
 

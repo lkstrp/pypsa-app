@@ -37,7 +37,9 @@ from pypsa_app.backend.services.store import snapshots
 from pypsa_app.backend.services.store.snapshots import commit_proposal
 from runner.plugin.pypsa_app_snapshot import FileRow, Header
 from tests.backend.api.routes.store.helpers import NAME
+from tests.support.bucket import put_chunked
 from tests.support.hubstore import pending
+from tests.support.settings import settings_override
 from tests.support.users import add_member, add_user, authenticate_as
 
 
@@ -661,7 +663,7 @@ def test_a_no_op_merge_keeps_its_conflict_and_answers_it_again(
     }
 
 
-def test_repro_a_replay_of_a_committed_oversized_snapshot_is_acknowledged(
+def test_a_replay_of_a_committed_snapshot_over_the_cap_is_refused(
     client: TestClient,
     project: Project,
     editor: dict[str, str],
@@ -670,16 +672,15 @@ def test_repro_a_replay_of_a_committed_oversized_snapshot_is_acknowledged(
     files = [_entry(f"f{i}.txt", b"same") for i in range(3)]
     first = client.post(_url(project), json=_body(1, files), headers=editor)
     assert first.status_code == 200
-    # A snapshot committed before the cap existed, then the same body replayed.
     cap_files(2)
 
     replay = client.post(_url(project), json=_body(1, files), headers=editor)
 
-    assert replay.status_code == 200, replay.text
-    assert replay.json()["written"] is False
+    assert replay.status_code == 422, replay.text
+    assert replay.json()["detail"] == "a snapshot holds at most 2 files"
 
 
-def test_a_proposal_replay_by_run_id_is_acknowledged_after_the_cap_drops(
+def test_a_proposal_replay_by_run_id_over_the_cap_is_refused(
     client: TestClient,
     db: Session,
     project: Project,
@@ -692,8 +693,58 @@ def test_a_proposal_replay_by_run_id_is_acknowledged_after_the_cap_drops(
 
     res = client.post(_url(project), json=body, headers=auth)
 
-    assert res.status_code == 200, res.text
-    assert res.json()["written"] is False
+    assert res.status_code == 422, res.text
+    assert res.json()["detail"] == "a snapshot holds at most 2 files"
+
+
+def _over_in_files(run_id: uuid.UUID) -> dict:
+    return _body(1, [_entry(f"f{i}", b"x") for i in range(3)])
+
+
+def _over_with_entries(run_id: uuid.UUID) -> dict:
+    body = _body(1, [_entry("f", b"x")])
+    return _with_entries(body, [_dir("d1"), _dir("d2")])
+
+
+def _proposal_over_in_files(run_id: uuid.UUID) -> dict:
+    return _proposal(0, run_id, [_entry(f"f{i}", b"x") for i in range(3)])
+
+
+def _proposal_over_in_held(run_id: uuid.UUID) -> dict:
+    return _proposal(0, run_id, [_entry("f", b"x")], held=["a", "b", "c"])
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        _over_in_files,
+        _over_with_entries,
+        _proposal_over_in_files,
+        _proposal_over_in_held,
+    ],
+)
+def test_a_body_over_the_cap_is_refused_before_the_path_walk_and_the_lock(
+    client: TestClient,
+    db: Session,
+    project: Project,
+    editor: dict[str, str],
+    cap_files: Callable[[int], None],
+    monkeypatch: pytest.MonkeyPatch,
+    body: Callable[[uuid.UUID], dict],
+) -> None:
+    run_auth, run_id = _run_auth(db, project)
+    sent = body(run_id)
+    auth = run_auth if "base_version" in sent else editor
+    cap_files(2)
+    for name in ["_check_path", "lock_project"]:
+        monkeypatch.setattr(
+            snapshots, name, lambda *_, name=name: pytest.fail(f"called {name}")
+        )
+
+    res = client.post(_url(project), json=sent, headers=auth)
+
+    assert res.status_code == 422, res.text
+    assert res.json()["detail"] == "a snapshot holds at most 2 files"
 
 
 def test_a_proposal_commit_clears_the_pending_rows_of_its_blobs(
@@ -713,6 +764,69 @@ def test_a_proposal_commit_clears_the_pending_rows_of_its_blobs(
     client.post(_url(project), json=_proposal(0, run_id, [entry]), headers=auth)
 
     assert {digest for digest, _ in pending(db)} == {other}
+
+
+@pytest.mark.parametrize("hub", [False, True], ids=["run-token", "hub"])
+def test_a_commit_clears_the_rows_of_chunked_blobs_and_their_parts(
+    client: TestClient, bkt: Bucket, db: Session, project: Project, *, hub: bool
+) -> None:
+    settings_override(
+        mode="server",
+        infra={
+            "database_url": "postgresql://x/y",
+            "redis_url": "redis://localhost:6379/0",
+        },
+        store={"part_size": 10},
+    )
+    auth, run_id = _run_auth(db, project)
+    _, other = _run_auth(db, project)
+    # Only the hub's own commit carries a run's bundle.
+    chunked = [[b"a" * 10, b"b" * 5]] + ([[b"c" * 10, b"d" * 5]] if hub else [])
+    blobs = [put_chunked(bkt, pieces) for pieces in chunked]
+    parts = [hashlib.sha256(p).hexdigest() for pieces in chunked for p in pieces]
+    theirs = [blobs[0], parts[0]]
+    db.add_all(
+        StorePendingUpload(digest=d, run_id=r)
+        for r, digests in ((run_id, [*blobs, *parts]), (other, theirs))
+        for d in digests
+    )
+    db.commit()
+    entry = {"path": "a", "hash": blobs[0], "size": 15, "mtime_ns": 5, "mode": 420}
+    body = _proposal(0, run_id, [entry], bundle_hash=blobs[1] if hub else None)
+
+    if hub:
+        commit_proposal(
+            db,
+            bkt,
+            project.id,
+            SnapshotPublish(**body),
+            caller_run_id=None,
+            acknowledge=True,
+        )
+    else:
+        res = client.post(_url(project), json=body, headers=auth)
+        assert res.status_code == 200, res.text
+
+    assert pending(db) == {(d, other) for d in theirs}
+
+
+def test_a_commit_of_small_files_reads_no_chunk_list(
+    client: TestClient,
+    bkt: Bucket,
+    db: Session,
+    project: Project,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    auth, run_id = _run_auth(db, project)
+    entry = _entry("a", b"a")
+    db.add(StorePendingUpload(digest=str(entry["hash"]), run_id=run_id))
+    db.commit()
+    monkeypatch.setattr(bkt, "chunk_list", lambda _: pytest.fail("read a chunk list"))
+
+    res = client.post(_url(project), json=_proposal(0, run_id, [entry]), headers=auth)
+
+    assert res.status_code == 200, res.text
+    assert pending(db) == set()
 
 
 def _current_rows(

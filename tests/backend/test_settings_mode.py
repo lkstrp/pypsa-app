@@ -55,6 +55,7 @@ EXPECTED_SERVER_ONLY = {
     "store.bucket_region",
     "store.presign_seconds",
     "store.part_size",
+    "store.max_blob_bytes",
     "store.retention_runs",
     "store.retention_days",
     "store.cache_cap_bytes",
@@ -499,6 +500,8 @@ def test_store_numeric_floors() -> None:
         Settings(**server_kwargs(store={"presign_seconds": 59}))
     with pytest.raises(ValueError, match=r"store\.part_size"):
         Settings(**server_kwargs(store={"part_size": 0}))
+    with pytest.raises(ValueError, match=r"store\.max_blob_bytes"):
+        Settings(**server_kwargs(store={"max_blob_bytes": 0}))
     with pytest.raises(ValueError, match=r"runs\.token_grace"):
         Settings(**server_kwargs(runs={"token_grace": -1}))
 

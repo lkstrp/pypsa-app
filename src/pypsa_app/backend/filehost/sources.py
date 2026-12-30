@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from pypsa_app.backend.bucket.tiered import TieredStore
 from pypsa_app.backend.errors import BlobCorruptError
+from pypsa_app.backend.filehost.display import detect
 from pypsa_app.backend.filehost.tokens import BlobSource, WorkdirRef
 from pypsa_app.backend.workdir.paths import content_store
 from runner.contentstore import Fill
@@ -67,12 +68,15 @@ def open_source(source: Source, *, ranged: bool = False) -> Opened:
     return opener(source, ranged)
 
 
-def _same_stats(st: os.stat_result, ref: WorkdirRef) -> bool:
-    return (st.st_ino, st.st_size, st.st_mtime_ns) == (
-        ref.ino,
-        ref.size,
-        ref.mtime_ns,
-    )
+def _same_stats(st: os.stat_result, ref: WorkdirRef, head: bytes) -> bool:
+    """Whether the file is still the signed one.
+
+    The ctime counts only for bytes a browser may render, which must not reach the
+    origin of older ones. It also moves when an opened record hard-links its files.
+    """
+    if (st.st_ino, st.st_size, st.st_mtime_ns) != (ref.ino, ref.size, ref.mtime_ns):
+        return False
+    return st.st_ctime_ns == ref.ctime_ns or detect(head) == "other"
 
 
 class WorkdirFile:
@@ -96,11 +100,11 @@ class WorkdirFile:
             if (opened.st_dev, opened.st_ino) != (st.st_dev, st.st_ino):
                 msg = "the file changed while being opened"
                 raise SourceGoneError(msg)  # noqa: TRY301
-            if not _same_stats(opened, ref):
+            self.head = os.pread(fd, HEAD_BYTES, 0)
+            if not _same_stats(opened, ref, self.head):
                 msg = "the file differs from the signed stats"
                 raise SourceGoneError(msg)  # noqa: TRY301
             self._fd = fd
-            self.head = os.pread(fd, HEAD_BYTES, 0)
         except BaseException:
             os.close(fd)
             raise
@@ -113,7 +117,7 @@ class WorkdirFile:
             os.close(fd)
 
     def _check_stats(self) -> None:
-        if not _same_stats(os.fstat(self._fd), self.ref):
+        if not _same_stats(os.fstat(self._fd), self.ref, self.head):
             logger.error("file changed while streaming: %s", self.ref.path)
             msg = "the file changed while streaming"
             raise StreamCutError(msg)
@@ -257,6 +261,22 @@ class ColdBlob:
             self._stream.close()
 
 
+def _check_size(size: int, source: BlobSource) -> None:
+    if size != source.size:
+        msg = "the blob's size differs from the signed one"
+        raise SourceGoneError(msg)
+
+
+def _tier_blob(store: Store, source: BlobSource) -> TierBlob:
+    blob = TierBlob(store, source.digest)
+    try:
+        _check_size(blob.size, source)
+    except SourceGoneError:
+        blob.close()
+        raise
+    return blob
+
+
 def _open_blob(source: Source, ranged: bool) -> Opened:  # noqa: FBT001
     if not isinstance(source, BlobSource):
         raise TypeError(source)
@@ -266,13 +286,14 @@ def _open_blob(source: Source, ranged: bool) -> Opened:  # noqa: FBT001
         if not store.has(digest):
             msg = "blob not in the store"
             raise SourceGoneError(msg)
-        return TierBlob(store, digest)
+        return _tier_blob(store, source)
     if store.holds(digest):
-        return TierBlob(store, digest)
+        return _tier_blob(store, source)
     size = store.bucket.head_blob(digest)
     if size is None:
         msg = "blob not in the bucket"
         raise SourceGoneError(msg)
+    _check_size(size, source)
     if ranged:
         # Pulls and verifies the whole blob, so a corrupt one is refused here.
         got = store.begin(digest)
@@ -280,7 +301,7 @@ def _open_blob(source: Source, ranged: bool) -> Opened:  # noqa: FBT001
             got.close()
             msg = "blob not in the bucket"
             raise SourceGoneError(msg)
-        return TierBlob(store, digest)
+        return _tier_blob(store, source)
     return ColdBlob(store, digest, size)
 
 

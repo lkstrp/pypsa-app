@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Literal
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
 
+_HASH = re.compile(r"[0-9a-f]{64}")
 _SNAKEMAKE = (
     "conda",
     "conda-archive",
@@ -76,6 +77,11 @@ def left_out(path: str, patterns: Sequence[str]) -> bool:
     for a folder that leads to them.
     """
     return matches_any(path, patterns) and not _RUN_FILE.fullmatch(path)
+
+
+def is_hash(value: object) -> bool:
+    """Whether `value` is a sha256 in lowercase hex, the only form of a blob's name."""
+    return isinstance(value, str) and _HASH.fullmatch(value) is not None
 
 
 def is_copied(path: str, tracked: set[str]) -> bool:

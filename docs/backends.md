@@ -376,7 +376,19 @@ relative POSIX paths without `..`. Hashes are lowercase hex sha256.
 | `GET /store/objects/{hash}` | `307` with `Location` a presigned GET when a public pointer names the hash and the bucket holds it, else `404`. |
 | `POST /store/uploads` | Bearer or session. Body `{"hash", "size"}`. `{"state": "present"}` when the bucket holds the blob, `{"state": "single", "url"}` for a blob up to `PYPSA_APP_STORE_PART_SIZE`, or `{"state": "chunked", "part_size"}` above it. |
 | `POST /store/uploads/parts` | Bearer or session. Body `{"hash", "size", "parts": ["<sha256>", ...]}`. `{"urls": [url | null]}`, one presigned PUT per part, `null` where the part is already in the bucket. |
-| `POST /store/uploads/complete` | Bearer. Body `{"hash", "size"}`. `200 {"state": "present"}`; `422`, with the object deleted, when the bucket's size differs. |
+| `POST /store/uploads/complete` | Bearer or session. Body `{"hash", "size"}`, plus optional `parts` for a chunked blob. `200 {"state": "present"}`; `422` when the bucket's size differs, leaving the object in place. |
+
+A blob holds at most `PYPSA_APP_STORE_MAX_BLOB_BYTES` bytes (default 50 GiB): the three upload
+routes answer `422` to a larger size. A blob has at most 10,000 parts, and a pointer or a snapshot
+at most 100,000 files.
+
+A run holds at most 200,000 pending uploads, one per digest it was handed an upload for and has not
+committed. An upload route that would pass this answers `422 a run holds at most 200000 pending
+uploads`; asking again for a recorded digest passes.
+
+A project joins one chunked blob at a time. A `complete` with `parts` that arrives while another of
+the same project is joining answers `429 an upload of this project is being completed, try again`
+with `Retry-After: 30`, and the client sends it again. A `complete` without `parts` never waits.
 
 A blob up to `PYPSA_APP_STORE_PART_SIZE` bytes (default 5 GiB, the AWS single-PUT limit) is one presigned
 PUT to `objects/<sha256>`. A larger blob is chunked in two steps: the first call answers

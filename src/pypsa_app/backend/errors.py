@@ -156,8 +156,10 @@ class TooManyRequestsError(DomainError):
 
     status_code = 429
 
-    def __init__(self, retry_after: int) -> None:
-        super().__init__(f"Too many requests. Try again in {retry_after} seconds.")
+    def __init__(self, retry_after: int, detail: str | None = None) -> None:
+        super().__init__(
+            detail or f"Too many requests. Try again in {retry_after} seconds."
+        )
         self.retry_after = retry_after
         self.headers = {"Retry-After": str(retry_after)}
 

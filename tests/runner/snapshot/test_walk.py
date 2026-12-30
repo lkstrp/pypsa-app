@@ -21,6 +21,7 @@ from runner.plugin.pypsa_app_snapshot._walk import (
     hash_open,
     load_other,
     load_state,
+    tier_object,
     walk,
     walk_live,
 )
@@ -130,6 +131,78 @@ def test_walk_rehashes_a_file_touched_within_the_racy_window(tmp_path: Path) -> 
     path.write_bytes(b"bbbb")
     os.utime(path, ns=(st.st_mtime_ns, st.st_mtime_ns))
     assert by_path(walk(work, tier).files) == {"fresh.txt": sha(b"bbbb")}
+
+
+_FORGED: list[object] = [
+    "../../x",
+    "evil.example#",
+    "/etc/x",
+    "",
+    "A" * 64,
+    "a" * 63,
+    None,
+    7,
+]
+
+
+def _forge(state_file: Path, rel: str, digest: object) -> None:
+    state = json.loads(state_file.read_text())
+    state["entries"][rel][3] = digest
+    state_file.write_text(json.dumps(state))
+
+
+@pytest.mark.parametrize("digest", _FORGED, ids=repr)
+def test_a_forged_walk_state_digest_costs_one_rehash(
+    tmp_path: Path, digest: object
+) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    put(work, "a.txt", b"aaaa")
+    put(work, "b.txt", b"bbbb")
+    walk(work, tier)
+    _forge(work / ".pypsa-app/state/walk.json", "a.txt", digest)
+    assert set(load_state(work)[1]) == {"b.txt"}
+
+    hashed: list[str] = []
+
+    def counting(file: BinaryIO, rel: str) -> str:
+        hashed.append(rel)
+        return hash_open(file)
+
+    rows = walk(work, tier, hasher=counting).files
+    assert by_path(rows) == {"a.txt": sha(b"aaaa"), "b.txt": sha(b"bbbb")}
+    assert hashed == ["a.txt"]
+
+
+@pytest.mark.parametrize(
+    "entry", [None, "abcd", {}, [], [1, 2, 3]], ids=["null", "str", "dict", "0", "3"]
+)
+def test_a_misshapen_walk_state_entry_is_dropped(tmp_path: Path, entry: object) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    put(work, "a.txt", b"aaaa")
+    walk(work, tier)
+    state_file = work / ".pypsa-app/state/walk.json"
+    state = json.loads(state_file.read_text())
+    state["entries"]["a.txt"] = entry
+    state_file.write_text(json.dumps(state))
+    assert by_path(walk(work, tier).files) == {"a.txt": sha(b"aaaa")}
+
+
+@pytest.mark.parametrize("digest", [d for d in _FORGED if isinstance(d, str)], ids=repr)
+def test_the_tier_path_refuses_a_malformed_digest(tmp_path: Path, digest: str) -> None:
+    with pytest.raises(ValueError, match="digest"):
+        tier_object(tmp_path, digest)
+
+
+def test_a_link_to_a_tier_file_not_named_by_a_digest_leaves_the_project(
+    tmp_path: Path,
+) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    target = put(tier, "objects/ev/evil.example#", b"x")
+    work.mkdir()
+    (work / "l").symlink_to(target)
+    result = walk(work, tier)
+    assert result.files == []
+    assert [(s.path, s.reason) for s in result.skipped] == [("l", "outside_root")]
 
 
 def test_walk_never_lists_excludes(tmp_path: Path) -> None:
@@ -590,6 +663,16 @@ def test_walk_live_rehashes_nothing_and_leaves_the_walk_state_alone(
     assert by_path(first.files) == expected
     assert by_path(second.files) == expected
     assert (work / ".pypsa-app/state/walk.json").read_bytes() == state
+
+
+@pytest.mark.parametrize("digest", _FORGED, ids=repr)
+def test_walk_live_ignores_a_forged_hash_cache(tmp_path: Path, digest: object) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    put(work, "a.txt", b"aaaa")
+    walk_live(work, tier, skip=no_skip)
+    _forge(work / ".pypsa-app/state/inputs.json", "a.txt", digest)
+    rows = walk_live(work, tier, skip=no_skip).files
+    assert by_path(rows) == {"a.txt": sha(b"aaaa")}
 
 
 def test_walk_live_goes_on_from_the_hashes_of_a_stopped_walk(tmp_path: Path) -> None:

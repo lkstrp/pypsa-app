@@ -5,13 +5,16 @@ import uuid
 from bisect import bisect_left
 from collections import defaultdict, deque
 from collections.abc import Callable, Generator, Mapping, Sequence
+from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import func, select, update
+from sqlalchemy import Row, Select, func, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import InstrumentedAttribute, Session
+from sqlalchemy.sql.expression import ColumnElement
 
 from pypsa_app.backend.bucket.client import Bucket, BucketUnavailableError
+from pypsa_app.backend.database import str_position
 from pypsa_app.backend.errors import (
     ConflictError,
     ErrorCode,
@@ -110,6 +113,12 @@ def _check_count(count: int) -> None:
     if count > MAX_SNAPSHOT_FILES:
         msg = f"a snapshot holds at most {MAX_SNAPSHOT_FILES} files"
         raise UnprocessableError(msg)
+
+
+def _check_body_counts(body: SnapshotPublish) -> None:
+    """Refuse an oversized body before it costs a path walk or the project lock."""
+    _check_count(len(body.files) + len(body.entries))
+    _check_count(len(body.held))
 
 
 def _check_files(files: list[SnapshotFile], entries: list[SnapshotEntry]) -> None:
@@ -388,6 +397,7 @@ def publish_snapshot(
     if body.version is None:
         msg = "publish_snapshot needs a version"
         raise UnprocessableError(msg)
+    _check_body_counts(body)
     _check_files(body.files, body.entries)
     _check_tracked_links(body.tracked_links)
     project = _lock_guarded(db, project_id, guard)
@@ -403,7 +413,6 @@ def publish_snapshot(
     latest = _header(db, project_id, current) if current else None
     if latest is not None and _same(db, latest, body):
         return SnapshotPublished(version=current, written=False)
-    _check_count(len(_proposed(body)))
 
     try:
         _write_snapshot(
@@ -558,7 +567,9 @@ def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths
     )
     project.snapshot_version = version
     _mark_published(db, project.id, delivery, conflicts or [])
-    clear_pending(db, [*(f.hash for f in files), git.bundle_hash], body.run_id)
+    # The bundle's size is not on record.
+    bundle = {git.bundle_hash: None} if git.bundle_hash else {}
+    clear_pending(db, tier, bundle | {f.hash: f.size for f in files}, body.run_id)
     try:
         db.flush()
         _publish_index(tier, snapshot, files, entries)
@@ -638,7 +649,6 @@ def _merge(
 
 
 def _check_held(held: list[str]) -> None:
-    _check_count(len(held))
     for path in held:
         _check_path(path)
 
@@ -970,6 +980,7 @@ def commit_proposal(  # noqa: PLR0913 one publish, named by its parts
     if body.base_version is None:
         msg = "commit_proposal needs a base_version"
         raise UnprocessableError(msg)
+    _check_body_counts(body)
     _check_files(body.files, body.entries)
     from_site = caller_run_id is not None
     if not from_site:
@@ -1001,7 +1012,6 @@ def commit_proposal(  # noqa: PLR0913 one publish, named by its parts
         if answer is not None:
             return answer
 
-    _check_count(len(_proposed(body)))
     if caller_run_id is not None:
         _check_run_may_propose(db, caller_run_id, project_id)
 
@@ -1172,17 +1182,99 @@ def snapshot_file(
     )
 
 
-def snapshot_files_under(
-    db: Session, snapshot_id: uuid.UUID, prefix: str
-) -> list[StorePointer]:
-    """Return the file rows of a snapshot beneath a directory, `""` for all, by path."""
-    query = select(StorePointer).where(
+def _under(
+    column: InstrumentedAttribute[str], folder: str
+) -> tuple[ColumnElement[str], ColumnElement[bool]]:
+    """Return the rest of a path below `folder` and the test that it is below.
+
+    Not `LIKE`, which ignores case on SQLite.
+    """
+    prefix = folder + "/" if folder else ""
+    return (
+        func.substr(column, len(prefix) + 1),
+        func.substr(column, 1, len(prefix)) == prefix,
+    )
+
+
+def _file_rows_under(
+    snapshot_id: uuid.UUID, folder: str, *columns: InstrumentedAttribute[Any]
+) -> tuple[Select[Any], ColumnElement[str]]:
+    rest, below = _under(StorePointer.key, folder)
+    query = select(*columns).where(
         StorePointer.namespace == StoreNamespace.SNAPSHOT,
         StorePointer.snapshot_id == snapshot_id,
+        below,
     )
-    if prefix:
-        query = query.where(StorePointer.key.startswith(prefix + "/", autoescape=True))
-    return list(db.scalars(query.order_by(StorePointer.key)))
+    return query, rest
+
+
+def _first_segment(rest: ColumnElement[str]) -> ColumnElement[str]:
+    ended = rest.concat("/")
+    return func.substr(ended, 1, str_position(ended, "/") - 1)
+
+
+def _dir_entries(
+    snapshot_id: uuid.UUID, folder: str
+) -> tuple[Select[Any], Select[Any]]:
+    """Select the DIR entry naming `folder`, and the child names of those beneath."""
+    rest, below = _under(StoreSnapshotEntry.path, folder)
+    dirs = (
+        StoreSnapshotEntry.snapshot_id == snapshot_id,
+        StoreSnapshotEntry.kind == SnapshotEntryKind.DIR,
+    )
+    return (
+        select(StoreSnapshotEntry.id).where(*dirs, StoreSnapshotEntry.path == folder),
+        select(_first_segment(rest)).where(*dirs, below).distinct(),
+    )
+
+
+def snapshot_children(
+    db: Session, snapshot_id: uuid.UUID, folder: str
+) -> tuple[Sequence[Row[Any]], set[str], bool]:
+    """Return a folder's direct file rows, its folder names and its DIR evidence.
+
+    The last says whether a DIR entry names the folder or lies beneath it.
+    """
+    query, rest = _file_rows_under(
+        snapshot_id, folder, StorePointer.key, StorePointer.hash, StorePointer.size
+    )
+    direct = query.where(str_position(rest, "/") == 0).order_by(StorePointer.key)
+    files = db.execute(direct).all()
+    nested = query.where(str_position(rest, "/") > 0)
+    dirs = set(db.scalars(nested.with_only_columns(_first_segment(rest)).distinct()))
+    named, beneath = _dir_entries(snapshot_id, folder)
+    children = set(db.scalars(beneath))
+    has_dir_entry = bool(children) or db.scalar(named) is not None
+    return files, dirs | children, has_dir_entry
+
+
+def snapshot_zip_files(
+    db: Session, snapshot_id: uuid.UUID, folder: str, limit: int
+) -> Sequence[Row[Any]]:
+    """Return up to `limit` files beneath a folder that a zip can carry."""
+    query, rest = _file_rows_under(
+        snapshot_id,
+        folder,
+        StorePointer.key,
+        StorePointer.hash,
+        StorePointer.size,
+        StorePointer.mtime_ns,
+        StorePointer.mode,
+    )
+    # Filtered before the limit, or hidden rows would shorten the zip unnoticed.
+    query = query.where(
+        str_position(rest, ".") != 1,
+        str_position(rest, "/.") == 0,
+        str_position(rest, "\\") == 0,
+    )
+    return db.execute(query.limit(limit)).all()
+
+
+def snapshot_folder_exists(db: Session, snapshot_id: uuid.UUID, folder: str) -> bool:
+    """Whether any file, hidden ones too, or DIR entry makes `folder` a folder."""
+    query, _ = _file_rows_under(snapshot_id, folder, StorePointer.id)
+    named, beneath = _dir_entries(snapshot_id, folder)
+    return any(db.execute(q.limit(1)).first() for q in (query, named, beneath))
 
 
 def current_files(db: Session, project_id: uuid.UUID) -> dict[str, SnapshotFile]:
@@ -1202,6 +1294,8 @@ __all__ = [
     "read_snapshot",
     "run_snapshot",
     "snapshot_by_version",
+    "snapshot_children",
     "snapshot_file",
-    "snapshot_files_under",
+    "snapshot_folder_exists",
+    "snapshot_zip_files",
 ]

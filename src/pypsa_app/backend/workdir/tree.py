@@ -34,6 +34,7 @@ from pypsa_app.backend.workdir.paths import (
     store_dir,
 )
 from pypsa_app.backend.workdir.verified import open_verified
+from runner.contentstore import is_digest
 from runner.plugin.pypsa_app_snapshot import (
     guest_symlink_target,
     load_state,
@@ -85,14 +86,29 @@ def read_workflow_layout(project: Project) -> WorkflowLayout | None:
 
 
 def _is_link_root(target: Path) -> bool:
-    """Whether `target` is under the content store."""
+    """Whether `target` is under the content store.
+
+    Under the tier's `objects/` only a well-formed blob counts, since a shard folder
+    would list blobs of other projects.
+    """
+    if target.is_relative_to(_tier_objects()):
+        return tier_blob_digest(target) is not None
     return target.is_relative_to(store_dir().resolve())
 
 
+def _tier_objects() -> Path:
+    return (Path(tier_root(str(store_dir()))) / "objects").resolve()
+
+
 def tier_blob_digest(target: Path) -> str | None:
-    """Return the digest of `target` when it sits under the hub tier's `objects/`."""
-    objects = (Path(tier_root(str(store_dir()))) / "objects").resolve()
-    return target.name if target.parent.parent == objects else None
+    """Return the digest of `target` when it is a blob path of the hub tier.
+
+    A run can write there, so the name must be a digest in its own shard folder.
+    """
+    name = target.name
+    if target.parent.parent != _tier_objects() or target.parent.name != name[:2]:
+        return None
+    return name if is_digest(name) else None
 
 
 _tier_fetcher: Callable[[str, int | None], Path] | None = None

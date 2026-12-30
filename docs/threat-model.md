@@ -124,8 +124,10 @@ A project's files are user content, and some of it is HTML or SVG that runs scri
 origin never serves it. The api authorizes a request, resolves the path to a blob or a workdir
 file, and answers with a signed link to the file host: a second ASGI app on its own port in the
 api process, on another registrable domain than the app (`PYPSA_APP_STORE_FILE_HOST_URL`). Every piece of content
-gets its own subdomain, named from its digest, so one file cannot read another's storage, and none
-of it shares a cookie or an origin with the app.
+gets its own subdomain, so one file cannot read another's storage, and none of it shares a cookie
+or an origin with the app. A blob's subdomain comes from its digest. A workdir file's always comes
+from its path, inode, size, mtime and ctime, with or without a known digest, since a cached digest
+can be older than the bytes.
 
 A link is `<kid>.<payload>.<HMAC-SHA256>` in the URL path, never the query, so a referrer or a log
 line of the page it opens on does not carry it. It names the content, the display mode and an
@@ -150,8 +152,11 @@ first peek, or any blob read through a Range request, which pulls and checks it 
 larger blob only the bucket holds streams as it is pulled, with the final piece withheld until the
 digest checks, so a mismatch cuts the response short of its `Content-Length` instead. No client
 completes such a transfer, but one that acts on bytes as they arrive may have read an unverified
-prefix. A workdir file with no known digest is served as is, and its subdomain is derived from
-its path, inode, size and mtime.
+prefix. A blob whose size differs from the signed one is refused, as is a workdir file whose
+inode, size or mtime changed since the link was made. A changed ctime refuses only the bytes
+detected as an image or HTML, since those can render in the origin of the older content. Anything
+else is served, as opening a network record hard-links its parquet files and so moves their ctime.
+A workdir file with no known digest is otherwise served as is.
 
 Minting does not read content. The listing and the redirect route only `stat`, and a path that leaves the workdir or names a dot segment is refused before any lookup.
 

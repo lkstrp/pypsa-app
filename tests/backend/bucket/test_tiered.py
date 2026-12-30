@@ -12,9 +12,10 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pypsa_app.backend.bucket.tiered import TieredStore
-from pypsa_app.backend.errors import BlobCorruptError
+from pypsa_app.backend.errors import BlobCorruptError, UnavailableError
 from runner.contentstore import BUSY, DirectoryStore, Fill
 from tests.support.bucket import put_chunked
+from tests.support.disk import patch_free_space
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -235,7 +236,7 @@ def test_closing_a_cold_stream_does_not_wait_on_a_blocked_bucket_read(
     digest = publish(bucket)
     release = threading.Event()
 
-    def pieces(_digest: str) -> Iterator[bytes]:
+    def pieces(_digest: str, _size: int) -> Iterator[bytes]:
         yield b"aaaa"
         yield b"bbbb"
         release.wait(10)
@@ -262,7 +263,7 @@ def test_a_stop_after_the_last_piece_commits_nothing(
     digest = publish(bucket)
     release = threading.Event()
 
-    def pieces(_digest: str) -> Iterator[bytes]:
+    def pieces(_digest: str, _size: int) -> Iterator[bytes]:
         yield DATA[:4]
         yield DATA[4:]
         release.wait(10)
@@ -345,3 +346,71 @@ def test_a_chunked_stream_that_disagrees_with_its_recorded_size_is_corrupt(
     wait_for_fill_threads()
     assert not tiered.holds(digest)
     assert not list(tiered.tmp_dir().glob("*"))
+
+
+def _pull_by_begin(tiered: TieredStore, digest: str) -> None:
+    tiered.begin(digest)
+
+
+def _pull_by_open(tiered: TieredStore, digest: str) -> None:
+    tiered.open(digest).close()
+
+
+def _pull_by_stream_fill(tiered: TieredStore, digest: str) -> None:
+    list(tiered.stream_fill(digest))
+
+
+PULLS = pytest.mark.parametrize(
+    "pull",
+    [_pull_by_begin, _pull_by_open, _pull_by_stream_fill],
+    ids=["begin", "open", "stream_fill"],
+)
+BLOBS = pytest.mark.parametrize("chunked", [False, True], ids=["single", "chunked"])
+
+
+def publish_as(bucket: Bucket, *, chunked: bool) -> str:
+    return put_chunked(bucket, [DATA[:5], DATA[5:]]) if chunked else publish(bucket)
+
+
+@PULLS
+@BLOBS
+def test_a_blob_over_the_free_space_is_refused_before_any_download(
+    tiered: TieredStore,
+    bucket: Bucket,
+    monkeypatch: pytest.MonkeyPatch,
+    pull,
+    chunked: bool,  # noqa: FBT001
+) -> None:
+    digest = publish_as(bucket, chunked=chunked)
+    patch_free_space(monkeypatch, len(DATA) - 1)
+    downloads: list[str] = []
+    for name in ("download", "iter_blob", "iter_part"):
+        monkeypatch.setattr(bucket, name, lambda *_a, name=name: downloads.append(name))
+
+    with pytest.raises(UnavailableError) as caught:
+        pull(tiered, digest)
+
+    assert caught.value.detail == "the hub has no free space for this file"
+    assert not downloads
+    assert not list(tiered.tmp_dir().iterdir())
+    got = tiered.local.begin(digest, wait=False)
+    assert isinstance(got, Fill)
+    got.close()
+
+
+@PULLS
+@BLOBS
+def test_a_blob_of_exactly_the_free_space_is_pulled(
+    tiered: TieredStore,
+    bucket: Bucket,
+    monkeypatch: pytest.MonkeyPatch,
+    pull,
+    chunked: bool,  # noqa: FBT001
+) -> None:
+    digest = publish_as(bucket, chunked=chunked)
+    patch_free_space(monkeypatch, len(DATA))
+
+    pull(tiered, digest)
+
+    wait_for_fill_threads()
+    assert tiered.holds(digest)

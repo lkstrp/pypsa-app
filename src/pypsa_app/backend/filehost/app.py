@@ -14,7 +14,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import PlainTextResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from pypsa_app.backend.errors import BlobCorruptError
+from pypsa_app.backend.errors import BlobCorruptError, UnavailableError
 from pypsa_app.backend.filehost import zipstream  # noqa: F401 registers the zip opener
 from pypsa_app.backend.filehost.display import (
     NetworkPolicy,
@@ -135,6 +135,8 @@ def create_file_host_app(
         except BlobCorruptError as e:
             logger.exception("blob %s does not match its digest", e.digest)
             return refuse(request, 502, "blob_corrupt")
+        except UnavailableError as e:
+            return refuse(request, 503, e.detail)
 
         # The response owns `opened` once built; until then any failure closes it.
         try:

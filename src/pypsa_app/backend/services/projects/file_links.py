@@ -15,10 +15,9 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
-from sqlalchemy import or_, select
-
 from pypsa_app.backend.bucket import bucket
 from pypsa_app.backend.bucket.client import BucketUnavailableError
+from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import (
     BlobGoneError,
     DomainError,
@@ -46,8 +45,6 @@ from pypsa_app.backend.models import (
     Run,
     RunDelivery,
     RunStatus,
-    SnapshotEntryKind,
-    StoreSnapshotEntry,
 )
 from pypsa_app.backend.schemas.project_files import (
     FileSource,
@@ -63,8 +60,10 @@ from pypsa_app.backend.services.store.digest import content_digest
 from pypsa_app.backend.services.store.snapshots import (
     run_snapshot,
     snapshot_by_version,
+    snapshot_children,
     snapshot_file,
-    snapshot_files_under,
+    snapshot_folder_exists,
+    snapshot_zip_files,
 )
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import content_store, project_dir
@@ -257,6 +256,7 @@ def _current_with_mtime(
                 st.st_ino,
                 st.st_size,
                 st.st_mtime_ns,
+                st.st_ctime_ns,
                 walk.digest(path, st),
             )
             return ref, ref.mtime_ns, st.st_mode
@@ -362,48 +362,36 @@ def _plain_name(name: str) -> bool:
     return True
 
 
-def _snapshot_dir_exists(db: Session, snapshot: StoreSnapshot, path: str) -> bool:
-    """Whether a DIR row names `path` or sits under it, for a folder with no files."""
-    return (
-        db.scalars(
-            select(StoreSnapshotEntry.id)
-            .where(
-                StoreSnapshotEntry.snapshot_id == snapshot.id,
-                StoreSnapshotEntry.kind == SnapshotEntryKind.DIR,
-                or_(
-                    StoreSnapshotEntry.path == path,
-                    StoreSnapshotEntry.path.startswith(path + "/", autoescape=True),
-                ),
-            )
-            .limit(1)
-        ).first()
-        is not None
-    )
+def _release_header(
+    db: Session, project: Project, version: int | Run
+) -> tuple[uuid.UUID, int]:
+    """Read a snapshot's id and version, then hand the connection back.
+
+    The thread that reads the rows takes its own, and a request holding one while
+    waiting for another can exhaust the pool.
+    """
+    snapshot = _snapshot_of(db, project, version)
+    header = snapshot.id, snapshot.version
+    db.commit()
+    return header
 
 
 def _snapshot_entries(
-    db: Session, project: Project, version: int | Run, path: str
+    snapshot_id: uuid.UUID, version: int, path: str
 ) -> list[ZipEntry]:
-    """Return the visible files of a snapshot folder.
-
-    Plain values read with the session.
-    """
-    snapshot = _snapshot_of(db, project, version)
-    rows = snapshot_files_under(db, snapshot.id, path)
-    if not rows and path and not _snapshot_dir_exists(db, snapshot, path):
-        msg = f"Folder not found in version {snapshot.version}: {path}"
-        raise NotFoundError(msg)
+    """Return the visible files of a snapshot folder."""
+    limit = settings.store.file_link_zip_max_entries
+    with new_session() as db:
+        rows = snapshot_zip_files(db, snapshot_id, path, limit + 1)
+        if not rows and path and not snapshot_folder_exists(db, snapshot_id, path):
+            msg = f"Folder not found in version {version}: {path}"
+            raise NotFoundError(msg)
+    if len(rows) > limit:
+        msg = f"This folder has more than {limit} files to zip"
+        raise PayloadTooLargeError(msg)
     entries: list[ZipEntry] = []
     for row in rows:
         inner = row.key.removeprefix(path + "/") if path else row.key
-        if not all(_plain_name(part) for part in inner.split("/")):
-            continue
-        if len(entries) >= settings.store.file_link_zip_max_entries:
-            msg = (
-                "This folder has more than "
-                f"{settings.store.file_link_zip_max_entries} files to zip"
-            )
-            raise PayloadTooLargeError(msg)
         entries.append(
             ZipEntry(
                 posixpath.join(posixpath.basename(path), inner),
@@ -464,20 +452,21 @@ async def _mint_zip(
     walk: _WalkState,
 ) -> Claims:
     path = files.normalize(path)
+    project_name = project.name
     settled = _settled(db, project, at)
     if settled is None:
         found = await asyncio.to_thread(
             _zip_current_entries, project, path, current_run, walk
         )
     else:
-        # Rows are read here with the session, the blob checks run in a thread.
-        found = _snapshot_entries(db, project, settled, path)
+        header = _release_header(db, project, settled)
+        found = await asyncio.to_thread(_snapshot_entries, *header, path)
     await asyncio.to_thread(_Presence().require, found)
     found.sort(key=lambda e: e.path)
     ttl = _ttl("zip")
     # Outlives the longest URL, which is the lifetime plus half a window.
     digest, total = await asyncio.to_thread(put_manifest, found, ttl + max(ttl // 2, 1))
-    name = (posixpath.basename(path) or project.name or "project").replace("/", "_")
+    name = (posixpath.basename(path) or project_name or "project").replace("/", "_")
     return Claims(
         source=ZipSource(digest, total),
         as_="zip",
@@ -591,20 +580,17 @@ def _current_children(project: Project, path: str) -> list[ProjectFileEntry]:
 
 
 def _snapshot_children(
-    db: Session, project: Project, version: int | Run, path: str
+    snapshot_id: uuid.UUID, version: int, path: str
 ) -> list[ProjectFileEntry]:
     """Return the children of a snapshot directory, from its pointer and entry rows."""
-    snapshot = _snapshot_of(db, project, version)
+    with new_session() as db:
+        rows, folders, has_dir_entry = snapshot_children(db, snapshot_id, path)
     prefix = path + "/" if path else ""
-    dirs: set[str] = set()
+    dirs = {name for name in folders if not name.startswith(".")}
     children: list[ProjectFileEntry] = []
-    for row in snapshot_files_under(db, snapshot.id, path):
-        name, _, rest = row.key.removeprefix(prefix).partition("/")
-        if name.startswith("."):
-            continue
-        if rest:
-            dirs.add(name)
-        else:
+    for row in rows:
+        name = row.key.removeprefix(prefix)
+        if not name.startswith("."):
             children.append(
                 ProjectFileEntry(
                     name=name,
@@ -615,23 +601,8 @@ def _snapshot_children(
                     digest=row.hash,
                 )
             )
-    found = bool(children or dirs or not path)
-    for entry in db.scalars(
-        select(StoreSnapshotEntry).where(
-            StoreSnapshotEntry.snapshot_id == snapshot.id,
-            StoreSnapshotEntry.kind == SnapshotEntryKind.DIR,
-            or_(
-                StoreSnapshotEntry.path == path,
-                StoreSnapshotEntry.path.startswith(prefix, autoescape=True),
-            ),
-        )
-    ):
-        found = True
-        name = entry.path.removeprefix(prefix).partition("/")[0]
-        if name and entry.path != path and not name.startswith("."):
-            dirs.add(name)
-    if not found:
-        msg = f"Folder not found in version {snapshot.version}: {path}"
+    if not (children or dirs or has_dir_entry or not path):
+        msg = f"Folder not found in version {version}: {path}"
         raise NotFoundError(msg)
     children.extend(
         ProjectFileEntry(
@@ -661,10 +632,11 @@ async def list_files(
     await _check_path(db, project, here, point)
     settled = _settled(db, project, point)
     if settled is not None:
+        header = _release_header(db, project, settled)
         return ProjectFilesListing(
             path=here,
             at=at,
-            entries=_snapshot_children(db, project, settled, here),
+            entries=await asyncio.to_thread(_snapshot_children, *header, here),
             stale=False,
             run_id=None,
             source="version",
