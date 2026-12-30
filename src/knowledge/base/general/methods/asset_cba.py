@@ -6,6 +6,10 @@ not). The comparison reads only quantity tables, never a network, so any two or 
 solved runs in the project can be compared; when they differ by more than the asset,
 the comparison still runs and says so first.
 
+Every figure is for one model year (horizon). Runs with several are compared year by
+year, over the years both runs hold; two runs with one year each are compared even when
+the years differ.
+
     python analysis/asset_cba.py --quantities analysis/quantities \
         --inputs analysis/inputs.json --out analysis/results [--check-only]
 
@@ -61,10 +65,27 @@ QUANTITIES: tuple[str, ...] = (
 )
 
 OUTPUTS: dict[str, tuple[str, ...]] = {
-    "comparability.csv": ("case", "aspect", "level", "reference", "case_value", "note"),
-    "cba_summary.csv": ("case", "direction", "metric", "value", "unit", "note"),
+    "comparability.csv": (
+        "case",
+        "horizon",
+        "aspect",
+        "level",
+        "reference",
+        "case_value",
+        "note",
+    ),
+    "cba_summary.csv": (
+        "case",
+        "horizon",
+        "direction",
+        "metric",
+        "value",
+        "unit",
+        "note",
+    ),
     "cba_by_country.csv": (
         "case",
+        "horizon",
         "country",
         "price_reference",
         "price_case",
@@ -145,18 +166,6 @@ def compare_frames(case: str, ref_rows: Rows, case_rows: Rows) -> list[dict[str,
     """One row per aspect of the run frame: ok when equal, warn when not."""
     ref, other = _frame(ref_rows), _frame(case_rows)
     rows: list[dict[str, Any]] = []
-    horizon_ref = {r["horizon"] for r in ref_rows}
-    horizon_case = {r["horizon"] for r in case_rows}
-    rows.append(
-        _row(
-            case,
-            "horizon",
-            "ok" if horizon_ref == horizon_case else "warn",
-            " ".join(sorted(horizon_ref)),
-            " ".join(sorted(horizon_case)),
-            "" if horizon_ref == horizon_case else "different model years",
-        )
-    )
     for key in sorted(set(ref) | set(other)):
         aspect = key[0] if not key[1] else f"{key[0]}: {key[1]}"
         a, b = ref.get(key), other.get(key)
@@ -271,8 +280,13 @@ def summarise(
     tables: Mapping[str, Mapping[str, Rows]],
     reference: str,
     asset: Mapping[str, Any],
+    *,
+    is_link: bool,
 ) -> list[dict[str, Any]]:
-    """Return the summary rows of one case against the reference."""
+    """Return the summary rows of one case against the reference.
+
+    `is_link` says whether link-flows holds the asset in any model year of the two runs.
+    """
     with_run, without = (
         (case, reference) if direction == "put-in" else (reference, case)
     )
@@ -362,7 +376,9 @@ def summarise(
             "link_flows",
             None,
             "",
-            "the asset is no link of the link-flows table: name its links with "
+            "the asset is not in the run in this model year"
+            if is_link
+            else "the asset is no link of the link-flows table: name its links with "
             "--arg links=...",
         )
     yearly = annual_cost(asset)
@@ -415,6 +431,48 @@ def write_table(out: Path, name: str, rows: Sequence[Mapping[str, Any]]) -> Path
     return path
 
 
+def _values(rows: Rows, column: str) -> list[str]:
+    return sorted({r[column] for r in rows})
+
+
+def pair_horizons(ref: Sequence[str], case: Sequence[str]) -> list[tuple[str, str]]:
+    """Return the (reference, case) model years to compare, empty when none match."""
+    shared = sorted(set(ref) & set(case))
+    if shared:
+        return [(h, h) for h in shared]
+    if len(ref) == len(case) == 1:
+        return [(ref[0], case[0])]
+    return []
+
+
+def compare_horizons(
+    case: str, ref: Sequence[str], other: Sequence[str]
+) -> dict[str, Any]:
+    """Return the comparability row on the model years the two runs hold."""
+    if ref == other:
+        level, note = "ok", ""
+    elif pair_horizons(ref, other):
+        level, note = "warn", "different model years"
+    else:
+        level, note = "warn", "no shared model year"
+    return _row(case, "horizon", level, " ".join(ref), " ".join(other), note)
+
+
+def compare_weather_years(
+    case: str, ref_rows: Rows, case_rows: Rows
+) -> list[dict[str, Any]]:
+    """Return a warn row when a run holds several weather years, else nothing."""
+    ref, other = _values(ref_rows, "weather_year"), _values(case_rows, "weather_year")
+    if len(ref) <= 1 and len(other) <= 1:
+        return []
+    note = "several weather years in one run"
+    return [_row(case, "weather-year", "warn", " ".join(ref), " ".join(other), note)]
+
+
+def _at(horizon: str, rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    return [{**row, "horizon": horizon} for row in rows]
+
+
 def compare(
     folder: Path, inputs: Mapping[str, Any]
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
@@ -440,17 +498,40 @@ def compare(
     countries: list[dict[str, Any]] = []
     comps = tables["components"]
     for case in cases:
-        checks += compare_frames(
-            case, tables["run-frame"][reference], tables["run-frame"][case]
-        )
-        checks += compare_components(
-            case, comps.get(reference, []), comps.get(case, []), names
-        )
+        # Per case, not per horizon: an asset built later is in neither run early on.
         direction = directions.get(case) or infer_direction(
             names, comps.get(reference, []), comps.get(case, [])
         )
-        summary += summarise(case, direction, tables, reference, asset)
-        countries += by_country(case, tables["electricity-price"], reference)
+        is_link = any(
+            r["link"] in names
+            for run in (reference, case)
+            for r in tables["link-flows"].get(run, [])
+        )
+        ref_years = _values(tables["run-frame"][reference], "horizon")
+        case_years = _values(tables["run-frame"][case], "horizon")
+        checks += _at("", [compare_horizons(case, ref_years, case_years)])
+        for ref_year, year in pair_horizons(ref_years, case_years):
+            cut = {
+                quantity: {
+                    run: [r for r in by_name.get(run, []) if r["horizon"] == h]
+                    for run, h in ((reference, ref_year), (case, year))
+                }
+                for quantity, by_name in tables.items()
+            }
+            frame, parts = cut["run-frame"], cut["components"]
+            found = [
+                *compare_weather_years(case, frame[reference], frame[case]),
+                *compare_frames(case, frame[reference], frame[case]),
+                *compare_components(case, parts[reference], parts[case], names),
+            ]
+            checks += _at(year, found)
+            summary += _at(
+                year,
+                summarise(case, direction, cut, reference, asset, is_link=is_link),
+            )
+            countries += _at(
+                year, by_country(case, cut["electricity-price"], reference)
+            )
     return checks, summary, countries
 
 
@@ -468,7 +549,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f"comparability: {len(warns)} warning(s)")
     for c in warns:
         print(
-            f"  WARN {c['case']} {c['aspect']}: {c['note']} "
+            f"  WARN {' '.join(filter(None, (c['case'], c['horizon'], c['aspect'])))}: "
+            f"{c['note']} "
             f"({c['reference']} -> {c['case_value']})"
         )
     print(f"wrote {write_table(options.out, 'comparability.csv', checks)}")
@@ -477,7 +559,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f"wrote {write_table(options.out, 'cba_summary.csv', summary)}")
     print(f"wrote {write_table(options.out, 'cba_by_country.csv', countries)}")
     for row in summary:
-        print(f"  {row['case']} {row['metric']}: {row['value']} {row['unit']}")
+        print(
+            f"  {row['case']} {row['horizon']} {row['metric']}: "
+            f"{row['value']} {row['unit']}"
+        )
     return 0
 
 
