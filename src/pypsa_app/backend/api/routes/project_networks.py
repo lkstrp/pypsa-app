@@ -128,7 +128,10 @@ def get_component_data(
     )
 
 
-@router.get("/{project_id}/networks/map")  # noqa: FAST003
+@router.get(
+    "/{project_id}/networks/map",  # noqa: FAST003
+    dependencies=[Depends(rate_limit_expensive)],
+)
 def get_network_map(
     record: RecordDir,
     carrier: Annotated[str | None, Query()] = None,
@@ -140,7 +143,10 @@ def get_network_map(
     return network_map(record, carrier)
 
 
-@router.get("/{project_id}/networks/catalogue")  # noqa: FAST003
+@router.get(
+    "/{project_id}/networks/catalogue",  # noqa: FAST003
+    dependencies=[Depends(rate_limit_expensive)],
+)
 def get_network_catalogue(record: RecordDir, path: NetworkPath) -> NetworkCatalogue:
     """Return the record's profile and the charts it can draw.
 
@@ -155,7 +161,10 @@ def get_network_map_snapshots(record: RecordDir) -> MapSnapshotsResponse:
     return network_map_snapshots(record)
 
 
-@router.get("/{project_id}/networks/map/sources")  # noqa: FAST003
+@router.get(
+    "/{project_id}/networks/map/sources",  # noqa: FAST003
+    dependencies=[Depends(rate_limit_expensive)],
+)
 def get_network_map_sources(
     record: RecordDir,
     carrier: Annotated[str | None, Query()] = None,

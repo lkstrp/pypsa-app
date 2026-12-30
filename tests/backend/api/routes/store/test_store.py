@@ -16,6 +16,7 @@ import requests
 from botocore.exceptions import ClientError
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from httpx import Response
 from limits.aio.storage import MemoryStorage
 from sqlalchemy import event, false, select, text
 from sqlalchemy.exc import OperationalError
@@ -1154,6 +1155,74 @@ def test_a_refused_call_spends_no_budget(
     assert refused.status_code == 403
     assert "belongs to another project" in refused.json()["detail"]
     assert allowed.status_code == {"parts": 200, "complete": 422}[route], allowed.text
+
+
+def _proposal(**kw: object) -> dict[str, object]:
+    return {
+        "base_version": 0,
+        "refs_digest": "a" * 64,
+        "cause": "run",
+        "files": [],
+        **kw,
+    }
+
+
+def _write(
+    client: TestClient, route: str, run: Run, auth: dict[str, str], digest: str = ""
+) -> Response:
+    if route == "pointer":
+        files = [_file(digest, 1)]
+        return client.put("/store/pointers/p", json={"files": files}, headers=auth)
+    url = f"/store/projects/{run.project_id}/snapshots"
+    return client.post(url, json=_proposal(run_id=str(run.id)), headers=auth)
+
+
+@pytest.mark.parametrize("route", ["snapshot", "pointer"])
+def test_publishes_and_pointer_writes_are_limited_per_run(
+    app: FastAPI,
+    client: TestClient,
+    bkt: Bucket,
+    db: Session,
+    run: Run,
+    auth: dict[str, str],
+    route: str,
+) -> None:
+    _limit_expensive(app)
+    digest, _ = _put_blob(bkt, b"a")
+    other = _run(db)
+    other_auth = {"Authorization": f"Bearer {mint_run_token(db, other.id)}"}
+    db.commit()
+
+    first = _write(client, route, run, auth, digest).status_code
+    second = _write(client, route, run, auth, digest).status_code
+    from_the_same_ip = _write(client, route, other, other_auth, digest).status_code
+
+    assert (first, second, from_the_same_ip) == (200, 429, 200)
+
+
+@pytest.mark.parametrize(
+    "refused_body",
+    [{"base_version": None, "version": 1}, {"cause": "template"}],
+    ids=["no-proposal", "template"],
+)
+def test_a_forbidden_publish_spends_no_budget(
+    app: FastAPI,
+    client: TestClient,
+    bkt: Bucket,
+    run: Run,
+    auth: dict[str, str],
+    refused_body: dict[str, object],
+) -> None:
+    _limit_expensive(app)
+    url = f"/store/projects/{run.project_id}/snapshots"
+
+    body = _proposal(run_id=str(run.id), **refused_body)
+
+    refused = client.post(url, json=body, headers=auth)
+    allowed = _write(client, "snapshot", run, auth)
+
+    assert refused.status_code == 403, refused.text
+    assert allowed.status_code == 200, allowed.text
 
 
 @pytest.mark.usefixtures("small_parts")

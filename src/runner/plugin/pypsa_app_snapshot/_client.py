@@ -323,7 +323,8 @@ def base_url(host: str) -> str:
 
 
 RETRIES = 3
-# A completion waits out the joins of the project's other uploads.
+# Outlasts other uploads' joins on a completion, and a spent rate limit on a
+# completion, parts request or publish.
 COMPLETE_RETRIES = 20
 MAX_RETRY_AFTER = 30.0
 
@@ -438,6 +439,7 @@ class HttpStore:
             "POST",
             f"{self.base}/uploads/parts",
             {"hash": hash, "size": size, "parts": parts},
+            retries=COMPLETE_RETRIES,
         )
         urls = self._json(payload).get("urls")
         if (
@@ -491,6 +493,7 @@ class HttpStore:
             f"{self.base}/projects/{self.project_id}/snapshots",
             body,
             (HTTPStatus.OK,),
+            retries=COMPLETE_RETRIES,
         )
         resp = self._json(payload)
         try:

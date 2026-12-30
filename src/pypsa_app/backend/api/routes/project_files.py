@@ -8,9 +8,15 @@ from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.api.deps import Authorized, get_db, require_project
+from pypsa_app.backend.api.deps import (
+    Authorized,
+    get_current_user_optional,
+    get_db,
+    require_project,
+)
+from pypsa_app.backend.api.ratelimit import rate_limit_expensive
 from pypsa_app.backend.filehost.tokens import LinkAs
-from pypsa_app.backend.models import Project
+from pypsa_app.backend.models import Project, User
 from pypsa_app.backend.schemas.project_files import (
     ProjectFilesListing,
     RunFileComparison,
@@ -48,7 +54,21 @@ async def compare_with_run(
     return await compare_run_file(db, auth, path, run_id)
 
 
-@router.get("/{project_id}/files/{path:path}", status_code=307)
+async def limit_zip(
+    request: Request,
+    user: Annotated[User | None, Depends(get_current_user_optional)],
+    as_: Annotated[LinkAs, Query(alias="as")] = "download",
+) -> None:
+    """Count only zip links against the expensive tier."""
+    if as_ == "zip":
+        await rate_limit_expensive(request, user)
+
+
+@router.get(
+    "/{project_id}/files/{path:path}",
+    status_code=307,
+    dependencies=[Depends(limit_zip)],
+)
 async def redirect_to_file(
     request: Request,
     path: Annotated[str, Path(max_length=1024)],

@@ -55,10 +55,12 @@ def get_pointer(name: Name, db: Annotated[Session, Depends(get_db)]) -> PointerR
 def put_pointer(
     name: Name,
     body: PointerWrite,
+    request: Request,
     db: Annotated[Session, Depends(get_db)],
     grant: Annotated[RunGrant, Depends(require_run_token)],
 ) -> PointerWritten:
     """Record a pointer for a run, first writer wins."""
+    enforce_expensive(request, None, run_id=grant.run_id)
     return store.write_pointer(db, name, body.files, grant.run_id)
 
 
@@ -129,6 +131,7 @@ TEMPLATE_CAUSE_MSG = "only the hub publishes a snapshot with cause template"
 def post_snapshot(
     project_id: UUID,
     body: SnapshotPublish,
+    request: Request,
     db: Annotated[Session, Depends(get_db)],
     caller: Annotated[StoreCaller, Depends(require_run_token_or_session)],
 ) -> SnapshotPublished:
@@ -140,6 +143,9 @@ def post_snapshot(
     # A fill reads a template snapshot as its own earlier attempt.
     if body.cause == "template":
         raise ForbiddenError(TEMPLATE_CAUSE_MSG)
+    if caller.run_id is not None and body.base_version is None:
+        raise ForbiddenError(PROPOSALS_ONLY_MSG)
+    enforce_expensive(request, caller.user, run_id=caller.run_id)
     # A run publishes its own results while it is live, a session waits.
     guard = require_workdir_writable if caller.run_id is None else None
     if body.base_version is not None:
@@ -152,8 +158,6 @@ def post_snapshot(
             acknowledge=caller.run_id is not None,
             guard=guard,
         )
-    if caller.run_id is not None:
-        raise ForbiddenError(PROPOSALS_ONLY_MSG)
     return store.publish_snapshot(db, require_bucket(), project_id, body, guard=guard)
 
 

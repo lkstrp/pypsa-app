@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.api.deps import Authorized, get_db, require_project
+from pypsa_app.backend.api.ratelimit import rate_limit_expensive
 from pypsa_app.backend.models import Project
 from pypsa_app.backend.schemas.boards import AddEntry, Board, BoardOrder, ScopeKind
 from pypsa_app.backend.services import boards
@@ -56,7 +57,10 @@ def restore_board_entry(
     return boards.restore_entry(db, auth.access, scope_kind, scope_id, slug)
 
 
-@router.post("/{project_id}/boards/{scope_kind}/entries")
+@router.post(
+    "/{project_id}/boards/{scope_kind}/entries",
+    dependencies=[Depends(rate_limit_expensive)],
+)
 def add_board_entry(
     auth: Annotated[Authorized[Project], Depends(require_project)],
     db: Annotated[Session, Depends(get_db)],

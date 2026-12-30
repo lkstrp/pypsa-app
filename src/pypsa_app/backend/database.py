@@ -253,11 +253,12 @@ class SweepLock(enum.IntEnum):
 # The first keys of the two-int advisory locks.
 STORE_JOIN_NAMESPACE = 0x7079736A  # "pysj", per project
 STORE_PENDING_NAMESPACE = 0x70797370  # "pysp", per run
+FORK_NAMESPACE = 0x70796672  # "pyfr", per user
 
 
 @dataclass(frozen=True)
 class OwnerLock:
-    """An advisory lock key per project or run, in its own namespace."""
+    """An advisory lock key per project, run or user, in its own namespace."""
 
     namespace: int
     owner_id: uuid.UUID

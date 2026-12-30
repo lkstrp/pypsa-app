@@ -54,7 +54,7 @@ from pypsa_app.backend.filehost.listener import configured_origin
 from pypsa_app.backend.infrastructure import check_redis_password
 from pypsa_app.backend.observability.bootstrap import bootstrap
 from pypsa_app.backend.observability.correlation import RequestIdMiddleware
-from pypsa_app.backend.observability.health import check_health
+from pypsa_app.backend.observability.health import SharedHealth, check_health
 from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.assistant.session_log import build_session_log
 from pypsa_app.backend.settings import (
@@ -185,13 +185,16 @@ def _include_routers(app: FastAPI, settings: Settings) -> None:
 
 def _add_service_routes(app: FastAPI, settings: Settings) -> None:
     """Health, which belongs to the app rather than a domain."""
+    shared_health = SharedHealth()
 
     @app.get("/health")
     async def health_check(request: Request) -> Response:
-        report = await check_health(
-            request.app.state.health_probes,
-            version=__version__,
-            mode=settings.mode,
+        report = await shared_health.report(
+            lambda: check_health(
+                request.app.state.health_probes,
+                version=__version__,
+                mode=settings.mode,
+            )
         )
         status_code = 503 if report["status"] == "unhealthy" else 200
         return JSONResponse(report, status_code=status_code)

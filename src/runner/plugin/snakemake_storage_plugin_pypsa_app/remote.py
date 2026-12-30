@@ -28,7 +28,8 @@ _CHUNK = 1 << 20
 
 
 RETRIES = 3
-# A completion waits out the joins of the project's other uploads.
+# Outlasts other uploads' joins on a completion, and a spent rate limit on a
+# completion, parts request or pointer write.
 COMPLETE_RETRIES = 20
 MAX_RETRY_AFTER = 30.0
 
@@ -275,6 +276,7 @@ class StoreClient:
             f"{self.base}/uploads/parts",
             body={"hash": digest, "size": size, "parts": hashes},
             auth=True,
+            retries=COMPLETE_RETRIES,
         ).json()
         urls = urls.get("urls") if isinstance(urls, dict) else None
         if not isinstance(urls, list) or len(urls) != len(parts):
@@ -333,6 +335,7 @@ class StoreClient:
             },
             auth=True,
             expected=(HTTPStatus.OK, HTTPStatus.CONFLICT),
+            retries=COMPLETE_RETRIES,
         )
         if resp.status == HTTPStatus.CONFLICT:
             return False

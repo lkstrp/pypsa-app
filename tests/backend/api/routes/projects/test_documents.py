@@ -24,6 +24,7 @@ from pypsa_app.backend.services.documents import service
 from tests.support.agent_monitors import add_session
 from tests.support.documents import compare_body, table_body
 from tests.support.maps import map_layer_json
+from tests.support.ratelimit import limit_expensive_to_one
 from tests.support.statements import captured_statements
 from tests.support.users import (
     add_member,
@@ -126,6 +127,26 @@ def test_save_versions_restore_and_read_an_old_version(setup: Setup) -> None:
     assert old["body"] == {"markdown": "two"}
     assert setup.client.get(path, params={"version": 9}).status_code == 404
     assert setup.client.get(path, params={"version": 0}).status_code == 422
+
+
+def test_only_a_save_with_a_chart_body_counts_against_the_expensive_limit(
+    setup: Setup,
+) -> None:
+    body = compare_body().model_dump(mode="json")
+    chart = setup.client.post(
+        setup.url(), json={"kind": "chart", "name": "C", "body": body}
+    ).json()
+    report = setup.report()
+    limit_expensive_to_one(setup.app)
+
+    def codes(made: dict[str, Any], **save: object) -> list[int]:
+        url = setup.url(f"/{made['id']}")
+        payload = {"kind": made["kind"], "version": 1, **save}
+        return [setup.client.put(url, json=payload).status_code for _ in range(2)]
+
+    assert codes(report, body=report["body"]) == [200, 200]
+    assert codes(chart, name="D") == [200, 200]
+    assert codes(chart, body=body) == [200, 429]
 
 
 def test_a_stale_save_is_409_with_the_current_document(setup: Setup) -> None:

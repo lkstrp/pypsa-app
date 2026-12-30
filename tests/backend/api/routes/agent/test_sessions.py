@@ -2,6 +2,8 @@
 
 import asyncio
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -16,7 +18,12 @@ from pypsa_app.backend.agent.loop import turn_deps
 from pypsa_app.backend.api.deps import get_current_user_optional
 from pypsa_app.backend.api.error_handlers import install_exception_handlers
 from pypsa_app.backend.api.routes.agent import router as agent_router
-from pypsa_app.backend.database import new_session
+from pypsa_app.backend.database import (
+    FORK_NAMESPACE,
+    OwnerLock,
+    new_session,
+    try_advisory_xact_lock,
+)
 from pypsa_app.backend.models import (
     AgentMessage,
     AgentModel,
@@ -56,6 +63,7 @@ from pypsa_app.backend.services.documents.chat_uses import chat_uses
 from pypsa_app.backend.services.study.asks import open_batch
 from pypsa_app.backend.workdir.paths import (
     NO_GIT_DETAIL,
+    projects_dir,
     session_dir,
 )
 from tests.backend.api.routes.agent.helpers import (
@@ -70,6 +78,7 @@ from tests.support.agent_llm import seed_agent_models
 from tests.support.documents import add_report, compare_body
 from tests.support.graph_docs import store_study_document
 from tests.support.knowledge import FIXTURE_TREE
+from tests.support.ratelimit import limit_expensive_to_one
 from tests.support.settings import settings_override
 from tests.support.side_rows import add_side_row, spawn_open
 from tests.support.streaming_asgi import StreamingASGITransport
@@ -1963,3 +1972,82 @@ def test_session_create_refuses_model_overrides_over_a_limit(
 
     assert r.status_code == 422
     assert r.json()["detail"][0]["type"] in {"too_long", "string_too_long"}
+
+
+def _needs_postgres(db: Session) -> None:
+    if db.get_bind().dialect.name != "postgresql":
+        pytest.skip("advisory locks need postgres")
+
+
+@contextmanager
+def _forking(user_id: uuid.UUID) -> Iterator[None]:
+    """Hold the user's fork lock, as a running fork does."""
+    with new_session() as holder:
+        assert try_advisory_xact_lock(holder, OwnerLock(FORK_NAMESPACE, user_id))
+        yield
+
+
+def _forkable_reply(db: Session, session_id: str) -> uuid.UUID:
+    prompt = _seed_reply(db, session_id, "user", "p")
+    reply = _seed_reply(
+        db, session_id, "assistant", "a", prompt_id=prompt.id, seconds=1
+    )
+    return reply.id
+
+
+def _project_state(db: Session) -> tuple[int, set[str]]:
+    dirs = {path.name for path in projects_dir().iterdir()}
+    return db.scalar(select(func.count()).select_from(Project)), dirs
+
+
+def test_a_second_fork_of_one_user_is_429_while_the_first_copies(
+    agent_client, db: Session, session_id
+) -> None:
+    _needs_postgres(db)
+    reply_id = _forkable_reply(db, session_id)
+    before = _project_state(db)
+
+    with _forking(_caller(db).id):
+        r = _fork(agent_client, session_id, reply_id)
+
+    assert r.status_code == 429
+    assert r.headers["Retry-After"] == "30"
+    assert _project_state(db) == before
+
+
+def test_a_fork_answers_once_the_users_lock_is_released(
+    agent_client, db: Session, session_id
+) -> None:
+    _needs_postgres(db)
+    reply_id = _forkable_reply(db, session_id)
+    with _forking(_caller(db).id):
+        assert _fork(agent_client, session_id, reply_id).status_code == 429
+
+    assert _fork(agent_client, session_id, reply_id).status_code == 201
+
+
+def test_another_user_forks_while_the_first_users_fork_copies(
+    app: FastAPI, agent_client, db: Session
+) -> None:
+    _needs_postgres(db)
+    first = _caller(db).id
+    other = add_user(db)
+    authenticate_as(app, other)
+    project = _add_project(db, other)
+    session_id = _create_session(agent_client, str(project.id))
+    reply_id = _forkable_reply(db, session_id)
+
+    with _forking(first):
+        r = _fork(agent_client, session_id, reply_id)
+
+    assert r.status_code == 201
+
+
+def test_a_fork_counts_against_the_expensive_tier(
+    app: FastAPI, agent_client, db: Session, session_id
+) -> None:
+    reply_id = _forkable_reply(db, session_id)
+    limit_expensive_to_one(app)
+
+    assert _fork(agent_client, session_id, reply_id).status_code == 201
+    assert _fork(agent_client, session_id, reply_id).status_code == 429

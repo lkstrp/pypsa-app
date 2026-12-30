@@ -43,6 +43,7 @@ from runner.plugin.snakemake_storage_plugin_pypsa_app.remote import (
     Unreachable,
     base_url,
 )
+from tests.support.fakes.rate_limited import rate_limited
 from tests.support.fakes.storeapi import FakeStoreApi
 
 if TYPE_CHECKING:
@@ -735,42 +736,8 @@ def test_malformed_upload_response_is_unreachable(api, tmp_path, body) -> None:
         StoreClient(api.host, TOKEN).upload(_digest(b"data"), 4, source)
 
 
-def _rate_limited(monkeypatch, answers):
-    import email.message
-    import io
-    import urllib.error
-
-    calls: list[urllib.request.Request] = []
-
-    class _Ok:
-        status = 200
-        headers = email.message.Message()
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_a):
-            return None
-
-        def read(self):
-            return b"{}"
-
-    def urlopen(request, **_k):
-        calls.append(request)
-        if len(calls) <= answers:
-            headers = email.message.Message()
-            headers["Retry-After"] = "0"
-            raise urllib.error.HTTPError(
-                request.full_url, 429, "Too Many Requests", headers, io.BytesIO(b"")
-            )
-        return _Ok()
-
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
-    return calls
-
-
 def test_repro_a_rate_limited_store_call_is_retried(monkeypatch) -> None:
-    calls = _rate_limited(monkeypatch, 1)
+    calls = rate_limited(monkeypatch, 1)
     client = StoreClient("http://localhost", TOKEN)
 
     client._request("POST", "http://localhost/x", body={"a": 1}, auth=True)
@@ -779,7 +746,7 @@ def test_repro_a_rate_limited_store_call_is_retried(monkeypatch) -> None:
 
 
 def test_a_persistent_429_raises_after_four_calls(monkeypatch) -> None:
-    calls = _rate_limited(monkeypatch, 99)
+    calls = rate_limited(monkeypatch, 99)
     sleeps: list[float] = []
     monkeypatch.setattr(time, "sleep", sleeps.append)
     client = StoreClient("http://localhost", TOKEN)
@@ -792,9 +759,32 @@ def test_a_persistent_429_raises_after_four_calls(monkeypatch) -> None:
 
 
 def test_a_completion_outlasts_the_retries_of_other_calls(monkeypatch) -> None:
-    calls = _rate_limited(monkeypatch, 20)
+    calls = rate_limited(monkeypatch, 20)
     monkeypatch.setattr(time, "sleep", lambda _: None)
 
     StoreClient("http://localhost", TOKEN)._complete({"hash": "a" * 64, "size": 1})
 
     assert len(calls) == 21
+
+
+def test_a_pointer_write_outlasts_the_retries_of_other_calls(monkeypatch) -> None:
+    calls = rate_limited(monkeypatch, 20)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+
+    StoreClient("http://localhost", TOKEN).write_pointer("p", [])
+
+    assert len(calls) == 21
+
+
+def test_a_parts_request_outlasts_the_retries_of_other_calls(
+    monkeypatch, tmp_path
+) -> None:
+    calls = rate_limited(monkeypatch, 20, b'{"urls": [null]}')
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    blob = tmp_path / "blob"
+    blob.write_bytes(b"ab")
+    client = StoreClient("http://localhost", TOKEN)
+
+    client._upload_parts(_digest(b"ab"), 2, blob, 2)
+
+    assert len(calls) == 22
