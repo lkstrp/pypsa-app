@@ -16,10 +16,12 @@ from pypsa_app.backend import settings as settings_module
 from pypsa_app.backend.bucket.client import Bucket
 from pypsa_app.backend.bucket.tiered import TieredStore
 from pypsa_app.backend.filehost import sources
-from pypsa_app.backend.filehost.tokens import BlobSource, Claims, link_url
+from pypsa_app.backend.filehost.manifests import ZipEntry, put_manifest
+from pypsa_app.backend.filehost.tokens import BlobSource, Claims, ZipSource, link_url
 from pypsa_app.backend.workdir.paths import content_store, local_store
 from tests.backend.filehost.helpers import KEY, get, make_client
 from tests.support.bucket import put_chunked
+from tests.support.disk import patch_free_space
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -144,6 +146,36 @@ def test_cold_full_small_corrupt_blob_is_502(
     r = get(make_client(base=BASE), url(DIGEST, 300))
     assert r.status_code == 502
     assert r.text == "blob_corrupt"
+
+
+@pytest.mark.parametrize(
+    "headers", [{}, {"range": "bytes=0-9"}], ids=["plain", "range"]
+)
+def test_a_cold_blob_over_the_free_space_is_503(
+    tiered: TieredStore,
+    bucket: Bucket,
+    monkeypatch: pytest.MonkeyPatch,
+    headers: dict[str, str],
+) -> None:
+    publish(bucket, DATA)
+    patch_free_space(monkeypatch, len(DATA) - 1)
+    r = get(make_client(base=BASE), url(DIGEST, len(DATA)), **headers)
+    assert r.status_code == 503
+    assert r.text == "the hub has no free space for this file"
+    assert not tiered.holds(DIGEST)
+
+
+def test_a_zip_entry_over_the_free_space_cuts_the_stream(
+    tiered: TieredStore, bucket: Bucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publish(bucket, DATA)
+    entry = ZipEntry("a.bin", 0o644, len(DATA), 0, BlobSource(DIGEST, len(DATA)))
+    manifest, total = put_manifest([entry], 300)
+    claims = Claims(ZipSource(manifest, total), "zip", "d.zip", int(time.time()) + 300)
+    patch_free_space(monkeypatch, len(DATA) - 1)
+    with pytest.raises(sources.StreamCutError):
+        get(make_client(base=BASE), link_url(BASE, claims, [KEY]))
+    assert not tiered.holds(DIGEST)
 
 
 def test_missing_blob_is_404(tiered: TieredStore) -> None:

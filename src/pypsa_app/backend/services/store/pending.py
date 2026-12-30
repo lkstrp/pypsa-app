@@ -4,15 +4,23 @@ The collector protects these digests while the run's token is still good, so a
 blob uploaded but not yet named by a commit is never swept.
 """
 
+import logging
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator, Mapping
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Any, cast
 
-from sqlalchemy import delete, select
+from sqlalchemy import ColumnElement, and_, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.bucket.client import Bucket
+from pypsa_app.backend.bucket.client import BUCKET_ERRORS, Bucket
+from pypsa_app.backend.database import (
+    STORE_PENDING_NAMESPACE,
+    OwnerLock,
+    advisory_xact_lock,
+)
+from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import (
     Run,
     RunDelivery,
@@ -20,7 +28,16 @@ from pypsa_app.backend.models import (
     StoreGcCandidate,
     StorePendingUpload,
 )
+from pypsa_app.backend.services.store.tier import BlobTier
 from pypsa_app.backend.settings import settings
+
+if TYPE_CHECKING:
+    from sqlalchemy.engine import CursorResult
+
+logger = logging.getLogger(__name__)
+
+# Rows one run may hold, so announcing digests cannot grow the table without end.
+MAX_PENDING_UPLOADS = 200_000
 
 # Mirrors services.runs.status.TERMINAL_STATUSES, which the store layer sits
 # below and cannot import.
@@ -40,14 +57,17 @@ def record_pending(
 ) -> set[str]:
     """Record one (digest, run) row per digest, keeping an existing one.
 
-    Claims the digests from the collector in the same transaction and returns
-    those of ``check`` whose blob is gone from the bucket. Only they are headed,
-    by their single object alone with ``objects`` (upload parts), so a digest
-    held only as a chunk list counts as gone.
+    Then claims the digests from the collector and returns those of ``check``
+    whose blob is gone from the bucket. Only they are headed, by their single
+    object alone with ``objects`` (upload parts), so a digest held only as a chunk
+    list counts as gone. Refuses new digests that would take the run past
+    ``MAX_PENDING_UPLOADS``.
     """
     wanted = set(digests)
     if not wanted:
         return set()
+    # Two requests of one run must not both count the rows before either commits.
+    advisory_xact_lock(db, OwnerLock(STORE_PENDING_NAMESPACE, run_id))
     have = set(
         db.scalars(
             select(StorePendingUpload.digest).where(
@@ -56,15 +76,31 @@ def record_pending(
             )
         )
     )
-    for digest in sorted(wanted - have):
+    new = wanted - have
+    if new:
+        _check_room(db, run_id, len(new))
+    for digest in sorted(new):
         try:
             with db.begin_nested():
                 db.add(StorePendingUpload(digest=digest, run_id=run_id))
         except IntegrityError:
             continue  # a concurrent presign recorded the same row
+    # The rows protect the blobs from here, so the lock is not held over the bucket.
+    db.commit()
     sizes = claim_digests(db, bucket, wanted, check=check, objects=objects)
     db.commit()
     return {d for d, size in sizes.items() if size is None}
+
+
+def _check_room(db: Session, run_id: uuid.UUID, new: int) -> None:
+    held = db.execute(
+        select(func.count())
+        .select_from(StorePendingUpload)
+        .where(StorePendingUpload.run_id == run_id)
+    ).scalar_one()
+    if held + new > MAX_PENDING_UPLOADS:
+        msg = f"a run holds at most {MAX_PENDING_UPLOADS} pending uploads"
+        raise UnprocessableError(msg)
 
 
 def claim_digests(
@@ -113,20 +149,58 @@ def claim_digests(
 
 
 def clear_pending(
-    db: Session, digests: Iterable[str | None], run_id: uuid.UUID | None
+    db: Session,
+    tier: BlobTier,
+    sizes: Mapping[str, int | None],
+    run_id: uuid.UUID | None,
 ) -> None:
-    """Delete this run's rows naming these digests, in the caller's transaction.
+    """Delete this run's rows of these blobs and of their parts, without committing.
 
-    Another run's row for the same digest stays. Does nothing without a run.
+    ``sizes`` maps each digest to its blob size, None when unknown. Another run's
+    row for the same digest stays. Does nothing without a run.
     """
-    named = {d for d in digests if d is not None}
-    if named and run_id is not None:
-        db.execute(
-            delete(StorePendingUpload).where(
-                StorePendingUpload.digest.in_(named),
+    if not sizes or run_id is None:
+        return
+    held = set(
+        db.scalars(
+            select(StorePendingUpload.digest).where(
                 StorePendingUpload.run_id == run_id,
+                StorePendingUpload.digest.in_(sizes),
             )
         )
+    )
+    if not held:
+        return
+    named = held | _parts_of(tier, {d: sizes[d] for d in held}, run_id)
+    db.execute(
+        delete(StorePendingUpload).where(
+            StorePendingUpload.digest.in_(named),
+            StorePendingUpload.run_id == run_id,
+        )
+    )
+
+
+def _parts_of(
+    tier: BlobTier, sizes: Mapping[str, int | None], run_id: uuid.UUID
+) -> set[str]:
+    """Part digests of the chunked blobs among these, none when the bucket fails."""
+    parts: set[str] = set()
+    if not isinstance(tier, Bucket):
+        return parts
+    try:
+        for digest, size in sizes.items():
+            # A blob of at most one part has no chunk list, so spare the bucket call.
+            if size is not None and size <= settings.store.part_size:
+                continue
+            chunks = tier.chunk_list(digest)
+            if chunks is not None:
+                parts.update(part.hash for part in chunks.parts)
+    except BUCKET_ERRORS:
+        # The commit is sound without this, and the rows expire with the run.
+        logger.warning(
+            "Could not read the parts of an upload of run %s", run_id, exc_info=True
+        )
+    return parts
 
 
 def may_commit(
@@ -145,42 +219,48 @@ def may_commit(
     )
 
 
-def digest_pending_live(db: Session, digest: str, now: datetime) -> bool:
-    """Whether a live pending row names ``digest``, deleting nothing."""
-    rows = db.execute(
-        select(Run.status, Run.delivery, Run.completed_at)
-        .join(StorePendingUpload, Run.id == StorePendingUpload.run_id)
-        .where(StorePendingUpload.digest == digest)
-    ).all()
-    return any(
-        may_commit(status, done, now, delivery=delivery)
-        for status, delivery, done in rows
+def _may_commit_sql(now: datetime) -> ColumnElement[bool]:
+    """`may_commit` over ``Run`` rows, two-valued so that it can be negated."""
+    cutoff = now - timedelta(seconds=settings.runs.token_grace)
+    return or_(
+        Run.delivery == RunDelivery.PENDING,
+        Run.status.not_in(_TERMINAL),
+        and_(Run.completed_at.is_not(None), Run.completed_at >= cutoff),
     )
 
 
-def pending_upload_live(db: Session, now: datetime) -> set[str]:
-    """Return the digests the collector must keep, deleting the expired rows.
+def digest_pending_live(db: Session, digest: str, now: datetime) -> bool:
+    """Whether a live pending row names ``digest``, deleting nothing."""
+    row = db.scalar(
+        select(StorePendingUpload.id)
+        .join(Run, Run.id == StorePendingUpload.run_id)
+        .where(StorePendingUpload.digest == digest, _may_commit_sql(now))
+        .limit(1)
+    )
+    return row is not None
 
-    A row is live while its run has a pending delivery, is not terminal, or
-    completed within ``runs.token_grace`` seconds (the token rule).
+
+def expire_pending(db: Session, now: datetime) -> int:
+    """Delete the rows of runs that can no longer commit, returning their number."""
+    over = select(Run.id).where(~_may_commit_sql(now))
+    result = db.execute(
+        delete(StorePendingUpload)
+        .where(StorePendingUpload.run_id.in_(over))
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+    return int(cast("CursorResult[Any]", result).rowcount)
+
+
+def live_pending_digests(db: Session, now: datetime) -> Iterator[str]:
+    """Stream the digests the collector must keep.
+
+    Commit nothing while iterating: that would close the cursor.
     """
-    rows = db.execute(
-        select(
-            StorePendingUpload.id,
-            StorePendingUpload.digest,
-            Run.status,
-            Run.delivery,
-            Run.completed_at,
-        ).join(Run, Run.id == StorePendingUpload.run_id)
-    ).all()
-    live: set[str] = set()
-    expired: list[uuid.UUID] = []
-    for row_id, digest, status, delivery, completed_at in rows:
-        if may_commit(status, completed_at, now, delivery=delivery):
-            live.add(digest)
-        else:
-            expired.append(row_id)
-    if expired:
-        db.execute(delete(StorePendingUpload).where(StorePendingUpload.id.in_(expired)))
-        db.commit()
-    return live
+    yield from db.scalars(
+        select(StorePendingUpload.digest)
+        .join(Run, Run.id == StorePendingUpload.run_id)
+        .where(_may_commit_sql(now))
+        .distinct()
+        .execution_options(yield_per=1000)
+    )

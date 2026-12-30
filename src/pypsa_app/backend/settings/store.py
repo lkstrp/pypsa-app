@@ -241,6 +241,17 @@ class StoreSettings(BaseModel):
         json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
     )
 
+    max_blob_bytes: int = Field(
+        default=50 * 1024**3,
+        ge=1,
+        description=(
+            "Largest blob in bytes an upload to the shared content store may "
+            "declare. Lowering it also refuses new publishes that upload a "
+            "larger file the project already holds."
+        ),
+        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
+    )
+
     lazy_min_bytes: int = Field(
         default=16 * 1024**2,
         ge=0,

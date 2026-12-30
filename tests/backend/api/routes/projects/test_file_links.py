@@ -35,8 +35,7 @@ from pypsa_app.backend.filehost.tokens import (
 from pypsa_app.backend.models import (
     RunDelivery,
     RunStatus,
-    SnapshotEntryKind,
-    StoreSnapshotEntry,
+    StorePointer,
 )
 from pypsa_app.backend.services.katalog import index
 from pypsa_app.backend.services.projects import file_links
@@ -53,6 +52,7 @@ from runner.sitetier import tier_root
 from tests.backend.api.routes.projects.helpers import BIG, add_run
 from tests.support.door import add_pypsa_eur_run
 from tests.support.file_links import (
+    add_dirs,
     add_snapshot,
     file_host_client,
     follow,
@@ -60,6 +60,7 @@ from tests.support.file_links import (
 )
 from tests.support.katalog import FakeKatalog, write_run
 from tests.support.settings import settings_override
+from tests.support.statements import captured_statements
 from tests.support.users import add_member, add_project, add_user, authenticate_as
 from tests.support.workdir import add_live_run, put_file
 
@@ -342,6 +343,51 @@ def test_a_zip_walk_runs_off_the_event_loop_and_never_uses_the_session_there(
     one(app, project, path="d", **{"as": "zip"})
 
     assert threads == [False]
+
+
+def test_a_version_zip_reads_its_rows_off_the_event_loop(local) -> None:
+    db, project, app = local
+    settings_override(mode="server")
+    add_snapshot(db, project, {"d/a.txt": b"a"}, version=1)
+
+    with captured_statements() as statements:
+        out = one(app, project, path="d", at="v1", **{"as": "zip"})
+
+    assert out["url"].endswith("/d.zip")
+    reads = statements.selects_from(StorePointer.__tablename__)
+    assert {e.on_loop for e in reads} == {False}
+
+
+def test_a_version_zip_over_the_limit_reads_one_row_past_it(local) -> None:
+    db, project, app = local
+    # A limit whose successor no other bound value of the query can equal.
+    settings_override(mode="server", store={"file_link_zip_max_entries": 6})
+    add_snapshot(db, project, {f"d/{i}": b"x" for i in range(9)}, version=1)
+
+    with captured_statements() as statements:
+        out = one(app, project, path="d", at="v1", **{"as": "zip"})
+
+    assert out["status"] == 413
+    assert out["detail"] == "This folder has more than 6 files to zip"
+    [read] = statements.selects_from(StorePointer.__tablename__)
+    assert "LIMIT" in read.sql
+    assert 7 in read.values
+
+
+def test_hidden_files_do_not_use_up_the_limit_of_a_version_zip(local) -> None:
+    db, project, app = local
+    settings_override(mode="server", store={"file_link_zip_max_entries": 2})
+    hidden = {f"d/.h{i}": b"h" for i in range(3)}
+    rows = hidden | {"d/s/.h": b"h", "d/.g/f": b"h", "d/b\\s": b"h"}
+    add_snapshot(
+        db, project, rows | {"d/y": b"y", "d/z": b"z", "e/.only": b"o"}, version=1
+    )
+
+    _out, z = zip_of(app, project, path="d", at="v1")
+    _out, empty = zip_of(app, project, path="e", at="v1")
+
+    assert z.namelist() == ["d/y", "d/z"]
+    assert empty.namelist() == []
 
 
 def test_a_link_is_minted_for_a_reader_of_the_project_only(local) -> None:
@@ -684,12 +730,7 @@ def test_an_empty_snapshot_folder_can_be_zipped(local) -> None:
     db, project, app = local
     settings_override(mode="server")
     snap = add_snapshot(db, project, {"a.txt": b"a"}, version=1)
-    db.add(
-        StoreSnapshotEntry(
-            snapshot_id=snap.id, path="empty", kind=SnapshotEntryKind.DIR
-        )
-    )
-    db.commit()
+    add_dirs(db, snap.id, "empty")
     listed = TestClient(app).get(f"/projects/{project.id}/files", params={"at": "v1"})
     assert "empty" in [e["path"] for e in listed.json()["entries"]]
 

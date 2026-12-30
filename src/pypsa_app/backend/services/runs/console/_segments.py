@@ -176,7 +176,8 @@ def flush_segment(run_id: uuid.UUID) -> int:
     with new_session() as db:
         last = _last_row(db, run_id)
         end = 0 if last is None else last.offset + last.length
-    if shared is None or _files.was_regrown(run_id):
+        project_id = db.scalar(select(Run.project_id).where(Run.id == run_id))
+    if shared is None or project_id is None or _files.was_regrown(run_id):
         return end
     # Cut to the drain marker, so the row records the backend offset its end maps
     # to. Bytes past the marker are an append in flight or a crash's leftover. The
@@ -196,7 +197,7 @@ def flush_segment(run_id: uuid.UUID) -> int:
         checkpoint("runs.console.segment.copied")
         length = path.stat().st_size
         digest = hash_file(path)
-        store = HubStore(new_session, shared, uuid.UUID(int=0))
+        store = HubStore(new_session, shared, project_id)
         for _ in range(_CLAIM_TRIES):
             upload_blob(store, digest, length, path)
             claimed = _insert(run_id, end, length, digest, cursor)

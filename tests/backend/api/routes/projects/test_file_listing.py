@@ -14,13 +14,25 @@ from pypsa_app.backend.api.routes.project_files import router
 from pypsa_app.backend.api.routes.projects import router as projects_router
 from pypsa_app.backend.api.routes.runs import router as runs_router
 from pypsa_app.backend.bucket.client import BucketUnavailableError
-from pypsa_app.backend.models import RunDelivery, RunStatus
+from pypsa_app.backend.models import (
+    RunDelivery,
+    RunStatus,
+    StorePointer,
+)
+from pypsa_app.backend.services.store.snapshots import snapshot_children
 from pypsa_app.backend.workdir.paths import local_store, project_dir
 from runner.plugin.pypsa_app_snapshot._walk import save_state
 from tests.support.bucket import evict_local
-from tests.support.file_links import add_snapshot, file_host_client, follow, get_link
+from tests.support.file_links import (
+    add_dirs,
+    add_snapshot,
+    file_host_client,
+    follow,
+    get_link,
+)
 from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
+from tests.support.statements import captured_statements
 from tests.support.users import (
     add_project,
     add_user,
@@ -175,6 +187,81 @@ def test_a_run_without_a_snapshot_lists_the_current_files_and_says_so(local) -> 
 
     assert listing(app, project)["source"] == "current"
     assert listing(app, project, at=f"run:{run.id}")["source"] == "current"
+
+
+def test_a_listing_at_a_version_reads_its_rows_off_the_event_loop(local) -> None:
+    db, project, app = local
+    settings_override(mode="server")
+    add_snapshot(db, project, {"d/a.txt": b"a"}, version=1)
+
+    with captured_statements() as statements:
+        body = listing(app, project, at="v1", path="d")
+
+    assert [e["path"] for e in body["entries"]] == ["d/a.txt"]
+    reads = statements.selects_from(StorePointer.__tablename__)
+    assert {e.on_loop for e in reads} == {False}
+
+
+def test_snapshot_children_returns_the_direct_children_alone(local) -> None:
+    db, project, _app = local
+    files = {f"d/deep/{i}/x/{i}.txt": b"x" for i in range(5)}
+    snapshot = add_snapshot(
+        db, project, files | {"d/a.txt": b"a", "other/b.txt": b"b"}, version=1
+    )
+    add_dirs(db, snapshot.id, "d/empty", "d/deep/er/still")
+
+    rows, dirs, has_dir_entry = snapshot_children(db, snapshot.id, "d")
+
+    assert [r.key for r in rows] == ["d/a.txt"]
+    assert dirs == {"deep", "empty"}
+    assert has_dir_entry
+
+
+@pytest.mark.parametrize(
+    ("folder", "sibling"),
+    [("a%", "ab"), ("a_", "ab"), ("\u00e9\u6f22", "\u00e9x"), ("d", "D")],
+    ids=["percent", "underscore", "non-ascii", "case"],
+)
+def test_a_folder_name_is_matched_literally(local, folder: str, sibling: str) -> None:
+    db, project, app = local
+    settings_override(mode="server")
+    snapshot = add_snapshot(
+        db,
+        project,
+        {
+            f"{folder}/in.txt": b"i",
+            f"{folder}/s\u00fcb/f": b"f",
+            f"{sibling}/out": b"o",
+        },
+        version=1,
+    )
+    add_dirs(db, snapshot.id, f"{folder}/e", f"{sibling}/other")
+
+    body = listing(app, project, at="v1", path=folder)
+
+    assert [e["path"] for e in body["entries"]] == [
+        f"{folder}/e",
+        f"{folder}/s\u00fcb",
+        f"{folder}/in.txt",
+    ]
+
+
+def test_a_folder_known_from_dir_entries_alone_is_listed(local) -> None:
+    db, project, app = local
+    settings_override(mode="server")
+    snapshot = add_snapshot(db, project, {"a.txt": b"a", "h/.x": b"x"}, version=1)
+    add_dirs(db, snapshot.id, "only/sub/leaf", "bare")
+
+    def paths(folder: str) -> list[str]:
+        body = listing(app, project, at="v1", path=folder)
+        return [e["path"] for e in body["entries"]]
+
+    assert paths("only") == ["only/sub"]
+    assert paths("bare") == []
+    res = TestClient(app).get(
+        f"/projects/{project.id}/files", params={"at": "v1", "path": "h"}
+    )
+    assert res.status_code == 404
 
 
 def test_a_listing_of_a_bad_version_or_path_answers_its_status(local) -> None:

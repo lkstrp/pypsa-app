@@ -115,7 +115,7 @@ def test_repro_a_rate_limited_chunked_completion_is_retried(
     assert len(calls) == 2
 
 
-def test_a_persistent_429_raises_after_four_calls(
+def test_a_completion_waits_out_a_long_join_before_it_raises(
     store: HttpStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import email.message
@@ -139,8 +139,8 @@ def test_a_persistent_429_raises_after_four_calls(
     with pytest.raises(StoreError, match="429"):
         store.complete_upload(GOOD, 2, [GOOD, GOOD])
 
-    assert len(calls) == 4
-    assert sleeps == [30, 30, 30]
+    assert len(calls) == 21
+    assert sleeps == [30] * 20
 
 
 def test_entries_are_read_and_a_snapshot_without_them_reads_empty(

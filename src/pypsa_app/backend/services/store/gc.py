@@ -38,8 +38,9 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.services.store import index
 from pypsa_app.backend.services.store.pending import (
     digest_pending_live,
+    expire_pending,
+    live_pending_digests,
     may_commit,
-    pending_upload_live,
 )
 from pypsa_app.backend.settings import settings
 from runner import checkpoint
@@ -248,10 +249,12 @@ def _cited_inputs(column: Any) -> Select:
     )
 
 
-def _mark(db: Session, bucket: Bucket, now: datetime, chunked: set[str]) -> set[str]:
+def _mark(
+    db: Session, bucket: Bucket, now: datetime, present: set[str], chunked: set[str]
+) -> set[str]:
     """Every digest something retained names, with the parts of marked chunk lists.
 
-    ``chunked`` is the digests that have a chunk list in the bucket.
+    ``present`` is the digests in the bucket, ``chunked`` those with a chunk list.
     """
     marked: set[str] = set(db.scalars(select(StorePointer.hash).distinct()))
     marked.update(
@@ -260,7 +263,9 @@ def _mark(db: Session, bucket: Bucket, now: datetime, chunked: set[str]) -> set[
     marked.update(h for h in db.scalars(select(Run.log_hash).distinct()) if h)
     marked.update(db.scalars(select(RunLogSegment.digest).distinct()))
     marked.update(db.scalars(_cited_inputs(RunInput.hash).distinct()))
-    marked |= pending_upload_live(db, now)
+    expire_pending(db, now)
+    # Announced digests nobody uploaded would only cost memory.
+    marked.update(d for d in live_pending_digests(db, now) if d in present)
     for digest in marked & chunked:
         chunks = bucket.chunk_list(digest)
         if chunks is not None:
@@ -290,7 +295,7 @@ def collect(db: Session, bucket: Bucket, now: datetime) -> CollectResult:
     }
     present = objects.keys() | chunk_lists.keys()
 
-    marked = _mark(db, bucket, now, set(chunk_lists))
+    marked = _mark(db, bucket, now, present, set(chunk_lists))
     unreachable = present - marked
     known = {
         row.digest: row.first_unreachable_at

@@ -9,13 +9,24 @@ is for stamps nobody compares across processes.
 import asyncio
 import enum
 import logging
+import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import DateTime, Engine, Select, create_engine, event, text
+from sqlalchemy import (
+    DateTime,
+    Engine,
+    Integer,
+    Select,
+    create_engine,
+    event,
+    text,
+)
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session, SessionTransaction, sessionmaker
+from sqlalchemy.sql.compiler import SQLCompiler
 from sqlalchemy.sql.expression import FunctionElement
 from sqlalchemy.sql.type_api import TypeEngine
 from sqlalchemy.sql.visitors import InternalTraversal
@@ -198,6 +209,27 @@ def _db_now_default(element: db_now, compiler: object, **kw: object) -> str:
     return f"strftime('%Y-%m-%d %H:%M:%f', 'now', '{element.seconds:+f} seconds')"
 
 
+class str_position(FunctionElement[int]):  # noqa: N801 - reads as a SQL function
+    """1-based position of ``needle`` in ``text``, 0 when absent."""
+
+    type: TypeEngine[int] = Integer()
+    inherit_cache = True
+
+
+@compiles(str_position, "postgresql")
+def _str_position_postgresql(
+    element: str_position, compiler: SQLCompiler, **kw: Any
+) -> str:
+    return f"strpos({compiler.process(element.clauses, **kw)})"
+
+
+@compiles(str_position)
+def _str_position_default(
+    element: str_position, compiler: SQLCompiler, **kw: Any
+) -> str:
+    return f"instr({compiler.process(element.clauses, **kw)})"
+
+
 def for_update_skip_locked[S: Select[Any]](stmt: S) -> S:
     """Lock the selected rows, skipping those another transaction holds.
 
@@ -218,19 +250,39 @@ class SweepLock(enum.IntEnum):
     PREPARE = 0x7079_7073_0000_0007
 
 
-def try_advisory_xact_lock(db: Session, key: SweepLock) -> bool:
+# The first keys of the two-int advisory locks.
+STORE_JOIN_NAMESPACE = 0x7079736A  # "pysj", per project
+STORE_PENDING_NAMESPACE = 0x70797370  # "pysp", per run
+
+
+@dataclass(frozen=True)
+class OwnerLock:
+    """An advisory lock key per project or run, in its own namespace."""
+
+    namespace: int
+    owner_id: uuid.UUID
+
+
+def try_advisory_xact_lock(db: Session, key: SweepLock | OwnerLock) -> bool:
     """Take a transaction advisory lock without waiting. Always True on SQLite."""
     if db.get_bind().dialect.name != "postgresql":
         return True
-    return bool(
-        db.execute(
-            text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": int(key)}
-        ).scalar_one()
-    )
+    args, params = _lock_args(key)
+    sql = f"SELECT pg_try_advisory_xact_lock({args})"
+    return bool(db.execute(text(sql), params).scalar_one())
 
 
-def advisory_xact_lock(db: Session, key: SweepLock) -> None:
+def advisory_xact_lock(db: Session, key: SweepLock | OwnerLock) -> None:
     """Wait for a transaction advisory lock. A no-op on SQLite."""
     if db.get_bind().dialect.name != "postgresql":
         return
-    db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": int(key)})
+    args, params = _lock_args(key)
+    db.execute(text(f"SELECT pg_advisory_xact_lock({args})"), params)
+
+
+def _lock_args(key: SweepLock | OwnerLock) -> tuple[str, dict[str, int]]:
+    """Return the SQL arguments of an advisory lock function and their values."""
+    if isinstance(key, OwnerLock):
+        short = int.from_bytes(key.owner_id.bytes[:4], "big", signed=True)
+        return ":ns, :key", {"ns": key.namespace, "key": short}
+    return ":key", {"key": int(key)}

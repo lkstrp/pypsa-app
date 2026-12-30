@@ -324,6 +324,8 @@ def base_url(host: str) -> str:
 
 
 RETRIES = 3
+# A completion waits out the joins of the project's other uploads.
+COMPLETE_RETRIES = 20
 MAX_RETRY_AFTER = 30.0
 
 
@@ -352,6 +354,7 @@ class HttpStore:
         expected: tuple[int, ...] = (HTTPStatus.OK,),
         *,
         auth: bool = True,
+        retries: int = RETRIES,
     ) -> tuple[int, bytes]:
         headers = {"User-Agent": USER_AGENT}
         data = None
@@ -361,7 +364,7 @@ class HttpStore:
         if auth:
             headers["Authorization"] = f"Bearer {self.token}"
         request = urllib.request.Request(url, data=data, method=method, headers=headers)  # noqa: S310
-        for attempt in range(RETRIES + 1):
+        for attempt in range(retries + 1):
             try:
                 with urllib.request.urlopen(request, timeout=TIMEOUT) as resp:  # noqa: S310
                     status, payload = resp.status, resp.read()
@@ -374,7 +377,7 @@ class HttpStore:
             if (
                 status != HTTPStatus.TOO_MANY_REQUESTS
                 or status in expected
-                or attempt == RETRIES
+                or attempt == retries
             ):
                 break
             time.sleep(_retry_after(hdrs))
@@ -456,7 +459,9 @@ class HttpStore:
         body: dict[str, Any] = {"hash": hash, "size": size}
         if parts is not None:
             body["parts"] = parts
-        self._request("POST", f"{self.base}/uploads/complete", body)
+        self._request(
+            "POST", f"{self.base}/uploads/complete", body, retries=COMPLETE_RETRIES
+        )
 
     def publish(
         self,

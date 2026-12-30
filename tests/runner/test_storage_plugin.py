@@ -789,3 +789,12 @@ def test_a_persistent_429_raises_after_four_calls(monkeypatch) -> None:
 
     assert len(calls) == 4
     assert sleeps == [0, 0, 0]
+
+
+def test_a_completion_outlasts_the_retries_of_other_calls(monkeypatch) -> None:
+    calls = _rate_limited(monkeypatch, 20)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+
+    StoreClient("http://localhost", TOKEN)._complete({"hash": "a" * 64, "size": 1})
+
+    assert len(calls) == 21

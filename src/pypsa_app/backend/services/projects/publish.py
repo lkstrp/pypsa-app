@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import shutil
+import time
 import uuid
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -27,6 +28,7 @@ from pypsa_app.backend.errors import (
     BlobCorruptError,
     BlobGoneError,
     NotFoundError,
+    TooManyRequestsError,
     UnavailableError,
 )
 from pypsa_app.backend.jobs import queue
@@ -103,6 +105,9 @@ _LINK_ENTRY = 5  # a walk state entry of a link: inode 0, size, mtime, hash, mod
 _CAUSES: dict[str, SnapshotCauseName] = {c: c for c in get_args(SnapshotCauseName)}
 
 
+_JOIN_RETRIES = 20
+
+
 def _under(path: str, prefixes: Sequence[str]) -> bool:
     return any(path == p or path.startswith(f"{p}/") for p in prefixes)
 
@@ -163,10 +168,18 @@ class HubStore:
         size: int,
         parts: list[str] | None,
     ) -> None:
+        request = UploadComplete(hash=hash, size=size, parts=parts)
+        # Wait out another upload's join with no session held over the sleep.
+        for _ in range(_JOIN_RETRIES):
+            try:
+                return self._complete(request)
+            except TooManyRequestsError as e:
+                time.sleep(e.retry_after)
+        return self._complete(request)
+
+    def _complete(self, request: UploadComplete) -> None:
         with self._db() as db:
-            uploads.complete_upload(
-                db, UploadComplete(hash=hash, size=size, parts=parts)
-            )
+            uploads.complete_upload(db, request, self._project_id)
 
     def publish(
         self,

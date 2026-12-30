@@ -112,6 +112,7 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 | `PYPSA_APP_STORE_BUCKET_REGION` | Signing region of the shared content store bucket. | `garage` | server | restart |
 | `PYPSA_APP_STORE_PRESIGN_SECONDS` | Lifetime in seconds of presigned bucket URLs. | `3600` | server | restart |
 | `PYPSA_APP_STORE_PART_SIZE` | Largest single object in bytes in the shared content store; the store keeps blobs above it as chunks of this size. The default is the AWS single-PUT limit, Garage accepts larger values. | `5368709120` | server | live |
+| `PYPSA_APP_STORE_MAX_BLOB_BYTES` | Largest blob in bytes an upload to the shared content store may declare. Lowering it also refuses new publishes that upload a larger file the project already holds. | `53687091200` | server | live |
 | `PYPSA_APP_STORE_LAZY_MIN_BYTES` | Smallest linked file in bytes the hub keeps as a dangling link into the tier when it materialises a project; it is fetched from the shared content store when someone opens it. Smaller files and git-tracked files are fetched up front. | `16777216` | both | live |
 | `PYPSA_APP_STORE_RETENTION_RUNS` | Run snapshots kept per project by the collector, newest first. Only run versions count. | `10` | server | live |
 | `PYPSA_APP_STORE_RETENTION_DAYS` | Days the collector keeps a turn, upload, write or backfill snapshot. | `30` | server | live |

@@ -15,7 +15,7 @@ import time
 import zlib
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
-from pypsa_app.backend.errors import BlobCorruptError
+from pypsa_app.backend.errors import BlobCorruptError, UnavailableError
 from pypsa_app.backend.filehost.manifests import (
     cache_get,
     cache_set,
@@ -203,6 +203,8 @@ def _read_entry(entry: ZipEntry, start: int, end: int) -> Generator[bytes]:
         raise _cut(entry, "the entry is gone or changed since the link was made") from e
     except BlobCorruptError as e:
         raise _cut(entry, "blob does not match its digest") from e
+    except UnavailableError as e:
+        raise _cut(entry, e.detail) from e
     pieces = opened.iter_range(start, end)
     try:
         if opened.size != entry.size:

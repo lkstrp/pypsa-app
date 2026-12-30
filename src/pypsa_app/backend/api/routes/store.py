@@ -113,10 +113,10 @@ def post_upload_complete(
     caller: Annotated[StoreCaller, Depends(require_run_token_or_session)],
 ) -> UploadPresent:
     """Finish an upload and verify the stored size or parts."""
-    require_store_upload(request, db, caller, body.project_id)
+    project_id = require_store_upload(request, db, caller, body.project_id)
     if body.parts is not None:
         enforce_expensive(request, caller.user, run_id=caller.run_id)
-    return store.complete_upload(db, body)
+    return store.complete_upload(db, body, project_id)
 
 
 PROPOSALS_ONLY_MSG = "a run token publishes only by proposal"

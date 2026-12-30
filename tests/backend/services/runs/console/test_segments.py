@@ -9,11 +9,19 @@ import pytest
 from sqlalchemy import event, select
 
 from pypsa_app.backend.bucket import client as bucket_client
+from pypsa_app.backend.database import (
+    STORE_JOIN_NAMESPACE,
+    OwnerLock,
+    new_session,
+    try_advisory_xact_lock,
+)
+from pypsa_app.backend.errors import TooManyRequestsError
 from pypsa_app.backend.models import Run, RunLogSegment, RunLogState, RunStatus
 from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.console import _files
 from tests.support.bucket import FailingBucket, evict_local
 from tests.support.log_segments import segment_rows
+from tests.support.settings import settings_override
 
 if TYPE_CHECKING:
     import uuid
@@ -255,3 +263,19 @@ def test_a_regrowth_during_a_cut_drops_the_cut(
     console.flush_segment(run.id)
 
     assert _segments(db, run) == [(1, 0, 6)]
+
+
+def test_a_chunked_log_upload_locks_the_runs_project(
+    db: Session, run: Run, bucket: Bucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if db.get_bind().dialect.name != "postgresql":
+        pytest.skip("advisory locks need postgres")
+    settings_override(store={"part_size": 16})
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    console.append(run.id, FIRST)
+
+    with new_session() as holder:
+        lock = OwnerLock(STORE_JOIN_NAMESPACE, run.project_id)
+        assert try_advisory_xact_lock(holder, lock)
+        with pytest.raises(TooManyRequestsError):
+            console.flush_segment(run.id)

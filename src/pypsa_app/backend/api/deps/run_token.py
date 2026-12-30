@@ -89,17 +89,20 @@ def require_store_upload(
     db: Session,
     caller: StoreCaller,
     project_id: UUID | None,
-) -> None:
-    """Let a session through only for a body project it may edit.
+) -> UUID:
+    """Return the project the upload is authorized for.
 
-    A run passes unless its body names a project other than the token's (403).
+    A session needs edit rights on the body's project. A run passes unless its
+    body names a project other than the token's (403).
     """
     if caller.run_id is not None:
         if project_id is not None and project_id != caller.project_id:
             raise ForbiddenError(FOREIGN_PROJECT_MSG)
-        return
+        assert caller.project_id is not None  # noqa: S101
+        return caller.project_id
     if project_id is None or caller.user is None:
         msg = "a session upload names its project_id"
         raise UnprocessableError(msg)
     access = resolve_body_project(db, caller.user, project_id, request=request)
     require(access, ProjectRole.EDITOR)
+    return project_id

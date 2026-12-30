@@ -1,10 +1,11 @@
 """Store pointers: the name to blob mapping behind the plugin's lookups."""
 
 import uuid
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from posixpath import normpath
 
-from sqlalchemy import select, update
+from sqlalchemy import ColumnElement, Row, and_, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -60,17 +61,28 @@ def _check_files(name: str, files: list[StoreFile]) -> None:
             raise UnprocessableError(msg)
 
 
-def _rows(db: Session, name: str) -> list[StorePointer]:
-    stmt = select(StorePointer).where(
+def _named(name: str) -> ColumnElement[bool]:
+    return and_(
         StorePointer.namespace == StoreNamespace.CACHE,
         StorePointer.tier == StoreTier.PUBLIC,
         (StorePointer.key == name)
         | StorePointer.key.startswith(f"{name}/", autoescape=True),
     )
-    return list(db.scalars(stmt))
 
 
-def _files(name: str, rows: list[StorePointer]) -> list[StoreFile]:
+def _rows(db: Session, name: str) -> Sequence[Row]:
+    """Read the name's rows as plain columns, as a tree has many files."""
+    stmt = select(
+        StorePointer.key,
+        StorePointer.hash,
+        StorePointer.size,
+        StorePointer.created_at,
+        StorePointer.last_used_at,
+    ).where(_named(name))
+    return db.execute(stmt).all()
+
+
+def _files(name: str, rows: Sequence[Row]) -> list[StoreFile]:
     return [
         StoreFile(
             path=r.key.removeprefix(f"{name}/") if r.key != name else "",
@@ -85,19 +97,21 @@ def _as_set(files: list[StoreFile]) -> set[tuple[str, str, int]]:
     return {(f.path, f.hash, f.size) for f in files}
 
 
-def _touch(db: Session, rows: list[StorePointer]) -> None:
+def _touch(db: Session, name: str, rows: Sequence[Row]) -> None:
     """Stamp ``last_used_at`` on the rows not used within the hour, for the LRU cap."""
     now = utcnow()
-    stale = [
-        r.id
-        for r in rows
-        if r.last_used_at is None or r.last_used_at < now - _TOUCH_EVERY
-    ]
-    if not stale:
+    cutoff = now - _TOUCH_EVERY
+    if all(r.last_used_at is not None and r.last_used_at >= cutoff for r in rows):
         return
     db.execute(
         update(StorePointer)
-        .where(StorePointer.id.in_(stale))
+        .where(
+            _named(name),
+            or_(
+                StorePointer.last_used_at.is_(None),
+                StorePointer.last_used_at < cutoff,
+            ),
+        )
         .values(last_used_at=now)
         .execution_options(synchronize_session=False)
     )
@@ -113,7 +127,7 @@ def lookup_pointer(db: Session, name: str) -> PointerResponse:
         raise NotFoundError(msg)
     created = min(r.created_at for r in rows)
     files = _files(name, rows)
-    _touch(db, rows)
+    _touch(db, name, rows)
     return PointerResponse(files=files, created_at=created)
 
 
@@ -151,7 +165,7 @@ def write_pointer(
         for f in files
     ]
     db.add_all(rows)
-    clear_pending(db, [f.hash for f in files], run_id)
+    clear_pending(db, bucket, {f.hash: f.size for f in files}, run_id)
     try:
         db.flush()
     except IntegrityError:
@@ -189,7 +203,7 @@ def _write_index(
 
 
 def _same_or_conflict(
-    name: str, existing: list[StorePointer], files: list[StoreFile]
+    name: str, existing: Sequence[Row], files: list[StoreFile]
 ) -> bool:
     if _as_set(_files(name, existing)) != _as_set(files):
         msg = "the name already points at other files"

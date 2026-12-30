@@ -11,7 +11,17 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pypsa_app.backend.bucket import client as bucket_client
-from pypsa_app.backend.errors import NotFoundError, UnavailableError
+from pypsa_app.backend.database import (
+    STORE_JOIN_NAMESPACE,
+    OwnerLock,
+    new_session,
+    try_advisory_xact_lock,
+)
+from pypsa_app.backend.errors import (
+    NotFoundError,
+    TooManyRequestsError,
+    UnavailableError,
+)
 from pypsa_app.backend.models import (
     Run,
     RunLogState,
@@ -24,6 +34,7 @@ from runner import TailResponse
 from tests.support.bucket import FailingBucket, evict_local
 from tests.support.fakes.console_tail import FakeTail
 from tests.support.log_segments import segment_rows
+from tests.support.settings import settings_override
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -593,3 +604,19 @@ async def test_a_regrown_log_without_segments_or_backend_is_partial(
     run = _reload(db, run)
     assert run.log_state is RunLogState.PARTIAL
     assert run.log_hash == hashlib.sha256(b"second\n").hexdigest()
+
+
+async def test_a_chunked_archive_upload_locks_the_runs_project(
+    db: Session, make_run: Callable[..., Run], bucket: Bucket, monkeypatch
+) -> None:
+    if db.get_bind().dialect.name != "postgresql":
+        pytest.skip("advisory locks need postgres")
+    run = make_run()
+    settings_override(store={"part_size": 16})
+    monkeypatch.setattr("time.sleep", lambda _: None)
+
+    with new_session() as holder:
+        lock = OwnerLock(STORE_JOIN_NAMESPACE, run.project_id)
+        assert try_advisory_xact_lock(holder, lock)
+        with pytest.raises(TooManyRequestsError):
+            await console.archive(run.id, FakeTail(TEXT), window=WINDOW)

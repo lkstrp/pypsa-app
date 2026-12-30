@@ -56,6 +56,7 @@ from pypsa_app.backend.services.store.uploads import (
 from tests.support import s3
 from tests.support.log_segments import add_segment
 from tests.support.settings import settings_override
+from tests.support.statements import captured_statements
 from tests.support.study import study_of, study_run
 
 if TYPE_CHECKING:
@@ -885,6 +886,30 @@ def test_a_hub_upload_for_a_run_keeps_a_present_blob_pending(
     assert store.request_upload(digest, 39).state == "present"
     rows = db.scalars(select(StorePendingUpload).filter_by(digest=digest)).all()
     assert [r.run_id for r in rows] == [run.id]
+
+
+def test_a_pass_runs_the_same_statements_for_any_number_of_pending_rows(
+    db: Session, bkt: Bucket
+) -> None:
+    project = _project(db)
+    live = _run(db, project)
+    done = _run(db, project, status=RunStatus.FAILED)
+
+    def statements(rows: int, label: str) -> int:
+        db.add_all(
+            StorePendingUpload(
+                digest=hashlib.sha256(f"{label}{i}".encode()).hexdigest(), run_id=r.id
+            )
+            for r in (live, done)
+            for i in range(rows)
+        )
+        db.commit()
+        with captured_statements() as captured:
+            collect(db, bkt, utcnow())
+        assert set(db.scalars(select(StorePendingUpload.run_id))) == {live.id}
+        return len(captured.executed)
+
+    assert statements(3, "few") == statements(300, "many")
 
 
 def test_a_stale_lookup_does_not_reload_each_row(db: Session, bkt: Bucket) -> None:

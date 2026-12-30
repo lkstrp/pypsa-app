@@ -14,9 +14,11 @@ from pypsa_app.backend.filehost.app import create_file_host_app
 from pypsa_app.backend.filehost.tokens import verify
 from pypsa_app.backend.models import (
     SnapshotCause,
+    SnapshotEntryKind,
     StoreNamespace,
     StorePointer,
     StoreSnapshot,
+    StoreSnapshotEntry,
     StoreTier,
 )
 from pypsa_app.backend.settings import current
@@ -106,3 +108,12 @@ def add_snapshot(
         )
     db.commit()
     return snapshot
+
+
+def add_dirs(db: Session, snapshot_id: uuid.UUID, *paths: str) -> None:
+    """Folder entries of a snapshot, as a publish records its empty folders."""
+    db.add_all(
+        StoreSnapshotEntry(snapshot_id=snapshot_id, path=p, kind=SnapshotEntryKind.DIR)
+        for p in paths
+    )
+    db.commit()

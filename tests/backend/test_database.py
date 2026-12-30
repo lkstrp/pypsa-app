@@ -13,13 +13,16 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 
 from pypsa_app.backend import database
 from pypsa_app.backend.database import (
+    STORE_JOIN_NAMESPACE,
     DatabaseProbe,
+    OwnerLock,
     SweepLock,
     begin_write,
     check_database,
     db_now,
     for_update_skip_locked,
     new_session,
+    str_position,
     try_advisory_xact_lock,
 )
 from pypsa_app.backend.models import Instance, ProjectMember, ProjectRole
@@ -94,6 +97,23 @@ def test_db_now_offset(engine_db) -> None:
     assert timedelta(seconds=55) < later - base < timedelta(seconds=65)
 
 
+@pytest.mark.parametrize(
+    ("text_", "needle", "position"),
+    [
+        ("a/b/c", "/", 2),
+        ("abc", "/", 0),
+        ("\u00e9%_/x", "/", 4),
+        ("a/.b", "/.", 2),
+        ("A", "a", 0),
+    ],
+    ids=["first", "absent", "non-ascii", "two-chars", "case"],
+)
+def test_str_position_is_one_based_and_zero_when_absent(
+    engine_db, text_: str, needle: str, position: int
+) -> None:
+    assert engine_db.scalar(select(str_position(text_, needle))) == position
+
+
 def test_for_update_skip_locked_skips_rows_locked_by_another_session(engine_db) -> None:
     if engine_db.get_bind().dialect.name != "postgresql":
         pytest.skip("SKIP LOCKED needs postgres")
@@ -117,6 +137,18 @@ def test_advisory_lock_excludes_until_commit(engine_db) -> None:
         a.commit()
         assert try_advisory_xact_lock(b, SweepLock.REAPER)
         b.commit()
+
+
+def test_a_project_lock_excludes_only_the_same_project(engine_db) -> None:
+    one = OwnerLock(STORE_JOIN_NAMESPACE, uuid.UUID(int=1 << 96))
+    other = OwnerLock(STORE_JOIN_NAMESPACE, uuid.UUID(int=2 << 96))
+    contended = engine_db.get_bind().dialect.name == "postgresql"
+    with new_session() as a, new_session() as b:
+        assert try_advisory_xact_lock(a, one)
+        assert try_advisory_xact_lock(b, one) is not contended
+        assert try_advisory_xact_lock(b, other)
+        a.commit()
+        assert try_advisory_xact_lock(b, one)
 
 
 def test_begin_write_keeps_a_read_then_write_transaction_from_a_racing_writer(
