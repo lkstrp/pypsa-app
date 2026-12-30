@@ -62,6 +62,18 @@ function isClaimed(src: string, scope: SourceScope): boolean {
   return HTML.test(src)
 }
 
+/** Whether a directive indented by two spaces starts the block marked cut to `src`, one character in. */
+function opensIndentedDirective(src: string): boolean {
+  if (!src.startsWith(" ::")) return false
+  const scope = blockScope()
+  if (scope?.source[scope.source.length - src.length - 1] !== " ") return false
+  const opens = block.patterns().some((pattern) => {
+    pattern.lastIndex = 1
+    return pattern.test(src)
+  })
+  return opens && isClaimed(src.slice(1), scope)
+}
+
 /** The first line after the first one that opens a block, unless the paragraph ends before it. */
 function findBlock(src: string): number {
   const scope = blockScope() ?? { source: src }
@@ -107,6 +119,8 @@ export function blockStart(opener: RegExp) {
   return function (this: { lexer: { state: { top: boolean } } } | void, src: string): number {
     // marked only cuts a top-level paragraph, anywhere else the answer is dropped.
     if (this && !this.lexer.state.top) return -1
+    // Not remembered, as the answer also depends on the character before `src`.
+    if (opensIndentedDirective(src)) return 1
     return block.remember(src, () => findBlock(src))
   }
 }

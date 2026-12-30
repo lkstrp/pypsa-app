@@ -23,6 +23,8 @@ const SIZE = 200_000
 
 describe("parse cost", () => {
   it.each<[string, (size: number) => string]>([
+    ["a chart holding one long word", (size) => `::chart{${fillTo(size, "a")}}`],
+    ["indented charts", (size) => fillTo(size, "  ::chart{a=b}\n")],
     [":::a lines", (size) => fillTo(size, ":::a\n")],
     ["comments with text after them", (size) => fillTo(size, "<!---->x\n")],
     ["a container of newlines", (size) => `:::x${fillTo(size, "\n")}:::`],
@@ -75,12 +77,12 @@ describe("parse cost", () => {
     ["words joined by ++ before a lone @", (size) => `${fillTo(size, "a++")}@`],
     ["elements holding unclosed instructions", (size) => fillTo(size, "<b><?")],
     ["elements holding unclosed comments", (size) => fillTo(size, "<b><!--")],
-    ["indented unclosed elements", (size) => fillTo(size / 20, " <div>\n\n")],
-    ["indented line breaks", (size) => fillTo(size / 20, "   <br>\n\n")],
-    ["instructions a space apart in a quote", (size) => fillTo(size / 8, "> <?")],
+    ["indented unclosed elements", (size) => fillTo(size, " <div>\n\n")],
+    ["indented line breaks", (size) => fillTo(size, "   <br>\n\n")],
+    ["instructions a space apart in a quote", (size) => fillTo(size, "> <?")],
     [
       "nested list items above a delimiter row",
-      (size) => fillTo(size / 10, `${"- ".repeat(100)}a\n|-|\n\n`),
+      (size) => fillTo(size, `${"- ".repeat(100)}a\n|-|\n\n`),
     ],
   ])(
     "parses %s under the bound",
@@ -146,6 +148,28 @@ describe("long blocks", () => {
       ["calloutNode", ["rowContainer", ["rowContainer", ["paragraph", "a"]], ["paragraph", "b"]]],
       ["paragraph", "c"],
     ])
+  })
+})
+
+describe("a directive indented by two spaces", () => {
+  it.each([
+    ["::chart{kind=bar}", "chartDirective"],
+    ["::table{address=table:a}", "tableDirective"],
+    ["::other{a=b}", "opaqueBlock"],
+    [":::row\nb\n:::", "rowContainer"],
+  ])("still parses %j", (directive, type) => {
+    expect(types(`  ${directive}\nc`)).toEqual(["paragraph", type, "paragraph"])
+    expect(types(`# a\n  ${directive}`)).toEqual(["heading", "paragraph", type])
+  })
+
+  it("stays text after any other character", () => {
+    expect(types("a ::chart{kind=bar}")).toEqual(["paragraph"])
+    // Both hand the hook the same text, so a remembered answer would be wrong here.
+    expect(types("  ::chart{kind=bar}")).toEqual(["paragraph", "chartDirective"])
+  })
+
+  it("stays text when the container never closes", () => {
+    expect(types("  :::row\nb")).toEqual(["paragraph"])
   })
 })
 
