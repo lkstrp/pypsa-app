@@ -62,9 +62,12 @@ function isClaimed(src: string, scope: SourceScope): boolean {
   return HTML.test(src)
 }
 
-/** Whether a directive indented by two spaces starts the block marked cut to `src`, one character in. */
+/**
+ * Whether a chart or container indented by two spaces starts the block marked cut to `src`, one
+ * character in. Any other leaf directive is text there.
+ */
 function opensIndentedDirective(src: string): boolean {
-  if (!src.startsWith(" ::")) return false
+  if (!/^ ::(?:chart\b|:[A-Za-z])/.test(src)) return false
   const scope = blockScope()
   if (scope?.source[scope.source.length - src.length - 1] !== " ") return false
   const opens = block.patterns().some((pattern) => {

@@ -154,12 +154,14 @@ describe("long blocks", () => {
 describe("a directive indented by two spaces", () => {
   it.each([
     ["::chart{kind=bar}", "chartDirective"],
-    ["::table{address=table:a}", "tableDirective"],
-    ["::other{a=b}", "opaqueBlock"],
     [":::row\nb\n:::", "rowContainer"],
   ])("still parses %j", (directive, type) => {
     expect(types(`  ${directive}\nc`)).toEqual(["paragraph", type, "paragraph"])
     expect(types(`# a\n  ${directive}`)).toEqual(["heading", "paragraph", type])
+  })
+
+  it.each(["::table{address=table:a}", "::other{a=b}"])("keeps %j as text", (directive) => {
+    expect(types(`  ${directive}\nc`)).toEqual(["paragraph"])
   })
 
   it("stays text after any other character", () => {
