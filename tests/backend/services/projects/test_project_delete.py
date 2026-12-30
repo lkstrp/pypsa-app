@@ -181,12 +181,12 @@ async def test_delete_leaves_no_orphan_and_flags_the_live_turn(
     assert not root.exists()
 
 
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 @pytest.mark.parametrize("locked", [False, True], ids=["free", "locked"])
 async def test_deleting_a_registered_project_drops_its_refs_alone(
     engine_db: Session, tmp_path: Path, *, locked: bool
 ) -> None:
     db = engine_db
-    settings_override(mode="local")
     owner = add_user(db)
     repo = local_git_repo(tmp_path)
     project = registered_project(db, owner, repo)
