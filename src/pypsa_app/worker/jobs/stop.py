@@ -46,7 +46,7 @@ async def _attempt(spec: RunSpec) -> bool:
 
     Return True once the stop is confirmed and its final sample recorded.
     """
-    backend = _resolve_backend(spec.backend_id)
+    backend = _resolve_backend(spec.backend_id, spec.project_id)
     try:
         stopped = await _best_effort_cancel(spec, backend)
         sampled = True

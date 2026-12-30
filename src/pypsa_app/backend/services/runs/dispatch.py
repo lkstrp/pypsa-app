@@ -17,7 +17,6 @@ from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
 from pypsa_app.backend.errors import (
-    ConflictError,
     DeliveryPendingError,
     UnavailableError,
     UnprocessableError,
@@ -52,17 +51,24 @@ from pypsa_app.backend.services.runs.run_folder_record import (
     guest_image,
     render_record,
 )
+from pypsa_app.backend.workdir import history
 from pypsa_app.backend.workdir.git import ProjectFileError, printable_path
 from pypsa_app.backend.workdir.paths import (
+    folder_present,
     has_workflow,
     is_half_rebuilt,
     not_ready_error,
     project_dir,
+    require_git,
     run_config_path,
     run_record_path,
 )
 from pypsa_app.backend.workdir.tree import read_workflow_layout
-from runner.snakemake_args import SnakemakeArgsError, parse_client_args
+from runner.snakemake_args import (
+    SnakemakeArgsError,
+    names_snakefile,
+    parse_client_args,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -121,9 +127,11 @@ def resolve_run_target(
     selection and workflow-readiness rules apply identically everywhere,
     down to the error details. Returns the workflow as ``project.path`` for a
     registered project (its own checkout, run in place) or
-    ``project.workflow_url`` for a provisioned one (its filled workflow).
+    ``project.workflow_url`` for a provisioned one (its filled workflow), whose
+    directory stands in where it has no URL.
     The human route picks a backend by id, the assistant by name. The EDITOR
-    gate runs first, so a viewer is refused before any 409 or 422.
+    gate runs first, so a viewer is refused before any 409 or 422. Blocking, as it
+    asks git about a registered folder.
     """
     require(access, ProjectRole.EDITOR)
     user, project = access.user, access.project
@@ -133,21 +141,20 @@ def resolve_run_target(
     )
 
     # An inactive or unbuildable row still selects, so refuse it before any row insert.
-    resolve_backend(backend)
+    resolve_backend(backend, project.id)
 
     if project.path is not None:
-        if not has_workflow(project):
-            msg = f"project directory unavailable: {project.path}"
-            raise ConflictError(msg)
+        require_git(project)
         return backend, project.path
 
     # A snapshot is the source of truth, so a cold workdir is rebuilt before the run.
     restorable = is_unfilled(project) or (
         project.snapshot_version is not None and project.workflow_sha is not None
     )
-    if project.workflow_url is None or not (restorable or has_workflow(project)):
+    if not (restorable or folder_present(project)):
         raise not_ready_error(project)
-    return backend, project.workflow_url
+    # A copy of a repository without an origin has no URL.
+    return backend, project.workflow_url or str(project_dir(project))
 
 
 def _insert_run(  # noqa: PLR0913 what the dispatch captured for the one row
@@ -168,6 +175,7 @@ def _insert_run(  # noqa: PLR0913 what the dispatch captured for the one row
 
     It refuses while unpublished under the project row lock.
     """
+    user_head_sha = history.seen_head(project)
     db.scalar(select(Project.id).where(Project.id == project.id).with_for_update())
     try:
         refuse_undelivered(db, project)
@@ -187,6 +195,7 @@ def _insert_run(  # noqa: PLR0913 what the dispatch captured for the one row
         config_snapshot=config_snapshot,
         record_snapshot=record_snapshot,
         git_sha=git_sha,
+        user_head_sha=user_head_sha,
         status=RunStatus.QUEUED,
         study_id=params.study_run.study_id if params.study_run else None,
     )
@@ -304,7 +313,7 @@ async def ensure_workdir(db: Session, project: Project) -> None:
     if is_unfilled(project):
         await aensure_source(project.id)
         db.refresh(project)
-    if has_workflow(project) and not is_half_rebuilt(project):
+    if folder_present(project) and not is_half_rebuilt(project):
         return
     try:
         await run_in_threadpool(ensure_current, project.id)
@@ -315,7 +324,7 @@ async def ensure_workdir(db: Session, project: Project) -> None:
         msg = "The project's workdir could not be restored, try again shortly."
         raise UnavailableError(msg) from exc
     # It may return without restoring, so a later layout read can be empty.
-    if not has_workflow(project):
+    if not folder_present(project):
         raise not_ready_error(project)
 
 
@@ -335,6 +344,13 @@ async def dispatch_run(
         parse_client_args(params.snakemake_args)
     except SnakemakeArgsError as e:
         raise UnprocessableError(str(e)) from e
+    # Git was asked for by `resolve_run_target`, ahead of this.
+    if (
+        project.path is not None
+        and not has_workflow(project)
+        and not names_snakefile(params.snakemake_args)
+    ):
+        raise not_ready_error(project)
     # The layout, config and inputs below read the workdir, which may be cold.
     await ensure_workdir(db, project)
     run_id = params.run_id or uuid.uuid4()
@@ -364,7 +380,7 @@ async def dispatch_run(
         config_source=None
         if params.study_run and params.study_run.bundle
         else params.configfile,
-        image=await guest_image(backend),
+        image=await guest_image(backend, project.id),
         inputs=inputs,
     )
     files = {run_record_path(run_id): record}

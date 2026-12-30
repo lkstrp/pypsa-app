@@ -216,7 +216,8 @@ def local_app(tmp_path, nc_file, monkeypatch: pytest.MonkeyPatch):
 
     settings_override(mode="local", app={"data_dir": str(tmp_path)})
     with TestClient(
-        create_app(worker_factory=IdleWorker), base_url=LOCAL_BASE_URL
+        create_app(worker_factory=IdleWorker, require_local_token=False),
+        base_url=LOCAL_BASE_URL,
     ) as client:
         yield client
 

@@ -38,6 +38,8 @@ from runner import (
 from runner import validate_job_id as _validate_job_id_format
 
 if TYPE_CHECKING:
+    import uuid
+
     from pypsa_app.backend.services.runs.compute.kinds.slurm_ssh import (
         SlurmSshBackendSpec,
     )
@@ -146,8 +148,12 @@ def require_valid_job_id(job_id: str) -> None:
         raise UnprocessableError(str(exc)) from exc
 
 
-def slurm_transport(spec: SlurmSshBackendSpec) -> SlurmSshTransport:
+def slurm_transport(
+    spec: SlurmSshBackendSpec, project_id: uuid.UUID | None
+) -> SlurmSshTransport:
     """Return a `SlurmSshTransport` over a fresh `SshSession` for `spec`.
+
+    It works in the mirror of `project_id`, in none when that is None.
 
     Sockets sit under `ssh_control_root()`, as a shared `/data` can refuse `link()`.
     A refused control root is an `UnavailableError`.
@@ -162,6 +168,7 @@ def slurm_transport(spec: SlurmSshBackendSpec) -> SlurmSshTransport:
             remote_root=spec.remote_root,
             profile=spec.profile,
             transfer=site_transfer(),
+            project=None if project_id is None else str(project_id),
         )
     except TransportError as exc:
         raise UnavailableError(str(exc)) from exc

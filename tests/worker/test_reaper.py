@@ -281,7 +281,9 @@ class TestBootInLocalMode:
         monkeypatch.setattr(liveness, "deregister", _deregister_boom)
 
         with pytest.raises(RuntimeError, match="late boot step failed"):
-            with TestClient(create_app(worker_factory=IdleWorker)):
+            with TestClient(
+                create_app(worker_factory=IdleWorker, require_local_token=False)
+            ):
                 pass
 
     def test_boot_leaves_stale_rows_for_the_reaper(
@@ -292,7 +294,9 @@ class TestBootInLocalMode:
         with new_session() as db:
             rows = _Rows(db, tmp_path, owner, turn_lease=_LAPSED)
 
-        with TestClient(create_app(worker_factory=IdleWorker)):
+        with TestClient(
+            create_app(worker_factory=IdleWorker, require_local_token=False)
+        ):
             pass
 
         with new_session() as db:
@@ -316,7 +320,9 @@ class TestBootInLocalMode:
             before = set(db.scalars(select(Instance.id)))
 
         with pytest.raises(RuntimeError, match="late boot step failed"):
-            with TestClient(create_app(worker_factory=IdleWorker)):
+            with TestClient(
+                create_app(worker_factory=IdleWorker, require_local_token=False)
+            ):
                 pass
 
         with new_session() as db:

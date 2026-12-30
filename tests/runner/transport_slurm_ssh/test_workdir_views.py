@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from tests.runner.transport_slurm_ssh.helpers import PROJECT
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -22,7 +24,7 @@ async def test_read_workdir_tail_reads_the_mirror_path_and_none_outside_it(
     make_transport: Callable[..., SlurmSshTransport], workdir: Path
 ) -> None:
     transport = make_transport()
-    mirror = Path(await transport.mirror(str(workdir)))
+    mirror = Path(await transport.mirror())
     (mirror / "logs").mkdir(parents=True)
     (mirror / "logs" / "x.log").write_text("0123456789")
 
@@ -36,7 +38,7 @@ async def test_workdir_relative_maps_a_symlink_resolved_mirror_prefix(
     make_transport: Callable[..., SlurmSshTransport], workdir: Path
 ) -> None:
     transport = make_transport()
-    basename = Path(await transport.mirror(str(workdir))).name
+    basename = Path(await transport.mirror()).name
 
     assert (
         await transport.workdir_relative(
@@ -51,9 +53,9 @@ async def test_workdir_relative_ignores_a_lookalike_directory_name(
     make_transport: Callable[..., SlurmSshTransport], workdir: Path
 ) -> None:
     transport = make_transport()
-    lookalike = f"{workdir.name}-1a2b3c4d"
+    lookalike = f"{workdir.name}-{PROJECT}"
 
-    assert (await transport.mirror(str(workdir))).rsplit("/", 1)[1] != lookalike
+    assert (await transport.mirror()).rsplit("/", 1)[1] != lookalike
     assert (
         await transport.workdir_relative(str(workdir), f"/x/{lookalike}/logs/x.log")
         is None

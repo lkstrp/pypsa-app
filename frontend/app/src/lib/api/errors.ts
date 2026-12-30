@@ -1,3 +1,6 @@
+/** The code of a local app refusing a request that carries no token of this start. */
+export const LOCAL_TOKEN_REQUIRED = "local_token_required"
+
 /** Sentences for the statuses a user can do something about. */
 const STATUS_MESSAGE: Record<number, string> = {
   401: "Your session has expired. Sign in again to continue.",

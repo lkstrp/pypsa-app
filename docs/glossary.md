@@ -38,7 +38,7 @@ on the first need for the source and never again. See
 ## Project history
 
 The git commits the app keeps on top of the commit a project started from: on a branch of its own
-in an app-owned project, on `refs/pypsa-app/history` in a registered directory. It can be
+in an app-owned project, on `refs/pypsa-app/projects/<project id>/history` in a registered directory. It can be
 [downloaded](workdirs.md#download-the-history) as one git bundle. See
 [workdirs](workdirs.md#history).
 
@@ -53,6 +53,18 @@ changed none has no commit.
 
 The commit of changed and new files, except ignored ones, that came from outside a turn, such as
 an upload or a run writing into the project, authored by the user it is credited to.
+
+## Outside change
+
+The subject of the [outside commit](#outside-commit) that records a commit, branch switch, amend or
+reset the user made in a registered directory. It has the user's new HEAD as second parent and leaves
+the user's branches, HEAD and index untouched. See [workdirs](workdirs.md#history).
+
+## Plain folder
+
+A registered folder without git of its own, which includes a subfolder of a repository. Viewing
+networks, uploads and chat work there; runs, diffs, history, undo and forks do not. See
+[workdirs](workdirs.md#folders-without-git).
 
 ## Run folder
 

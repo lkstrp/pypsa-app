@@ -21,6 +21,7 @@ __all__ = [
     "SnakemakeArgs",
     "SnakemakeArgsError",
     "merge",
+    "names_snakefile",
     "parse",
     "parse_client_args",
     "render",
@@ -224,6 +225,21 @@ def _sticky(arg: str) -> tuple[str, str | None, str | None] | None:
     value = rest[1:]
     attached = value[1:] if value.startswith("=") else value or None
     return flag, attached, f"-{switches}" if switches else None
+
+
+def names_snakefile(args: Sequence[str] | None) -> bool:
+    """Whether the argv fragment points snakemake at a Snakefile of its own."""
+    for arg in args or ():
+        if arg == "--":
+            return False
+        if arg.startswith("--"):
+            head = arg.split("=", 1)[0]
+            # Shorter prefixes are ambiguous to snakemake's argparse.
+            if len(head) > len("--s") and "--snakefile".startswith(head):
+                return True
+        elif arg.startswith("-") and _cluster(arg)[1].startswith("s"):
+            return True
+    return False
 
 
 def _split(flag: str, value: str) -> tuple[str, str]:

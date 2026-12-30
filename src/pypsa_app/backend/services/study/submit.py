@@ -62,7 +62,9 @@ async def submit_bundle(
     dispatches nothing. With `require_review`, a missing, stale or blocked
     review refuses the same way.
     """
-    backend_row, workflow = resolve_run_target(db, access=access, backend_name=backend)
+    backend_row, workflow = await run_in_threadpool(
+        resolve_run_target, db, access=access, backend_name=backend
+    )
     project = access.project
     await ensure_workdir(db, project)
 

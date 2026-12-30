@@ -290,7 +290,7 @@ def real_app(tmp_path):
             )
         settings_override(**merged({"app": {"data_dir": str(tmp_path)}}, overrides))
         install_schema()
-        return create_app(worker_factory=IdleWorker)
+        return create_app(worker_factory=IdleWorker, require_local_token=False)
 
     return _make
 

@@ -49,6 +49,12 @@ def mark_checkout(path: Path) -> None:
     (path / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
 
 
+def add_worktree(repo: Path, dest: Path) -> Path:
+    """Add a linked worktree of ``repo`` at ``dest``, on a new branch of its name."""
+    git("worktree", "add", "-b", dest.name, str(dest), cwd=repo)
+    return dest
+
+
 def clone_seeded(project: Project, root: Path, files: Mapping[str, str]) -> Path:
     """Clone a fresh origin of ``files`` into the project's workdir, return it.
 
@@ -93,9 +99,26 @@ def seed_workflow(project_id: uuid.UUID, origin: str | Path) -> str:
     return sha
 
 
-def block_app_ref(folder: Path) -> None:
+def user_commit(wd: Path, message: str = "mine") -> str:
+    """Commit everything in ``wd`` as its user would, return the sha."""
+    git("add", "-A", cwd=wd)
+    git("commit", "-m", message, cwd=wd)
+    return git("rev-parse", "HEAD", cwd=wd)
+
+
+def parents_of(wd: Path, commit: str) -> list[str]:
+    """The parents of a commit, first parent first."""
+    return git("log", "-1", "--format=%P", commit, cwd=wd).split()
+
+
+def history_ref_of(project_id: uuid.UUID) -> str:
+    """The ref a registered folder's history is on."""
+    return f"refs/pypsa-app/projects/{project_id}/history"
+
+
+def block_app_ref(folder: Path, project_id: uuid.UUID) -> None:
     """Make the next commit in a registered folder fail: its ref is locked."""
-    lock = folder / ".git" / "refs" / "pypsa-app" / "history.lock"
+    lock = folder / ".git" / f"{history_ref_of(project_id)}.lock"
     lock.parent.mkdir(parents=True, exist_ok=True)
     lock.touch()
 

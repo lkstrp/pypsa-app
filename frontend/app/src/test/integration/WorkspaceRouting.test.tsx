@@ -96,7 +96,6 @@ beforeEach(() => {
       id: "A",
       name: "Alpha",
       effective_role: "owner",
-      workflow_url: "https://github.com/PyPSA/pypsa-eur",
     },
     { contents: { ...EMPTY_CONTENTS, runs: [RUN] } },
   )

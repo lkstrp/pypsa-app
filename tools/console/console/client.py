@@ -329,9 +329,12 @@ class AppClient:
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._config = config
+        headers = {"Accept": "application/json"}
+        if config.app_token:
+            headers["Authorization"] = f"Bearer {config.app_token.get_secret_value()}"
         self._client = httpx.AsyncClient(
             base_url=config.app_url,
-            headers={"Accept": "application/json"},
+            headers=headers,
             transport=transport,
             # Bounds a wedged connection; `turn_timeout` bounds a whole turn.
             timeout=30.0,

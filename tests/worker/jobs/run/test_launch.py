@@ -855,7 +855,7 @@ def test_a_failing_commit_at_launch_fails_the_run(db: Session, tmp_path: Path) -
     _commit_checkout(project)
     run = _queued_run(db, project, _backend(db), workflow=str(wd))
     (wd / "Snakefile").write_text("rule changed:\n")
-    block_app_ref(wd)
+    block_app_ref(wd, project.id)
     fake = _one_shot_fake()
     install_fake_backend(fake)
 
@@ -1010,7 +1010,7 @@ async def test_a_failing_commit_while_launching_fails_the_run(
     class _EditedDuringInstall(FakeComputeBackend):
         async def ensure_env(self, workdir: str) -> None:
             (wd / "Snakefile").write_text("rule changed:\n")
-            block_app_ref(wd)
+            block_app_ref(wd, project.id)
 
     run = _queued_run(db, project, _backend(db), workflow=str(wd))
     fake = _EditedDuringInstall(

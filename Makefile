@@ -86,14 +86,31 @@ dev: $(GUEST_IMAGE_DEP)
 
 # The no-Docker loop for assistant and context work: the app with reload on
 # SQLite in LOCAL_DATA_DIR, plus the vite dev server proxying /api to it.
-# Ctrl-C stops both. PYPSA_APP_MODE=local wins over a server-mode root .env.
+# Ctrl-C stops both.
+# PYPSA_APP_MODE=local wins over a server-mode root .env.
+# The link is opened once vite listens, as `vite --open` prefetches the page and
+# spends the one-use code. The port must be free, so the link reaches this vite.
+# fd 3 keeps the terminal on the background vite.
 LOCAL_DATA_DIR ?= .local-data
+LOCAL_PROJECT_DIR ?= .local-project
+VITE_URL = http://localhost:5173
+OPEN_LINK = uv run --no-sync python -c 'import sys, webbrowser; from pathlib import Path; from pypsa_app.backend.local_instance import write_link_page; webbrowser.open(write_link_page(Path(sys.argv[1]), sys.argv[2], "/"))'
 
 local: sync
 	cd frontend/app && [ -d node_modules ] || npm ci
+	mkdir -p $(LOCAL_PROJECT_DIR)
+	@if curl -s -o /dev/null http://localhost:8000/health; then echo "http://localhost:8000 is already in use" >&2; exit 1; fi
 	trap 'kill 0' EXIT INT TERM; \
-	PYPSA_APP_MODE=local uv run --no-sync pypsa-app --reload --no-browser --data-dir $(LOCAL_DATA_DIR) $(if $(wildcard .env),--env-file .env) & \
-	cd frontend/app && npx vite --open
+	PYPSA_APP_MODE=local uv run --no-sync pypsa-app --reload --no-browser --data-dir $(LOCAL_DATA_DIR) $(if $(wildcard .env),--env-file .env) $(LOCAL_PROJECT_DIR) --yes & \
+	app=$$!; \
+	until curl -s -o /dev/null http://localhost:8000/health; do kill -0 $$app || exit 1; sleep 1; done; \
+	if curl -s -o /dev/null $(VITE_URL); then echo "$(VITE_URL) is already in use" >&2; exit 1; fi; \
+	exec 3<&0; \
+	(cd frontend/app && exec npx vite --port 5173 --strictPort) <&3 & \
+	vite=$$!; \
+	until curl -s -o /dev/null $(VITE_URL); do kill -0 $$vite || exit 1; sleep 1; done; \
+	$(OPEN_LINK) $(LOCAL_DATA_DIR) $(VITE_URL) || exit 1; \
+	wait $$vite
 
 PYTEST_ARGS ?=
 VITEST_ARGS ?=

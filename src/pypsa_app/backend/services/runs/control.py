@@ -77,7 +77,9 @@ async def stop_job(run_id: uuid.UUID, *, retired: bool = False) -> None:
             run = db.get(Run, run_id)
             if run is None or run.project is None or run.backend is None:
                 return
-            backend = resolve_backend(run.backend, include_inactive=retired)
+            backend = resolve_backend(
+                run.backend, run.project_id, include_inactive=retired
+            )
             workdir = str(project_dir(run.project))
         try:
             await backend.cancel(str(run_id), workdir)
@@ -102,7 +104,9 @@ async def _backend_delete(run_id: uuid.UUID, target: _Target | None) -> None:
         return
     try:
         # In a thread, since a commit after `target` was built expired the row.
-        backend = await run_in_threadpool(resolve_backend, target.backend)
+        backend = await run_in_threadpool(
+            resolve_backend, target.backend, target.project_id
+        )
     except Exception:
         logger.warning("No backend to delete run %s from", run_id, exc_info=True)
         return
@@ -130,6 +134,7 @@ async def _best_effort_backend_delete(
 class _Target(NamedTuple):
     backend: ComputeBackendRow
     workdir: str
+    project_id: uuid.UUID
 
 
 class CancelOutcome(NamedTuple):
@@ -237,13 +242,14 @@ def _settle_for_delete(db: Session, run: Run) -> _Target | None:
         db.commit()
     if run.project is None or run.backend is None:
         return None
-    return _Target(run.backend, str(project_dir(run.project)))
+    return _Target(run.backend, str(project_dir(run.project)), run.project_id)
 
 
 class _SampleSource(NamedTuple):
     # None for a VM-metered run, which is sampled from its row.
     backend: ComputeBackendRow | None
     workdir: str
+    project_id: uuid.UUID
 
 
 def _sample_source(db: Session, run: Run) -> _SampleSource | None:
@@ -261,14 +267,14 @@ def _sample_source(db: Session, run: Run) -> _SampleSource | None:
         run.backend is None
         or meter_spec(run.backend).usage_source is not UsageSource.BACKEND
     ):
-        return _SampleSource(None, "")
+        return _SampleSource(None, "", run.project_id)
     if not run.backend.is_active:
         # No retry could reach it.
         logger.warning(
             "The final usage of run %s is lost, its backend is inactive", run.id
         )
         return None
-    return _SampleSource(run.backend, str(project_dir(run.project)))
+    return _SampleSource(run.backend, str(project_dir(run.project)), run.project_id)
 
 
 async def _take_final_sample(db: Session, run: Run, *, force: bool) -> None:
@@ -285,7 +291,7 @@ async def _take_final_sample(db: Session, run: Run, *, force: bool) -> None:
     try:
         try:
             if source.backend is not None:
-                backend = resolve_backend(source.backend)
+                backend = resolve_backend(source.backend, source.project_id)
             taken = await sample_run(
                 db, run, backend, source.workdir, final=True, threaded=True
             )

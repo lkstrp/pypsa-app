@@ -28,6 +28,7 @@ from pypsa_app.backend.workdir import history
 from tests.support.agent_monitors import add_run
 from tests.support.git import clone_seeded, git
 from tests.support.gitstate import git_state
+from tests.support.settings import data_dir_apart
 from tests.support.study import study_for
 
 if TYPE_CHECKING:
@@ -41,6 +42,11 @@ FILES = {
     "scripts/solve.py": "x = 1\n",
     "rules/build.smk": "rule b:\n",
 }
+
+
+@pytest.fixture
+def settings_overrides(tmp_path_factory: pytest.TempPathFactory) -> dict[str, object]:
+    return {"app": data_dir_apart(tmp_path_factory)}
 
 
 class _Chat:
@@ -295,6 +301,21 @@ def test_a_revert_keeps_an_lfs_file_whose_content_git_does_not_hold(
     assert (restored.restored, restored.kept) == (1, ["data/a.bin"])
     assert (registered.wd / "data/a.bin").read_text() == "new"
     assert registered.study().leftover_edits == ["data/a.bin"]
+
+
+def test_a_deleted_snakefile_is_restored_by_a_revert(registered: _Chat) -> None:
+    (registered.wd / "Snakefile").unlink()
+    assert registered.record() == ["Snakefile"]
+
+    leftovers.revert_leftovers(
+        registered.db,
+        registered.access,
+        registered.session,
+        ["Snakefile"],
+        turn_id=uuid.uuid4(),
+    )
+
+    assert (registered.wd / "Snakefile").read_text() == FILES["Snakefile"]
 
 
 def test_a_revert_takes_only_the_named_paths(app_owned: _Chat) -> None:

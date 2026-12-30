@@ -53,6 +53,24 @@ async def test_login_is_a_noop_with_auth_off() -> None:
     assert fake.calls == []
 
 
+@pytest.mark.parametrize(
+    ("token", "sent"), [("s3cret", "Bearer s3cret"), ("", None), (None, None)]
+)
+async def test_the_app_token_goes_out_as_a_bearer_header(
+    token: str | None, sent: str | None
+) -> None:
+    seen: list[str | None] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("authorization"))
+        return httpx.Response(200, json={"id": str(uuid4())})
+
+    config = _config(app_token=token)
+    async with AppClient(config, transport=httpx.MockTransport(answer)) as client:
+        await client.create_project("p")
+    assert seen == [sent]
+
+
 async def test_send_folds_text_tools_and_tokens() -> None:
     fake = FakeApp()
     tokens = TokenTotals(input=10, output=20, cache_read=1, cache_write=2)

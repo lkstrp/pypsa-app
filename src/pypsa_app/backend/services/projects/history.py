@@ -19,6 +19,8 @@ from pypsa_app.backend.models import (
     AgentSession,
     MessageStatus,
     Project,
+    ProjectMember,
+    ProjectRole,
     Run,
     RunStatus,
     RunTransfer,
@@ -36,7 +38,7 @@ from pypsa_app.backend.workdir.delivery import holds, read_journal
 from pypsa_app.backend.workdir.git import ProjectFileError
 from pypsa_app.backend.workdir.paths import (
     RUNS_DIR,
-    has_workflow,
+    has_git,
     is_half_rebuilt,
     project_dir,
     run_folder,
@@ -84,14 +86,14 @@ def commit_pending(
 ) -> str | None:
     """Commit what is pending in the project's workdir and return the tip.
 
-    None without a checkout. `user_id` is credited with what nothing else
+    None without git. `user_id` is credited with what nothing else
     explains.
     Raises `UnavailableError` for a workdir that is only half rebuilt. Takes the
     history lock, so no transaction may be open around the call.
     """
     with new_session() as db:
         project = db.get(Project, project_id)
-        if project is None or is_unfilled(project) or not has_workflow(project):
+        if project is None or is_unfilled(project) or not has_git(project):
             return None
         refuse_half_rebuilt(project)
         written = db.scalar(
@@ -102,7 +104,11 @@ def commit_pending(
     # Ahead of the files, so what completes from here on is left for the next pass.
     mark = utcnow()
     # Pending first: a tip read before it could be behind another caller's commit.
-    if written is None and not history.pending_paths(project):
+    if (
+        written is None
+        and not history.outside_head(project)
+        and not history.pending_paths(project)
+    ):
         with new_session() as db:
             _move_mark(db, project_id, mark)
             db.commit()
@@ -124,7 +130,7 @@ def commit_pending_locked(
     """
     with new_session() as db:
         project = db.get(Project, project_id)
-        if project is None or not has_workflow(project):
+        if project is None or not has_git(project):
             return None
         refuse_half_rebuilt(project)
         # Taken ahead of the files, so what completes from here on is left for
@@ -133,6 +139,7 @@ def commit_pending_locked(
         # Ahead of the files, so every row read here has its file on disk and
         # dropping it below never loses an uncommitted write.
         writes = _writes(db, project_id)
+    _commit_outside(project, writes, filling=filling)
     head = history.tip(project)
     if head is None:
         return None
@@ -157,7 +164,7 @@ def commit_pending_locked(
             project,
             pending,
             known,
-            since=project.committed_at or project.created_at,
+            since=_since(project),
             user_id=user_id,
             turn_id=turn_id,
             filling=filling,
@@ -182,6 +189,62 @@ def commit_pending_locked(
     return history.tip(project)
 
 
+def record_outside(project_id: uuid.UUID) -> None:
+    """Record a move of the user's HEAD, leaving what else is pending as it is.
+
+    Takes the history lock, so no transaction may be open around the call.
+    """
+    with new_session() as db:
+        project = db.get(Project, project_id)
+        if project is None or is_unfilled(project) or not has_git(project):
+            return
+        if not history.outside_head(project):
+            return
+        refuse_half_rebuilt(project)
+    with history_lock(project_id):
+        with new_session() as db:
+            writes = _writes(db, project_id)
+        _commit_outside(project, writes)
+
+
+def _commit_outside(
+    project: Project, writes: list[WorkdirWrite], *, filling: bool = False
+) -> None:
+    """Commit a move of the user's HEAD, if any. The caller holds the history lock.
+
+    What was written through the app, or a turn still has to commit, stays pending
+    as long as the file has not changed since.
+    """
+    head = history.outside_head(project)
+    if head is None:
+        return
+    with new_session() as db:
+        # Read again, as a pass may have moved the mark before the lock was taken.
+        current = db.get(Project, project.id)
+        if current is None:
+            return
+        replies = _replies(db, current, since=_since(current), filling=filling)
+        owner = db.scalar(
+            select(ProjectMember.user_id)
+            .where(
+                ProjectMember.project_id == project.id,
+                ProjectMember.role == ProjectRole.OWNER,
+            )
+            .order_by(ProjectMember.created_at, ProjectMember.user_id)
+            .limit(1)
+        )
+        author = _author(db, owner)
+    claims = [(write.path, write.created_at) for write in writes]
+    claims += [
+        (path, datetime.fromisoformat(noted))
+        for reply in replies
+        for path, noted in _record(reply).get("paths", {}).items()
+    ]
+    # A claim is void once the file changed after it, as a switch rewrites the file.
+    keep = {path for path, at in claims if not changed_after(project, path, at)}
+    history.commit_outside(project, head, keep=keep, author=author)
+
+
 def commit_run(
     project_id: uuid.UUID,
     *,
@@ -192,15 +255,15 @@ def commit_run(
 ) -> str | None:
     """Write a run folder's `files`, commit them alone and return the run's commit.
 
-    That is the tip when the workflow ignores the folder, and None without any
-    commit in the repository. Takes the history lock, so no transaction may be
+    That is the tip when the workflow ignores the folder. Without git nothing is
+    written and it returns None. Takes the history lock, so no transaction may be
     open around the call.
     """
     with history_lock(project_id):
         with new_session() as db:
             project = db.get(Project, project_id)
             user = db.get(User, user_id)
-        if project is None or user is None or not has_workflow(project):
+        if project is None or user is None or not has_git(project):
             return None
         refuse_half_rebuilt(project)
         try:
@@ -245,7 +308,7 @@ def commit_delivered(project_id: uuid.UUID, run_id: uuid.UUID, paths: set[str]) 
     with new_session() as db:
         project = db.get(Project, project_id)
         run = db.get(Run, run_id)
-        if project is None or run is None or not has_workflow(project):
+        if project is None or run is None or not has_git(project):
             return
         author = _author(db, run.user_id)
         subject = f"Files written by run {run_label(run)}"
@@ -324,32 +387,17 @@ def _plan(
     ahead of that turn.
     """
     with new_session() as db:
-        replies = (
-            select(AgentMessage)
-            .join(AgentSession, AgentMessage.session_id == AgentSession.id)
-            .where(
-                AgentSession.project_id == project.id,
-                AgentMessage.role == "assistant",
-                sa.false() if filling else sa.true(),
-            )
-        )
-        streaming = list(
-            db.scalars(
-                replies.where(AgentMessage.status == MessageStatus.STREAMING).order_by(
-                    AgentMessage.created_at.desc()
-                )
-            )
-        )
-        ended = db.scalars(
-            replies.where(
-                AgentMessage.status.not_in(OPEN_STATUSES),
-                AgentMessage.completed_at > since,
-            ).order_by(AgentMessage.completed_at.desc())
-        )
-        # A turn whose process died, or whose last commit failed.
-        uncommitted = [reply for reply in ended if not _record(reply).get("committed")]
+        replies = _replies(db, project, since=since, filling=filling)
         current = db.get(AgentMessage, turn_id) if turn_id else None
-        writer = next((r for r in streaming if _record(r).get("writing")), None)
+        # Only a streaming reply is writing now.
+        writer = next(
+            (
+                r
+                for r in replies
+                if r.status == MessageStatus.STREAMING and _record(r).get("writing")
+            ),
+            None,
+        )
         # The turn's record may miss paths, so what nobody else wrote is its own.
         untracked = current if current and _record(current).get("untracked") else None
         latest = {write.path: write for write in writes}
@@ -383,9 +431,7 @@ def _plan(
         rest: set[str] = set()
         for path in sorted(pending):
             write = latest.get(path)
-            reply = next(
-                (r for r in [*streaming, *uncommitted] if _claims(r, path, write)), None
-            )
+            reply = next((r for r in replies if _claims(r, path, write)), None)
             if reply is None and write is not None:
                 if write.message_id is not None and not filling:
                     reply = db.get(AgentMessage, write.message_id)
@@ -415,6 +461,40 @@ def _plan(
             subject = "Changes made outside the app"
             commits.append(_Commit(_author(db, user_id), subject, rest))
         return commits
+
+
+def _since(project: Project) -> datetime:
+    """Return when a pass last left nothing pending."""
+    return project.committed_at or project.created_at
+
+
+def _replies(
+    db: Session, project: Project, *, since: datetime, filling: bool
+) -> list[AgentMessage]:
+    """Return the replies that may have uncommitted files, the streaming ones first."""
+    replies = (
+        select(AgentMessage)
+        .join(AgentSession, AgentMessage.session_id == AgentSession.id)
+        .where(
+            AgentSession.project_id == project.id,
+            AgentMessage.role == "assistant",
+            sa.false() if filling else sa.true(),
+        )
+    )
+    streaming = db.scalars(
+        replies.where(AgentMessage.status == MessageStatus.STREAMING).order_by(
+            AgentMessage.created_at.desc()
+        )
+    ).all()
+    ended = db.scalars(
+        replies.where(
+            AgentMessage.status.not_in(OPEN_STATUSES),
+            AgentMessage.completed_at > since,
+        ).order_by(AgentMessage.completed_at.desc())
+    )
+    # A turn whose process died, or whose last commit failed.
+    uncommitted = [reply for reply in ended if not _record(reply).get("committed")]
+    return [*streaming, *uncommitted]
 
 
 def _run_that_wrote(

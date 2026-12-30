@@ -118,7 +118,7 @@ def test_a_run_after_a_change_records_a_commit_of_its_own(
     assert status == "COMPLETED"
     finished = api.get(f"/api/v1/runs/{run['id']}")
     assert finished.status_code == 200, finished.text
-    pinned = api.get(f"/api/v1/projects/{project['id']}")
+    pinned = api.get(f"/api/v1/projects/{project['id']}/workflow")
     assert pinned.status_code == 200, pinned.text
     assert finished.json()["git_sha"]
     assert finished.json()["git_sha"] != pinned.json()["workflow_sha"]
@@ -211,7 +211,7 @@ def test_run_keeps_its_input_list_and_commits_its_config(
 
     finished = api.get(f"/api/v1/runs/{run['id']}")
     assert finished.status_code == 200, finished.text
-    pinned = api.get(f"/api/v1/projects/{project['id']}")
+    pinned = api.get(f"/api/v1/projects/{project['id']}/workflow")
     assert pinned.status_code == 200, pinned.text
     git_sha = finished.json()["git_sha"]
     assert git_sha

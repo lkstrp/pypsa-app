@@ -157,6 +157,8 @@ def test_build_turn_input_project_maps_fields(db: Session) -> None:
     turn = _build(db, message)
     assert turn.project.model_dump() == {
         "project_id": str(session.project_id),
+        "folder_kind": "checkout",
+        "inside_repository": False,
         "workflow_url": "https://github.com/PyPSA/pypsa-eur",
         "model_id": "pypsa-eur",
         "source_state": None,

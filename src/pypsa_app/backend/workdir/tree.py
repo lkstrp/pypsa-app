@@ -27,7 +27,7 @@ from pypsa_app.backend.workdir.layout import (
     parse_layout,
 )
 from pypsa_app.backend.workdir.paths import (
-    has_workflow,
+    folder_present,
     local_store,
     not_ready_error,
     project_dir,
@@ -453,7 +453,7 @@ def write_workdir_file(
         raise UnprocessableError(msg)
     # Key first, so an escape is refused as one whether or not a checkout exists.
     resolve_visible(project, rel_path, must_exist=False)
-    if not has_workflow(project):
+    if not folder_present(project):
         raise not_ready_error(project)
     # After the readiness guard, since `pathconf` needs the root to exist.
     _check_writable_key(root, rel_path)

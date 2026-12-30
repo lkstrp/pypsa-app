@@ -18,6 +18,7 @@ from pydantic import ValidationError
 from knowledge import GENERIC_CONFIG
 from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.schemas.study import Bundle, Verdict
+from pypsa_app.backend.services.projects.project import current_workflow
 from pypsa_app.backend.services.projects.source import ensure_source
 from pypsa_app.backend.services.projects.template import is_unfilled
 from pypsa_app.backend.services.study.bundle import check_bundle
@@ -216,7 +217,7 @@ def gate(db: Session, study: Study, project: Project) -> Gated:
             consumers=consumers,
             settled={key: entry["value"] for key, entry in specs.items()},
             cards=cards,
-            workflow_sha=project.workflow_sha,
+            workflow_sha=current_workflow(project).sha,
             reference=reference,
             run_dir=run_dir,
             newly_read=edits.newly_reading,

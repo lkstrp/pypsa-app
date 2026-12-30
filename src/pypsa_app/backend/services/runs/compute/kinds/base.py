@@ -9,6 +9,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
 if TYPE_CHECKING:
+    import uuid
+    from collections.abc import Sequence
+
     from pydantic import BaseModel
     from sqlalchemy.orm import Session
 
@@ -80,7 +83,9 @@ class BackendKind(ABC):
     caps: ClassVar[Caps]
 
     @abstractmethod
-    def build(self, row: ComputeBackendRow, spec: Any) -> ComputeBackend:
+    def build(
+        self, row: ComputeBackendRow, spec: Any, project_id: uuid.UUID
+    ) -> ComputeBackend:
         """Return the `ComputeBackend` for `row`, configured by `spec`."""
 
     def meter(self, row: ComputeBackendRow) -> MeterSpec:
@@ -92,7 +97,7 @@ class BackendKind(ABC):
     def sweep(
         self,
         spec: Any,
-        workdirs: Any,
+        project_ids: Sequence[uuid.UUID],
         plan: Any,
         now: float | None,
     ) -> tuple[int, str | None]:

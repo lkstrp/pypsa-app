@@ -26,7 +26,11 @@ if TYPE_CHECKING:
     from runner import SiteTransfer
 
 
-def _site(tmp_path: Path, transfer: SiteTransfer | None = None):
+def _site(
+    tmp_path: Path,
+    transfer: SiteTransfer | None = None,
+    project: str | None = None,
+):
     return open_slurm_site(
         name="cluster",
         host="cluster.invalid",
@@ -36,6 +40,7 @@ def _site(tmp_path: Path, transfer: SiteTransfer | None = None):
         remote_root="/scratch/app",
         profile="fast",
         transfer=transfer or BucketTransfer(),
+        project=project,
     )
 
 
@@ -87,15 +92,14 @@ def test_open_slurm_site_passes_a_refused_control_root_through(
         _site(tmp_path)
 
 
-async def test_open_slurm_site_names_the_mirror_as_the_transfer_does(
+async def test_open_slurm_site_binds_the_transport_to_the_project(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    class Named(BucketTransfer):
-        def mirror_name(self, workdir: str) -> str:
-            return f"named-{workdir.rsplit('/', 1)[-1]}"
-
     monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+    project = "0f8fad5b-d9cb-469f-a165-70867728950e"
 
-    transport = _site(tmp_path, Named())
+    bound, unbound = _site(tmp_path, project=project), _site(tmp_path)
 
-    assert await transport.mirror("/hub/project") == "/scratch/app/named-project"
+    assert await bound.mirror() == f"/scratch/app/{project}"
+    with pytest.raises(TransportError, match="no project"):
+        await unbound.mirror()

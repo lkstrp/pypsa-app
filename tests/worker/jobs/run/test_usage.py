@@ -31,6 +31,7 @@ from pypsa_app.backend.services.metering.compute import record_run_samples
 from pypsa_app.backend.services.runs import control as run_control
 from pypsa_app.backend.services.runs.compute import BackendBusyError
 from pypsa_app.backend.services.runs.compute.adapter import ComputeAdapter
+from pypsa_app.backend.services.runs.compute.resolve import resolver
 from pypsa_app.backend.services.runs.status import (
     REASON_BACKEND_UNREACHABLE,
     REASON_BUDGET,
@@ -426,7 +427,7 @@ async def test_env_preparation_is_not_billed(db: Session) -> None:
         clock.advance(300)  # a pixi install taking five minutes
 
     shell.ensure_env = slow_install
-    install_fake_backend(ComputeAdapter(shell, mirror=shell))
+    resolver.install(lambda _row, _project: ComputeAdapter(shell, mirror=shell))
 
     await _execute(run, fast_timing(clock))
 

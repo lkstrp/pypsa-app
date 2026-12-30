@@ -41,6 +41,11 @@ export default defineConfig({
         target: "http://localhost:8000",
         changeOrigin: true,
       },
+      // Proxies a local app's link, whose cookie holds here as cookies ignore ports.
+      "^(?!/verify\\?)[^?]*\\?(.*&)?token=": {
+        target: "http://localhost:8000",
+        changeOrigin: true,
+      },
     },
   },
   build: {

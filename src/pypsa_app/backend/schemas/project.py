@@ -33,8 +33,6 @@ class ProjectResponse(BaseModel):
     # Whether that directory is currently gone. Derived rather than stored, so
     # it answers for the tree as it is now.
     path_missing: bool = False
-    workflow_url: str | None = None
-    workflow_sha: str | None = None
     # The registry model the project is bound to, null for a general-only one.
     model_id: str | None = None
     # Whether a viewer role is open to every active user with no membership row.
@@ -142,9 +140,9 @@ class ProjectOpenFileRequest(BaseModel):
 
 
 class ProjectRegisterRequest(BaseModel):
-    """Adopt the checkout at ``path`` as a project.
+    """Adopt the directory at ``path`` as a project.
 
-    Synchronous, the directory must already be a git checkout.
+    Synchronous, the directory must already exist.
     """
 
     path: str = Field(min_length=1, max_length=LOCAL_PATH_MAX)

@@ -286,7 +286,7 @@ async def test_a_workdir_tool_records_the_paths_it_changed_and_no_others(
         user=user,
         project_row=project,
         project=ProjectDirInfo(
-            project_id=str(project.id), workdir="", workflow_url="https://x/wf"
+            project_id=str(project.id), workdir="", folder_kind="checkout"
         ),
     )
 
@@ -330,7 +330,7 @@ async def test_a_node_that_fails_leaves_the_turn_untracked_and_not_writing(
         user=user,
         project_row=project,
         project=ProjectDirInfo(
-            project_id=str(project.id), workdir="", workflow_url="https://x/wf"
+            project_id=str(project.id), workdir="", folder_kind="checkout"
         ),
     )
     events: list[TurnSignal] = []

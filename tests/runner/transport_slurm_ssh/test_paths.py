@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import shutil
 import time
@@ -16,11 +15,16 @@ from runner._errors import (
     TransportError,
 )
 from runner._transports.slurm_envs import RemoteEnvStore
-from tests.runner.transport_slurm_ssh.helpers import JOB_ID, _rctl
+from tests.runner.transport_slurm_ssh.helpers import (
+    JOB_ID,
+    OTHER_PROJECT,
+    PROJECT,
+    _rctl,
+)
 
 if TYPE_CHECKING:
     import subprocess
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable
 
     from runner._transports.slurm_ssh import (
         SlurmSshTransport,
@@ -34,17 +38,109 @@ pytestmark = pytest.mark.skipif(
 # --- path mapping -----------------------------------------------------------
 
 
-async def test_mirror_is_basename_plus_digest_stable_across_instances(
+async def test_the_mirror_is_named_after_the_project(
     make_transport: Callable[..., SlurmSshTransport], remote_root: Path
 ) -> None:
-    first, second = make_transport(), make_transport()
+    first, second = make_transport(), make_transport(project=OTHER_PROJECT)
 
-    mirror = await first.mirror("/hub/a/project")
+    assert await first.mirror() == f"{remote_root}/{PROJECT}"
+    assert await second.mirror() == f"{remote_root}/{OTHER_PROJECT}"
+    assert await second.mirror_of(PROJECT) == await first.mirror()
 
-    digest = hashlib.sha256(b"/hub/a/project").hexdigest()[:8]
-    assert mirror == f"{remote_root}/project-{digest}"
-    assert await second.mirror("/hub/a/project") == mirror
-    assert await first.mirror("/hub/b/project") != mirror
+
+async def test_the_folder_in_front_of_the_app_dir_does_not_pick_the_mirror(
+    make_transport: Callable[..., SlurmSshTransport], remote_root: Path
+) -> None:
+    transport = make_transport()
+
+    for folder in ("/hub/a/project", "/hub/moved", ""):
+        mapped = await transport.target_path(f"{folder}/.pypsa-app/runs/{JOB_ID}")
+
+        assert mapped == f"{remote_root}/{PROJECT}/.pypsa-app/runs/{JOB_ID}"
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda t: t.mirror(),
+        lambda t: t.target_path("/hub/project/.pypsa-app/runs/job-1"),
+        lambda t: t.run("true", cwd="/hub/project"),
+        lambda t: t.spawn_detached("/s", job_id=JOB_ID, workdir="/hub/project"),
+        lambda t: t.stage(JOB_ID, "/hub/project", None),
+        lambda t: t.deliver_results(JOB_ID, "/hub/project"),
+        lambda t: t.remove_tree("/hub/project/.pypsa-app/runs/job-1"),
+        lambda t: t.read_workdir_tail("/hub/project", "x.log", 4),
+        lambda t: t.workdir_relative("/hub/project", "x.log"),
+    ],
+    ids=[
+        "mirror",
+        "target_path",
+        "run",
+        "spawn",
+        "stage",
+        "deliver",
+        "remove_tree",
+        "tail",
+        "relative",
+    ],
+)
+async def test_a_transport_without_a_project_refuses_mirror_operations(
+    make_transport: Callable[..., SlurmSshTransport],
+    shim_dir: Path,
+    call: Callable[[SlurmSshTransport], Awaitable[object]],
+) -> None:
+    transport = make_transport(project=None)
+
+    with pytest.raises(TransportError, match="no project"):
+        await call(transport)
+
+    assert not (shim_dir / "calls.log").exists()
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "",
+        ".",
+        "..",
+        "../other",
+        f"{PROJECT}/..",
+        f"{PROJECT}/",
+        f"{PROJECT}\n",
+        PROJECT.upper(),
+        PROJECT.replace("-", ""),
+        f"{{{PROJECT}}}",
+        "$(touch planted)",
+        "my-project-1a2b3c4d",
+    ],
+    ids=[
+        "empty",
+        "dot",
+        "dotdot",
+        "escape",
+        "parent",
+        "slash",
+        "newline",
+        "upper",
+        "hex",
+        "braced",
+        "shell",
+        "basename-digest",
+    ],
+)
+async def test_a_malformed_project_name_never_reaches_a_remote_command(
+    make_transport: Callable[..., SlurmSshTransport], shim_dir: Path, name: str
+) -> None:
+    transport = make_transport(project=name, remote_root="~/remote")
+
+    with pytest.raises(TransportError, match="project"):
+        await transport.mirror()
+    with pytest.raises(TransportError, match="project"):
+        await make_transport(project=None, remote_root="~/remote").mirror_of(name)
+    with pytest.raises(TransportError, match="project"):
+        await transport.stage(JOB_ID, "/hub/project", None)
+
+    assert not (shim_dir / "calls.log").exists()
 
 
 async def test_tilde_root_resolves_home_once(
@@ -57,10 +153,10 @@ async def test_tilde_root_resolves_home_once(
     transport = make_transport(remote_root="~/remote")
 
     pixi = await RemoteEnvStore(transport).pixi_path()
-    mirror = await transport.mirror("/hub/project")
+    mirror = await transport.mirror()
 
     assert pixi == f"{tmp_path}/home/remote/.pixi/bin/pixi"
-    assert mirror.startswith(f"{tmp_path}/home/remote/project-")
+    assert mirror == f"{tmp_path}/home/remote/{PROJECT}"
     calls = (shim_dir / "calls.log").read_text()
     assert calls.count('printf %s "$HOME"') == 1
 
@@ -79,7 +175,7 @@ async def test_hub_control_path_maps_under_the_mirror(
     make_transport: Callable[..., SlurmSshTransport], remote_root: Path
 ) -> None:
     transport = make_transport()
-    mirror = await transport.mirror("/hub/project")
+    mirror = await transport.mirror()
 
     mapped = await transport.target_path(
         str(control.control_dir("/hub/project", JOB_ID))
@@ -125,7 +221,7 @@ async def test_file_verbs_round_trip_through_the_mirror(
     make_transport: Callable[..., SlurmSshTransport], workdir: Path
 ) -> None:
     transport = make_transport()
-    mirror = Path(await transport.mirror(str(workdir)))
+    mirror = Path(await transport.mirror())
     script = str(control.control_file(str(workdir), JOB_ID, "run.sh"))
 
     await transport.write_file(script, "echo hi\n", executable=True)
@@ -148,7 +244,7 @@ async def test_run_with_cwd_executes_in_the_mirror(
     make_transport: Callable[..., SlurmSshTransport], workdir: Path
 ) -> None:
     transport = make_transport()
-    mirror = await transport.mirror(str(workdir))
+    mirror = await transport.mirror()
     Path(mirror).mkdir(parents=True)
 
     result = await transport.run("pwd -P", cwd=str(workdir))
@@ -196,7 +292,7 @@ async def test_is_alive_without_a_pid_depends_on_the_run_scripts_age(
     await transport.write_file(script, "true\n")
     assert await transport.is_alive(JOB_ID, str(workdir)) is True
 
-    mirror = await transport.mirror(str(workdir))
+    mirror = await transport.mirror()
     old = time.time() - 120
     os.utime(_rctl(mirror) / "run.sh", (old, old))
 

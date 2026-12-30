@@ -68,7 +68,7 @@ from pypsa_app.backend.services.pointers import resolve_chart
 from pypsa_app.backend.services.projects.history import commit_pending
 from pypsa_app.backend.services.projects.workdir import upload_workdir_file
 from pypsa_app.backend.services.study.leftovers import revert_leftovers
-from pypsa_app.backend.workdir.paths import rebuild_marker
+from pypsa_app.backend.workdir.paths import NO_GIT_DETAIL, rebuild_marker
 from tests.support.agent import deps_for, run_context
 from tests.support.agent_monitors import add_run, add_session
 from tests.support.documents import table_body
@@ -1679,3 +1679,14 @@ def test_undo_of_a_regenerated_reply_reverts_both_attempts(
         f"Undoes: {first.id}",
         f"Undoes: {second.id}",
     ]
+
+
+def test_undo_in_a_folder_without_git_is_refused(chat: _Chat, tmp_path: Path) -> None:
+    chat.project.path = str(tmp_path)
+    chat.db.commit()
+    row = chat.reply(TurnChanges())
+
+    with pytest.raises(ConflictError) as refused:
+        undo_turn(chat.db, chat.access, chat.session.id, row.id)
+
+    assert refused.value.detail == NO_GIT_DETAIL

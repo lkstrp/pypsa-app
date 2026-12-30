@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -11,10 +12,10 @@ from pypsa_app.backend.services.projects.history import commit_pending
 from pypsa_app.backend.services.runs import delivery
 from pypsa_app.backend.workdir import history
 from tests.support.delivery import fetched_of, folder_project, folder_run
-from tests.support.git import git
+from tests.support.git import git, history_ref_of
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from pypsa_app.backend.models import Project
 
 FILES = {"Snakefile": "rule all:\n", "a.txt": "a\n", "b.txt": "b\n", ".gitignore": ""}
 
@@ -30,8 +31,9 @@ def world(engine_db, tmp_path: Path):
     return engine_db, user, project, wd, run
 
 
-def _log(wd: Path) -> list[str]:
-    out = git("log", "--format=%s", "--name-only", "refs/pypsa-app/history", cwd=wd)
+def _log(project: Project) -> list[str]:
+    ref = history_ref_of(project.id)
+    out = git("log", "--format=%s", "--name-only", ref, cwd=Path(project.path))
     return out.split("\n")
 
 
@@ -46,7 +48,7 @@ async def test_a_delivery_commits_the_runs_files_alone(world) -> None:
     )
     await delivery.apply_fetched(str(run.id), wd, fetched)
     tip = history.tip(project)
-    assert _log(wd)[:3] == ["Files written by run config.yaml", "", "a.txt"]
+    assert _log(project)[:3] == ["Files written by run config.yaml", "", "a.txt"]
     await delivery.apply_fetched(str(run.id), wd, fetched)
     assert history.tip(project) == tip
 
@@ -56,7 +58,7 @@ async def test_a_delivery_commits_the_runs_files_alone(world) -> None:
     db.commit()
     commit_pending(project.id, user_id=user.id)
 
-    assert _log(wd)[:3] == ["Changes made outside the app", "", "b.txt"]
+    assert _log(project)[:3] == ["Changes made outside the app", "", "b.txt"]
     db.refresh(run)
     assert run.git_sha == "f" * 40
 
@@ -70,4 +72,4 @@ async def test_a_folder_run_is_not_credited_with_an_edit(world) -> None:
 
     commit_pending(project.id, user_id=user.id)
 
-    assert _log(wd)[0] == "Changes made outside the app"
+    assert _log(project)[0] == "Changes made outside the app"

@@ -490,7 +490,7 @@ def test_get_run_for_an_inflight_hpc_run_returns_the_row_without_touching_the_cl
     db.add(run)
     db.commit()
 
-    def _boom(_row: ComputeBackendRow) -> None:
+    def _boom(_row: ComputeBackendRow, _project: uuid.UUID) -> None:
         msg = "get_run must not touch the backend for an HPC run"
         raise AssertionError(msg)
 

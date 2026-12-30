@@ -273,6 +273,7 @@ def test_the_error_code_has_exactly_the_nine_members() -> None:
     assert {c.name for c in ErrorCode} == {
         "ACCOUNT_PENDING",
         "ACCOUNT_DISABLED",
+        "LOCAL_TOKEN_REQUIRED",
         "WORKFLOW_NOT_READY",
         "DOCUMENT_CONFLICT",
         "OIDC_FAILED",
@@ -350,6 +351,7 @@ def test_the_error_class_tree_is_the_ten_kinds_plus_the_survivors() -> None:
         "DocumentConflictError",
         "AccountPendingError",
         "AccountDisabledError",
+        "LocalTokenRequiredError",
         "OIDCError",
         "ProvisioningDisabledError",
         "EmailConflictError",

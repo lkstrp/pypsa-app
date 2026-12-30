@@ -46,19 +46,46 @@ script but are not a boundary.
 
 ## Local mode
 
-Local mode is single-user and has no authentication: every request acts as the
-built-in administrator. The trust boundary is the loopback interface, so the app
-answers only requests whose Host header names `localhost`, `127.0.0.1`, `[::1]` or
-the explicit `--host` the CLI bound to, unless that is a wildcard. Any other Host
-gets a 400 before routing or identity resolution runs.
+Local mode is single-user: whoever is let in acts as the built-in administrator. Other accounts on
+the computer and pages in the user's browser can reach the port, so every request under `/api/` needs
+the token of the current start, either as the cookie the browser gets or as
+`Authorization: Bearer <token>`. `/health`, `/docs` and the app's static files answer without it.
+Signed file links are served by the file host, which checks their signature instead.
 
-The check stops DNS rebinding and nothing else. A page whose domain is re-pointed at
-127.0.0.1 shares an origin with the API after the rebind, so CORS lets its requests
-through, but they still carry the page's own hostname. A network client chooses its
-own Host header, so the check does not keep it out. `pypsa-app` therefore refuses a
-non-loopback bind in local mode unless `--unsafe-network` is passed, and then every
-client that reaches the port gets the administrator's access. Binding beyond loopback
-is not a supported way to share an instance; sharing needs server mode.
+Each start makes a new token and writes it to `token` in the data folder, readable only by the user,
+and removes it when the app stops. The link printed in the terminal carries the token. Opening it
+swaps the token for an `HttpOnly`, `SameSite=Strict` cookie named after the port and redirects to
+the address without it. The access log does not show it.
+
+The browser the app opens gets the path of a page in the data folder, which only the user can read
+and which leads to the app. A link handed to the browser would be on a command line, which other
+accounts can read, and one of them could open it first. The page holds a one-use link code instead of
+the token. The code works once, for five minutes, and a new start voids it.
+
+The token does not protect against:
+
+- processes of the same account, which can read the token file and the database. That includes the
+  assistant's tool calls under `unsafe-process`;
+- root;
+- anyone who can read the traffic of a `--unsafe-network` bind, which is not encrypted;
+- a server another account runs on another port of `localhost` or `127.0.0.1`. Browsers ignore ports
+  for cookies, so such a server receives the cookie when the user visits it. The cookie holds the
+  token, and pages there count as the same site, so they can also send requests with it;
+- anyone who sees the printed link, for example in a terminal log, until the app stops.
+
+The app listens on its port before it prints or opens a link, so what answers there is this start.
+One exception needs `--unsafe-network`: on macOS another program can listen on `127.0.0.1` beside a
+wildcard bind and then receives the requests of the printed `127.0.0.1` link. With `--host ::` the
+link names `localhost`, which may reach a program listening on IPv4.
+
+The app also answers only requests whose Host header names `localhost`, `127.0.0.1`, `[::1]` or
+the explicit `--host` the CLI bound to, unless that is a wildcard. Any other Host gets a 400 before
+routing or identity resolution runs. This stops DNS rebinding: a page whose domain is re-pointed at
+127.0.0.1 shares an origin with the API after the rebind, but its requests still carry the page's own
+hostname. A network client chooses its own Host header, so the check does not keep it out.
+`pypsa-app` therefore refuses a non-loopback bind in local mode unless `--unsafe-network` is passed,
+and then every client that has the link gets the administrator's access. Binding beyond loopback is
+not a supported way to share an instance; sharing needs server mode.
 
 Server mode has no Host check. Its session cookies are bound to the real origin, so
 a rebound page carries no identity.

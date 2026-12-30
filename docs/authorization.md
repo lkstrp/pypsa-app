@@ -249,8 +249,12 @@ five project-scoped events (everything but `backend.allowlist_changed`) always c
 
 ## Local mode
 
-Auth is off. The synthetic `system` user is created at boot with `role=admin,
-status=active` and is the only account there is, so no role badge or visibility
+There are no accounts or logins. Every API request needs the token of the current start (see
+[threat model](threat-model.md#local-mode)), and whoever has it acts as the `system` user. The token
+keeps out other accounts on the computer and other web pages, but not processes of the same account,
+root, a server of another account on another `localhost` port that the user visits, or someone
+reading the unencrypted traffic of a `--unsafe-network` bind. The synthetic `system` user is created
+at boot with `role=admin, status=active` and is the only account there is, so no role badge or visibility
 control has anything to distinguish. The admin router is not mounted at all — the
 system user is an admin, so a separate admin surface would
 have nothing to gate.

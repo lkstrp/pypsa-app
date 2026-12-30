@@ -1,5 +1,7 @@
 """The backend-kind registry: what every kind declares and how unknown kinds resolve."""
 
+import uuid
+
 import pytest
 from pydantic import BaseModel
 
@@ -52,7 +54,7 @@ def test_resolve_backend_of_an_unknown_kind_raises_unavailable() -> None:
     row = ComputeBackendRow(name="x", type="kubernetes", is_active=True)
 
     with pytest.raises(UnavailableError, match="kubernetes"):
-        resolve_backend(row)
+        resolve_backend(row, uuid.uuid4())
 
 
 def test_base_defaults_are_no_ops() -> None:

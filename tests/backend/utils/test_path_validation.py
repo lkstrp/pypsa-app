@@ -99,7 +99,9 @@ def test_the_real_app_translates_it_to_the_carried_status() -> None:
     from pypsa_app.backend.main import create_app
     from pypsa_app.backend.settings import Settings
 
-    app: FastAPI = create_app(Settings(), worker_factory=IdleWorker)
+    app: FastAPI = create_app(
+        Settings(), worker_factory=IdleWorker, require_local_token=False
+    )
     assert DomainError in app.exception_handlers
 
     # Called directly rather than through a test route: when the SPA is built

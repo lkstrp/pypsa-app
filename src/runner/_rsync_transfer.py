@@ -248,15 +248,10 @@ class RsyncTransfer:
         self,
         *,
         tier: Path | None,
-        name_of: Callable[[str], str],
         commit: Callable[[str], Awaitable[str | None]],
     ) -> None:
         self._tier = tier
-        self._name_of = name_of
         self._commit = commit
-
-    def mirror_name(self, workdir: str) -> str:
-        return self._name_of(workdir)
 
     async def send(self, site: Site, job_id: str, spec: JobCreate) -> str | None:
         """Make the mirror match the folder and record what was sent.

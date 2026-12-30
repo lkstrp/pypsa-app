@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select
@@ -20,12 +21,20 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.schemas.common import MessageResponse
 from pypsa_app.backend.services.access.policy import Access, require
 from pypsa_app.backend.services.runs import control
-from pypsa_app.backend.workdir.paths import delete_project_files, project_dir
+from pypsa_app.backend.workdir import history
+from pypsa_app.backend.workdir.paths import (
+    delete_project_files,
+    is_checkout,
+    project_dir,
+)
 
 if TYPE_CHECKING:
     import uuid
 
     from sqlalchemy.orm import Session
+
+
+logger = logging.getLogger(__name__)
 
 
 def _flag_live_jobs(db: Session, project: Project) -> None:
@@ -44,6 +53,19 @@ def _flag_live_jobs(db: Session, project: Project) -> None:
     db.commit()
 
 
+def _drop_folder_refs(project: Project) -> None:
+    """Delete the app's refs from a folder that is still there, best-effort."""
+    try:
+        if is_checkout(project_dir(project), follow_gitfile=True):
+            history.drop_refs(project)
+    except Exception:
+        logger.warning(
+            "The project's refs were not deleted",
+            extra={"project_id": str(project.id)},
+            exc_info=True,
+        )
+
+
 def drop_project(db: Session, project: Project) -> None:
     """Delete the project row, which the database cascades to every child, then files.
 
@@ -54,6 +76,8 @@ def drop_project(db: Session, project: Project) -> None:
     registered = project.path is not None
     db.delete(project)
     db.commit()
+    if registered:
+        _drop_folder_refs(project)
     delete_project_files(root, registered=registered)
 
 

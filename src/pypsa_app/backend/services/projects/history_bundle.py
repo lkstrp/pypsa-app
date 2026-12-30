@@ -13,10 +13,16 @@ from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import NotFoundError
 from pypsa_app.backend.models import Project
 from pypsa_app.backend.services.projects.history import refuse_half_rebuilt
+from pypsa_app.backend.services.projects.project import current_workflow
 from pypsa_app.backend.services.projects.publish import history_lock
 from pypsa_app.backend.services.projects.template import is_unfilled, manifest_pin
 from pypsa_app.backend.workdir import history
-from pypsa_app.backend.workdir.paths import has_workflow, is_cold, not_ready_error
+from pypsa_app.backend.workdir.paths import (
+    has_git,
+    is_cold,
+    not_ready_error,
+    require_git,
+)
 
 if TYPE_CHECKING:
     import uuid
@@ -84,7 +90,9 @@ def _project_with_history(project_id: uuid.UUID) -> Project:
     refuse_half_rebuilt(project)
     if is_cold(project):
         raise not_ready_error(project)
-    if not has_workflow(project):
+    if project.path is not None:
+        require_git(project)
+    if not has_git(project):
         raise _no_history()
     return project
 
@@ -97,10 +105,10 @@ def _no_history() -> NotFoundError:
 def _pin(project: Project) -> str | None:
     """Return the upstream commit the project is pinned at, None without a model."""
     if project.source_state is not None:
-        return project.workflow_sha
+        return current_workflow(project).sha
     if project.model_id is None:
         return None
-    # The `workflow_sha` of a registered folder may be a commit upstream lacks.
+    # The HEAD of a registered folder may be a commit upstream lacks.
     try:
         return manifest_pin(project.model_id)[1]
     except KnowledgeError:

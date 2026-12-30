@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-from tests.runner.transport_slurm_ssh.helpers import EnvRig
+from tests.runner.transport_slurm_ssh.helpers import PROJECT, EnvRig
 
 
 @pytest.fixture
@@ -65,6 +65,7 @@ def make_transport(
             "remote_root": str(remote_root),
             "profile": "slurm",
             "transfer": BucketTransfer(),
+            "project": PROJECT,
         }
         kwargs.update(overrides)
         return SlurmSshTransport(session, **kwargs)

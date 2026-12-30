@@ -298,6 +298,11 @@ def service_shell(service: str, script: str, *args: str, stdin: str = "") -> str
     return done.stdout
 
 
+def local_token() -> str:
+    """The token of the local-mode api's current start, from its data folder."""
+    return service_shell("api", "cat /data/token").strip()
+
+
 def _compose_service(verb: str, service: str) -> None:
     """`docker compose <verb> <service>` against the running stack's project."""
     containers = subprocess.run(

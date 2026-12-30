@@ -8,10 +8,15 @@ import uuid
 from typing import TYPE_CHECKING
 
 import pytest
+from sqlalchemy import select
 
 from pypsa_app.backend.errors import NotFoundError
 from pypsa_app.backend.models import Project, RunDelivery, RunStatus, StudyRun
 from pypsa_app.backend.services.runs import control, delivery
+from pypsa_app.backend.services.runs.compute import slurm_transport
+from pypsa_app.backend.services.runs.compute.kinds.slurm_ssh import (
+    SlurmSshBackendSpec,
+)
 from pypsa_app.backend.workdir.paths import (
     ensure_app_dir,
     rebuild_marker,
@@ -158,7 +163,7 @@ async def test_a_file_dropped_after_a_crash_stays_dropped(
 async def test_a_folder_gone_during_the_fetch_holds_and_is_not_lost(world) -> None:
     db, _, _, wd, run = world
     moved = wd.with_name("moved")
-    transfer = RsyncTransfer(tier=None, name_of=str, commit=delivery.commit_folder)
+    transfer = RsyncTransfer(tier=None, commit=delivery.commit_folder)
 
     class FolderGoes:
         async def deliver_results(self, job_id: str, workdir: str) -> object:
@@ -344,30 +349,39 @@ def test_a_folder_of_another_project_is_not_ready(world) -> None:
     assert not delivery.folder_ready(wd.with_name("gone"))
 
 
-def test_the_mirror_is_named_after_the_project(world) -> None:
-    _, _, project, wd, _ = world
-    assert delivery.mirror_name_of(str(wd)) == str(project.id)
-    with pytest.raises(NotFoundError):
-        delivery.mirror_name_of(str(wd.with_name("elsewhere")))
+async def _mirror_of_project_at(db, path: str) -> str:
+    """The mirror a transport of the project registered at `path` answers."""
+    project_id = db.scalar(select(Project.id).where(Project.path == path))
+    spec = SlurmSshBackendSpec(
+        name="c", type="slurm-ssh", host="c", remote_root="/scratch/app"
+    )
+    return await slurm_transport(spec, project_id).mirror()
 
 
-def test_a_moved_folder_keeps_its_mirror(world) -> None:
+async def test_a_new_project_at_an_old_path_never_reaches_the_first_ones_mirror(
+    world,
+) -> None:
     db, _, project, wd, _ = world
-    delivery.mirror_name_of(str(wd))
-    project.path = str(wd.with_name("moved"))
-    db.commit()
-    assert delivery.mirror_name_of(str(wd)) == str(project.id)
-
-
-def test_a_new_project_at_an_old_path_gets_its_own_mirror(world) -> None:
-    db, _, project, wd, _ = world
-    delivery.mirror_name_of(str(wd))
+    first = await _mirror_of_project_at(db, str(wd))
+    assert first == f"/scratch/app/{project.id}"
     project.path = str(wd.with_name("moved"))
     other = Project(name="Other", path=str(wd))
     db.add(other)
     db.commit()
-    assert delivery.mirror_name_of(str(wd)) == str(other.id)
-    assert delivery.mirror_name_of(project.path) == str(project.id)
+
+    assert await _mirror_of_project_at(db, str(wd)) == f"/scratch/app/{other.id}"
+    assert await _mirror_of_project_at(db, project.path) == first
+
+
+async def test_two_folders_of_one_name_get_different_mirrors(world, tmp_path) -> None:
+    db, *_ = world
+    paths = [str(tmp_path / parent / "model") for parent in ("a", "b")]
+    db.add_all([Project(name=f"m{i}", path=p) for i, p in enumerate(paths)])
+    db.commit()
+
+    first, second = [await _mirror_of_project_at(db, p) for p in paths]
+
+    assert first != second
 
 
 async def test_a_file_the_history_refuses_holds_with_its_reason(world) -> None:

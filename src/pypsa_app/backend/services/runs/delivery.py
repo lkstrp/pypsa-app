@@ -11,13 +11,10 @@ import logging
 import os
 import posixpath
 import uuid
-from pathlib import Path
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
-
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.errors import NotFoundError, UnavailableError
+from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Project, Run, RunDelivery, RunStatus, StudyRun
 from pypsa_app.backend.services.networks.reconcile import reconcile
@@ -53,6 +50,8 @@ from runner import (
 )
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from pypsa_app.backend.services.runs.compute import ComputeBackend, DeliveryState
     from pypsa_app.backend.services.store.verify_evidence import Evidence
     from runner import Item
@@ -65,7 +64,6 @@ __all__ = [
     "drop_finished_records",
     "drop_records",
     "folder_ready",
-    "mirror_name_of",
     "settle_delivery",
 ]
 
@@ -75,9 +73,6 @@ FOLDER_MISSING = (
     "The project folder is missing. Put it back, or open it at its new place, "
     "and the run's files will follow."
 )
-
-# Outlives a move of the folder, until another project is registered there.
-_mirror_names: dict[str, str] = {}
 
 
 def folder_ready(workdir: Path) -> bool:
@@ -101,29 +96,6 @@ def drop_finished_records(workdir: Path) -> None:
     """Remove the records of the runs whose delivery reached its end."""
     for run_id in finished_runs(workdir):
         drop_records(workdir, run_id)
-
-
-def mirror_name_of(workdir: str) -> str:
-    """Return the id of the project at `workdir`.
-
-    With no project there, the last one seen, so a run keeps its mirror after the
-    user moves the folder.
-    """
-    with new_session() as db:
-        project_id = db.scalar(select(Project.id).where(Project.path == workdir))
-        if project_id is None:
-            # A project of the app's own has no path, its folder is named after it.
-            with contextlib.suppress(ValueError):
-                project = db.get(Project, uuid.UUID(Path(workdir).name))
-                if project is not None and str(project_dir(project)) == workdir:
-                    project_id = project.id
-    if project_id is not None:
-        _mirror_names[workdir] = str(project_id)
-    name = _mirror_names.get(workdir)
-    if name is None:
-        msg = "no project is registered at this folder"
-        raise NotFoundError(msg)
-    return name
 
 
 async def commit_folder(run_id: str) -> str | None:

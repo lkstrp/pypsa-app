@@ -6,13 +6,14 @@ import contextlib
 import hashlib
 import subprocess
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING
 
 from ._githardening import git_env
 from ._rules import beneath_link, link_inside, path_problem
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
     from pathlib import Path
     from typing import BinaryIO
 
@@ -22,10 +23,10 @@ class GitError(Exception):
 
 
 def git(
-    workdir: Path, *args: str, check: bool = True
+    workdir: Path, *args: str, check: bool = True, timeout: float | None = None
 ) -> subprocess.CompletedProcess[str]:
     """Run git on `workdir`'s own `.git`, so it never finds another repository."""
-    return _run(workdir, "--git-dir=.git", *args, check=check)
+    return _run(workdir, "--git-dir=.git", *args, check=check, timeout=timeout)
 
 
 def _init(workdir: Path) -> None:
@@ -34,7 +35,7 @@ def _init(workdir: Path) -> None:
 
 
 def _run(
-    workdir: Path, *args: str, check: bool = True
+    workdir: Path, *args: str, check: bool = True, timeout: float | None = None
 ) -> subprocess.CompletedProcess[str]:
     proc = subprocess.run(  # noqa: S603
         ["git", *args],  # noqa: S607
@@ -45,6 +46,7 @@ def _run(
         # File names need not be UTF-8.
         errors="surrogateescape",
         check=False,
+        timeout=timeout,
     )
     if check and proc.returncode:
         msg = f"git {' '.join(args)}: {proc.stderr.strip()}"
@@ -87,47 +89,70 @@ def _shallow_refs(workdir: Path) -> Generator[None]:
         _drop_shallow_refs(workdir)
 
 
-# The exit code of `git show-ref --exists` for a missing ref, 1 is a failed lookup.
-_REF_MISSING = 2
+def has_repo(workdir: Path, *, follow_gitfile: bool = False) -> bool:
+    """Whether `workdir` holds a repository of its own.
+
+    A `.git` file counts with
+    `follow_gitfile` alone. It can name any repository, so never follow one a
+    guest could have written.
+    """
+    dot_git = workdir / ".git"
+    if (dot_git / "HEAD").is_file():
+        return True
+    if not follow_gitfile or not dot_git.is_file():
+        return False
+    try:
+        text = dot_git.read_text(errors="surrogateescape")
+    except OSError:
+        return False
+    target = text.removeprefix("gitdir: ").rstrip("\r\n")
+    return text.startswith("gitdir: ") and (workdir / target / "HEAD").is_file()
 
 
-def _has_repo(workdir: Path) -> bool:
-    # Without it `config --get` still answers, from the user's global config.
-    return (workdir / ".git" / "HEAD").is_file()
+def _ref_there(run: Callable[..., subprocess.CompletedProcess[str]], ref: str) -> bool:
+    """Whether `ref` exists, readable or not."""
+    # `show-ref --exists` would need git 2.43.
+    listed = run("for-each-ref", "--format=%(refname)", ref)
+    # A broken ref is only named on stderr.
+    return ref in listed.stdout.splitlines() or ref in listed.stderr
 
 
-def head_commit(workdir: Path, ref: str | None = None) -> str | None:
+def head_commit(
+    workdir: Path,
+    ref: str | None = None,
+    *,
+    follow_gitfile: bool = False,
+    timeout: float | None = None,
+) -> str | None:
     """Return the commit HEAD names, None without a repository or before its first one.
 
     A `ref` that exists is read in HEAD's place. Raises `GitError` for a `.git`
-    or `ref` that is there but cannot be read.
+    or `ref` that is there but cannot be read. `follow_gitfile` is `has_repo`'s.
+    `timeout` bounds each git command, which raises `subprocess.TimeoutExpired`.
     """
     dot_git = workdir / ".git"
+    followed = follow_gitfile and has_repo(workdir, follow_gitfile=True)
     try:
         # A tool VM leaves an empty `.git` mountpoint, which is no repository yet.
-        if not dot_git.is_symlink() and not any(dot_git.iterdir()):
+        if not (followed or dot_git.is_symlink()) and not any(dot_git.iterdir()):
             return None
     except FileNotFoundError:
         return None
     except OSError as exc:
-        # A `.git` file names a repository elsewhere, which is never followed.
+        # A `.git` file names a repository elsewhere, which is not followed here.
         msg = f".git is not a readable folder: {exc.strerror}"
         raise GitError(msg) from exc
-    if ref and _has_repo(workdir):
-        # `show-ref --exists` would need git 2.43.
-        listed = git(workdir, "for-each-ref", "--format=%(refname)", ref)
-        # A broken ref is only named on stderr.
-        if listed.stdout or ref in listed.stderr:
-            found = git(workdir, "rev-parse", "--verify", f"{ref}^{{commit}}")
-            return found.stdout.strip()
-    head = git(workdir, "rev-parse", "-q", "--verify", "HEAD^{commit}", check=False)
+    run = partial(git, workdir, timeout=timeout)
+    has_own = has_repo(workdir, follow_gitfile=follow_gitfile)
+    if ref and has_own and _ref_there(run, ref):
+        found = run("rev-parse", "--verify", f"{ref}^{{commit}}")
+        return found.stdout.strip()
+    head = run("rev-parse", "-q", "--verify", "HEAD^{commit}", check=False)
     if head.returncode == 0:
         return head.stdout.strip()
-    branch = git(workdir, "symbolic-ref", "-q", "HEAD", check=False).stdout.strip()
-    if branch:
-        shown = git(workdir, "show-ref", "--exists", branch, check=False)
-        if shown.returncode == _REF_MISSING:
-            return None
+    branch = run("symbolic-ref", "-q", "HEAD", check=False).stdout.strip()
+    if branch and not _ref_there(run, branch):
+        return None
     msg = f"HEAD names no readable commit: {head.stderr.strip()}"
     raise GitError(msg)
 
@@ -220,7 +245,7 @@ def _pack(workdir: Path, revs: str, out: BinaryIO) -> None:
 
 def has_commit(workdir: Path, sha: str) -> bool:
     """Whether the workdir's repository holds the commit, False without one."""
-    if not _has_repo(workdir):
+    if not has_repo(workdir):
         return False
     return not git(
         workdir, "cat-file", "-e", f"{sha}^{{commit}}", check=False
@@ -240,7 +265,8 @@ def lacks_prerequisites(workdir: Path, bundle: Path) -> bool:
 
 
 def origin_url(workdir: Path) -> str | None:
-    if not _has_repo(workdir):
+    # Without one `config --get` still answers, from the user's global config.
+    if not has_repo(workdir):
         return None
     proc = git(workdir, "config", "--get", "remote.origin.url", check=False)
     return proc.stdout.strip() or None

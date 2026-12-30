@@ -1,13 +1,15 @@
-"""The local-mode doors: adopt a directory or open one network file as a project."""
+"""The local-mode doors: open a folder or one network file as a project."""
 
 from __future__ import annotations
 
 import logging
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from pypsa_app.backend.errors import (
     DomainError,
@@ -21,12 +23,22 @@ from pypsa_app.backend.schemas.project import DirectoryEntry, DirectoryListingRe
 from pypsa_app.backend.services.networks.scan import enqueue_reconcile
 from pypsa_app.backend.services.projects.delete import drop_project
 from pypsa_app.backend.services.projects.members import ensure_owner
-from pypsa_app.backend.services.projects.project import WorkflowPin, create_project
+from pypsa_app.backend.services.projects.project import create_project
+from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir import git as workdir_git
 from pypsa_app.backend.workdir import uploads as workdir_uploads
+from pypsa_app.backend.workdir.folders import (
+    folder_identity,
+    inside_repository,
+    is_folder,
+    refusal,
+    resolve_folder,
+    same_folder,
+)
 from pypsa_app.backend.workdir.paths import (
     exclude_app_dir,
     is_checkout,
+    project_dir,
     read_project_identity,
     write_project_identity,
 )
@@ -37,6 +49,8 @@ from pypsa_app.backend.workdir.record import (
 from pypsa_app.backend.workflows.selection import model_for_repo_url
 
 if TYPE_CHECKING:
+    import uuid
+
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import User
@@ -44,32 +58,136 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def register_project_dir(db: Session, path: str | Path, user: User) -> Project:
-    """Adopt an existing checkout at ``path`` as a project owned by ``user``."""
+@dataclass(frozen=True)
+class FolderOpening:
+    """What opening a folder would do."""
+
+    path: Path
+    kind: Literal["refused", "known", "checkout", "plain"]
+    reason: str | None
+    inside_repository: bool
+
+
+def inspect_folder(db: Session, path: str | Path) -> FolderOpening:
+    """Return what opening the folder at `path` would do, writing nothing."""
     path = Path(path)
-    _validate_checkout(path)
-
-    project = _reattach(db, path, user)
-    if project is None:
-        origin = workdir_git.origin_url(path)
-        project = create_project(
-            db,
-            user,
-            path.name,
-            path=path,
-            workflow=WorkflowPin(origin, workdir_git.head_sha_at(path)),
-            model_id=model_for_repo_url(origin),
+    if not path.is_absolute():
+        return FolderOpening(
+            path, "refused", "path must be absolute", inside_repository=False
         )
-    elif read_project_identity(path) != project.id:
-        write_project_identity(project)
+    path = resolve_folder(path)
+    reason = _refusal(path)
+    if reason is not None:
+        return FolderOpening(path, "refused", reason, inside_repository=False)
+    kind: Literal["known", "checkout", "plain"]
+    if _known_project(db, path, read_project_identity(path)) is not None:
+        kind = "known"
+    elif is_checkout(path, follow_gitfile=True):
+        kind = "checkout"
+    else:
+        kind = "plain"
+    return FolderOpening(path, kind, None, inside_repository(path))
 
-    exclude_app_dir(path, best_effort=True)
+
+def register_project_dir(db: Session, path: str | Path, user: User) -> Project:
+    """Open the folder at `path` as a project of `user`, a new one unless known."""
+    path = Path(path)
+    if not path.is_absolute():
+        msg = "path must be absolute"
+        raise UnprocessableError(msg)
+    path = resolve_folder(path)
+    if not is_folder(path):
+        msg = f"directory not found: {path.name}"
+        raise NotFoundError(msg)
+    reason = _refusal(path)
+    if reason is not None:
+        raise UnprocessableError(reason)
+
+    try:
+        project = _open_folder(db, path, user)
+    except IntegrityError:
+        # Another registration of this folder won, so its row is there now.
+        db.rollback()
+        project = _open_folder(db, path, user)
+
+    exclude_app_dir(path, best_effort=True, follow_gitfile=True)
     enqueue_reconcile(db, project.id)
     logger.info(
         "Registered project directory",
         extra={"project_id": str(project.id), "path": str(path)},
     )
     return project
+
+
+def _refusal(path: Path) -> str | None:
+    return refusal(path, home=Path.home(), data_dir=settings.data_dir_path)
+
+
+def _open_folder(db: Session, path: Path, user: User) -> Project:
+    claimed = read_project_identity(path)
+    project = _known_project(db, path, claimed)
+    if project is None:
+        # An id no row has stays the folder's, a copy of a known one gets a new one.
+        unknown = claimed is not None and db.get(Project, claimed) is None
+        return create_project(
+            db,
+            user,
+            path.name,
+            path=path,
+            project_id=claimed if unknown else None,
+            model_id=model_for_repo_url(workdir_git.origin_url(path))
+            if is_checkout(path, follow_gitfile=True)
+            else None,
+        )
+    _release_path(db, path, project)
+    project.path = str(path)
+    project.folder_identity = folder_identity(path)
+    ensure_owner(project, user.id)
+    _wake_deliveries(db, project)
+    db.commit()
+    db.refresh(project)
+    if claimed != project.id:
+        write_project_identity(project)
+    return project
+
+
+def _known_project(
+    db: Session, path: Path, claimed: uuid.UUID | None
+) -> Project | None:
+    """Return the project the folder at `path` already is.
+
+    None for a folder new to the app, which includes a copy of a known one.
+    """
+    carried = db.get(Project, claimed) if claimed is not None else None
+    # Before the path, which another project's folder may have had. A carried id
+    # that the original path no longer holds makes this folder the moved one.
+    if carried is not None and (
+        carried.folder_identity == folder_identity(path)
+        or read_project_identity(project_dir(carried)) != claimed
+    ):
+        return carried
+    project = db.scalar(select(Project).where(Project.path == str(path)))
+    if project is not None:
+        return project
+    for other in db.scalars(select(Project).where(Project.path.is_not(None))):
+        if other.path is not None and same_folder(Path(other.path), path):
+            return other
+    # New to the app, or a copy, as the original still carries the id.
+    return None
+
+
+def _release_path(db: Session, path: Path, project: Project) -> None:
+    """Take `path` from another project, whose own folder has moved away.
+
+    That one keeps a path that does not exist, so it stays a registered project
+    with a missing folder until its folder is opened again.
+    """
+    for other in db.scalars(select(Project).where(Project.id != project.id)).all():
+        held = other.path
+        if held is not None and (held == str(path) or same_folder(Path(held), path)):
+            other.path = f"{held} (moved {other.id})"
+    # The column is unique, so the old holder's row is written first.
+    db.flush()
 
 
 def browse_directory(path: str | None) -> DirectoryListingResponse:
@@ -112,44 +230,9 @@ def browse_directory(path: str | None) -> DirectoryListingResponse:
 def _is_git_repo(path: Path) -> bool:
     """Whether a directory is a checkout, tolerating one we cannot look into."""
     try:
-        return is_checkout(path)
+        return is_checkout(path, follow_gitfile=True)
     except OSError:
         return False
-
-
-def _validate_checkout(path: Path) -> None:
-    """Refuse anything that is not an existing git checkout at an absolute path."""
-    if not path.is_absolute():
-        msg = "path must be absolute"
-        raise UnprocessableError(msg)
-    if not path.is_dir():
-        msg = f"directory not found: {path}"
-        raise NotFoundError(msg)
-    if not is_checkout(path):
-        msg = f"not a git repository: {path}"
-        raise UnprocessableError(msg)
-
-
-def _reattach(db: Session, path: Path, user: User) -> Project | None:
-    """Return the project this directory already belongs to, repointed at ``path``.
-
-    Or None.
-    """
-    project_id = read_project_identity(path)
-    project = db.get(Project, project_id) if project_id is not None else None
-    if project is not None:
-        project.path = str(path)
-        _wake_deliveries(db, project)
-    else:
-        project = db.scalar(select(Project).where(Project.path == str(path)))
-        if project is None:
-            return None
-        project.workflow_url = workdir_git.origin_url(path)
-        project.workflow_sha = workdir_git.head_sha_at(path)
-    ensure_owner(project, user.id)
-    db.commit()
-    db.refresh(project)
-    return project
 
 
 def _wake_deliveries(db: Session, project: Project) -> None:

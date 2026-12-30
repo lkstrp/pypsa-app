@@ -10,7 +10,7 @@ import pytest
 from knowledge import Registry
 from pypsa_app.backend.models import Project
 from pypsa_app.backend.services.projects.workflow import workflow_status
-from pypsa_app.backend.workdir.paths import has_workflow, project_dir
+from pypsa_app.backend.workdir.paths import NO_GIT_DETAIL, has_workflow, project_dir
 from pypsa_app.backend.workflows.selection import (
     default_workflow_url,
     model_for_repo_url,
@@ -107,24 +107,22 @@ async def test_workflow_status_is_ready_with_branch_for_a_branch_checkout(
     assert info.branch == "feature"
 
 
-async def test_workflow_status_is_ready_for_a_registered_project_with_an_unborn_head(
+async def test_workflow_status_is_absent_for_a_registered_project_with_an_unborn_head(
     db: Session, tmp_path: Path
 ) -> None:
-    """Registration records `workflow_sha` from whatever HEAD it found, which
-    is `None` for a bare `git init` dir with no commits yet. A registered
-    project must still read `ready` off the checkout alone, or the UI would
-    call it unusable."""
     project = Project(name="p", path=str(tmp_path / "checkout"))
     db.add(project)
     db.commit()
     dest = project_dir(project)
     dest.mkdir(parents=True)
     git("init", "-b", "main", cwd=dest)
+    (dest / "Snakefile").write_text("rule all:\n")
     assert project.workflow_sha is None
 
     info = await workflow_status(project)
 
-    assert info.status == "ready"
+    assert info.status == "absent"
+    assert info.error == NO_GIT_DETAIL
     assert info.branch is None
 
 
@@ -176,6 +174,7 @@ def test_a_registered_checkout_without_a_sha_is_ready(tmp_path: Path) -> None:
     """Registration records no sha for an unborn HEAD."""
     root = tmp_path / "registered"
     mark_checkout(root)
+    (root / "Snakefile").write_text("rule all:\n")
     project = Project(name="p", path=str(root))
 
     assert project.workflow_sha is None

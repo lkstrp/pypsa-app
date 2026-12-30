@@ -38,17 +38,19 @@ logger = logging.getLogger(__name__)
 
 
 async def _deliver(
-    run_id: uuid.UUID, backend_id: uuid.UUID, workdir: str
+    run_id: uuid.UUID, backend_id: uuid.UUID, project_id: uuid.UUID, workdir: str
 ) -> DeliveryAnswer:
-    backend = _resolve_backend(backend_id)
+    backend = _resolve_backend(backend_id, project_id)
     try:
         return await backend.deliver_results(str(run_id), workdir)
     finally:
         await backend.stop()
 
 
-async def _deliver_folder(run_id: uuid.UUID, backend_id: uuid.UUID) -> bool:
-    backend = _resolve_backend(backend_id)
+async def _deliver_folder(
+    run_id: uuid.UUID, backend_id: uuid.UUID, project_id: uuid.UUID
+) -> bool:
+    backend = _resolve_backend(backend_id, project_id)
     try:
         return await deliver_run(run_id, backend)
     finally:
@@ -77,13 +79,17 @@ def _close(run_id: uuid.UUID) -> int:
     return queue.Outcome.SETTLED
 
 
-def _folder_outcome(run_id: uuid.UUID, backend_id: uuid.UUID | None) -> int:
+def _folder_outcome(
+    run_id: uuid.UUID, backend_id: uuid.UUID | None, project_id: uuid.UUID
+) -> int:
     """Deliver a folder run through `backend_id`, which is None once delivered."""
     with new_session() as db:
         # A run cancelled without a worker may still be writing on the cluster.
         if queue.open_job(db, "stop", run_id) is not None:
             return queue.Outcome.FAILED
-    if backend_id is not None and not asyncio.run(_deliver_folder(run_id, backend_id)):
+    if backend_id is not None and not asyncio.run(
+        _deliver_folder(run_id, backend_id, project_id)
+    ):
         return queue.Outcome.FAILED
     return _close(run_id)
 
@@ -98,6 +104,7 @@ def _outcome(run_id: uuid.UUID) -> int:
         delivery = run.delivery
         folder_run = run.transfer is RunTransfer.RSYNC
         backend_id = None
+        project_id = run.project_id
         if delivery == RunDelivery.PENDING:
             if run.backend_id is None or run.project is None:
                 # Nothing left to deliver from, so the delivery is as good as none.
@@ -107,10 +114,10 @@ def _outcome(run_id: uuid.UUID) -> int:
             backend_id = run.backend_id
             workdir = str(project_dir(run.project))
     if folder_run:
-        return _folder_outcome(run_id, backend_id)
+        return _folder_outcome(run_id, backend_id, project_id)
     if delivery == RunDelivery.PENDING:
         assert backend_id is not None  # noqa: S101 set above while pending
-        state = asyncio.run(_deliver(run_id, backend_id, workdir))
+        state = asyncio.run(_deliver(run_id, backend_id, project_id, workdir))
         if state == "pending":
             return queue.Outcome.FAILED
         if state == "delivered":

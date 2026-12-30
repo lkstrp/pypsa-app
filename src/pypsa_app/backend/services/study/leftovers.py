@@ -16,6 +16,7 @@ from pypsa_app.backend.services.projects.history import (
     refuse_half_rebuilt,
     user_identity,
 )
+from pypsa_app.backend.services.projects.project import current_workflow
 from pypsa_app.backend.services.projects.publish import history_lock, request_publish
 from pypsa_app.backend.services.runs.dispatch import ensure_workdir
 from pypsa_app.backend.services.runs.live import (
@@ -25,7 +26,7 @@ from pypsa_app.backend.services.runs.live import (
 from pypsa_app.backend.services.study.checks.workflow_code import is_workflow_code
 from pypsa_app.backend.services.study.lifecycle import open_study_of
 from pypsa_app.backend.workdir import git, history
-from pypsa_app.backend.workdir.paths import has_workflow, not_ready_error
+from pypsa_app.backend.workdir.paths import require_git
 
 if TYPE_CHECKING:
     import uuid
@@ -45,9 +46,7 @@ def workflow_baseline(project: Project) -> str | None:
     An app-owned project commits its edits, so only the pin shows them. In a
     registered folder the user's own commits are the workflow.
     """
-    if project.path is None:
-        return project.workflow_sha
-    return git.resolve_ref(project, "HEAD") if has_workflow(project) else None
+    return current_workflow(project).sha
 
 
 def workflow_edits(project: Project, baseline: str | None = None) -> list[str]:
@@ -156,8 +155,7 @@ def revert_leftovers(
     db.commit()
     with history_lock(project.id):
         refuse_half_rebuilt(project)
-        if not has_workflow(project):
-            raise not_ready_error(project)
+        require_git(project)
         commit_pending_locked(project.id, user_id=access.user.id)
         baseline = workflow_baseline(project)
         if baseline is None:

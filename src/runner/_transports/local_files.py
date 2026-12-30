@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from runner import _control as control
-from runner._env import subprocess_env
+from runner._env import ceiling_env, subprocess_env
 from runner._errors import TransportError
 from runner._transport import CommandResult, Transport
 
@@ -42,12 +42,15 @@ class LocalFiles(Transport):
         cwd: str | None = None,
         timeout: float | None = None,  # noqa: ASYNC109 passed to asyncio.wait_for, not a context manager
     ) -> CommandResult:
+        env = dict(self._env)
+        if cwd is not None:
+            env |= ceiling_env(cwd)
         proc = await asyncio.create_subprocess_exec(
             "bash",
             "-c",
             cmd,
             cwd=cwd,
-            env=self._env,
+            env=env,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )

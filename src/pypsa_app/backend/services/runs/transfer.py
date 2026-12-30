@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pypsa_app.backend.process_state import Holder
-from pypsa_app.backend.services.runs.delivery import commit_folder, mirror_name_of
+from pypsa_app.backend.services.runs.delivery import commit_folder
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import local_store
 from runner import BucketTransfer, RsyncTransfer, SiteTransfer
@@ -16,7 +16,6 @@ def _choose() -> SiteTransfer:
         return BucketTransfer()
     return RsyncTransfer(
         tier=local_store().root,
-        name_of=mirror_name_of,
         commit=commit_folder,
     )
 

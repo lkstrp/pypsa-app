@@ -417,7 +417,9 @@ def test_startup_refuses_a_drifted_database(
         conn.execute(text("ALTER TABLE users ADD COLUMN stray INTEGER"))
 
     with pytest.raises(SchemaDriftError):
-        with TestClient(create_app(worker_factory=IdleWorker)):
+        with TestClient(
+            create_app(worker_factory=IdleWorker, require_local_token=False)
+        ):
             pass
 
 
@@ -426,7 +428,8 @@ def test_startup_creates_a_missing_data_dir(tmp_path) -> None:
     _point_settings_at(data_dir)
 
     with TestClient(
-        create_app(worker_factory=IdleWorker), base_url=LOCAL_BASE_URL
+        create_app(worker_factory=IdleWorker, require_local_token=False),
+        base_url=LOCAL_BASE_URL,
     ) as client:
         body = client.get("/health").json()
         assert body["checks"]["database"]["status"] == "healthy"
@@ -440,7 +443,8 @@ def test_startup_boots_over_a_clean_database(
     _point_settings_at(tmp_path)
 
     with TestClient(
-        create_app(worker_factory=IdleWorker), base_url=LOCAL_BASE_URL
+        create_app(worker_factory=IdleWorker, require_local_token=False),
+        base_url=LOCAL_BASE_URL,
     ) as client:
         # IdleWorker runs no serve loops, so overall status never reads healthy here.
         body = client.get("/health").json()

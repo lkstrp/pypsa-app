@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 
 async def _attempt(spec: RunSpec) -> bool:
     """Take the final sample, closing the job in the same commit, True once taken."""
-    backend = _resolve_backend(spec.backend_id)
+    backend = _resolve_backend(spec.backend_id, spec.project_id)
     try:
         with new_session() as db:
             run = db.get(Run, spec.run_id)

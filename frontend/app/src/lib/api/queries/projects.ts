@@ -266,9 +266,7 @@ export function useBrowseDirectory(path: string | undefined, opts?: ReadOptions)
 }
 
 /**
- * Registers an existing checkout as a project, local mode only. Synchronous,
- * the directory must already be a git checkout, so this resolves with the
- * project straight away.
+ * Registers an existing directory as a project, local mode only.
  */
 export function useRegisterProject() {
   const qc = useQueryClient()

@@ -162,7 +162,7 @@ async def test_delete_run_keeps_the_row_when_the_backend_delete_fails(
     )
     run = _local_run(db)
     db.commit()
-    run_id = run.id
+    run_id, project_id = run.id, run.project_id
 
     with pytest.raises(UnavailableError):
         await control.delete_run(db, editor_access(run.project), run)
@@ -173,6 +173,7 @@ async def test_delete_run_keeps_the_row_when_the_backend_delete_fails(
     await control.delete_run(db, editor_access(run.project), run)
 
     assert fake.deleted == [str(run_id)]
+    assert set(fake.resolved_for) == {project_id}
     assert db.get(Run, run_id) is None
 
 

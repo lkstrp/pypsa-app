@@ -21,8 +21,8 @@ def run_label(run: Run) -> str:
 def label_for(configfile: str | None, workflow: str) -> str:
     """Return a client-safe name: the configfile, never an absolute path.
 
-    A registered project stores its directory in ``Run.workflow``, so an
-    absolute value falls back to a neutral label.
+    A registered project, or one without a workflow URL, stores its directory in
+    ``Run.workflow``, so an absolute value falls back to a neutral label.
     """
     if configfile:
         return configfile

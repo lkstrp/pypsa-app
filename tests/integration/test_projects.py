@@ -36,7 +36,9 @@ def test_project_lifecycle(api: httpx.Client, project: dict[str, Any]) -> None:
     assert fetched.status_code == 200, fetched.text
     assert fetched.json()["name"] == project["name"]
     # The project is bound to the fixture template, not yet filled.
-    assert fetched.json()["workflow_url"] == FIXTURE_WORKFLOW_URL
+    status = api.get(f"/api/v1/projects/{project_id}/workflow")
+    assert status.status_code == 200, status.text
+    assert status.json()["workflow_url"] == FIXTURE_WORKFLOW_URL
 
     deleted = api.delete(f"/api/v1/projects/{project_id}")
     assert deleted.status_code == 200, deleted.text

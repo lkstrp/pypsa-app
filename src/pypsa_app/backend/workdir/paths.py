@@ -2,22 +2,32 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import shutil
+import subprocess
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.bucket import bucket
 from pypsa_app.backend.bucket.tiered import TieredStore
-from pypsa_app.backend.errors import ConflictError, ErrorCode, NotFoundError
+from pypsa_app.backend.errors import (
+    ConflictError,
+    ErrorCode,
+    NotFoundError,
+    UnavailableError,
+    UnprocessableError,
+)
+from pypsa_app.backend.process.command import GIT_TIMEOUT
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.record import (
     RECORD_SUFFIX,
 )
 from runner import APP_DIR
 from runner.contentstore import DirectoryStore, Store
+from runner.plugin.pypsa_app_snapshot import GitError, has_repo, head_commit
 from runner.sitetier import tier_root
 
 if TYPE_CHECKING:
@@ -90,22 +100,87 @@ def workdir_locks_dir() -> Path:
     return settings.projects_path / ".locks"
 
 
-def is_checkout(path: Path) -> bool:
+NO_GIT_DETAIL = (
+    "This folder has no git repository with a commit. "
+    "Runs, diffs, history, undo and forks need one."
+)
+GIT_UNREADABLE_DETAIL = (
+    "The project's git state could not be read, its repository may be damaged."
+)
+
+
+def is_checkout(path: Path, *, follow_gitfile: bool = False) -> bool:
     """Return True when `path` holds a git checkout.
 
-    It is keyed on `.git/HEAD` since a VM leaves an empty `.git`.
+    It is keyed on `.git/HEAD` since a VM leaves an empty `.git`. Pass
+    `follow_gitfile` for a registered folder alone, so a linked worktree counts.
     """
-    return (path / ".git" / "HEAD").is_file()
+    return has_repo(path, follow_gitfile=follow_gitfile)
+
+
+def folder_present(project: Project) -> bool:
+    """Return True when the project's folder is there to read and write.
+
+    An app-owned one is there once its checkout is filled.
+    """
+    root = project_dir(project)
+    if project.path is not None:
+        return root.is_dir()
+    return is_checkout(root) and project.workflow_sha is not None
+
+
+def git_problem(project: Project) -> str | None:
+    """Return why the project has no git with a commit to build on, None if it has."""
+    if project.path is None:
+        return None if folder_present(project) else NO_GIT_DETAIL
+    root = project_dir(project)
+    if not is_checkout(root, follow_gitfile=True):
+        return NO_GIT_DETAIL
+    try:
+        head = head_commit(root, follow_gitfile=True, timeout=GIT_TIMEOUT)
+    except subprocess.TimeoutExpired as exc:
+        msg = "Reading the project's git state timed out, try again shortly."
+        raise UnavailableError(msg) from exc
+    except GitError:
+        logger.warning(
+            "The project's git state could not be read",
+            extra={"project_id": str(project.id)},
+            exc_info=True,
+        )
+        return GIT_UNREADABLE_DETAIL
+    return None if head is not None else NO_GIT_DETAIL
+
+
+def has_git(project: Project) -> bool:
+    """Return True when the project has git with a commit to build on."""
+    return git_problem(project) is None
+
+
+def require_git(project: Project) -> None:
+    """Refuse what needs git with a commit, a missing folder as not ready."""
+    problem = git_problem(project)
+    if problem is None:
+        return
+    if not folder_present(project):
+        raise not_ready_error(project)
+    raise ConflictError(problem)
+
+
+# Where Snakemake looks for one by default.
+_SNAKEFILES = (
+    "Snakefile",
+    "snakefile",
+    "workflow/Snakefile",
+    "workflow/snakefile",
+)
 
 
 def has_workflow(project: Project) -> bool:
-    """Return True when the workflow checkout is ready to run from.
-
-    A provisioned one also needs its sha.
-    """
-    return is_checkout(project_dir(project)) and (
-        project.path is not None or project.workflow_sha is not None
-    )
+    """Return True when the workflow files are present, with or without git."""
+    if project.path is None:
+        return folder_present(project)
+    root = project_dir(project)
+    return any((root / name).is_file() for name in _SNAKEFILES)
 
 
 def has_source(project: Project) -> bool:
@@ -122,7 +197,7 @@ def is_cold(project: Project) -> bool:
     return (
         project.snapshot_version is not None
         and has_source(project)
-        and not has_workflow(project)
+        and not folder_present(project)
     )
 
 
@@ -145,8 +220,18 @@ def no_source_detail(project: Project) -> str:
     )
 
 
-def not_ready_error(project: Project) -> WorkflowNotReadyError:
-    """Return the error saying why the project's workflow checkout is not usable."""
+def not_ready_error(project: Project) -> ConflictError:
+    """Return the error saying why the project's workflow checkout is not usable.
+
+    A folder without a Snakefile is no `WorkflowNotReadyError`, as waiting for the
+    source does not help there.
+    """
+    if (
+        project.path is not None
+        and folder_present(project)
+        and not has_workflow(project)
+    ):
+        return ConflictError("The project's folder has no Snakefile.")
     if project.path is not None:
         detail = "The project directory is unavailable."
     elif not has_source(project):
@@ -184,17 +269,25 @@ _RUN_RECORD = "record.yaml"
 RUN_FILES = (_RUN_CONFIG, _RUN_RECORD)
 
 
-def exclude_app_dir(path: Path, *, best_effort: bool = False) -> None:
+def exclude_app_dir(
+    path: Path, *, best_effort: bool = False, follow_gitfile: bool = False
+) -> None:
     """Keep the app's own files and the run folders out of git status.
 
-    Idempotent.
+    Idempotent, and nothing happens without a checkout.
 
-    Uses `.git/info/exclude` since `.gitignore` is the checkout's own, and a write
-    failure is logged.
+    Uses git's `info/exclude` since `.gitignore` is the checkout's own. With
+    `best_effort` a failure is logged.
     """
-    info = path / ".git" / "info"
-    exclude = info / "exclude"
+    # `workdir.git` imports this module.
+    from pypsa_app.backend.workdir.git import git_path  # noqa: PLC0415
+
+    if not is_checkout(path, follow_gitfile=follow_gitfile):
+        return
+    exclude = path / ".git" / "info" / "exclude"
     try:
+        exclude = git_path(path, "info/exclude")
+        info = exclude.parent
         current = exclude.read_text() if exclude.exists() else ""
         existing = {line.strip() for line in current.splitlines()}
         wanted = (*EXCLUDE_LINES, f"/{RUN_FOLDERS_GLOB}/")
@@ -205,7 +298,7 @@ def exclude_app_dir(path: Path, *, best_effort: bool = False) -> None:
         separator = "" if current == "" or current.endswith("\n") else "\n"
         with exclude.open("a") as handle:
             handle.write(separator + "".join(f"{line}\n" for line in missing))
-    except OSError:
+    except (OSError, UnprocessableError, UnavailableError):
         if not best_effort:
             raise
         logger.warning("Could not write %s", exclude, exc_info=True)
@@ -305,6 +398,12 @@ def _make_app_dir(project: Project) -> Path:
     except (FileNotFoundError, NotADirectoryError) as exc:
         msg = "the project folder is missing"
         raise NotFoundError(msg) from exc
+    if project.path is not None and not is_checkout(
+        Path(project.path), follow_gitfile=True
+    ):
+        # With no `info/exclude` of its own, so a repository around it sees nothing.
+        with contextlib.suppress(FileExistsError), (path / ".gitignore").open("x") as f:
+            f.write("*\n")
     return path
 
 

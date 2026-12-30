@@ -1,6 +1,7 @@
 """`SlurmSshTransport`: a slurm-ssh login node as a runner `Transport`.
 
-Hub-side paths map onto the workdir's mirror under `remote_root`. The
+A path under a project's `.pypsa-app` on this computer maps onto the project's
+mirror, `<remote_root>/<project id>`. The
 `SiteTransfer` moves the files, every other verb is one ssh command.
 """
 
@@ -12,6 +13,7 @@ import posixpath
 import re
 import shlex
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
@@ -144,6 +146,18 @@ def parse_profile_resources(text: str) -> ProfileResources:
     return ProfileResources(partition=found["partition"], account=found["account"])
 
 
+def _project_id(name: str) -> str:
+    """Return `name` if it is a project id in its canonical form, else raise."""
+    try:
+        canonical = str(uuid.UUID(name))
+    except ValueError:
+        canonical = None
+    if name != canonical:
+        msg = f"not a project id: {name!r}"
+        raise TransportError(msg)
+    return name
+
+
 class SlurmSshTransport(Transport):
     """Runs, files and signals on one slurm login node, over one `SshSession`."""
 
@@ -155,8 +169,10 @@ class SlurmSshTransport(Transport):
         profile: str,
         launch_timeout: float = 10.0,
         transfer: SiteTransfer,
+        project: str | None,
     ) -> None:
         self._session = session
+        self._project = project
         self._transfer = transfer
         self._configured_root = remote_root
         self._profile = profile
@@ -190,21 +206,25 @@ class SlurmSshTransport(Transport):
             return self._configured_root
         return f"{await self.resolve_home()}{self._configured_root[1:]}"
 
-    async def mirror(self, workdir: str) -> str:
-        """Return the mirrored copy of `workdir` on the login node."""
-        return f"{await self.remote_root()}/{self._transfer.mirror_name(workdir)}"
+    async def mirror(self) -> str:
+        """Return the mirror of this transport's project on the login node."""
+        if self._project is None:
+            msg = "this transport has no project, so it has no mirror"
+            raise TransportError(msg)
+        return await self.mirror_of(self._project)
+
+    async def mirror_of(self, project: str) -> str:
+        """Return the mirror of the project with the id `project`."""
+        name = _project_id(project)
+        return f"{await self.remote_root()}/{name}"
 
     async def _remote(self, path: str) -> str:
-        """`path` on the login node: `~` resolved, a hub path under its mirror."""
+        """`path` on the login node: `~` resolved, a hub path under the mirror."""
         if path.startswith("~"):
             mapped = f"{await self.resolve_home()}{path[1:]}"
         else:
             split = control.split_app_path(path)
-            if split is None:
-                mapped = path
-            else:
-                workdir, rel = split
-                mapped = f"{await self.mirror(workdir)}/{rel}"
+            mapped = path if split is None else f"{await self.mirror()}/{split[1]}"
         root = await self.remote_root()
         if (
             ".." in PurePosixPath(mapped).parts
@@ -226,7 +246,7 @@ class SlurmSshTransport(Transport):
         timeout: float | None = None,  # noqa: ASYNC109 passed through to the session
     ) -> CommandResult:
         if cwd is not None:
-            cmd = f"cd {shlex.quote(await self.mirror(cwd))} && {cmd}"
+            cmd = f"cd {shlex.quote(await self.mirror())} && {cmd}"
         return await self._session.run(
             cmd,
             check=False,
@@ -238,10 +258,10 @@ class SlurmSshTransport(Transport):
         script: str,
         *,
         job_id: str,  # noqa: ARG002 the pid file is this transport's handle
-        workdir: str,
+        workdir: str,  # noqa: ARG002 the mirror is the project's
         max_duration: float | None = None,  # noqa: ARG002 slurm enforces its own limits
     ) -> None:
-        mirror = await self.mirror(workdir)
+        mirror = await self.mirror()
         remote_script = await self._remote(script)
         await self._session.run(
             f"cd {shlex.quote(mirror)} && setsid -f bash "
@@ -431,7 +451,7 @@ class SlurmSshTransport(Transport):
         now = time.monotonic()
         if not final and memo is not None and now - memo[0] < SACCT_INTERVAL:
             return memo[1]
-        mirror = await self.mirror(workdir)
+        mirror = await self.mirror()
         marker = await self._remote(
             str(control.control_file(workdir, job_id, control.RUN_SCRIPT))
         )
@@ -494,19 +514,19 @@ class SlurmSshTransport(Transport):
 
     async def stage(self, job_id: str, workdir: str, spec: JobCreate) -> str | None:
         """Make the mirror and control dirs, then send what the transfer sends."""
-        mirror = await self.mirror(workdir)
+        mirror = await self.mirror()
         rctl = await self._remote(str(control.control_dir(workdir, job_id)))
         await self._session.run(f"mkdir -p {shlex.quote(mirror)} {shlex.quote(rctl)}")
-        return await self._transfer.send(await self._site(workdir), job_id, spec)
+        return await self._transfer.send(await self._site(), job_id, spec)
 
     async def deliver_results(self, job_id: str, workdir: str) -> DeliveryAnswer:
         """Bring the run's results back from the cluster, as the transfer does it."""
-        return await self._transfer.collect(await self._site(workdir), job_id, workdir)
+        return await self._transfer.collect(await self._site(), job_id, workdir)
 
-    async def _site(self, workdir: str) -> Site:
+    async def _site(self) -> Site:
         return Site(
             session=self._session,
-            mirror=await self.mirror(workdir),
+            mirror=await self.mirror(),
             remote_root=await self.remote_root(),
         )
 
@@ -523,9 +543,9 @@ class SlurmSshTransport(Transport):
         """Evict idle tier objects, mirrors and envs on the login node within `budget`.
 
         `now` is the sweep's start clock, read by the caller before it listed the live
-        workdirs; the current time when None.
+        projects; the current time when None.
 
-        `protect_mirrors` are the `mirror()` paths of workdirs with a live run.
+        `protect_mirrors` are the `mirror_of()` paths of projects with a live run.
         `keep_envs` are the lock hashes no env may be dropped for, None keeps every
         env. A failure is raised.
         """
@@ -563,9 +583,13 @@ class SlurmSshTransport(Transport):
     def shares_storage(self) -> bool:
         return False
 
-    async def workdir_relative(self, workdir: str, path: str) -> str | None:
+    async def workdir_relative(
+        self,
+        workdir: str,  # noqa: ARG002 the mirror is the project's
+        path: str,
+    ) -> str | None:
         """`path` relative to the mirror, also via a symlink-resolved prefix."""
-        mirror = await self.mirror(workdir)
+        mirror = await self.mirror()
         resolved = control.contained_path(mirror, path)
         if resolved is not None:
             return posixpath.relpath(resolved, posixpath.normpath(mirror))
@@ -579,10 +603,13 @@ class SlurmSshTransport(Transport):
         return None
 
     async def read_workdir_tail(
-        self, workdir: str, path: str, limit: int
+        self,
+        workdir: str,  # noqa: ARG002 the mirror is the project's
+        path: str,
+        limit: int,
     ) -> str | None:
-        """Read the last `limit` bytes of a regular file under the workdir's mirror."""
-        resolved = control.contained_path(await self.mirror(workdir), path)
+        """Read the last `limit` bytes of a regular file under the project's mirror."""
+        resolved = control.contained_path(await self.mirror(), path)
         if resolved is None:
             return None
         size = await self._session.file_size(resolved)

@@ -27,6 +27,7 @@ __all__ = [
     "ErrorCode",
     "ForbiddenError",
     "GoneError",
+    "LocalTokenRequiredError",
     "NotFoundError",
     "PayloadTooLargeError",
     "PaymentRequiredError",
@@ -64,6 +65,7 @@ class ErrorCode(StrEnum):
     EXEC_HOST_MISSING = "exec_host_missing"
     TURN_RUNNING = "turn_running"
     PROJECT_FILE_REFUSED = "project_file_refused"
+    LOCAL_TOKEN_REQUIRED = "local_token_required"  # noqa: S105
 
 
 class DomainError(Exception):
@@ -101,6 +103,12 @@ class UnauthenticatedError(DomainError):
     """The caller is not signed in, or their credentials are not accepted."""
 
     status_code = 401
+
+
+class LocalTokenRequiredError(UnauthenticatedError):
+    """A local API request without the token of this start."""
+
+    code = ErrorCode.LOCAL_TOKEN_REQUIRED
 
 
 class ForbiddenError(DomainError):

@@ -93,10 +93,9 @@ def _spec_from(run: Run) -> RunSpec:
 
 
 def follow_folder(spec: RunSpec) -> RunSpec:
-    """Return `spec` at the project's current folder, which the user may move.
+    """Return `spec` at the project's current folder.
 
-    Only a sent folder can move under a run. The path names the run's copy on the
-    cluster, and another project registered at the old one would lend its own.
+    A sent folder may move under a run, and another project may take its old path.
     """
     if spec.transfer is not RunTransfer.RSYNC:
         return spec
@@ -107,14 +106,14 @@ def follow_folder(spec: RunSpec) -> RunSpec:
         return dataclasses.replace(spec, workdir=project_dir(project))
 
 
-def _resolve_backend(backend_id: uuid.UUID) -> ComputeBackend:
+def _resolve_backend(backend_id: uuid.UUID, project_id: uuid.UUID) -> ComputeBackend:
     """Return the compute backend for a run's backend row, built from it directly."""
     with new_session() as db:
         backend = db.get(ComputeBackendRow, backend_id)
     if backend is None:
         msg = f"backend {backend_id} no longer exists"
         raise RunNotFoundError(msg)
-    return resolve_backend(backend)
+    return resolve_backend(backend, project_id)
 
 
 def _tail_of(backend: ComputeBackend, spec: RunSpec, stream: Stream) -> ConsoleTail:

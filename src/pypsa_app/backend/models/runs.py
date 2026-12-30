@@ -337,6 +337,8 @@ class Run(Base):
 
     # Job metadata (synced from the backend)
     git_sha: Mapped[str | None] = mapped_column(String(64))
+    # The user's HEAD at dispatch in a registered folder, below the app's commits.
+    user_head_sha: Mapped[str | None] = mapped_column(String(64))
     delivery: Mapped[RunDelivery] = mapped_column(
         str_enum(RunDelivery), default=RunDelivery.NONE, nullable=False
     )

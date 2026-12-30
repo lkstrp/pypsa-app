@@ -2,10 +2,12 @@
 
 All tests patch uvicorn and the registration services and check what was decided, not
 that a server ran. The occupied-port test instead spawns a real subprocess, to confirm
-uvicorn's bind failure actually exits the process.
+a taken port ends it.
 """
 
+import itertools
 import os
+import shlex
 import socket
 import subprocess
 import sys
@@ -15,25 +17,45 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from click.testing import CliRunner
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
+from pypsa_app.backend import local_instance
 from pypsa_app.backend.errors import UnprocessableError
-from pypsa_app.backend.models import RuntimeSetting
+from pypsa_app.backend.local_instance import (
+    RunningApp,
+    mint_link_code,
+    read_token,
+    redeem_link_code,
+    write_token,
+)
+from pypsa_app.backend.models import Project, RuntimeSetting
 from pypsa_app.backend.services.projects.local import (
     open_network_file as real_open_network_file,
 )
 from pypsa_app.backend.settings import (
     Settings,
+    current,
     env_var,
     out_of_scope_fields,
     settings,
 )
-from pypsa_app.cli import SOURCE_ROOT, _redact_url, main
+from pypsa_app.cli import (
+    HANDOVER_TIMEOUT,
+    SOURCE_ROOT,
+    VERSION,
+    _open_when_ready,
+    _redact_url,
+    main,
+)
 from tests.support import s3
-from tests.support.git import mark_checkout
+from tests.support.folder_tree import folder_tree
+from tests.support.git import add_worktree, mark_checkout
 from tests.support.katalog import write_run
+from tests.support.link_page import link_in
+from tests.support.procs import app_port
 from tests.support.settings import BUCKET_ENV, settings_override
+from tests.support.study import local_git_repo
 
 
 @pytest.fixture(autouse=True)
@@ -54,7 +76,18 @@ def _isolate_env():
 
 
 @pytest.fixture
-def cli(tmp_path: Path):
+def edges():
+    """The server and the browser opener, patched."""
+    with (
+        patch("pypsa_app.cli._run_uvicorn") as uvicorn_run,
+        patch("pypsa_app.cli._bind", return_value=[]),
+        patch("pypsa_app.cli.threading.Thread") as thread,
+    ):
+        yield uvicorn_run, thread
+
+
+@pytest.fixture
+def cli(tmp_path: Path, edges):
     """Invoke the CLI with its outside edges patched.
 
     Patches at source modules since the command imports them lazily, and overrides
@@ -62,9 +95,10 @@ def cli(tmp_path: Path):
     namespace of the mocks plus the click result.
     """
     settings_override(app={"data_dir": str(tmp_path / "cli-data")})
+    # The command's own settings build reads the env, and writes the token there.
+    os.environ["PYPSA_APP_APP_DATA_DIR"] = str(tmp_path / "cli-data")
+    uvicorn_run, thread = edges
     with (
-        patch("pypsa_app.cli.uvicorn.run") as uvicorn_run,
-        patch("pypsa_app.cli.threading.Thread") as thread,
         patch("pypsa_app.backend.migrations.run_migrations") as run_migrations,
         patch("pypsa_app.backend.migrations.verify_schema") as verify_schema,
         patch("pypsa_app.backend.database.new_session", MagicMock()),
@@ -76,8 +110,8 @@ def cli(tmp_path: Path):
             "pypsa_app.backend.services.projects.local.open_network_file"
         ) as register_nc,
     ):
-        register_dir.return_value = SimpleNamespace(name="proj")
-        register_nc.return_value = SimpleNamespace(name="net")
+        register_dir.return_value = SimpleNamespace(id="p1", name="proj")
+        register_nc.return_value = SimpleNamespace(id="n1", name="net")
         calls = SimpleNamespace(
             uvicorn=uvicorn_run,
             thread=thread,
@@ -124,11 +158,53 @@ def test_bare_invocation_serves_and_opens_browser_in_local(cli, mode_env):
     assert browser_url(calls) == "http://127.0.0.1:8000/"
 
 
+def test_local_start_writes_the_token_and_prints_its_link(cli, tmp_path: Path):
+    tokens = []
+    cli.calls.uvicorn.side_effect = lambda *_, **__: tokens.append(
+        read_token(tmp_path / "cli-data")
+    )
+    calls = cli()
+    [token] = tokens
+    assert token
+    assert (
+        f"App: http://127.0.0.1:8000/projects/p1?token={token}\n" in calls.result.output
+    )
+
+
+def test_the_opened_page_leads_to_a_link_with_a_one_use_code(tmp_path: Path):
+    token = write_token(tmp_path)
+    with (
+        patch("urllib.request.OpenerDirector.open") as urlopen,
+        patch("webbrowser.open") as browser,
+    ):
+        _open_when_ready("http://127.0.0.1:8000/", tmp_path, "/projects/p1")
+
+    assert urlopen.call_args.args[0] == "http://127.0.0.1:8000/health"
+    base, code = link_in(browser.call_args.args[0]).split("?token=")
+    assert base == "http://127.0.0.1:8000/projects/p1"
+    assert code != token
+    assert redeem_link_code(tmp_path, code)
+
+
+def test_the_app_settings_built_for_the_target_already_carry_the_bind_host(cli):
+    seen = []
+
+    def register(*_args):
+        seen.append(os.environ.get("PYPSA_APP_APP_BIND_HOST"))
+        return SimpleNamespace(id="p1", name="proj")
+
+    cli.calls.project.side_effect = register
+    cli("--host", "192.0.2.10", "--unsafe-network", "--no-browser")
+
+    assert seen == ["192.0.2.10"]
+
+
 def test_server_mode_binds_all_interfaces_and_opens_no_browser(cli):
     os.environ.update(PYPSA_APP_MODE="server", **BUCKET_ENV)
     calls = cli()
     assert calls.uvicorn.call_args.kwargs["host"] == "0.0.0.0"
     assert browser_url(calls) is None
+    assert "token=" not in calls.result.output
 
 
 def test_no_browser_flag_suppresses_the_browser(cli):
@@ -177,16 +253,19 @@ def test_local_non_loopback_bind_is_refused_without_the_flag(cli, host, tmp_path
 @pytest.mark.parametrize("host", NON_LOOPBACK)
 def test_local_non_loopback_bind_with_the_flag_serves_and_warns(cli, host):
     calls = cli("--host", host, "--unsafe-network")
-    assert "administrator's access" in calls.result.stderr
-    assert "Host check does not stop them" in calls.result.stderr
+    assert "anyone with the link has full access" in calls.result.stderr
+    assert "not encrypted" in calls.result.stderr
     assert calls.uvicorn.call_args.kwargs["host"] == host
 
 
 @pytest.mark.parametrize("wildcard", ["0.0.0.0", "::"])
-def test_local_wildcard_bind_opens_localhost(cli, wildcard):
+def test_local_wildcard_bind_opens_loopback(cli, wildcard):
     calls = cli("--host", wildcard, "--unsafe-network")
-    assert browser_url(calls) == "http://localhost:8000/"
-    assert "App: http://localhost:8000/" in calls.result.stdout
+    url = (
+        "http://127.0.0.1:8000/" if wildcard == "0.0.0.0" else "http://localhost:8000/"
+    )
+    assert browser_url(calls) == url
+    assert f"App: {url}" in calls.result.stdout
 
 
 @pytest.mark.parametrize(
@@ -195,7 +274,7 @@ def test_local_wildcard_bind_opens_localhost(cli, wildcard):
 def test_local_loopback_bind_needs_no_flag(cli, host):
     calls = cli("--host", host, "--no-browser")
     assert calls.uvicorn.call_args.kwargs["host"] == host
-    assert "administrator" not in calls.result.stderr
+    assert "anyone with the link" not in calls.result.stderr
 
 
 @pytest.mark.parametrize("host", ["", "0", "example.test"], ids=["empty", "0", "name"])
@@ -208,7 +287,7 @@ def test_server_mode_binds_a_wildcard_without_the_flag(cli):
     os.environ.update(PYPSA_APP_MODE="server", **BUCKET_ENV)
     calls = cli("--host", "0.0.0.0")
     assert calls.uvicorn.call_args.kwargs["host"] == "0.0.0.0"
-    assert "administrator" not in calls.result.stderr
+    assert "anyone with the link" not in calls.result.stderr
 
 
 def test_port_and_reload_reach_uvicorn(cli):
@@ -519,6 +598,280 @@ def test_project_registration_error_reports_and_does_not_serve(cli, tmp_path: Pa
     assert not calls.uvicorn.called
 
 
+# --- start cases ----------------------------------------------------------
+
+
+@pytest.fixture
+def start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, edges):
+    """Invoke the CLI against a real database, with no server and no browser.
+
+    `start(*args, answer=None)` runs without a terminal unless `answer` is given.
+    """
+    data = tmp_path / "cli-data"
+    data.mkdir()
+    settings_override(mode="local", app={"data_dir": str(data)})
+    os.environ["PYPSA_APP_APP_DATA_DIR"] = str(data)
+    url = current().infra.database_url
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    (tmp_path / "home-link").symlink_to(home)
+    monkeypatch.chdir(tmp_path)
+
+    uvicorn_run, thread = edges
+
+    def invoke(*args, answer: str | None = None, exit_code: int = 0):
+        uvicorn_run.reset_mock()
+        thread.reset_mock()
+        with patch(
+            "click.testing._NamedTextIOWrapper.isatty",
+            return_value=answer is not None,
+        ):
+            result = CliRunner().invoke(main, [str(a) for a in args], input=answer)
+        assert result.exit_code == exit_code, result.output or result.exception
+        served = uvicorn_run.called
+        page = thread.call_args.kwargs["args"][2] if thread.called else None
+        return SimpleNamespace(output=result.output, served=served, page=page)
+
+    def projects() -> dict[str, str]:
+        engine = create_engine(url)
+        try:
+            with Session(engine) as db:
+                return {
+                    p.path or p.name: str(p.id) for p in db.scalars(select(Project))
+                }
+        finally:
+            engine.dispose()
+
+    invoke.projects = projects
+    invoke.data = data
+    return invoke
+
+
+def _folder(path: Path) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "notes.txt").write_text("x")
+    return path
+
+
+def _checkout(path: Path) -> Path:
+    mark_checkout(_folder(path))
+    return path
+
+
+def _worktree(path: Path) -> Path:
+    repo = local_git_repo(path.parent)
+    return add_worktree(repo, path)
+
+
+@pytest.mark.parametrize("make", [_checkout, _worktree], ids=["checkout", "worktree"])
+def test_the_current_folder_with_git_opens_as_a_project(
+    start, tmp_path: Path, monkeypatch, make
+):
+    folder = make(tmp_path / "study")
+    monkeypatch.chdir(folder)
+
+    first = start()
+    project_id = start.projects()[str(folder)]
+    again = start()
+
+    assert first.page == again.page == f"/projects/{project_id}"
+    assert start.projects() == {str(folder): project_id}
+    assert "[y/N]" not in first.output + again.output
+
+
+def test_a_known_plain_folder_opens_without_a_question(
+    start, tmp_path: Path, monkeypatch
+):
+    monkeypatch.chdir(_folder(tmp_path / "study"))
+    start("--yes")
+
+    again = start()
+
+    assert again.page == f"/projects/{start.projects()[str(tmp_path / 'study')]}"
+    assert "git" not in again.output
+
+
+@pytest.mark.parametrize(
+    ("args", "answer"), [((), "y\n"), (("--yes",), None), (("-y",), None)]
+)
+def test_a_plain_folder_opens_after_a_yes(
+    start, tmp_path: Path, monkeypatch, args, answer
+):
+    folder = _folder(tmp_path / "study")
+    monkeypatch.chdir(folder)
+
+    run = start(*args, answer=answer)
+
+    assert "study has no git" in run.output
+    assert "Viewing networks and chat work" in run.output
+    assert "runs, diffs and undo need git" in run.output
+    assert "root of the git repository" not in run.output
+    assert ("Open this folder as a project? [y/N]" in run.output) is (not args)
+    assert run.page == f"/projects/{start.projects()[str(folder)]}"
+
+
+@pytest.mark.parametrize(
+    ("answer", "exit_code"),
+    [("n\n", 0), ("\n", 0), ("", 1), (None, 0)],
+    ids=["no", "default", "end-of-input", "no-terminal"],
+)
+def test_a_plain_folder_stays_unchanged_without_a_yes(
+    start, tmp_path: Path, monkeypatch, answer, exit_code
+):
+    folder = _folder(tmp_path / "study")
+    monkeypatch.chdir(folder)
+    before = folder_tree(folder)
+
+    run = start(answer=answer, exit_code=exit_code)
+
+    assert folder_tree(folder) == before
+    assert start.projects() == {}
+    assert run.served is (exit_code == 0)
+    assert run.page == ("/projects" if exit_code == 0 else None)
+    if answer is None:
+        assert f"pypsa-app {folder} --yes --data-dir {start.data}" in run.output
+    else:
+        assert "[y/N]" in run.output
+
+
+def test_the_yes_command_carries_the_env_file(start, tmp_path: Path, monkeypatch):
+    (tmp_path / "named.env").write_text("PYPSA_APP_AGENT_EXEC_TIMEOUT=77\n")
+    folder = _folder(tmp_path / "study")
+    monkeypatch.chdir(folder)
+
+    run = start("--env-file", "../named.env")
+
+    command = run.output.split("run: ")[1].splitlines()[0]
+    env_file = folder / ".." / "named.env"
+    assert shlex.split(command)[-2:] == ["--env-file", str(env_file)]
+
+
+def test_ctrl_c_at_the_question_stops_without_writing(
+    start, tmp_path: Path, monkeypatch
+):
+    folder = _folder(tmp_path / "study")
+    monkeypatch.chdir(folder)
+
+    with patch("click.termui.visible_prompt_func", side_effect=KeyboardInterrupt):
+        run = start(answer="", exit_code=1)
+
+    assert "Aborted" in run.output
+    assert not run.served
+    assert sorted(folder_tree(folder)) == ["notes.txt"]
+    assert start.projects() == {}
+
+
+def test_a_subfolder_of_a_repository_points_to_its_root(
+    start, tmp_path: Path, monkeypatch
+):
+    folder = _folder(_checkout(tmp_path / "repo") / "sub")
+    monkeypatch.chdir(folder)
+
+    run = start()
+
+    assert "open the root of the git repository" in run.output
+
+
+@pytest.mark.parametrize("name", ["home", "/", "home-link", "cli-data"])
+def test_a_refused_current_folder_opens_the_project_list(
+    start, tmp_path: Path, monkeypatch, name
+):
+    folder = tmp_path / name
+    monkeypatch.chdir(folder)
+    watched = None if name in ("/", "cli-data") else folder_tree(folder)
+
+    run = start()
+
+    assert run.page == "/projects"
+    assert start.projects() == {}
+    reasons = {"/": "file system root", "cli-data": "the app's data folder"}
+    assert reasons.get(name, "is the home folder") in run.output
+    assert not (folder / ".pypsa-app").exists()
+    if watched is not None:
+        assert folder_tree(folder) == watched
+
+
+@pytest.mark.parametrize("name", ["home", "/", "home-link", "cli-data", "gone"])
+def test_a_refused_folder_argument_exits_with_status_2(start, tmp_path: Path, name):
+    run = start(tmp_path / name, "--yes", exit_code=2)
+
+    assert not run.served
+    assert "Error: " in run.output
+    assert start.projects() == {}
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes everything")
+def test_a_read_only_folder_argument_is_refused_with_a_message(start, tmp_path: Path):
+    folder = _checkout(tmp_path / "study")
+    folder.chmod(0o555)
+    try:
+        run = start(folder, exit_code=2)
+    finally:
+        folder.chmod(0o755)
+
+    assert "study is not writable" in run.output
+    assert start.projects() == {}
+
+
+@pytest.mark.parametrize("argument", [".", "study"])
+def test_a_relative_argument_is_read_from_the_current_folder(
+    start, tmp_path: Path, monkeypatch, argument
+):
+    folder = _checkout(tmp_path / "study")
+    monkeypatch.chdir(folder if argument == "." else tmp_path)
+
+    run = start(argument)
+
+    assert run.page == f"/projects/{start.projects()[str(folder)]}"
+
+
+@pytest.mark.parametrize(("args", "exit_code"), [((), 0), ((".",), 2)])
+def test_a_deleted_current_folder(start, tmp_path: Path, monkeypatch, args, exit_code):
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    monkeypatch.chdir(gone)
+    gone.rmdir()
+
+    run = start(*args, exit_code=exit_code)
+
+    assert "the current folder no longer exists" in run.output
+    assert run.served is (exit_code == 0)
+    assert run.page == ("/projects" if exit_code == 0 else None)
+    if exit_code == 0:
+        # The imports of a real start need a current folder.
+        assert Path.cwd() == tmp_path / "home"
+
+
+def test_a_network_file_in_a_plain_folder_opens_without_a_question(
+    start, tmp_path: Path, monkeypatch
+):
+    folder = _folder(tmp_path / "study")
+    (folder / "base.nc").write_bytes(b"x")
+    monkeypatch.chdir(folder)
+
+    run = start("base.nc")
+
+    assert run.page == f"/projects/{start.projects()['base']}"
+    assert sorted(folder_tree(folder)) == ["base.nc", "notes.txt"]
+
+
+def test_the_printed_link_carries_the_token_and_the_page(
+    start, edges, tmp_path: Path, monkeypatch
+):
+    folder = _checkout(tmp_path / "study")
+    monkeypatch.chdir(folder)
+
+    tokens = []
+    edges[0].side_effect = lambda *_, **__: tokens.append(read_token(start.data))
+
+    run = start()
+
+    page = f"/projects/{start.projects()[str(folder)]}"
+    [token] = tokens
+    assert f"App: http://127.0.0.1:8000{page}?token={token}" in run.output
+
+
 # --- manage ---------------------------------------------------------------
 
 
@@ -732,15 +1085,167 @@ def test_settings_list_masks_the_password_in_a_url(tmp_path: Path) -> None:
     assert "user:***@localhost" in result.output
 
 
+# --- one app per data folder ----------------------------------------------
+
+
+@pytest.fixture
+def running(tmp_path: Path):
+    """Another process holds the data folder of `cli`, and its app answers."""
+    data = tmp_path / "cli-data"
+    lock = local_instance.acquire(data)
+    app = RunningApp(version=VERSION, url="http://127.0.0.1:8123/")
+    token = write_token(data)
+    code = mint_link_code(data)
+    local_instance.publish(data, app)
+    with (
+        patch("urllib.request.OpenerDirector.open") as health,
+        patch("webbrowser.open") as browser,
+    ):
+        yield SimpleNamespace(
+            data=data,
+            app=app,
+            token=token,
+            code=code,
+            health=health,
+            browser=browser,
+        )
+    lock.release()
+
+
+def test_a_second_start_hands_its_folder_over(cli, running):
+    calls = cli()
+
+    assert f"App: http://127.0.0.1:8123/projects/p1?token={running.token}\n" in (
+        calls.result.output
+    )
+    base, code = link_in(running.browser.call_args.args[0]).split("?token=")
+    assert base == "http://127.0.0.1:8123/projects/p1"
+    assert redeem_link_code(running.data, code)
+    assert calls.project.called
+    assert not calls.uvicorn.called
+    assert not calls.thread.called
+    assert not calls.migrations.called
+    assert not calls.verify.called
+    assert "keeps its own settings" not in calls.result.output
+    # The running app's secrets and facts are as they were.
+    assert read_token(running.data) == running.token
+    assert redeem_link_code(running.data, running.code)
+    assert local_instance.running_app(running.data) == running.app
+
+
+@pytest.mark.parametrize(
+    "args", [("--port", "8000"), ("--host", "127.0.0.1"), ("--reload",)]
+)
+def test_a_second_start_says_that_its_options_have_no_effect(cli, running, args):
+    calls = cli("--no-browser", *args)
+
+    assert "The running app keeps its own settings" in calls.result.output
+    assert not running.browser.called
+
+
+def test_a_second_start_refuses_another_version(cli, running):
+    local_instance.publish(
+        running.data, RunningApp(version="0.0.1", url=running.app.url)
+    )
+
+    calls = cli(exit_code=1)
+
+    assert "0.0.1" in calls.result.output
+    assert VERSION in calls.result.output
+    assert not calls.project.called
+    assert not calls.migrations.called
+    assert not running.browser.called
+
+
+@pytest.mark.parametrize("silent", ["no-answer", "no-facts"])
+def test_a_second_start_gives_up_on_a_silent_holder(cli, running, silent):
+    if silent == "no-answer":
+        running.health.side_effect = ConnectionRefusedError
+    else:
+        (running.data / "instance.json").unlink()
+
+    # Every look at the clock is a whole timeout later than the one before.
+    with patch("time.monotonic", side_effect=itertools.count(step=HANDOVER_TIMEOUT)):
+        calls = cli(exit_code=1)
+
+    assert "does not answer" in calls.result.output
+    assert not calls.project.called
+    assert read_token(running.data) == running.token
+
+
+def test_facts_that_change_while_asked_are_not_used(cli, running):
+    newer = RunningApp(version=VERSION, url="http://127.0.0.1:8124/")
+
+    def answers(*_args, **_kwargs):
+        local_instance.publish(running.data, newer)
+        return MagicMock()
+
+    running.health.side_effect = answers
+    calls = cli("--no-browser")
+
+    assert "App: http://127.0.0.1:8124/projects/p1?token=" in calls.result.output
+
+
+@pytest.mark.parametrize("ends", [None, SystemExit(3), RuntimeError("boom")])
+def test_the_app_publishes_itself_and_cleans_up(cli, tmp_path: Path, ends):
+    data = tmp_path / "cli-data"
+    data.mkdir()
+    local_instance.publish(data, RunningApp(version="0.0.1", url="http://stale/"))
+    seen = []
+
+    def serve(*_args, **_kwargs):
+        seen.append(local_instance.running_app(data))
+        assert local_instance.acquire(data) is None
+        if ends is not None:
+            raise ends
+
+    cli.calls.uvicorn.side_effect = serve
+    cli(exit_code=0 if ends is None else getattr(ends, "code", 1))
+
+    assert seen == [RunningApp(version=VERSION, url="http://127.0.0.1:8000/")]
+    assert local_instance.running_app(data) is None
+    assert read_token(data) is None
+    local_instance.acquire(data).release()
+
+
+def test_a_server_takes_no_lock(cli, running):
+    os.environ.update(PYPSA_APP_MODE="server", **BUCKET_ENV)
+
+    calls = cli()
+
+    assert calls.uvicorn.called
+
+
+@pytest.mark.parametrize(
+    ("host", "url"),
+    [
+        ("127.0.0.2", "http://127.0.0.2:8000/"),
+        ("::1", "http://[::1]:8000/"),
+        ("[::1]", "http://[::1]:8000/"),
+    ],
+)
+def test_the_published_url_reaches_the_bind(cli, tmp_path: Path, host, url):
+    seen = []
+    cli.calls.uvicorn.side_effect = lambda *_, **__: seen.append(
+        local_instance.running_app(tmp_path / "cli-data").url
+    )
+
+    cli("--host", host, "--unsafe-network", "--no-browser")
+
+    assert seen == [url]
+
+
 # --- fail-fast on an occupied port ----------------------------------------
 
 
+@pytest.mark.xdist_group("two-apps")
 def test_occupied_port_exits_nonzero(tmp_path: Path):
-    """No guard of our own, uvicorn's bind failure must end the process."""
+    """A taken port ends the start before anything says where the app would be."""
+    port = app_port()
     with socket.socket() as occupied:
-        occupied.bind(("127.0.0.1", 0))
+        occupied.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        occupied.bind(("127.0.0.1", port))
         occupied.listen(1)
-        port = occupied.getsockname()[1]
 
         proc = subprocess.run(
             [
@@ -764,8 +1269,11 @@ def test_occupied_port_exits_nonzero(tmp_path: Path):
             check=False,
         )
 
-    assert proc.returncode != 0, proc.stdout + proc.stderr
+    assert proc.returncode == 1, proc.stdout + proc.stderr
     assert "address already in use" in (proc.stdout + proc.stderr).lower()
+    assert "token=" not in proc.stdout
+    assert not (tmp_path / "data" / "instance.json").exists()
+    assert not (tmp_path / "data" / "token").exists()
 
 
 KATALOG_ENV = (

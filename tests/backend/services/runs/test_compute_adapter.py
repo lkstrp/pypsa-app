@@ -10,6 +10,7 @@ underlying shell's `start()` runs, and the exact mapping from `Settings` to
 from __future__ import annotations
 
 import asyncio
+import uuid
 from pathlib import Path
 
 import httpx
@@ -204,7 +205,7 @@ def test_resolve_backend_refuses_an_inactive_local_row() -> None:
     row = ComputeBackendRow(name="local", type="local", is_active=False)
 
     with pytest.raises(UnavailableError) as exc:
-        resolve_backend(row)
+        resolve_backend(row, uuid.uuid4())
 
     assert exc.value.status_code == 503
     assert exc.value.detail == "backend local is inactive"

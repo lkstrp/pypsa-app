@@ -44,6 +44,7 @@ def maximal_deps(**fields: object) -> TurnDeps:
     config = {
         "project": ProjectDirInfo(
             project_id=PROJECT_ID,
+            folder_kind="checkout",
             workflow_url="http://repo",
             model_id="pypsa-eur",
             workdir="/projects/maximal",
@@ -225,3 +226,26 @@ def test_a_handover_of_only_watch_handles_renders_nothing() -> None:
     deps = bare_deps(node_id="chat", received={"watches": ["b1"]})
 
     assert received_instructions(run_context(deps)) is None
+
+
+def _project_text(**fields: object) -> str:
+    project = ProjectDirInfo(project_id=PROJECT_ID, workdir="/x", **fields)
+    return instructions.project_instructions(run_context(bare_deps(project=project)))
+
+
+def test_a_checkout_without_an_origin_names_its_commit() -> None:
+    text = _project_text(folder_kind="checkout", workflow_sha="abc123")
+
+    assert "git checkout without a remote" in text
+    assert "abc123" in text
+    assert "empty" not in text
+
+
+@pytest.mark.parametrize("inside", [False, True])
+def test_a_plain_folder_names_what_needs_git(*, inside: bool) -> None:
+    text = _project_text(folder_kind="plain", inside_repository=inside)
+
+    assert "Runs, diffs and undo need a git repository with a commit" in text
+    assert "`git init` unless the user asks" in text
+    assert ("repository's root" in text) is inside
+    assert "empty" not in text

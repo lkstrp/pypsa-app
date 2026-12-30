@@ -23,13 +23,21 @@ from pypsa_app.backend.api.routes.projects import local_router
 from pypsa_app.backend.api.routes.projects import router as projects_router
 from pypsa_app.backend.models import Project, User
 from pypsa_app.backend.services.projects.local import register_project_dir
+from pypsa_app.backend.services.projects.project import current_workflow
 from tests.support.git import git
 from tests.support.jobs import drain_jobs
+from tests.support.settings import data_dir_apart
 from tests.support.waiting import wait_for
 
 if TYPE_CHECKING:
     from fastapi import APIRouter, FastAPI
     from sqlalchemy.orm import Session
+
+
+@pytest.fixture
+def settings_overrides(tmp_path_factory: pytest.TempPathFactory) -> dict[str, object]:
+    # Apart from `tmp_path`, as nothing around the data folder registers.
+    return {"app": data_dir_apart(tmp_path_factory)}
 
 
 @pytest.fixture
@@ -123,9 +131,10 @@ def test_register_adopts_the_directory_as_a_project(
     assert body["name_is_default"] is False
     assert body["path"] == str(repo)
     assert body["path_missing"] is False
-    assert body["workflow_sha"] == head_of(repo)
+    status = client.get(f"/projects/{body['id']}/workflow").json()
+    assert status["workflow_sha"] == head_of(repo)
     # Informational only, so a non-http remote is kept rather than refused.
-    assert body["workflow_url"] == "git@github.com:me/study.git"
+    assert status["workflow_url"] == "git@github.com:me/study.git"
 
 
 def test_register_stamps_the_identity_file_and_the_git_exclude_once(
@@ -178,11 +187,13 @@ def test_reregistering_a_known_path_reattaches_the_same_project(
     assert identity_of(repo) == {"project_id": first["id"]}
     assert len(db.scalars(select(Project)).all()) == 1
     project = db.get(Project, uuid.UUID(first["id"]))
-    assert project.workflow_sha == head_of(repo)
-    assert project.workflow_url == "https://example.com/again.git"
+    assert current_workflow(project) == (
+        "https://example.com/again.git",
+        head_of(repo),
+    )
 
 
-def test_stale_identity_file_starts_a_fresh_project(
+def test_an_identity_the_database_lost_is_kept(
     app: FastAPI, tmp_path: Path, db: Session
 ) -> None:
     repo = make_repo(tmp_path / "study")
@@ -195,19 +206,33 @@ def test_stale_identity_file_starts_a_fresh_project(
     res = client.post("/projects/register", json={"path": str(repo)})
 
     assert res.status_code == 201, res.text
-    assert res.json()["id"] != first["id"]
-    assert identity_of(repo) == {"project_id": res.json()["id"]}
+    assert res.json()["id"] == first["id"]
+    assert identity_of(repo) == {"project_id": first["id"]}
 
 
-def test_only_an_absolute_path_to_a_checkout_registers(
+def test_a_plain_folder_registers_without_a_further_question(
     app: FastAPI, tmp_path: Path
 ) -> None:
     (tmp_path / "plain").mkdir()
+
+    res = TestClient(app).post(
+        "/projects/register", json={"path": str(tmp_path / "plain")}
+    )
+
+    assert res.status_code == 201, res.text
+    assert not (tmp_path / "plain" / ".git").exists()
+
+
+def test_only_an_absolute_path_to_an_allowed_directory_registers(
+    app: FastAPI, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "home").mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     (tmp_path / "file").write_text("x")
     client = TestClient(app)
 
     for path, status, fragment in (
-        (str(tmp_path / "plain"), 422, "not a git repository"),
+        (str(tmp_path / "home"), 422, "home folder"),
         (str(tmp_path / "missing"), 404, "directory not found"),
         (str(tmp_path / "file"), 404, "directory not found"),
         ("study", 422, "absolute"),
@@ -216,6 +241,7 @@ def test_only_an_absolute_path_to_a_checkout_registers(
 
         assert res.status_code == status, res.text
         assert fragment in res.json()["detail"]
+        assert str(tmp_path) not in res.json()["detail"]
 
 
 def test_path_missing_flips_once_the_directory_is_gone(
@@ -303,8 +329,7 @@ def test_register_project_dir_returns_the_row_for_a_repo_without_a_remote(
 
     project = register_project_dir(db, repo, system_user(db))
 
-    assert project.workflow_url is None
-    assert project.workflow_sha == head_of(repo)
+    assert current_workflow(project) == (None, head_of(repo))
 
 
 def test_first_registration_stamps_the_identity_through_create_project(

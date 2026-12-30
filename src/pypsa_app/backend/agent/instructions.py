@@ -32,23 +32,33 @@ def writing_instructions(ctx: RunContext[TurnDeps]) -> str:
     return TREE.render("writing")
 
 
+def _checkout_phrase(deps: TurnDeps) -> str:
+    model_id = deps.project.model_id
+    commit = deps.project.workflow_sha
+    if deps.project.folder_kind != "empty":
+        if deps.project.source_state == "unfilled" and model_id and commit:
+            return TREE.render("template-source", model=model_id, commit=commit)
+        bound = deps.project.source_state is not None
+        source = deps.project.workflow_url or (model_id if bound else None)
+        if source:
+            return TREE.render("checkout", workflow=source, model=model_id or source)
+        if commit is not None:
+            return TREE.render("checkout-no-origin", commit=commit)
+    return TREE.render("no-checkout")
+
+
 def project_instructions(ctx: RunContext[TurnDeps]) -> str:
     """Tell the model about the session's project working tree."""
     deps = ctx.deps
-    root = Path(deps.project.workdir)
-    workflow = deps.project.workflow_url
+    root = str(Path(deps.project.workdir))
     model_id = deps.project.model_id
-    bound = deps.project.source_state is not None
-    commit = deps.project.workflow_sha
-    source = workflow or (model_id if bound else None)
-    if deps.project.source_state == "unfilled" and model_id and commit:
-        checkout = TREE.render("template-source", model=model_id, commit=commit)
-    elif source:
-        checkout = TREE.render("checkout", workflow=source, model=model_id or source)
+    if deps.project.folder_kind == "plain":
+        inside = ""
+        if deps.project.inside_repository:
+            inside = f" {TREE.render('inside-repository')}"
+        text = TREE.render("plain-folder", root=root, inside=inside)
     else:
-        checkout = TREE.render("no-checkout")
-    project_context = TREE.render("project", root=str(root), checkout=checkout)
-    text = project_context
+        text = TREE.render("project", root=root, checkout=_checkout_phrase(deps))
     if deps.project.no_source is not None:
         text = f"{text}\n\n{TREE.render('no-source', detail=deps.project.no_source)}"
     elif model_id is None:

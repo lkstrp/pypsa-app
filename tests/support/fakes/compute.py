@@ -110,6 +110,8 @@ class FakeComputeBackend:
         usage_samples: list[list[UsageSample] | Exception] = (),
         delete_error: Exception | None = None,
     ) -> None:
+        # The project id of each resolution.
+        self.resolved_for: list[uuid.UUID] = []
         self._shares_storage = shares_storage
         self.usage_samples = list(usage_samples)
         self.usage_calls: list[tuple[str, str, bool]] = []
@@ -305,7 +307,12 @@ def install_fake_backend(fake: FakeComputeBackend) -> FakeComputeBackend:
 
     The fake bypasses a row's inactivity check, which lives in ``compute_backend_for``.
     """
-    resolver.install(lambda _row: fake)
+
+    def resolve(_row: object, project_id: uuid.UUID) -> FakeComputeBackend:
+        fake.resolved_for.append(project_id)
+        return fake
+
+    resolver.install(resolve)
     return fake
 
 
@@ -314,4 +321,6 @@ def install_in_process_backend() -> None:
 
     For server-mode tests that execute a job, where the app itself refuses it.
     """
-    resolver.install(lambda _row: ComputeAdapter(in_process_surface("unsafe-process")))
+    resolver.install(
+        lambda _row, _project: ComputeAdapter(in_process_surface("unsafe-process"))
+    )

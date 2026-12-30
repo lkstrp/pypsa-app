@@ -14,6 +14,7 @@ from runner.calls._budget import TurnBudget
 from runner.calls._call import Call, collect
 from runner.calls._policy import MountPolicy
 from tests.runner.helpers import write_executable
+from tests.support.git import git
 from tests.support.waiting import async_wait_for
 
 JOB_ID = "job-1"
@@ -189,3 +190,48 @@ class TestRun:
             return (not await transport.is_alive(JOB_ID, str(workdir))) or None
 
         await async_wait_for(dead, timeout=15.0, message="run outlived max_duration")
+
+
+@pytest.fixture
+def plain_subfolder(tmp_path: Path) -> Path:
+    """A folder without git of its own, inside a repository."""
+    outer = tmp_path / "outer"
+    sub = outer / "sub"
+    (sub / "deeper").mkdir(parents=True)
+    git("init", "-b", "main", cwd=outer)
+    git("commit", "--allow-empty", "-m", "first", cwd=outer)
+    return sub
+
+
+async def test_a_call_never_finds_the_surrounding_repository(
+    plain_subfolder: Path,
+) -> None:
+    for argv in (
+        ["git", "rev-parse", "HEAD"],
+        ["bash", "-c", "cd deeper && git rev-parse HEAD"],
+    ):
+        seam = LocalExec(env=subprocess_env(), budget=BUDGET)
+        result = await collect(seam.surface().executor, _call(argv, plain_subfolder))
+
+        assert result.exit_code != 0
+        assert "not a git repository" in result.stderr
+
+
+async def test_a_run_never_finds_the_surrounding_repository(
+    plain_subfolder: Path,
+) -> None:
+    transport = ProcessTransport(launch_timeout=10)
+    script = plain_subfolder / "run.sh"
+    script.write_text("git rev-parse HEAD > out 2>&1; echo $? > code\n")
+
+    command = await transport.run("git rev-parse HEAD", cwd=str(plain_subfolder))
+    await transport.spawn_detached(
+        str(script), job_id=JOB_ID, workdir=str(plain_subfolder)
+    )
+
+    async def code() -> str | None:
+        path = plain_subfolder / "code"
+        return path.read_text().strip() or None if path.is_file() else None
+
+    assert command.exit_status != 0
+    assert await async_wait_for(code, timeout=10) != "0"

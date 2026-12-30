@@ -405,7 +405,7 @@ async def _execution_root(backend: ComputeBackend, workdir: Path) -> Path:
     """Where `read_workdir_tail` resolves: the mirror over ssh, else the workdir."""
     mirror = getattr(backend, "_mirror", None)
     if isinstance(mirror, SlurmSshTransport):
-        return Path(await mirror.mirror(str(workdir)))
+        return Path(await mirror.mirror())
     return workdir
 
 

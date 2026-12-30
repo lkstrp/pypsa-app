@@ -48,7 +48,9 @@ from tests.support.fakes.compute import (
     install_fake_backend,
     usage_answer,
 )
+from tests.support.git import git, history_ref_of
 from tests.support.settings import settings_override
+from tests.support.study import local_git_repo, registered_project
 from tests.support.users import add_user, editor_access
 
 if TYPE_CHECKING:
@@ -177,6 +179,30 @@ async def test_delete_leaves_no_orphan_and_flags_the_live_turn(
     assert unheld is not None
     assert unheld.done_at is not None
     assert not root.exists()
+
+
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
+@pytest.mark.parametrize("locked", [False, True], ids=["free", "locked"])
+async def test_deleting_a_registered_project_drops_its_refs_alone(
+    engine_db: Session, tmp_path: Path, *, locked: bool
+) -> None:
+    db = engine_db
+    owner = add_user(db)
+    repo = local_git_repo(tmp_path)
+    project = registered_project(db, owner, repo)
+    own = history_ref_of(project.id)
+    kept = [history_ref_of(uuid.uuid4()), "refs/heads/main"]
+    for ref in (own, own.removesuffix("history") + "head", kept[0]):
+        git("update-ref", ref, "HEAD", cwd=repo)
+    if locked:
+        (repo / ".git" / f"{own}.lock").touch()
+
+    await delete.delete_project(db, editor_access(project, owner, ProjectRole.OWNER))
+
+    assert db.scalars(select(Project)).all() == []
+    refs = git("for-each-ref", "--format=%(refname)", cwd=repo).split()
+    assert set(kept) <= set(refs)
+    assert (own in refs) is locked
 
 
 def _project_with_runs(

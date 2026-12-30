@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import uuid
 from typing import TYPE_CHECKING
 
 from tests.support.slurm_shim import write_slurm_profile, write_slurm_shims
@@ -57,12 +58,16 @@ async def wait_for_exit(
     return await wait_for_state(backend, job_id, workdir, "exited", timeout=timeout)
 
 
+SLURM_PROJECT = uuid.UUID("0f8fad5b-d9cb-469f-a165-70867728950e")
+
+
 def build_slurm_transport(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[SlurmSshTransport, SlurmSshBackendSpec]:
     """A `SlurmSshTransport` over shimmed `ssh`/`rsync`/slurm binaries, and its spec.
 
-    The remote root is `tmp_path / "remote"`, so a fake `pixi` goes in
+    It works in the mirror of `SLURM_PROJECT`. The remote root is `tmp_path / "remote"`,
+    so a fake `pixi` goes in
     `tmp_path / "remote" / ".pixi" / "bin"`.
     """
     from pypsa_app.backend.services.runs.compute import slurm_transport
@@ -87,4 +92,4 @@ def build_slurm_transport(
         known_hosts=str(known_hosts),
         remote_root=str(tmp_path / "remote"),
     )
-    return slurm_transport(spec), spec
+    return slurm_transport(spec, SLURM_PROJECT), spec

@@ -10,6 +10,8 @@ from pydantic import BaseModel, ConfigDict
 from pypsa_app.backend.services.runs.compute.kinds.base import BackendKind, Caps
 
 if TYPE_CHECKING:
+    import uuid
+
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import ComputeBackendRow, Run
@@ -42,7 +44,9 @@ class LocalKind(BackendKind):
         file_configured=False, implicit_default=True, open_to_signups=True
     )
 
-    def build(self, row: ComputeBackendRow, spec: LocalBackendSpec) -> ComputeBackend:
+    def build(
+        self, row: ComputeBackendRow, spec: LocalBackendSpec, project_id: uuid.UUID
+    ) -> ComputeBackend:
         from pypsa_app.backend.services.runs.compute.adapter import (  # noqa: PLC0415 cycle
             ComputeAdapter,
         )

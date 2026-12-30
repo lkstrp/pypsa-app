@@ -17,7 +17,7 @@ from ._client import (
     Upload,
     put_part,
 )
-from ._gitbundle import GitError, head_commit
+from ._gitbundle import GitError, has_repo, head_commit
 from ._githardening import GIT_ENV_NAMES, GIT_HARDENING, git_env, hardened_env
 from ._guest_stat import (
     MAX_TARGET_BYTES,
@@ -96,6 +96,7 @@ __all__ = [
     "git_env",
     "guest_symlink_target",
     "hardened_env",
+    "has_repo",
     "hash_file",
     "hash_open",
     "head_commit",

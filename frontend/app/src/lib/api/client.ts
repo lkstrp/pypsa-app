@@ -1,16 +1,22 @@
 import createClient, { type Middleware } from "openapi-fetch"
 import type { Readable } from "openapi-typescript-helpers"
 import { recordApiFailure } from "../evidence"
-import { ApiError, NetworkError } from "./errors"
+import { ApiError, LOCAL_TOKEN_REQUIRED, NetworkError } from "./errors"
 import type { paths } from "./schema"
 
 /** Send an expired session to the login page, back to where it was. */
-function redirectOnUnauthorized(response: Response, url: string) {
+async function redirectOnUnauthorized(response: Response, url: string) {
   if (
     response.status === 401 &&
     !url.includes("/auth/") &&
     !window.location.pathname.startsWith("/login")
   ) {
+    // A local app has no login page, the auth provider says what to do instead.
+    const body = await response
+      .clone()
+      .json()
+      .catch(() => null)
+    if (body?.code === LOCAL_TOKEN_REQUIRED) return
     const { pathname, search, hash } = window.location
     const next = encodeURIComponent(pathname + search + hash)
     window.location.assign(`/login?next=${next}`)
@@ -19,7 +25,7 @@ function redirectOnUnauthorized(response: Response, url: string) {
 
 const authRedirect: Middleware = {
   async onResponse({ response, request }) {
-    redirectOnUnauthorized(response, request.url)
+    await redirectOnUnauthorized(response, request.url)
     return response
   },
 }

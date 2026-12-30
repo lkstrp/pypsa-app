@@ -9,6 +9,7 @@ import signal
 import subprocess
 from typing import TYPE_CHECKING, Any
 
+from runner._env import ceiling_env
 from runner._transports.local_files import LocalFiles
 
 if TYPE_CHECKING:
@@ -95,7 +96,7 @@ class ProcessTransport(LocalFiles):
             subprocess.Popen,
             argv,
             cwd=workdir,
-            env=self._env,
+            env={**self._env, **ceiling_env(workdir)},
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

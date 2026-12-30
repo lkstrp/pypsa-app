@@ -28,6 +28,8 @@ class ConsoleConfig(BaseSettings):
     app_user: str | None = None
     app_email: str | None = None
     app_password: str | None = None
+    # A local-mode app's token, new at each of its starts.
+    app_token: SecretStr | None = None
     # Node id -> catalogue model id, pinned over the instance's per-node models.
     node_models: dict[str, str] = {}
     # A provider the sim falls back on when `sim_api_key` is unset: one

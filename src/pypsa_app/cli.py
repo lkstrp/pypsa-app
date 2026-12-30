@@ -1,16 +1,23 @@
 """Command-line interface for PyPSA App.
 
-`pypsa-app [TARGET]` is shorthand for `pypsa-app serve [TARGET]`. TARGET, if
-given, is registered as a project (a directory) or opened as a new project
-holding it (a network file) before the server starts. `pypsa-app manage` holds
-operator maintenance commands that never serve.
+`pypsa-app [TARGET]` is shorthand for `pypsa-app serve [TARGET]`. In local mode
+TARGET, the current folder without one, is opened as a project before the server
+starts. A directory is registered as one, and a network file gets a new project
+holding it. `pypsa-app manage` holds operator maintenance commands that never
+serve.
 """
 
+import errno
+import http.client
 import ipaddress
 import json
 import os
+import shlex
+import signal
+import socket
 import sys
 import threading
+import time
 import typing
 import urllib.error
 import urllib.request
@@ -22,28 +29,53 @@ from urllib.parse import urlsplit, urlunsplit
 
 import click
 import uvicorn
+from click.core import ParameterSource
+from uvicorn.supervisors import ChangeReload
 
+from pypsa_app.backend import local_instance
+from pypsa_app.backend.local_instance import (
+    RunningApp,
+    open_url,
+    write_link_page,
+    write_token,
+)
 from pypsa_app.ports import MAX_PORT, MIN_PORT
 
 if typing.TYPE_CHECKING:
     from collections.abc import Callable
 
+    from sqlalchemy.orm import Session
+
     from pypsa_app.backend.bucket.client import Bucket
+    from pypsa_app.backend.local_instance import InstanceLock
+    from pypsa_app.backend.models import User
     from pypsa_app.backend.services.katalog.publish import Plan
+    from pypsa_app.backend.services.projects.local import FolderOpening
     from pypsa_app.backend.services.runtime_settings import FieldView
+    from pypsa_app.backend.settings import Settings
 
 VERSION = version("pypsa-app")
 
 # The `src` directory holding this package, the one tree `--reload` watches.
 SOURCE_ROOT = Path(__file__).resolve().parent.parent
 
+APP_FACTORY = "pypsa_app.backend.main:create_app"
 # Poll interval and give-up timeout before opening the browser.
 BROWSER_POLL_SECONDS = 0.25
 BROWSER_READY_TIMEOUT = 30.0
-WILDCARD_BINDS = frozenset({"0.0.0.0", "::"})  # noqa: S104 names, not a bind
+# How long a second start waits for the app that holds the data folder.
+HANDOVER_TIMEOUT = 30.0
+# A literal IPv4 address, as `localhost` may lead to another program on ::1.
+WILDCARD_URL_HOSTS = {
+    "": "127.0.0.1",
+    "0.0.0.0": "127.0.0.1",  # noqa: S104 a name, not a bind
+    "::": "localhost",
+}
+# Never through a proxy, which would answer for an app that is not there.
+_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 UNSAFE_NETWORK_WARNING = (
-    "WARNING: local mode has no authentication. Every client that reaches this port "
-    "gets the administrator's access, and the Host check does not stop them."
+    "WARNING: anyone with the link has full access to this app, and the traffic is "
+    "not encrypted."
 )
 
 _INFO_ENV_KEYS = (
@@ -152,8 +184,8 @@ def main() -> None:
     "--unsafe-network",
     is_flag=True,
     help=(
-        "Let local mode bind beyond loopback. Every client that reaches the port "
-        "gets the administrator's access."
+        "Let local mode bind beyond loopback. Anyone with the link has full access, "
+        "and the traffic is not encrypted."
     ),
 )
 @click.option(
@@ -174,6 +206,13 @@ def main() -> None:
     "--no-browser", is_flag=True, help="Do not open a browser window on startup"
 )
 @click.option(
+    "--yes",
+    "-y",
+    "assume_yes",
+    is_flag=True,
+    help="Open a folder without git as a project without asking.",
+)
+@click.option(
     "--info",
     is_flag=True,
     is_eager=True,
@@ -181,7 +220,7 @@ def main() -> None:
     callback=_show_info,
     help="Show information about the installation and exit",
 )
-def serve(
+def serve(  # noqa: PLR0913, PLR0917 one parameter per click option
     target: Path | None,
     host: str | None,
     unsafe_network: bool,  # noqa: FBT001 Click maps the flag to this callback param
@@ -189,13 +228,15 @@ def serve(
     data_dir: Path | None,
     reload: bool,  # noqa: FBT001 Click maps the --reload flag to this callback param
     no_browser: bool,  # noqa: FBT001 same for --no-browser
+    assume_yes: bool,  # noqa: FBT001 same for --yes
 ) -> None:
-    """Start the PyPSA app, registering TARGET first if one is given.
+    """Start the PyPSA app and open TARGET, the current folder without one.
 
-    TARGET is a workflow checkout to adopt as a project, or a network file
-    (.nc, .h5, .xlsx) to register as a network. Local mode only, a server
-    registers through its API.
+    TARGET is a folder to open as a project, or a network file (.nc, .h5, .xlsx)
+    to open in a new one. Local mode only, a server registers through its API.
     """
+    # First, as the imports below fail in a deleted current folder.
+    cwd_gone = _leave_deleted_folder(target, data_dir)
     if data_dir:
         os.environ["PYPSA_APP_APP_DATA_DIR"] = str(data_dir)
     # The file host's local port and the allowed app origins derive from it.
@@ -220,104 +261,399 @@ def serve(
     # Before TARGET is registered, so a refused start writes nothing.
     if exposed and not unsafe_network:
         msg = (
-            f"--host {host!r} is not a loopback address and local mode has no "
-            "authentication. Pass --unsafe-network to bind it anyway, or use server "
-            "mode to share the app."
+            f"--host {host!r} is not a loopback address. Anyone with the link would "
+            "have full access, and the traffic is not encrypted. Pass "
+            "--unsafe-network to bind it anyway, or use server mode to share the app."
         )
         raise click.UsageError(msg)
 
+    if not public:
+        # LocalHostMiddleware also accepts requests addressed to this bind. Set
+        # before the folder is opened, which builds the settings the app keeps.
+        os.environ["PYPSA_APP_APP_BIND_HOST"] = host
+        _start_local(
+            app_settings,
+            target,
+            host=host,
+            port=port,
+            reload=reload,
+            cwd_gone=cwd_gone,
+            assume_yes=assume_yes,
+            no_browser=no_browser,
+            exposed=exposed,
+        )
+        return
     if target is not None:
-        if public:
-            msg = "TARGET is local-mode only; a server registers through its API"
-            raise click.UsageError(msg)
-        _register(target.expanduser().resolve())
+        msg = "TARGET is local-mode only; a server registers through its API"
+        raise click.UsageError(msg)
 
     url = f"http://{host}:{port}/"
-    if not public:
-        # LocalHostMiddleware also accepts requests addressed to this bind.
-        os.environ["PYPSA_APP_APP_BIND_HOST"] = host
+    _echo_addresses(url, url, app_settings.infra.database_url)
+    _run_uvicorn(APP_FACTORY, **_uvicorn_options(host, port, reload=reload))
+
+
+def _start_local(  # noqa: PLR0913 the options of one start
+    app_settings: "Settings",
+    target: Path | None,
+    *,
+    host: str,
+    port: int,
+    reload: bool,
+    cwd_gone: bool,
+    assume_yes: bool,
+    no_browser: bool,
+    exposed: bool,
+) -> None:
+    """Serve as the one app of the data folder, or hand TARGET to the running one."""
+    data_dir = app_settings.data_dir_path
+    holder = _lock_or_running_app(data_dir)
+    if isinstance(holder, RunningApp):
+        given = click.get_current_context().get_parameter_source
+        _hand_over(
+            data_dir,
+            holder,
+            target,
+            cwd_gone=cwd_gone,
+            assume_yes=assume_yes,
+            no_browser=no_browser,
+            own_settings=any(
+                given(name) is ParameterSource.COMMANDLINE
+                for name in ("host", "port", "reload")
+            ),
+        )
+        return
+
+    # So that a terminated app cleans up too, uvicorn raises the signal again.
+    previous = signal.signal(signal.SIGTERM, _exit_on_signal)
+    sockets: list[socket.socket] = []
+    try:
+        local_instance.clear(data_dir)
+        # Bound before anything says where the app is, so that whatever answers
+        # there is this start.
+        sockets = _bind(host, port)
+        page = _start_page(target, cwd_gone=cwd_gone, assume_yes=assume_yes, new=True)
         if exposed:
             click.echo(UNSAFE_NETWORK_WARNING, err=True)
-        if host in WILDCARD_BINDS:
-            url = f"http://localhost:{port}/"
-    click.echo(f"   App: {url}")
-    click.echo(f"   API docs: {url}docs")
-    click.echo(f"\n   Database: {_redact_url(app_settings.infra.database_url)}")
+        url = _local_url(host, port)
+        # Written here, so that every reload child reads the same token.
+        link = open_url(url, page, write_token(data_dir))
+        local_instance.publish(data_dir, RunningApp(version=VERSION, url=url))
+        _echo_addresses(link, url, app_settings.infra.database_url)
+        if not no_browser:
+            # Daemon, so a failed start does not leave the waiter hanging.
+            opener = threading.Thread(
+                target=_open_when_ready, args=[url, data_dir, page], daemon=True
+            )
+            opener.start()
+        # Held past uvicorn's close, so the port stays taken until the token is gone.
+        _run_uvicorn(
+            APP_FACTORY,
+            sockets=[sock.dup() for sock in sockets],
+            **_uvicorn_options(host, port, reload=reload),
+        )
+    finally:
+        local_instance.clear(data_dir)
+        for sock in sockets:
+            sock.close()
+        signal.signal(signal.SIGTERM, previous)
+        holder.release()
 
-    if not public and not no_browser:
-        # Daemon, so a failed start does not leave the waiter hanging.
-        opener = threading.Thread(target=_open_when_ready, args=[url], daemon=True)
-        opener.start()
 
+def _lock_or_running_app(data_dir: Path) -> "InstanceLock | RunningApp":
+    """Take the data folder's lock, or wait for the app that holds it to answer."""
+    from pypsa_app.backend.errors import DomainError  # noqa: PLC0415
+
+    deadline = time.monotonic() + HANDOVER_TIMEOUT
+    while True:
+        try:
+            lock = local_instance.acquire(data_dir)
+        except DomainError as exc:
+            raise click.ClickException(exc.detail) from exc
+        except OSError as exc:
+            raise click.ClickException(str(exc)) from exc
+        if lock is not None:
+            return lock
+        app = local_instance.running_app(data_dir)
+        # Read again after the answer, as a new holder first removes an old file.
+        if app and _answers(app.url) and local_instance.running_app(data_dir) == app:
+            return app
+        if time.monotonic() >= deadline:
+            msg = (
+                f"Another pypsa-app holds the data folder {data_dir} "
+                "but does not answer."
+            )
+            raise click.ClickException(msg)
+        time.sleep(BROWSER_POLL_SECONDS)
+
+
+def _hand_over(
+    data_dir: Path,
+    app: RunningApp,
+    target: Path | None,
+    *,
+    cwd_gone: bool,
+    assume_yes: bool,
+    no_browser: bool,
+    own_settings: bool,
+) -> None:
+    """Register TARGET and open its page in the running app, which is left alone."""
+    if app.version != VERSION:
+        msg = (
+            f"pypsa-app {app.version} runs on this data folder, this is {VERSION}. "
+            "Stop it first."
+        )
+        raise click.ClickException(msg)
+    page = _start_page(target, cwd_gone=cwd_gone, assume_yes=assume_yes, new=False)
+    token = local_instance.read_token(data_dir)
+    if token is None:
+        msg = "The running pypsa-app has stopped, start it again."
+        raise click.ClickException(msg)
+    click.echo(f"   App: {open_url(app.url, page, token)}")
+    if own_settings:
+        click.echo(
+            "   The running app keeps its own settings, "
+            "--host, --port and --reload have no effect."
+        )
+    if not no_browser:
+        webbrowser.open(write_link_page(data_dir, app.url, page))
+
+
+def _start_page(
+    target: Path | None, *, cwd_gone: bool, assume_yes: bool, new: bool
+) -> str:
+    if cwd_gone and target is None:
+        return "/projects"
+    return _open_target(target, assume_yes=assume_yes, migrate=new)
+
+
+def _local_url(host: str, port: int) -> str:
+    """Return the URL under which this computer reaches an app bound to `host`."""
+    host = WILDCARD_URL_HOSTS.get(host, host)
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    return f"http://{host}:{port}/"
+
+
+def _bind(host: str, port: int) -> list[socket.socket]:
+    """Listen on every address of `host`, as asyncio would."""
+    sockets: list[socket.socket] = []
+    try:
+        found = socket.getaddrinfo(
+            host.strip("[]") or None,
+            port,
+            type=socket.SOCK_STREAM,
+            flags=socket.AI_PASSIVE,
+        )
+        unavailable = OSError(errno.EADDRNOTAVAIL, os.strerror(errno.EADDRNOTAVAIL))
+        for family, kind, proto, _, address in dict.fromkeys(found):
+            try:
+                sock = socket.socket(family, kind, proto)
+            except OSError as exc:
+                unavailable = exc  # No IPv6 here, say.
+                continue
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                if family == socket.AF_INET6:
+                    sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                sock.bind(address)
+                sock.listen()
+            except OSError as exc:
+                sock.close()
+                if exc.errno != errno.EADDRNOTAVAIL:
+                    raise
+                unavailable = exc
+            else:
+                sockets.append(sock)
+        if not sockets:
+            raise unavailable
+    except OSError as exc:
+        for sock in sockets:
+            sock.close()
+        msg = (
+            f"Cannot listen on {host} port {port}: {exc.strerror}. "
+            "Stop the program that holds it, or pass --port."
+        )
+        raise click.ClickException(msg) from exc
+    return sockets
+
+
+def _uvicorn_options(host: str, port: int, *, reload: bool) -> dict[str, typing.Any]:
     # Watch only the source tree: workflow checkouts under the data dir carry
     # their own .py files, and an edit there must not restart the server.
-    uvicorn.run(
-        "pypsa_app.backend.main:create_app",
-        factory=True,
-        host=host,
-        port=port,
-        reload=reload,
-        reload_dirs=[str(SOURCE_ROOT)] if reload else None,
-    )
+    return {
+        "factory": True,
+        "host": host,
+        "port": port,
+        "reload": reload,
+        "reload_dirs": [str(SOURCE_ROOT)] if reload else None,
+    }
 
 
-def _open_when_ready(url: str) -> None:
-    """Open the browser once the server answers, or after a timeout."""
-    import time  # noqa: PLC0415
+def _run_uvicorn(
+    app: str, *, sockets: list[socket.socket] | None = None, **options: typing.Any
+) -> None:
+    """`uvicorn.run`, which cannot take sockets that are bound already."""
+    if sockets is None:
+        uvicorn.run(app, **options)
+        return
+    config = uvicorn.Config(app, workers=1, **options)
+    server = uvicorn.Server(config)
+    try:
+        if config.should_reload:
+            ChangeReload(config, target=server.run, sockets=sockets).run()
+        else:
+            server.run(sockets=sockets)
+    except KeyboardInterrupt:
+        pass
+    if not server.started and not config.should_reload:
+        sys.exit(3)  # uvicorn's status for a failed startup
 
+
+def _exit_on_signal(signum: int, _frame: object) -> None:
+    sys.exit(128 + signum)
+
+
+def _echo_addresses(link: str, url: str, database_url: str) -> None:
+    click.echo(f"   App: {link}")
+    click.echo(f"   API docs: {url}docs")
+    click.echo(f"\n   Database: {_redact_url(database_url)}")
+
+
+def _answers(url: str) -> bool:
+    try:
+        _DIRECT.open(f"{url}health", timeout=1).close()
+    except urllib.error.HTTPError:
+        return True  # An unhealthy app answers too.
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+    return True
+
+
+def _open_when_ready(url: str, data_dir: Path, page: str) -> None:
+    """Open the browser at `page` once the server answers, or after a timeout.
+
+    It gets a private page that leads there, as other accounts can read a
+    command line.
+    """
     deadline = time.monotonic() + BROWSER_READY_TIMEOUT
-    while time.monotonic() < deadline:
-        try:
-            urllib.request.urlopen(url, timeout=1).close()  # noqa: S310 fixed localhost url
-            break
-        except (urllib.error.URLError, OSError):
-            time.sleep(BROWSER_POLL_SECONDS)
-    webbrowser.open(url)
+    while time.monotonic() < deadline and not _answers(url):
+        time.sleep(BROWSER_POLL_SECONDS)
+    webbrowser.open(write_link_page(data_dir, url, page))
 
 
-def _register(target: Path) -> None:
-    """Adopt ``target`` before the server starts, or exit saying why not.
+def _leave_deleted_folder(target: Path | None, data_dir: Path | None) -> bool:
+    """Move to the home folder if the current one is gone, True if it was.
+
+    A relative path would then mean another place, so it is a usage error.
+    """
+    try:
+        Path.cwd()
+    except FileNotFoundError as exc:
+        msg = "the current folder no longer exists"
+        given = (path.expanduser() for path in (target, data_dir) if path is not None)
+        if not all(path.is_absolute() for path in given):
+            raise click.UsageError(msg) from exc
+        click.echo(f"   {msg}")
+        os.chdir(Path.home())
+        return True
+    return False
+
+
+def _open_target(target: Path | None, *, assume_yes: bool, migrate: bool) -> str:
+    """Open the database and return the page to open.
+
+    `migrate` is for the start that becomes the app, never for a second one.
 
     Imports are local so `--version` and `--info` never pay for them.
     """
     from pypsa_app.backend.auth.authenticate import ensure_system_user  # noqa: PLC0415
     from pypsa_app.backend.database import new_session  # noqa: PLC0415
-    from pypsa_app.backend.errors import (  # noqa: PLC0415
-        ForbiddenError,
-        NotFoundError,
-        UnprocessableError,
-    )
     from pypsa_app.backend.migrations import prepare_database  # noqa: PLC0415
     from pypsa_app.backend.observability.bootstrap import bootstrap  # noqa: PLC0415
-    from pypsa_app.backend.services.projects import local  # noqa: PLC0415
     from pypsa_app.backend.settings import settings  # noqa: PLC0415
+
+    bootstrap(settings)
+    # A drifted database is refused before the CLI writes a project or network
+    # row into it.
+    if migrate:
+        prepare_database()
+    with new_session() as db:
+        user = ensure_system_user(db)
+        return _choose_page(db, target, user, assume_yes=assume_yes)
+
+
+def _choose_page(
+    db: "Session", target: Path | None, user: "User", *, assume_yes: bool
+) -> str:
+    """Open `target`, or the current folder without one, and return its page.
+
+    A folder that is not made a project leads to the project list. A refused
+    `target` is a usage error.
+    """
+    from pypsa_app.backend.errors import DomainError  # noqa: PLC0415
+    from pypsa_app.backend.services.projects import local  # noqa: PLC0415
+    from pypsa_app.backend.workdir.folders import is_folder  # noqa: PLC0415
     from pypsa_app.backend.workdir.record import (  # noqa: PLC0415
         ACCEPTED_SOURCE_SUFFIXES,
         SUPPORTED_SOURCE_SUFFIXES,
     )
 
-    bootstrap(settings)
-    if not target.is_dir() and target.suffix.lower() not in SUPPORTED_SOURCE_SUFFIXES:
-        msg = (
-            f"TARGET must be a directory or one of {ACCEPTED_SOURCE_SUFFIXES}: {target}"
+    project_list = "/projects"
+    path = Path.cwd() if target is None else target.expanduser().resolve()
+
+    try:
+        network = (
+            target is not None
+            and not is_folder(path)
+            and path.suffix.lower() in SUPPORTED_SOURCE_SUFFIXES
         )
-        raise click.UsageError(msg)
+        if network:
+            project = local.open_network_file(db, path, user)
+        else:
+            if os.path.exists(path) and not is_folder(path):  # noqa: PTH110 no PermissionError
+                msg = (
+                    "TARGET must be a directory or one of "
+                    f"{ACCEPTED_SOURCE_SUFFIXES}: {path}"
+                )
+                raise click.UsageError(msg)
+            opening = local.inspect_folder(db, path)
+            if opening.reason is not None:
+                if target is not None:
+                    raise click.UsageError(opening.reason)
+                click.echo(f"   {opening.reason}")
+                return project_list
+            if opening.kind == "plain" and not _accepts_plain(
+                opening, assume_yes=assume_yes
+            ):
+                return project_list
+            project = local.register_project_dir(db, opening.path, user)
+    except DomainError as exc:
+        raise click.ClickException(exc.detail) from exc
+    except OSError as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"   Project: {project.name} ({path})")
+    return f"/projects/{project.id}"
 
-    # A drifted database is refused before the CLI writes a project or network
-    # row into it.
-    prepare_database()
 
-    with new_session() as db:
-        user = ensure_system_user(db)
-        try:
-            if target.is_dir():
-                project = local.register_project_dir(db, target, user)
-                click.echo(f"   Project: {project.name} ({target})")
-            else:
-                project = local.open_network_file(db, target, user)
-                click.echo(f"   Project: {project.name} ({target})")
-        except (ForbiddenError, NotFoundError, UnprocessableError) as exc:
-            raise click.ClickException(str(exc)) from exc
+def _accepts_plain(opening: "FolderOpening", *, assume_yes: bool) -> bool:
+    """Say what a folder without git lacks, and whether to make it a project."""
+    click.echo(
+        f"   {opening.path.name} has no git. Viewing networks and chat work, "
+        "runs, diffs and undo need git."
+    )
+    if opening.inside_repository:
+        click.echo("   For runs, open the root of the git repository around it.")
+    if assume_yes:
+        return True
+    if sys.stdin is None or not sys.stdin.isatty():
+        command = ["pypsa-app", str(opening.path), "--yes"]
+        if data_dir := os.environ.get("PYPSA_APP_APP_DATA_DIR"):
+            command += ["--data-dir", data_dir]
+        if env_file := os.environ.get("PYPSA_APP_ENV_FILE"):
+            command += ["--env-file", env_file]
+        click.echo(f"   To open it as a project, run: {shlex.join(command)}")
+        return False
+    return click.confirm("Open this folder as a project?", default=False)
 
 
 @main.group()

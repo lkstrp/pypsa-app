@@ -171,7 +171,7 @@ def test_sync_backends_second_sync_of_local_spec_reuses_the_row(db: Session) -> 
 def test_compute_backend_for_local_returns_the_local_adapter() -> None:
     row = ComputeBackendRow(name="local", type="local", is_active=True)
 
-    assert isinstance(compute_backend_for(row), ComputeAdapter)
+    assert isinstance(compute_backend_for(row, uuid.uuid4()), ComputeAdapter)
 
 
 def test_compute_backend_for_slurm_ssh_raises_unavailable_when_not_declared(
@@ -184,7 +184,7 @@ def test_compute_backend_for_slurm_ssh_raises_unavailable_when_not_declared(
     row = ComputeBackendRow(name="cluster", type="slurm-ssh", is_active=True)
 
     with pytest.raises(UnavailableError) as exc_info:
-        compute_backend_for(row)
+        compute_backend_for(row, uuid.uuid4())
 
     assert "cluster" in exc_info.value.detail
 
@@ -204,7 +204,7 @@ backends:
 """)
     row = ComputeBackendRow(name="cluster", type="slurm-ssh", is_active=True)
 
-    backend = compute_backend_for(row)
+    backend = compute_backend_for(row, uuid.uuid4())
 
     assert isinstance(backend, ComputeAdapter)
 
@@ -240,7 +240,7 @@ def test_load_configured_backends_retires_an_entry_removed_from_the_file(
     cluster = next(r for r in rows if r.name == "cluster")
     assert cluster.is_active is False
     with pytest.raises(UnavailableError, match="inactive"):
-        resolve_backend(cluster)
+        resolve_backend(cluster, uuid.uuid4())
 
 
 def test_load_configured_backends_fails_on_an_explicit_missing_file(

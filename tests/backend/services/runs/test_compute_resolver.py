@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 
 from pypsa_app.backend import process_state
@@ -18,7 +20,10 @@ def _row() -> ComputeBackendRow:
 def test_resolve_backend_returns_the_installed_fake_for_any_row() -> None:
     fake = install_fake_backend(FakeComputeBackend())
 
-    assert resolve.resolve_backend(_row()) is fake
+    project_id = uuid.uuid4()
+
+    assert resolve.resolve_backend(_row(), project_id) is fake
+    assert fake.resolved_for == [project_id]
 
 
 def test_reset_restores_compute_backend_for() -> None:
@@ -34,5 +39,5 @@ def test_resolve_backend_refuses_an_inactive_row_unless_asked() -> None:
     row = ComputeBackendRow(name="x", type="local", is_active=False)
 
     with pytest.raises(UnavailableError, match="inactive"):
-        resolve.resolve_backend(row)
-    assert resolve.resolve_backend(row, include_inactive=True) is fake
+        resolve.resolve_backend(row, uuid.uuid4())
+    assert resolve.resolve_backend(row, uuid.uuid4(), include_inactive=True) is fake

@@ -11,9 +11,19 @@ import pytest
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import Project
+from pypsa_app.backend.workdir import git as workdir_git
 from pypsa_app.backend.workdir import history
 from pypsa_app.backend.workdir.git import restore_paths
-from tests.support.git import checkout_state, clone_seeded, git
+from tests.support.git import (
+    add_worktree,
+    block_app_ref,
+    checkout_state,
+    clone_seeded,
+    git,
+    history_ref_of,
+    parents_of,
+    user_commit,
+)
 from tests.support.settings import settings_override
 
 if TYPE_CHECKING:
@@ -184,13 +194,15 @@ def test_a_registered_folder_moves_the_app_ref_alone(
     (wd / "config.yaml").write_text("scenario: low\n")
     second = _commit(project)
 
-    assert history.history_ref(project) == "refs/pypsa-app/history"
+    ref = history_ref_of(project.id)
+    assert history.history_ref(project) == ref
+    assert history.seen_head_ref(project) == ref.removesuffix("history") + "head"
     assert (wd / ".git" / "index").read_bytes() == index
     assert git("for-each-ref", "refs/heads", cwd=wd) == heads
     assert git("symbolic-ref", "HEAD", cwd=wd) == "refs/heads/main"
     assert git("rev-parse", "HEAD", cwd=wd) == base
     assert history.tip(project) == second
-    assert git("rev-parse", "refs/pypsa-app/history", cwd=wd) == second
+    assert git("rev-parse", ref, cwd=wd) == second
     assert git("log", "--format=%H", str(second), cwd=wd).split() == [
         second,
         first,
@@ -208,6 +220,196 @@ def test_a_users_own_commit_shows_as_a_change_against_the_app_ref(
     git("commit", "-am", "my own work", cwd=wd)
 
     assert history.pending_paths(project) == {"notes.md"}
+
+
+def _see(project: Project) -> None:
+    head = history.outside_head(project)
+    assert head is not None
+    history.commit_outside(project, head, keep=set(), author=ADA)
+
+
+def _changed(wd: Path, commit: str) -> list[str]:
+    diff = ("diff", "--name-status", "--no-renames", f"{commit}^1", commit)
+    return git(*diff, cwd=wd).splitlines()
+
+
+def test_the_first_sight_of_a_head_only_records_it(
+    registered: tuple[Project, Path],
+) -> None:
+    project, wd = registered
+    base = git("rev-parse", "HEAD", cwd=wd)
+
+    assert history.outside_head(project) == base
+    _see(project)
+
+    assert history.outside_head(project) is None
+    assert history.tip(project) == base
+    assert git("rev-parse", history.seen_head_ref(project), cwd=wd) == base
+    assert git("for-each-ref", history_ref_of(project.id), cwd=wd) == ""
+
+
+def test_without_an_app_commit_the_seen_head_is_the_tip(
+    registered: tuple[Project, Path],
+) -> None:
+    project, wd = registered
+    base = git("rev-parse", "HEAD", cwd=wd)
+    _see(project)
+    (wd / "config.yaml").write_text("scenario: mine\n")
+    mine = user_commit(wd)
+
+    assert history.tip(project) == base
+    _see(project)
+
+    tip = str(history.tip(project))
+    assert parents_of(wd, tip) == [base, mine]
+    assert git("log", "-1", "--format=%an|%s|%(trailers)", tip, cwd=wd) == (
+        "Ada|Outside change|"
+    )
+    assert _changed(wd, tip) == ["M\tconfig.yaml"]
+    assert history.pending_paths(project) == set()
+
+
+def test_an_outside_commit_takes_deletions_renames_and_modes(
+    registered: tuple[Project, Path],
+) -> None:
+    project, wd = registered
+    _see(project)
+    git("mv", "notes.md", "renamed.md", cwd=wd)
+    git("rm", "-q", "config.yaml", cwd=wd)
+    (wd / "Snakefile").chmod(0o755)
+    (wd / "results").mkdir()
+    (wd / "results" / "kept.csv").write_text("1\n")
+    git("add", "-f", "results/kept.csv", cwd=wd)
+    user_commit(wd)
+    before = checkout_state(wd)
+
+    _see(project)
+
+    tip = str(history.tip(project))
+    assert _changed(wd, tip) == [
+        "M\tSnakefile",
+        "D\tconfig.yaml",
+        "D\tnotes.md",
+        "A\trenamed.md",
+        "A\tresults/kept.csv",
+    ]
+    assert git("ls-tree", tip, "Snakefile", cwd=wd).startswith("100755")
+    assert history.pending_paths(project) == set()
+    assert checkout_state(wd) == before
+
+
+def test_an_outside_commit_leaves_edits_and_kept_paths_pending(
+    registered: tuple[Project, Path],
+) -> None:
+    project, wd = registered
+    _see(project)
+    (wd / "config.yaml").write_text("committed\n")
+    (wd / "notes.md").write_text("by the app\n")
+    user_commit(wd)
+    (wd / "Snakefile").write_text("uncommitted\n")
+
+    head = history.outside_head(project)
+    assert head is not None
+    history.commit_outside(project, head, keep={"notes.md"}, author=ADA)
+
+    assert _changed(wd, str(history.tip(project))) == ["M\tconfig.yaml"]
+    assert history.pending_paths(project) == {"Snakefile", "notes.md"}
+
+
+def test_an_outside_commit_takes_what_a_sparse_checkout_left_out(
+    registered: tuple[Project, Path],
+) -> None:
+    project, wd = registered
+    (wd / "b").mkdir()
+    (wd / "b" / "x.txt").write_text("old")
+    git("add", "b", cwd=wd)
+    git("commit", "-m", "old", cwd=wd)
+    old = git("rev-parse", "HEAD", cwd=wd)
+    (wd / "b" / "x.txt").write_text("new")
+    git("commit", "-am", "new", cwd=wd)
+    new = git("rev-parse", "HEAD", cwd=wd)
+    git("checkout", "-q", old, cwd=wd)
+    git("sparse-checkout", "set", "a", cwd=wd)
+    _see(project)
+    git("checkout", "-q", new, cwd=wd)
+    assert not (wd / "b").exists()
+
+    _see(project)
+
+    assert _changed(wd, str(history.tip(project))) == ["M\tb/x.txt"]
+    assert history.pending_paths(project) == set()
+
+
+def test_an_outside_commit_takes_submodule_pins(
+    registered: tuple[Project, Path],
+) -> None:
+    project, wd = registered
+    (wd / "mod").mkdir()
+    for pin in ("a" * 40, "b" * 40):
+        git("update-index", "--add", "--cacheinfo", f"160000,{pin},mod", cwd=wd)
+        git("commit", "-m", "pin", cwd=wd)
+        _see(project)
+
+    tip = str(history.tip(project))
+    assert _changed(wd, tip) == ["M\tmod"]
+    assert git("rev-parse", f"{tip}:mod", cwd=wd) == "b" * 40
+    assert history.pending_paths(project) == set()
+
+
+def test_a_head_move_without_file_changes_still_gets_a_commit(
+    registered: tuple[Project, Path],
+) -> None:
+    project, wd = registered
+    base = git("rev-parse", "HEAD", cwd=wd)
+    _see(project)
+    git("commit", "--allow-empty", "-m", "empty", cwd=wd)
+    mine = git("rev-parse", "HEAD", cwd=wd)
+
+    _see(project)
+
+    assert parents_of(wd, str(history.tip(project))) == [base, mine]
+
+
+def test_a_linked_worktree_has_its_own_outside_changes(
+    registered: tuple[Project, Path], tmp_path: Path
+) -> None:
+    project, wd = registered
+    linked = add_worktree(wd, tmp_path / "linked")
+    other = Project(id=uuid.UUID(int=8), name="Linked", path=str(linked))
+    _see(project)
+    _see(other)
+    (linked / "config.yaml").write_text("linked\n")
+    mine = user_commit(linked)
+
+    assert history.outside_head(project) is None
+    _see(other)
+
+    assert parents_of(wd, str(history.tip(other)))[1] == mine
+    assert history.tip(project) == git("rev-parse", "HEAD", cwd=wd)
+
+
+def test_an_app_owned_project_has_no_outside_head(
+    owned: tuple[Project, Path],
+) -> None:
+    project, _wd = owned
+
+    assert history.outside_head(project) is None
+
+
+def test_a_ref_that_keeps_failing_refuses_the_outside_commit(
+    registered: tuple[Project, Path],
+) -> None:
+    project, wd = registered
+    _see(project)
+    git("commit", "--allow-empty", "-m", "empty", cwd=wd)
+    block_app_ref(wd, project.id)
+    head = history.outside_head(project)
+    assert head is not None
+
+    with pytest.raises(UnprocessableError) as refused:
+        history.commit_outside(project, head, keep=set(), author=ADA)
+
+    assert str(wd) not in str(refused.value.detail)
 
 
 def test_turn_diff_skips_commits_in_between(owned: tuple[Project, Path]) -> None:
@@ -490,9 +692,10 @@ def test_adopting_a_copy_keeps_a_branch_the_history_left(
     git("commit", "--allow-empty", "-m", "on the branch", cwd=wd)
     kept = git("rev-parse", "HEAD", cwd=wd)
     other = git("commit-tree", "main^{tree}", "-p", "main", "-m", "app", cwd=wd)
-    git("update-ref", "refs/pypsa-app/history", other, cwd=wd)
+    source = Project(id=uuid.UUID(int=9), path=str(wd))
+    git("update-ref", history_ref_of(source.id), other, cwd=wd)
 
-    history.adopt_copy(project)
+    history.adopt_copy(project, source)
 
     assert git("rev-parse", "pypsa-app/my-study-2030", cwd=wd) == kept
     head = git("symbolic-ref", "--short", "HEAD", cwd=wd)
@@ -762,3 +965,68 @@ def test_a_pack_that_lacks_objects_is_refused_without_gits_words(
 
     assert refused.value.detail == "The project's history could not be packed"
     assert blob in caplog.text
+
+
+def test_two_worktrees_of_one_repository_keep_separate_histories(
+    registered: tuple[Project, Path], tmp_path: Path
+) -> None:
+    project, wd = registered
+    project.path = str(wd)
+    other_wd = add_worktree(wd, tmp_path / "other")
+    other = Project(id=uuid.UUID(int=8), name="other", path=str(other_wd))
+    assert history.seen_head_ref(Project(id=uuid.UUID(int=1))) is None
+
+    (wd / "config.yaml").write_text("scenario: high\n")
+    first = _commit(project)
+    (other_wd / "config.yaml").write_text("scenario: low\n")
+    second = _commit(other)
+
+    assert history.tip(project) == first
+    assert history.tip(other) == second
+    assert git("rev-parse", f"{second}^", cwd=wd) != first
+
+    history.drop_refs(other)
+
+    assert git("for-each-ref", "--format=%(refname)", "refs/pypsa-app/", cwd=wd) == (
+        history_ref_of(project.id)
+    )
+
+
+def test_the_log_leaves_out_what_is_behind_a_merge(
+    registered: tuple[Project, Path],
+) -> None:
+    project, wd = registered
+    turn = uuid.uuid4()
+    base = git("rev-parse", "HEAD", cwd=wd)
+    tree = git("rev-parse", "HEAD^{tree}", cwd=wd)
+    theirs = git(
+        "commit-tree", tree, "-p", base, "-m", f"theirs\n\nTurn: {turn}", cwd=wd
+    )
+
+    merge = workdir_git.commit_tree(
+        project,
+        tree,
+        [base, theirs],
+        f"merge\n\nTurn: {turn}\n",
+        ("Ada", "ada@example.org"),
+    )
+    git("update-ref", history_ref_of(project.id), merge, cwd=wd)
+
+    assert git("log", "-1", "--format=%P", merge, cwd=wd) == f"{base} {theirs}"
+    assert history.turn_commits(project, [turn]) == [merge]
+
+
+def test_refs_move_together_or_not_at_all(registered: tuple[Project, Path]) -> None:
+    project, wd = registered
+    head = git("rev-parse", "HEAD", cwd=wd)
+    other = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "x", cwd=wd)
+    first, second = "refs/pypsa-app/a", "refs/pypsa-app/b"
+
+    with pytest.raises(UnprocessableError):
+        workdir_git.update_refs(project, [(first, head, ""), (second, head, other)])
+    assert git("for-each-ref", "refs/pypsa-app/", cwd=wd) == ""
+
+    workdir_git.update_refs(project, [(first, head, ""), (second, head, "")])
+    workdir_git.update_refs(project, [(first, other, head), (second, other, head)])
+
+    assert git("rev-parse", first, second, cwd=wd).split() == [other, other]

@@ -27,7 +27,7 @@ bare `git diff` show none of the run's edits. The run used the commit `git_sha`
 from `get_run_status`: `git log <git_sha>` lists the edits on top of the
 workflow's own commits, and `git show` or `git diff` between two of them shows
 what changed. In a project that is the user's own checkout, the edits are on
-`refs/pypsa-app/history`, not on HEAD. Never touch `.pypsa-app/`, and never
+`refs/pypsa-app/projects/<project id>/history`, not on HEAD, the id being the one in `.pypsa-app/project.json`. Never touch `.pypsa-app/`, and never
 edit anything under `runs/<run id>/`, the record of what a run used.
 
 Propose the smallest config change that removes the cause. Apply it with

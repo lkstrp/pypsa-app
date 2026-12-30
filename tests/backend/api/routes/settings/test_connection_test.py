@@ -350,7 +350,8 @@ def test_router_present_in_server_mode() -> None:
             mode="server",
             **BUCKET_SETTINGS,
             infra={"database_url": POSTGRES_URL, "redis_url": REDIS_URL},
-        )
+        ),
+        require_local_token=False,
     )
 
     assert f"{API}/settings/agent-llm" in set(app.openapi()["paths"])

@@ -59,6 +59,14 @@ beforeEach(() => {
 })
 
 describe("AuthProvider mode", () => {
+  it("shows how to open a local app instead of any page without its token", async () => {
+    http.route("/api/v1/version/", { detail: "Open the link", code: "local_token_required" }, 401)
+    renderApp(<Probe />, { stub: http })
+    expect(await screen.findByText("This app was opened without its link.")).toBeDefined()
+    expect(screen.getByText("Open the link that pypsa-app printed in the terminal.")).toBeDefined()
+    expect(screen.queryByTestId("mode")).toBeNull()
+  })
+
   it("treats disabled auth as authenticated with no user and never reads /auth/me", async () => {
     http.route(
       "/api/v1/version/",
