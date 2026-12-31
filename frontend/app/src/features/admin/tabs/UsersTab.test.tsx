@@ -28,6 +28,7 @@ const user = (status: "pending" | "active" | "disabled", role: "admin" | "member
   created_at: "2026-01-01T00:00:00Z",
   last_login: null,
   balance: -1_500_000,
+  no_limit: false,
 })
 
 const setup = (
@@ -153,5 +154,17 @@ describe("UsersTab", () => {
     expect(screen.getByText("-1.50 EUR")).toHaveClass("text-destructive")
     await openMenu()
     expect(await screen.findByRole("menuitem", { name: /wallet/i })).toBeInTheDocument()
+  })
+
+  it("shows No limit in place of that user's balance", async () => {
+    routeAuth(http, { version: { billing: true } })
+    const row = user("active")
+    http.route("/api/v1/admin/users", {
+      data: [row, { ...row, id: "u2", username: "bart", no_limit: true }],
+      meta: { count: 2, limit: 200, offset: 0, total: 2 },
+    })
+    renderApp(usersTab, { stub: http })
+    expect(await screen.findByText("No limit")).toHaveClass("text-muted-foreground")
+    expect(screen.getAllByText("-1.50 EUR")).toHaveLength(1)
   })
 })
