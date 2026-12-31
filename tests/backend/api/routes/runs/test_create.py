@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend.bucket.client import BucketUnavailableError
 from pypsa_app.backend.database import new_session
+from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     ComputeBackendRow,
@@ -346,7 +347,7 @@ def test_create_accepts_a_cold_workdir_that_has_a_snapshot(
     ensured: list[uuid.UUID] = []
     holder: list[Project] = []
 
-    def restore(project_id: uuid.UUID) -> None:
+    def restore(project_id: uuid.UUID, **_kw: object) -> None:
         ensured.append(project_id)
         mark_checkout(project_dir(holder[0]))
 
@@ -367,7 +368,8 @@ def test_create_refuses_when_ensure_current_leaves_the_workdir_cold(
 ) -> None:
     """ensure_current may return without restoring, e.g. while another run is live."""
     monkeypatch.setattr(
-        "pypsa_app.backend.services.runs.dispatch.ensure_current", lambda _id: None
+        "pypsa_app.backend.services.runs.dispatch.ensure_current",
+        lambda _id, **_kw: None,
     )
     project, client = _cold_editor_post(app, db, tmp_path)
 
@@ -377,11 +379,31 @@ def test_create_refuses_when_ensure_current_leaves_the_workdir_cold(
     assert res.json()["code"] == "workflow_not_ready"
 
 
+@pytest.mark.parametrize(
+    ("error", "shown"),
+    [
+        pytest.param(
+            BucketUnavailableError("bucket down"),
+            "The project's workdir could not be restored, try again shortly.",
+            id="bucket-down",
+        ),
+        pytest.param(
+            UnavailableError("the files are being published"),
+            "the files are being published",
+            id="lock-held",
+        ),
+    ],
+)
 def test_create_answers_503_when_the_workdir_cannot_be_restored(
-    app: FastAPI, db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    app: FastAPI,
+    db: Session,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    shown: str,
 ) -> None:
-    def fail(_id: uuid.UUID) -> None:
-        raise BucketUnavailableError("bucket down")
+    def fail(_id: uuid.UUID, **_kw: object) -> None:
+        raise error
 
     monkeypatch.setattr("pypsa_app.backend.services.runs.dispatch.ensure_current", fail)
     project, client = _cold_editor_post(app, db, tmp_path)
@@ -389,6 +411,7 @@ def test_create_answers_503_when_the_workdir_cannot_be_restored(
     res = client.post("/runs/", headers=JSON, json={"project_id": str(project.id)})
 
     assert res.status_code == 503, res.text
+    assert res.json()["detail"] == shown
 
 
 def test_create_refuses_a_cold_workdir_without_a_snapshot(

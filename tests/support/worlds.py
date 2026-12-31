@@ -10,6 +10,7 @@ import os
 import shutil
 import threading
 from collections.abc import Iterator
+from contextlib import contextmanager
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
@@ -207,6 +208,33 @@ def install_engine(
     engine = build_engine(url)
     database.engine.install(engine)
     return engine
+
+
+@contextmanager
+def single_connection(engine: Engine) -> Iterator[Engine]:
+    """Install a pool of one connection on `engine`'s database as the process's.
+
+    Whoever holds the connection starves everyone else, who fail after 5 seconds.
+    Commit any session of the old engine first.
+    """
+    sqlite = engine.dialect.name == "sqlite"
+    single = sa.create_engine(
+        engine.url,
+        poolclass=sa.QueuePool,
+        pool_size=1,
+        max_overflow=0,
+        pool_timeout=5,
+        connect_args={"check_same_thread": False} if sqlite else {},
+    )
+    database.engine.install(single)
+    # The factory binds its engine when built.
+    database.session_factory.reset()
+    try:
+        yield single
+    finally:
+        single.dispose()
+        database.engine.install(engine)
+        database.session_factory.reset()
 
 
 @pytest.fixture

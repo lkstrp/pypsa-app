@@ -95,8 +95,9 @@ async def record_leftovers(db: Session, access: Access, session: AgentSession) -
     # Both the restore of a cold workdir and the history lock need it closed.
     db.commit()
     try:
-        # A cold workdir would read as every file deleted.
-        await ensure_workdir(db, project)
+        # A cold workdir would read as every file deleted. No later call retries, so
+        # the wait for its lock has no limit.
+        await ensure_workdir(db, project, wait=None)
         db.commit()
         edits = await run_in_threadpool(_locked_edits, project.id)
         if edits is None:

@@ -99,7 +99,7 @@ def publish_template(model_id: str) -> WorkflowTemplate | None:
         raise ConflictError(msg)
 
     template = _insert(model_id, commit, pinned_ref)
-    with workdir_lock(template.project_id):
+    with workdir_lock(template.project_id, wait=None):
         with new_session() as db:
             current = _find(db, model_id, commit)
             if current is not None and current.version is not None:
