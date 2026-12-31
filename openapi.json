@@ -280,17 +280,6 @@
       "title": "By Meter",
       "type": "object"
      },
-     "hard_limit": {
-      "anyOf": [
-       {
-        "type": "boolean"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Hard Limit"
-     },
      "monthly_credit": {
       "anyOf": [
        {
@@ -301,6 +290,10 @@
        }
       ],
       "title": "Monthly Credit"
+     },
+     "no_limit": {
+      "title": "No Limit",
+      "type": "boolean"
      },
      "total": {
       "title": "Total",
@@ -321,7 +314,7 @@
      "username",
      "balance",
      "monthly_credit",
-     "hard_limit",
+     "no_limit",
      "by_meter",
      "total"
     ],
@@ -8715,17 +8708,6 @@
       "title": "Gating",
       "type": "boolean"
      },
-     "hard_limit": {
-      "anyOf": [
-       {
-        "type": "boolean"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Hard Limit"
-     },
      "monthly_credit": {
       "anyOf": [
        {
@@ -8748,6 +8730,17 @@
        }
       ],
       "title": "Next Top Up"
+     },
+     "no_limit": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "No Limit"
      }
     },
     "required": [
@@ -15974,6 +15967,11 @@
       ],
       "title": "Last Login"
      },
+     "no_limit": {
+      "default": false,
+      "title": "No Limit",
+      "type": "boolean"
+     },
      "role": {
       "title": "Role",
       "type": "string"
@@ -16325,14 +16323,6 @@
       "title": "Currency",
       "type": "string"
      },
-     "hard_limit": {
-      "title": "Hard Limit",
-      "type": "boolean"
-     },
-     "holder_kind": {
-      "title": "Holder Kind",
-      "type": "string"
-     },
      "monthly_credit": {
       "anyOf": [
        {
@@ -16344,6 +16334,10 @@
       ],
       "title": "Monthly Credit"
      },
+     "no_limit": {
+      "title": "No Limit",
+      "type": "boolean"
+     },
      "user_id": {
       "format": "uuid",
       "title": "User Id",
@@ -16352,10 +16346,9 @@
     },
     "required": [
      "user_id",
-     "holder_kind",
      "balance",
      "monthly_credit",
-     "hard_limit",
+     "no_limit",
      "currency"
     ],
     "title": "WalletResponse",
@@ -16363,17 +16356,6 @@
    },
    "WalletUpdate": {
     "properties": {
-     "hard_limit": {
-      "anyOf": [
-       {
-        "type": "boolean"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Hard Limit"
-     },
      "monthly_credit": {
       "anyOf": [
        {
@@ -16386,6 +16368,17 @@
        }
       ],
       "title": "Monthly Credit"
+     },
+     "no_limit": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "No Limit"
      }
     },
     "title": "WalletUpdate",
@@ -17744,7 +17737,7 @@
     ]
    },
    "patch": {
-    "description": "Set the monthly credit and hard limit the client sent.",
+    "description": "Set the monthly credit and \"No limit\" switch the client sent.",
     "operationId": "update_user_wallet_api_v1_admin_users__user_id__wallet_patch",
     "parameters": [
      {

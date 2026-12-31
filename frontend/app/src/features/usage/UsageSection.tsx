@@ -28,11 +28,11 @@ const topUpDate = (iso: string) =>
 
 function BalanceLine({ wallet }: { wallet: MeWalletResponse }) {
   const money = useMoney()
-  const { balance, monthly_credit: credit, next_top_up: topUp, hard_limit: hard } = wallet
+  const { balance, monthly_credit: credit, next_top_up: topUp } = wallet
+  if (wallet.no_limit) return <p className="text-sm text-muted-foreground">No limit</p>
   const rest = [
     credit != null && `Monthly credit ${money(credit)}`,
     topUp && `next top-up ${topUpDate(topUp)}`,
-    hard != null && (hard ? "hard limit" : "soft limit"),
   ].filter(Boolean)
   return (
     <p className="text-sm text-muted-foreground tabular-nums">
