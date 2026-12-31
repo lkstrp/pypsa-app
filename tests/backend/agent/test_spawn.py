@@ -58,8 +58,8 @@ if TYPE_CHECKING:
 
     from contextgraph import Graph
     from pypsa_app.backend.agent.deps import TurnDeps
-    from pypsa_app.backend.schemas.turn import ModelConfig
     from pypsa_app.backend.services.assistant.turn_input import TurnInput
+    from pypsa_app.backend.services.assistant.turn_types import ModelConfig
 
 FIXTURE = Path(__file__).parents[2] / "fixtures" / "graph" / "spawn"
 CHAT_MODEL = "test"

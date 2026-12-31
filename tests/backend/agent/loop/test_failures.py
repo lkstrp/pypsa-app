@@ -9,12 +9,12 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 from pypsa_app.backend.agent.loop import GENERIC_FAILURE, RATE_LIMITED
 from pypsa_app.backend.schemas.agent import MessageFailure
-from pypsa_app.backend.schemas.turn import (
-    ModelConfig,
-)
 from pypsa_app.backend.services.assistant.turn_sink import (
     Failed,
     History,
+)
+from pypsa_app.backend.services.assistant.turn_types import (
+    ModelConfig,
 )
 from tests.backend.agent.loop.helpers import (
     _exec_request,

@@ -25,7 +25,6 @@ from pypsa_app.backend.agent.events import (
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import AgentSession, MessageStatus, Project, User
 from pypsa_app.backend.schemas.agent import ChangeCardPart, ToolCallPart
-from pypsa_app.backend.schemas.turn import ProjectDirInfo
 from pypsa_app.backend.services.assistant.turn_sink import (
     ChangesRecorded,
     NewPart,
@@ -33,6 +32,7 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     ToolResult,
     TurnSignal,
 )
+from pypsa_app.backend.services.assistant.turn_types import ProjectDirInfo
 from pypsa_app.backend.services.projects.history import commit_pending
 from pypsa_app.backend.services.projects.workdir import upload_workdir_file
 from pypsa_app.backend.workdir import history
@@ -125,7 +125,7 @@ async def test_closing_the_event_stream_cancels_a_running_tool(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pypsa_app.backend.agent.runner import runner_for, turn_events
-    from pypsa_app.backend.schemas.turn import ModelConfig
+    from pypsa_app.backend.services.assistant.turn_types import ModelConfig
     from tests.support.agent import make_turn
 
     started = asyncio.Event()

@@ -42,8 +42,6 @@ from pypsa_app.backend.models import (
     ProjectRole,
 )
 from pypsa_app.backend.schemas.agent import BranchReportPart, ToolCallPart
-from pypsa_app.backend.schemas.exec import ExecConfig
-from pypsa_app.backend.schemas.turn import ModelConfig, MonitorContext, ProjectDirInfo
 from pypsa_app.backend.services.assistant.graph import CHAT, chat_graph
 from pypsa_app.backend.services.assistant.graph_store import MessageThreads
 from pypsa_app.backend.services.assistant.history import build_history
@@ -66,6 +64,14 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     NewPart,
     ToolResult,
     TurnSignal,
+)
+from pypsa_app.backend.services.assistant.turn_types import (
+    ExecConfig,
+    HistoryEntry,
+    ModelConfig,
+    MonitorContext,
+    ProjectDirInfo,
+    ProjectNetworkInfo,
 )
 from pypsa_app.backend.services.assistant.versions import prompt_text
 from pypsa_app.backend.services.networks.scan import ready_networks
@@ -436,9 +442,12 @@ def turn_input_for(db: Session, session: AgentSession) -> TurnInput:
     return build_turn_input(db, message, networks_payload(db, session.project))
 
 
-def networks_payload(db: Session, project: Project) -> list[dict[str, str]]:
+def networks_payload(db: Session, project: Project) -> list[ProjectNetworkInfo]:
     """The ready networks as the turn start lists them."""
-    return [{"path": e.path, "name": e.name} for e in ready_networks(db, project)]
+    return [
+        ProjectNetworkInfo(path=e.path, name=e.name)
+        for e in ready_networks(db, project)
+    ]
 
 
 def seed_turn(
@@ -508,8 +517,8 @@ class OpenedTurn:
     session_id: uuid.UUID
     message_id: uuid.UUID
     prompt: str
-    history: list[dict[str, Any]]
-    monitors: dict[str, Any]
+    history: list[HistoryEntry]
+    monitors: MonitorContext
 
 
 def opened_turn(db: Session, message_id: uuid.UUID) -> OpenedTurn:

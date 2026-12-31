@@ -160,8 +160,8 @@ def test_post_message_delivers_a_fired_monitor_inline_and_clears_it(
     assert r.status_code == 200
 
     # The note delivery happened: the opened turn's own spec carried it.
-    assert len(specs[0].monitors["notes"]) == 1
-    assert str(run.id) in specs[0].monitors["notes"][0]
+    assert len(specs[0].monitors.notes) == 1
+    assert str(run.id) in specs[0].monitors.notes[0]
 
     assert (
         agent_client.get(f"{AGENT_PREFIX}/sessions/{session_id}").json()["monitors"]

@@ -16,8 +16,8 @@ from pypsa_app.backend.agent.title import (
     generate_title,
     title_turn,
 )
-from pypsa_app.backend.schemas.turn import ModelConfig, TitlePlan
 from pypsa_app.backend.services.assistant.turn_sink import TitleProposed
+from pypsa_app.backend.services.assistant.turn_types import ModelConfig, TitlePlan
 from tests.support.agent_llm import patch_build_model
 
 

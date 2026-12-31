@@ -78,7 +78,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.schemas.turn import Outcome
+    from pypsa_app.backend.services.assistant.turn_types import Outcome
 
 logger = logging.getLogger(__name__)
 

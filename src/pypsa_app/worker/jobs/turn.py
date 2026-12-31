@@ -14,9 +14,9 @@ if TYPE_CHECKING:
     import uuid
 
     from pypsa_app.backend.jobs.inloop import InLoopRunner
-    from pypsa_app.backend.schemas.turn import Outcome
     from pypsa_app.backend.services.assistant.session_log import SessionLog
     from pypsa_app.backend.services.assistant.turn_input import TurnInput
+    from pypsa_app.backend.services.assistant.turn_types import Outcome
     from pypsa_app.worker.jobs import Runtime
     from runner.calls import CallSurface
 

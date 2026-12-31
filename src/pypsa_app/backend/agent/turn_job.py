@@ -24,7 +24,6 @@ from pypsa_app.backend.agent.runner import turn_events
 from pypsa_app.backend.agent.title import title_turn
 from pypsa_app.backend.jobs.inloop import JobSignals
 from pypsa_app.backend.schemas.agent import MessageFailure
-from pypsa_app.backend.schemas.turn import Outcome, SummaryEntry
 from pypsa_app.backend.services.assistant.announce import (
     announce_messages,
     announce_monitors,
@@ -40,6 +39,7 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     TextDelta,
     TurnSink,
 )
+from pypsa_app.backend.services.assistant.turn_types import Outcome, SummaryEntry
 from pypsa_app.backend.services.metering.llm import UsageContext, usage_context
 from pypsa_app.backend.services.projects.history import commit_pending
 from pypsa_app.backend.services.projects.publish import ensure_current

@@ -19,9 +19,9 @@ from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 from pypsa_app.backend.observability import telemetry
-from pypsa_app.backend.schemas.turn import ModelConfig
 from pypsa_app.backend.services.assistant.turn_input import TurnInput
 from pypsa_app.backend.services.assistant.turn_sink import Failed, History
+from pypsa_app.backend.services.assistant.turn_types import ModelConfig
 from pypsa_app.backend.settings import install_overrides
 from tests.backend.agent.loop.helpers import _exec_request, _stub_networks
 from tests.support.agent import collect_events, make_turn, of
