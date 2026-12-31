@@ -272,7 +272,6 @@ def create_app(
     app.state.job_nudge = None
     # The lifespan replaces the origin with the bound one when it serves.
     app.state.serve_file_host = serve_file_host
-    app.state.file_host = None
     app.state.file_host_origin = configured_origin(settings)
     boot.install_health_probes(app)
     _fold_openapi_pairs(app)

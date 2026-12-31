@@ -48,7 +48,7 @@ from pypsa_app.backend.services.runs.status import (
     REASON_PREPARATION_FAILED,
     REASON_SUBMIT_FAILED,
 )
-from pypsa_app.backend.services.store.snapshots import publish_snapshot
+from pypsa_app.backend.services.store.snapshots import commit_proposal
 from pypsa_app.backend.services.store.tier import durable_tier
 from pypsa_app.backend.workdir import history
 from pypsa_app.backend.workdir.paths import (
@@ -629,9 +629,16 @@ async def test_snapshot_travel_hands_over_the_current_snapshots_commit(
 ) -> None:
     project = _project(db)
     hub_sha = _commit_checkout(project)
-    for version, sha in enumerate(("a" * 40, "b" * 64), start=1):
-        body = SnapshotPublish(version=version, cause="write", git_sha=sha, files=[])
-        publish_snapshot(db, durable_tier(), project.id, body)
+    for base, sha in enumerate(("a" * 40, "b" * 64)):
+        body = SnapshotPublish(base_version=base, cause="write", git_sha=sha, files=[])
+        commit_proposal(
+            db,
+            durable_tier(),
+            project.id,
+            body,
+            caller_run_id=None,
+            acknowledge=False,
+        )
         db.commit()
     run = _queued_run(db, project, _backend(db))
     fake = FakeComputeBackend(

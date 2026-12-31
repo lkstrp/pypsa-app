@@ -30,8 +30,21 @@ describe("expectLinearCost", () => {
     expect(() => expectLinearCost(run, SIZE, BOUND_MS)).not.toThrow()
   })
 
+  it("accepts linear work on a machine that stays slow", () => {
+    const run = clockedRun((size) => (3600 * size) / SIZE)
+    expect(() => expectLinearCost(run, SIZE, BOUND_MS)).not.toThrow()
+  })
+
   it("rejects quadratic work", () => {
     const run = clockedRun((size) => 4000 * (size / SIZE) ** 2)
+    expect(() => expectLinearCost(run, SIZE, BOUND_MS)).toThrow(/a quarter took 250 ms/)
+  })
+
+  it("rejects quadratic work when the machine was busy only while timing the whole input", () => {
+    const run = clockedRun(
+      (size) => 4000 * (size / SIZE) ** 2,
+      (runIndex) => (runIndex < 3 ? 3 : 1),
+    )
     expect(() => expectLinearCost(run, SIZE, BOUND_MS)).toThrow(/a quarter took 250 ms/)
   })
 

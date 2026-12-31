@@ -38,9 +38,14 @@ interface ToolWords {
 
 const words = (verb: string, icon: LucideIcon): ToolWords => ({ verb, icon })
 
-/** Each tool of `backend/agent/*_tools.py` in plain words. */
+/**
+ * Each tool of `backend/agent/*_tools.py` in plain words. `test_tool_words.py` keeps the
+ * table equal to the tool families. Tools that hand over to a study step or start a
+ * branch are not in it: they show their title.
+ */
 const TOOL_WORDS: Record<string, ToolWords> = {
   add_backend: words("Added a backend", Server),
+  adjust_chart: words("Changed a chart", ChartColumn),
   attach_run: words("Attached a run", FileInput),
   cancel_run: words("Cancelled a run", CircleStop),
   chart_reference: words("Looked up", BookOpen),

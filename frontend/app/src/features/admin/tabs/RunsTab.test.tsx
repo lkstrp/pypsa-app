@@ -74,6 +74,7 @@ describe("RunsTab", () => {
         restricted: false,
         signup_closed: false,
         open_to_members: true,
+        priced: true,
         allowlist_users: [],
         created_at: "2026-01-01T00:00:00Z",
       } satisfies BackendResponse,

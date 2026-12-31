@@ -18,7 +18,7 @@ from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import ComputeBackendRow, User
 from pypsa_app.backend.services.access.audit import AUDIT_LOGGER
 from pypsa_app.backend.services.accounts import users as users_service
-from tests.support.settings import override_sign_up
+from tests.support.settings import override_sign_up, settings_override
 from tests.support.users import add_user
 
 
@@ -98,6 +98,41 @@ def test_access_is_reported_as_open_or_closed_to_members(
         "local": (False, False, True),
         "local-closed": (True, False, False),
     }
+
+
+@pytest.mark.parametrize("budgets", [True, False])
+def test_each_backend_says_whether_a_rate_is_entered(
+    app: FastAPI, db: Session, *, budgets: bool
+) -> None:
+    """Null where the price is not looked up by name."""
+    settings_override(
+        mode="server",
+        billing={"enabled": budgets, "backend_core_hour_rates": {"free": 0}},
+    )
+    add_backend(db, "cluster")
+    add_backend(db, "free")
+    db.add(ComputeBackendRow(name="gone", type="no-such-kind"))
+    db.add(ComputeBackendRow(name="local", type="local"))
+    db.commit()
+
+    rows = TestClient(app).get("/admin/backends").json()
+
+    assert {row["name"]: row["priced"] for row in rows} == {
+        "cluster": False,
+        "free": True,
+        "gone": None,
+        "local": None,
+    }
+
+
+def test_a_changed_rate_shows_in_the_next_read(app: FastAPI, db: Session) -> None:
+    add_backend(db, "cluster")
+    [before] = TestClient(app).get("/admin/backends").json()
+
+    settings_override(billing={"backend_core_hour_rates": {"cluster": 2}})
+    [after] = TestClient(app).get("/admin/backends").json()
+
+    assert (before["priced"], after["priced"]) == (False, True)
 
 
 # --- allowlist --------------------------------------------------------------

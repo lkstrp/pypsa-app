@@ -13,6 +13,7 @@ import { DateTime } from "@/components/date-time"
 import type { BackendResponse } from "@/lib/api/types"
 import { useAdminBackends } from "@/lib/api/queries"
 import { showDialog } from "@/lib/stores/dialogs"
+import { NoPriceBadge } from "../NoPriceBadge"
 
 const BACKEND_COLUMNS: ListColumn<BackendResponse>[] = [
   {
@@ -57,7 +58,12 @@ export function BackendsTab() {
       isLoading={isPending}
       primaryHeader="Name"
       rowKey={(b) => b.id}
-      renderPrimaryCell={(b) => <span className="font-mono font-medium">{b.name}</span>}
+      renderPrimaryCell={(b) => (
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="font-mono font-medium">{b.name}</span>
+          <NoPriceBadge priced={b.priced} />
+        </span>
+      )}
       rowMenu={(b) => (
         <div className="flex justify-end">
           <DropdownMenu>

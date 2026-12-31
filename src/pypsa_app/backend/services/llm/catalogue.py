@@ -21,6 +21,7 @@ from pypsa_app.backend.services.llm.probe import (
     list_endpoint_models,
     probe_model,
 )
+from pypsa_app.backend.services.metering import prices
 from pypsa_app.backend.settings import settings
 
 # A fetch's (models, error label, HTTP status), as `list_endpoint_models` returns.
@@ -173,6 +174,7 @@ def _entry(
         id=row.id,
         context_length=context_length,
         enabled=True,
+        priced=prices.llm_price(row.id) is not None,
         available=available,
         probe_status=row.probe_status,
         probe_message=row.probe_message,
@@ -211,6 +213,7 @@ def _view(
                         id=model_id,
                         context_length=context_length,
                         enabled=False,
+                        priced=prices.llm_price(model_id) is not None,
                         available=True,
                         probe_status=None,
                         probe_message=None,

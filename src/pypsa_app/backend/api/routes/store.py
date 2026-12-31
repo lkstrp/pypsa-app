@@ -124,7 +124,6 @@ def post_upload_complete(
     return store.complete_upload(db, body, project_id)
 
 
-PROPOSALS_ONLY_MSG = "a run token publishes only by proposal"
 SESSION_RUN_MSG = "only a run token names a run in a snapshot publish"
 TEMPLATE_CAUSE_MSG = "only the hub publishes a snapshot with cause template"
 
@@ -137,7 +136,7 @@ def post_snapshot(
     db: Annotated[Session, Depends(get_db)],
     caller: Annotated[StoreCaller, Depends(require_run_token_or_session)],
 ) -> SnapshotPublished:
-    """Publish the next snapshot of a project, or merge a site's proposal."""
+    """Merge a proposal into the project's next snapshot."""
     # A run_id writes the snapshot under that run and flags it delivered, so a
     # session must not pick one: only the run's own token or the hub may.
     if caller.run_id is None and body.run_id is not None:
@@ -145,22 +144,18 @@ def post_snapshot(
     # A fill reads a template snapshot as its own earlier attempt.
     if body.cause == "template":
         raise ForbiddenError(TEMPLATE_CAUSE_MSG)
-    if caller.run_id is not None and body.base_version is None:
-        raise ForbiddenError(PROPOSALS_ONLY_MSG)
     enforce_expensive(request, caller.user, run_id=caller.run_id)
     # A run publishes its own results while it is live, a session waits.
     guard = require_workdir_writable if caller.run_id is None else None
-    if body.base_version is not None:
-        return store.commit_proposal(
-            db,
-            require_bucket(),
-            project_id,
-            body,
-            caller_run_id=caller.run_id,
-            acknowledge=caller.run_id is not None,
-            guard=guard,
-        )
-    return store.publish_snapshot(db, require_bucket(), project_id, body, guard=guard)
+    return store.commit_proposal(
+        db,
+        require_bucket(),
+        project_id,
+        body,
+        caller_run_id=caller.run_id,
+        acknowledge=caller.run_id is not None,
+        guard=guard,
+    )
 
 
 @router.get("/projects/{project_id}/snapshots/current")

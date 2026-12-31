@@ -16,13 +16,15 @@ from pypsa_app.backend.errors import (
     UnavailableError,
     UnprocessableError,
 )
-from pypsa_app.backend.models import ComputeBackendRow, User, backend_allowlist
+from pypsa_app.backend.models import ComputeBackendRow, Meter, User, backend_allowlist
 from pypsa_app.backend.schemas.backend import (
     BackendAllowlistUser,
     BackendPublicResponse,
     BackendResponse,
 )
 from pypsa_app.backend.services.access.policy import is_admin
+from pypsa_app.backend.services.metering import prices
+from pypsa_app.backend.services.metering.compute import meter_spec
 from pypsa_app.backend.services.runs.compute.kinds.registry import kind_for
 from pypsa_app.backend.settings import env_var, settings
 
@@ -36,6 +38,7 @@ if TYPE_CHECKING:
 def backend_response(row: ComputeBackendRow) -> BackendResponse:
     """Return a backend row as the admin API reports it."""
     public = BackendPublicResponse.model_validate(row)
+    spec = meter_spec(row)
     signup_closed = not _open_without_list(row.type)
     return BackendResponse.model_validate(
         {
@@ -45,6 +48,9 @@ def backend_response(row: ComputeBackendRow) -> BackendResponse:
             "restricted": row.restricted,
             "signup_closed": signup_closed,
             "open_to_members": not row.restricted and not signup_closed,
+            "priced": prices.backend_priced(spec.resource)
+            if spec.meter is Meter.COMPUTE
+            else None,
             "allowlist_users": sorted(
                 (BackendAllowlistUser.model_validate(u) for u in row.allowlist_users),
                 key=lambda user: user.username,

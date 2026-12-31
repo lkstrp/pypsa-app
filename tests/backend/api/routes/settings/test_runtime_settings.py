@@ -463,6 +463,39 @@ def test_an_unlisted_id_can_be_added_and_is_marked_unlisted(
     assert listed["hidden-model"]["available"] is False
 
 
+@pytest.mark.parametrize("budgets", [True, False])
+def test_each_model_says_whether_a_price_is_entered(
+    env_app: TestClient, endpoint: FakeEndpoint, *, budgets: bool
+) -> None:
+    """A price of 0 counts, allowed or not, and budgets on or off alike."""
+    endpoint.models = [{"id": "llama3"}, {"id": "mistral"}, {"id": "qwen"}]
+    zero = {"input": 0, "output": 0}
+    settings_override(
+        billing={"enabled": budgets, "llm_prices": {"llama3": zero, "qwen": zero}}
+    )
+
+    res = env_app.post(f"{API}/settings/agent-models/refresh")  # enables llama3
+
+    listed = _by_id(res.json())
+    assert [(m["enabled"], m["priced"]) for m in listed.values()] == [
+        (True, True),
+        (False, False),
+        (False, True),
+    ]
+
+
+def test_a_changed_price_shows_in_the_next_read(env_app: TestClient) -> None:
+    env_app.patch(
+        f"{API}/settings/agent-models", json={"id": "llama3", "enabled": True}
+    )
+    read = f"{API}/settings/agent-models"
+    assert _by_id(env_app.get(read).json())["llama3"]["priced"] is False
+
+    settings_override(billing={"llm_prices": {"llama3": {"input": 1, "output": 2}}})
+
+    assert _by_id(env_app.get(read).json())["llama3"]["priced"] is True
+
+
 def test_bootstrap_losing_a_race_to_a_competing_insert_is_ignored(
     env_app: TestClient, monkeypatch: pytest.MonkeyPatch, endpoint: FakeEndpoint
 ) -> None:
