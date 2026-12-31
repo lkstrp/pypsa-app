@@ -124,12 +124,11 @@ keeps the sha256 of the token, never the token, so a database read does not leak
 usable credentials. The token stays valid while the run is live and for
 `PYPSA_APP_RUNS_TOKEN_GRACE` seconds after it finishes, then resolves to nothing. Inside
 the grace, a token of a delivered or nothing-to-deliver run can no longer commit
-a snapshot version: proposals are taken only from live or pending runs. A run
-token publishes snapshots only as proposals: the direct numbered publish is
-refused for it. A run's
-code can read its own token, so the scope is the limit: it cannot read private
-data or act as a user, and the store reads need no credential. The shared cache
-is not isolated between users: any run can write the first-writer-wins public
+a snapshot version: proposals are taken only from live or pending runs. Run
+tokens and sessions alike publish snapshots only as proposals; no other route
+publishes one. A run's code can read its own token, so the scope is the limit:
+it cannot read private data or act as a user, and the store reads need no
+credential. The shared cache is not isolated between users: any run can write the first-writer-wins public
 pointer for a cache key, and other users' runs then reuse it. Blob hashes are
 verified on read, but the name-to-blob mapping is trusted, so a poisoned key
 serves its blob to every later run that asks for that name.

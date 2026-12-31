@@ -19,9 +19,9 @@ from sqlalchemy.orm import (
     mapped_column,
     relationship,
 )
-from sqlalchemy.sql import false, func
+from sqlalchemy.sql import false
 
-from pypsa_app.backend.models.base import Base, str_enum, utcnow
+from pypsa_app.backend.models.base import Base, Created, RowId, Updated, str_enum
 from pypsa_app.backend.models.store import SnapshotCause
 
 if TYPE_CHECKING:
@@ -61,7 +61,7 @@ class WorkflowTemplate(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    id: Mapped[RowId]
     model_id: Mapped[str] = mapped_column(String(255))
     commit: Mapped[str] = mapped_column(String(40))
     pinned_ref: Mapped[str] = mapped_column(Text)
@@ -69,9 +69,7 @@ class WorkflowTemplate(Base):
         ForeignKey("projects.id", ondelete="CASCADE"), unique=True
     )
     version: Mapped[int | None] = mapped_column(Integer)
-    created_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
-    )
+    created_at: Mapped[Created]
 
 
 class Project(Base):
@@ -79,7 +77,7 @@ class Project(Base):
 
     __tablename__ = "projects"
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    id: Mapped[RowId]
 
     name: Mapped[str] = mapped_column(String(255))
     description: Mapped[str | None] = mapped_column(Text)
@@ -138,16 +136,8 @@ class Project(Base):
         Boolean, default=False, server_default=false(), nullable=False
     )
 
-    created_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP,
-        default=utcnow,
-        onupdate=utcnow,
-        server_default=func.now(),
-        nullable=False,
-    )
+    created_at: Mapped[Created]
+    updated_at: Mapped[Updated]
 
     members: Mapped[list["ProjectMember"]] = relationship(
         cascade="all, delete-orphan", passive_deletes=True
@@ -170,9 +160,7 @@ class ProjectMember(Base):
         ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
     )
     role: Mapped[ProjectRole] = mapped_column(str_enum(ProjectRole), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
-    )
+    created_at: Mapped[Created]
 
     user: Mapped["User"] = relationship(foreign_keys=[user_id])
 
@@ -182,7 +170,7 @@ class WorkdirWrite(Base):
 
     __tablename__ = "workdir_writes"
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    id: Mapped[RowId]
     project_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"), index=True
     )
@@ -195,6 +183,4 @@ class WorkdirWrite(Base):
     message_id: Mapped[uuid.UUID | None] = mapped_column()
     # `upload` or `write`.
     cause: Mapped[SnapshotCause] = mapped_column(str_enum(SnapshotCause))
-    created_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
-    )
+    created_at: Mapped[Created]

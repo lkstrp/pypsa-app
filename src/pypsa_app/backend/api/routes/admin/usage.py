@@ -20,7 +20,7 @@ def get_usage(
     db: Annotated[Session, Depends(get_db)],
     month: Annotated[
         str | None,
-        Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+        Query(pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$"),
         AfterValidator(views.check_month),
     ] = None,
 ) -> AdminUsageResponse:

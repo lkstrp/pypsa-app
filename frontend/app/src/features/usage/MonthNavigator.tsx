@@ -3,31 +3,18 @@ import { ChevronLeft, ChevronRight } from "lucide-react"
 import { IconButton } from "@/components/icon-button"
 import { currentUtcMonth } from "./month"
 
-const MONTH_NAMES = [
-  "January",
-  "February",
-  "March",
-  "April",
-  "May",
-  "June",
-  "July",
-  "August",
-  "September",
-  "October",
-  "November",
-  "December",
-]
-
 function shift(month: string, delta: number): string {
   const [year, m] = month.split("-").map(Number)
   const index = year * 12 + (m - 1) + delta
   return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, "0")}`
 }
 
-function label(month: string): string {
-  const [year, m] = month.split("-").map(Number)
-  return `${MONTH_NAMES[m - 1]} ${year}`
-}
+const label = (month: string) =>
+  new Date(month).toLocaleDateString("en-GB", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  })
 
 /** Previous and next over calendar months (UTC). */
 export function MonthNavigator({

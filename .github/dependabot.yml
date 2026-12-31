@@ -39,7 +39,7 @@ updates:
       update-types: ["minor", "patch"]
 
 - package-ecosystem: "docker"
-  directory: "/"
+  directories: ["/", "/tools/console"]
   schedule:
     interval: "monthly"
   cooldown:
@@ -78,7 +78,7 @@ updates:
       update-types: ["minor", "patch"]
 
 - package-ecosystem: "npm"
-  directories: ["/frontend/app", "/e2e"]
+  directories: ["/frontend/app", "/e2e", "/tools/console/frontend"]
   schedule:
     interval: "monthly"
   cooldown:

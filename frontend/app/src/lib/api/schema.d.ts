@@ -2308,7 +2308,7 @@ export interface paths {
         put?: never;
         /**
          * Post Snapshot
-         * @description Publish the next snapshot of a project, or merge a site's proposal.
+         * @description Merge a proposal into the project's next snapshot.
          */
         post: operations["post_snapshot_api_v1_store_projects__project_id__snapshots_post"];
         delete?: never;
@@ -2748,6 +2748,8 @@ export interface components {
             enabled: boolean;
             /** Id */
             id: string;
+            /** Priced */
+            priced: boolean;
             /** Probe Checked At */
             probe_checked_at: string | null;
             /** Probe Message */
@@ -3162,6 +3164,8 @@ export interface components {
             name: string;
             /** Open To Members */
             open_to_members: boolean;
+            /** Priced */
+            priced: boolean | null;
             /** Restricted */
             restricted: boolean;
             /** Signup Closed */
@@ -6519,10 +6523,6 @@ export interface components {
             project_id: string | null;
             /** Project Name */
             project_name: string | null;
-            /** Runs */
-            runs: number;
-            /** Sessions */
-            sessions: number;
         };
         /**
          * QuestionAnswer
@@ -7547,14 +7547,13 @@ export interface components {
         };
         /**
          * SnapshotPublish
-         * @description A snapshot request, exactly one of ``version`` and ``base_version``.
+         * @description A proposal the hub merges by path ownership.
          *
-         *     ``version`` is the exact next version. ``base_version`` is a proposal the hub
-         *     merges by path ownership, 0 meaning from nothing.
+         *     ``base_version`` is the version it started from, 0 meaning from nothing.
          */
         SnapshotPublish: {
             /** Base Version */
-            base_version?: number | null;
+            base_version: number;
             /** Bundle Hash */
             bundle_hash?: string | null;
             /**
@@ -7576,8 +7575,6 @@ export interface components {
              * @default []
              */
             held: string[];
-            /** Message Id */
-            message_id?: string | null;
             /** Origin Url */
             origin_url?: string | null;
             /** Pinned Ref */
@@ -7593,8 +7590,6 @@ export interface components {
             tracked_links: {
                 [key: string]: string;
             };
-            /** Version */
-            version?: number | null;
         };
         /**
          * SnapshotPublished
@@ -7640,8 +7635,6 @@ export interface components {
             files: components["schemas"]["SnapshotFile"][];
             /** Git Sha */
             git_sha: string | null;
-            /** Message Id */
-            message_id: string | null;
             /** Origin Url */
             origin_url: string | null;
             /** Pinned Ref */

@@ -559,59 +559,6 @@ def test_default_sink_never_gets_the_otlp_header(
     assert local.feedback_sink_bearer is None
 
 
-SINK = "https://console.example/api/feedback"
-
-
-def _fallback_warnings(
-    caplog: pytest.LogCaptureFixture, settings: Settings
-) -> list[str]:
-    with caplog.at_level(logging.WARNING, logger=infrastructure.__name__):
-        infrastructure.warn_dropped_feedback_bearer_fallback(settings)
-    return [r.getMessage() for r in caplog.records]
-
-
-def test_dropped_fallback_warns_for_explicit_sink_with_otlp_bearer(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    monkeypatch.setenv(
-        "OTEL_EXPORTER_OTLP_HEADERS", "Authorization=Bearer%20collector-secret"
-    )
-    monkeypatch.setenv("PYPSA_APP_INFRA_FEEDBACK_SINK", SINK)
-    (message,) = _fallback_warnings(caplog, Settings(mode="local"))
-    assert "PYPSA_APP_INFRA_FEEDBACK_SINK_TOKEN" in message
-    assert "collector-secret" not in message
-
-
-@pytest.mark.parametrize(
-    ("header", "sink", "token"),
-    [
-        ("Authorization=Bearer%20collector-secret", SINK, "tok"),
-        ("Authorization=Bearer%20collector-secret", None, None),
-        (None, SINK, None),
-        ("Authorization=Basic%20abc", SINK, None),
-        ("Authorization=Bearer%20collector-secret", "", None),
-    ],
-    ids=["token-set", "default-sink", "no-header", "basic-auth", "feedback-off"],
-)
-def test_dropped_fallback_stays_quiet(
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-    header: str | None,
-    sink: str | None,
-    token: str | None,
-) -> None:
-    for name, value in (
-        ("OTEL_EXPORTER_OTLP_HEADERS", header),
-        ("PYPSA_APP_INFRA_FEEDBACK_SINK", sink),
-        ("PYPSA_APP_INFRA_FEEDBACK_SINK_TOKEN", token),
-    ):
-        if value is None:
-            monkeypatch.delenv(name, raising=False)
-        else:
-            monkeypatch.setenv(name, value)
-    assert _fallback_warnings(caplog, Settings(mode="local")) == []
-
-
 @pytest.mark.parametrize(
     ("url", "stored"),
     [

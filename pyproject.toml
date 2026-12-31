@@ -68,7 +68,6 @@ dependencies = [
     "python-multipart>=0.0.32,<0.1",
     "alembic>=1.18,<2",
     "jinja2>=3.1,<4",
-    "markupsafe>=3.0,<4",
     "platformdirs>=4.10.0,<5",
     "limits>=5.8,<6",
     "argon2-cffi>=25.1,<26",
@@ -151,7 +150,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "knowledge" = ["base/**/*", "schemas/*.schema.json"]
-"pypsa_app.backend" = ["static/**/*", "graph/*.py", "graph/*.md", "schemas/*.json", "services/charts/*.json", "templates/*.j2", "alembic/script.py.mako"]
+"pypsa_app.backend" = ["static/**/*", "graph/*.py", "graph/*.md", "schemas/*.json", "services/charts/*.json", "templates/*.j2", "templates/*.png", "alembic/script.py.mako"]
 "pypsa_app.backend.agent" = ["context/**/*"]
 
 [tool.setuptools_scm]
