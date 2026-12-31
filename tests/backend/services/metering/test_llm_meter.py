@@ -1,34 +1,50 @@
-"""The LLM meter, an HTTP transport hook that writes one ledger row per request."""
+"""The LLM meter, through the app's model over a scripted provider."""
 
 import asyncio
-import gzip
 import json
-import logging
+from collections.abc import AsyncIterator, Callable
 from decimal import Decimal
 
 import httpx
 import pytest
-from sqlalchemy import select
+from pydantic_ai.exceptions import (
+    ModelAPIError,
+    ModelHTTPError,
+    UnexpectedModelBehavior,
+)
+from pydantic_ai.messages import (
+    InstructionPart,
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    RetryPromptPart,
+    SystemPromptPart,
+    TextPart,
+    ThinkingPart,
+    ToolCallPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
+from pydantic_ai.models import ModelRequestParameters
+from pydantic_ai.tools import ToolDefinition
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.models import (
-    AgentMessage,
-    LedgerEntry,
-    MessageStatus,
-    Meter,
-)
-from pypsa_app.backend.services.metering.llm import (
-    MeteringTransport,
-    UsageContext,
+from pypsa_app.backend.models import Meter
+from pypsa_app.backend.services.metering.entries import (
     current_usage_context,
     usage_context,
 )
-from tests.support.agent_monitors import add_session
+from pypsa_app.backend.services.metering.llm import MeteredModel
+from tests.support.metering import (
+    MeteredTurn,
+    completion,
+    held_insert,
+    metered_model,
+    warnings_of,
+)
 from tests.support.settings import settings_override
-from tests.support.users import add_project, add_user
 from tests.support.worlds import *  # noqa: F403
 
-URL = "http://llm.test/v1/chat/completions"
 PRICES = {
     "m": {"input": 3, "output": 15, "cache_read": 0.3, "cache_write": 3.75},
 }
@@ -38,120 +54,25 @@ USAGE = {
     "total_tokens": 1100,
     "prompt_tokens_details": {"cached_tokens": 400, "cache_write_tokens": 100},
 }
+NO_PARAMETERS = ModelRequestParameters()
+# 401 characters, 101 estimated tokens. In bytes it is twice as long.
+PROMPT: list[ModelMessage] = [ModelRequest(parts=[UserPromptPart("é" * 401)])]
 
 
-def _json_body(model: str = "m", usage: dict | None = USAGE) -> dict:
-    body: dict = {"id": "x", "object": "chat.completion", "model": model, "choices": []}
-    if usage is not None:
-        body["usage"] = usage
-    return body
-
-
-def _sse(model: str = "m", usage: dict | None = USAGE) -> bytes:
-    chunks = [
-        {"model": model, "choices": [{"delta": {"content": "hi"}}], "usage": None},
-        {"model": model, "choices": [], "usage": usage},
-    ]
-    lines = [f"data: {json.dumps(c)}\n\n" for c in chunks] + ["data: [DONE]\n\n"]
-    return "".join(lines).encode()
-
-
-class FakeInner(httpx.AsyncBaseTransport):
-    def __init__(
-        self,
-        status: int = 200,
-        *,
-        body: dict | None = None,
-        sse=None,
-        gzip_sse: bool = False,
-    ):
-        self.gzip_sse = gzip_sse
-        self.status = status
-        self.body = body
-        self.sse = sse
-        self.requests: list[dict] = []
-
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        self.requests.append(json.loads(request.content))
-        if self.sse is not None:
-            headers = {"content-type": "text/event-stream"}
-            data = self.sse
-            if self.gzip_sse and "gzip" in request.headers.get("accept-encoding", ""):
-                headers["content-encoding"] = "gzip"
-                data = gzip.compress(data)
-            return httpx.Response(self.status, headers=headers, stream=_Chunks(data))
-        return httpx.Response(self.status, json=self.body)
-
-
-class _Chunks(httpx.AsyncByteStream):
-    def __init__(self, data: bytes) -> None:
-        self.data = data
-
-    async def __aiter__(self):
-        # Split mid-line, as a network would.
-        mid = len(self.data) // 2
-        yield self.data[:mid]
-        yield self.data[mid:]
-
-
-class World:
-    def __init__(self, db: Session) -> None:
-        self.db = db
-        self.user = add_user(db)
-        self.project = add_project(db, self.user)
-        session = add_session(db, self.user, self.project)
-        self.message = AgentMessage(
-            session_id=session.id,
-            role="assistant",
-            parts={},
-            status=MessageStatus.STREAMING,
-        )
-        db.add(self.message)
-        db.commit()
-        self.ctx = UsageContext(self.user.id, self.project.id, self.message.id)
-
-    def rows(self) -> list[LedgerEntry]:
-        self.db.expire_all()
-        return list(self.db.scalars(select(LedgerEntry)))
-
-    def columns(self) -> tuple[int | None, ...]:
-        self.db.expire_all()
-        m = self.db.get(AgentMessage, self.message.id)
-        return (
-            m.input_tokens,
-            m.output_tokens,
-            m.cache_read_tokens,
-            m.cache_write_tokens,
-        )
-
-
-@pytest.fixture
-def world(engine_db: Session) -> World:
-    settings_override(billing={"llm_prices": PRICES})
-    return World(engine_db)
-
-
-async def _post(inner: FakeInner, *, stream: bool = False, model: str = "m"):
-    async with httpx.AsyncClient(transport=MeteringTransport(inner)) as client:
-        body = {"model": model, "messages": [], "stream": stream}
-        response = await client.post(URL, json=body)
-        await response.aread()
-    return response
-
-
-def _request(*, stream: bool) -> bytes:
-    """A completion request of 401 characters, 101 estimated input tokens.
-
-    The non-ASCII filler keeps its byte length apart from its character count.
-    """
-    head = f'{{"model":"m","stream":{json.dumps(stream)},"messages":["'
-    return (head + "é" * (401 - len(head) - 3) + '"]}').encode()
-
-
-def _event(delta: dict, usage: dict | None = None) -> bytes:
-    chunk = {"model": "m", "choices": [{"delta": delta}], "usage": usage}
+def _event(delta: dict | None, usage: dict | None = None) -> bytes:
+    choices = [{"index": 0, "delta": delta, "finish_reason": None}]
+    chunk = {
+        "id": "x",
+        "object": "chat.completion.chunk",
+        "created": 1,
+        "model": "m",
+        "choices": [] if delta is None else choices,
+        "usage": usage,
+    }
     return f"data: {json.dumps(chunk)}\n\n".encode()
 
+
+DONE = b"data: [DONE]\n\n"
 
 # 29 characters, 8 estimated tokens. Reasoning sent twice counts once.
 REPLY = [
@@ -160,8 +81,18 @@ REPLY = [
     _event(
         {
             "tool_calls": [
-                {"index": 0, "function": {"name": "run", "arguments": "t" * 7}},
-                {"index": 1, "function": {"arguments": "u" * 4}},
+                {
+                    "index": 0,
+                    "id": "c0",
+                    "type": "function",
+                    "function": {"name": "run", "arguments": "t" * 7},
+                },
+                {
+                    "index": 1,
+                    "id": "c1",
+                    "type": "function",
+                    "function": {"name": "run", "arguments": "u" * 4},
+                },
             ]
         }
     ),
@@ -182,9 +113,8 @@ class _Parts(httpx.AsyncByteStream):
         self.hang = hang
         self.error = error
         self.drained = asyncio.Event()
-        self.closed = False
 
-    async def __aiter__(self):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
         for part in self.parts:
             yield part
         self.drained.set()
@@ -193,31 +123,35 @@ class _Parts(httpx.AsyncByteStream):
         if self.hang:
             await asyncio.Event().wait()
 
-    async def aclose(self) -> None:
-        self.closed = True
+
+def _streaming(body: _Parts | list[bytes]) -> MeteredModel:
+    stream = body if isinstance(body, _Parts) else _Parts(body)
+    headers = {"content-type": "text/event-stream"}
+    return metered_model(lambda _: httpx.Response(200, headers=headers, stream=stream))
 
 
-class StreamInner(httpx.AsyncBaseTransport):
-    def __init__(self, stream: _Parts) -> None:
-        self.stream = stream
-        self.headers: httpx.Headers | None = None
-
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        self.headers = request.headers
-        return httpx.Response(200, stream=self.stream)
+def _replying(body: dict, *, status: int = 200, name: str = "m") -> MeteredModel:
+    return metered_model(lambda _: httpx.Response(status, json=body), name=name)
 
 
-async def _send(inner: httpx.AsyncBaseTransport, *, stream: bool) -> None:
-    async with httpx.AsyncClient(transport=MeteringTransport(inner)) as client:
-        await client.post(URL, content=_request(stream=stream))
+async def _stream(model: MeteredModel) -> None:
+    async with model.request_stream(PROMPT, None, NO_PARAMETERS) as reply:
+        async for _ in reply:
+            pass
 
 
-def _warnings(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
-    return [r for r in caplog.records if r.levelno >= logging.WARNING]
+async def _request(model: MeteredModel) -> ModelResponse:
+    return await model.request(PROMPT, None, NO_PARAMETERS)
 
 
-def _assert_estimate(world: World, caplog, *, output_tokens: int) -> None:
-    (row,) = world.rows()
+@pytest.fixture
+def turn(engine_db: Session) -> MeteredTurn:
+    settings_override(billing={"llm_prices": PRICES})
+    return MeteredTurn(engine_db)
+
+
+def _assert_estimate(turn: MeteredTurn, caplog, *, output_tokens: int) -> None:
+    (row,) = turn.rows()
     assert row.detail["estimated"] is True
     assert (row.detail["input_tokens"], row.detail["output_tokens"]) == (
         101,
@@ -227,187 +161,24 @@ def _assert_estimate(world: World, caplog, *, output_tokens: int) -> None:
     assert row.detail["cache_write_tokens"] == 0
     assert row.quantity == Decimal(101 + output_tokens)
     assert row.amount == -(101 * 3 + output_tokens * 15)
-    assert (row.source_kind, row.source_id) == ("message", str(world.message.id))
-    assert world.columns() == (101, output_tokens, 0, 0)
-    assert len(_warnings(caplog)) == 1
+    assert (row.source_kind, row.source_id) == ("message", str(turn.message.id))
+    assert turn.columns() == (101, output_tokens, 0, 0)
+    assert len(warnings_of(caplog)) == 1
 
 
-async def test_a_stream_closed_before_its_usage_chunk_is_estimated(
-    world: World, caplog: pytest.LogCaptureFixture
+async def test_a_plain_reply_writes_one_priced_row(
+    turn: MeteredTurn, caplog: pytest.LogCaptureFixture
 ) -> None:
-    inner = StreamInner(_Parts([*REPLY, _event({}, USAGE)]))
-    with usage_context(world.ctx):
-        async with (
-            httpx.AsyncClient(transport=MeteringTransport(inner)) as client,
-            client.stream("POST", URL, content=_request(stream=True)) as response,
-        ):
-            chunks = response.aiter_raw()
-            for _ in REPLY:
-                await anext(chunks)
-
-    _assert_estimate(world, caplog, output_tokens=8)
-
-
-async def test_a_task_cancelled_mid_stream_is_estimated(
-    world: World, caplog: pytest.LogCaptureFixture
-) -> None:
-    stream = _Parts(REPLY, hang=True)
-
-    async def consume() -> None:
-        async with (
-            httpx.AsyncClient(transport=MeteringTransport(StreamInner(stream))) as c,
-            c.stream("POST", URL, content=_request(stream=True)) as response,
-        ):
-            async for _ in response.aiter_raw():
-                pass
-
-    with usage_context(world.ctx):
-        task = asyncio.create_task(consume())
-    await stream.drained.wait()
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-
-    _assert_estimate(world, caplog, output_tokens=8)
-
-
-@pytest.mark.parametrize(
-    "usage",
-    [
-        None,
-        "n/a",
-        {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
-    ],
-    ids=["missing", "not-an-object", "zero"],
-)
-async def test_a_stream_ending_without_usable_usage_is_estimated(
-    world: World, caplog: pytest.LogCaptureFixture, usage
-) -> None:
-    parts = [*REPLY, _event({}, usage), b"data: [DONE]\n\n"]
-    with usage_context(world.ctx):
-        await _send(StreamInner(_Parts(parts)), stream=True)
-
-    _assert_estimate(world, caplog, output_tokens=8)
-
-
-async def test_a_non_stream_reply_without_usage_is_estimated(
-    world: World, caplog: pytest.LogCaptureFixture
-) -> None:
-    message = {
-        "content": "c" * 10,
-        "reasoning_content": "r" * 9,
-        "reasoning": "r" * 4,
-        "tool_calls": [{"function": {"name": "run", "arguments": "t" * 11}}],
-    }
-    body = json.dumps({"model": "m", "choices": [{"message": message}]}).encode()
-    with usage_context(world.ctx):
-        await _send(StreamInner(_Parts([body])), stream=False)
-
-    # 10 + 9 + 11 = 30 characters.
-    _assert_estimate(world, caplog, output_tokens=8)
-
-
-@pytest.mark.parametrize(
-    "error",
-    [httpx.ReadError("cut"), asyncio.CancelledError()],
-    ids=["read-error", "cancelled"],
-)
-async def test_a_cut_off_non_stream_body_is_estimated_and_reraised(
-    world: World, caplog: pytest.LogCaptureFixture, error: BaseException
-) -> None:
-    stream = _Parts([b'{"choices":[{"mess', b'age":{"content":"ab'], error=error)
-    inner = StreamInner(stream)
-    with usage_context(world.ctx), pytest.raises(type(error)) as raised:
-        await _send(inner, stream=False)
-
-    assert raised.value is error
-    assert stream.closed
-    assert inner.headers["accept-encoding"] == "identity"
-    # 37 received bytes.
-    _assert_estimate(world, caplog, output_tokens=10)
-
-
-@pytest.mark.parametrize(
-    "error",
-    [httpx.CloseError("close"), asyncio.CancelledError()],
-    ids=["close-error", "cancelled"],
-)
-async def test_a_read_reply_whose_close_fails_keeps_its_exact_usage(
-    world: World, caplog: pytest.LogCaptureFixture, error: BaseException
-) -> None:
-    class FailingClose(_Parts):
-        async def aclose(self) -> None:
-            raise error
-
-    stream = FailingClose([json.dumps(_json_body()).encode()])
-    with usage_context(world.ctx), pytest.raises(type(error)):
-        await _send(StreamInner(stream), stream=False)
-
-    (row,) = world.rows()
-    assert row.quantity == USAGE["prompt_tokens"] + USAGE["completion_tokens"]
-    assert "estimated" not in row.detail
-    assert _warnings(caplog) == []
-
-
-async def test_a_second_cancel_during_the_close_keeps_the_row(
-    world: World, caplog: pytest.LogCaptureFixture
-) -> None:
-    closing = asyncio.Event()
-
-    class SlowClose(_Parts):
-        async def aclose(self) -> None:
-            closing.set()
-            await asyncio.Event().wait()
-
-    stream = SlowClose([b"x" * 33], hang=True)
-    with usage_context(world.ctx):
-        task = asyncio.create_task(_send(StreamInner(stream), stream=False))
-        await stream.drained.wait()
-        task.cancel()
-        await closing.wait()
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-
-    _assert_estimate(world, caplog, output_tokens=9)
-
-
-async def test_a_non_stream_body_that_is_not_json_is_estimated(
-    world: World, caplog: pytest.LogCaptureFixture
-) -> None:
-    with usage_context(world.ctx):
-        await _send(StreamInner(_Parts([b"x" * 33])), stream=False)
-
-    _assert_estimate(world, caplog, output_tokens=9)
-
-
-async def test_a_cancel_before_the_headers_writes_no_row_and_warns(
-    world: World, caplog: pytest.LogCaptureFixture
-) -> None:
-    class Cancelled(httpx.AsyncBaseTransport):
-        async def handle_async_request(self, request: httpx.Request):
-            raise asyncio.CancelledError
-
-    with usage_context(world.ctx), pytest.raises(asyncio.CancelledError):
-        await _send(Cancelled(), stream=True)
-
-    assert world.rows() == []
-    assert len(_warnings(caplog)) == 1
-
-
-async def test_a_non_stream_request_writes_one_priced_row(world: World) -> None:
-    with usage_context(world.ctx):
-        assert current_usage_context() == world.ctx
-        response = await _post(FakeInner(body=_json_body()))
+    with usage_context(turn.ctx):
+        assert current_usage_context() == turn.ctx
+        response = await _request(_replying(completion(usage=USAGE)))
     assert current_usage_context() is None
 
-    assert response.json()["model"] == "m"
-    (row,) = world.rows()
+    assert response.text == "hi"
+    (row,) = turn.rows()
     assert (row.meter, row.unit, row.resource) == (Meter.LLM, "token", "m")
-    assert row.source_kind == "message"
-    assert row.source_id == str(world.message.id)
-    assert row.user_id == world.user.id
-    assert row.project_id == world.project.id
+    assert (row.source_kind, row.source_id) == ("message", str(turn.message.id))
+    assert (row.user_id, row.project_id) == (turn.user.id, turn.project.id)
     assert row.quantity == Decimal(1100)
     # 500 uncached in, 100 out, 400 cache read, 100 cache write, per million tokens.
     assert row.amount == -(500 * 3 + 100 * 15 + 400 * 0.3 + 100 * 3.75)
@@ -416,77 +187,406 @@ async def test_a_non_stream_request_writes_one_priced_row(world: World) -> None:
     assert row.detail["cache_write_tokens"] == 100
     assert row.detail["output_tokens"] == 100
     assert Decimal(row.detail["unit_prices"]["cache_write"]) == Decimal("3.75")
-    assert world.columns() == (1000, 100, 400, 100)
+    assert turn.columns() == (1000, 100, 400, 100)
     assert "estimated" not in row.detail
+    assert warnings_of(caplog) == []
 
 
-@pytest.mark.parametrize("gzip_sse", [False, True], ids=["plain", "gzip"])
-async def test_a_stream_request_writes_one_row_from_the_final_chunk(
-    world: World, *, gzip_sse: bool
+async def test_a_full_stream_writes_one_row_from_its_usage_chunk(
+    turn: MeteredTurn, caplog: pytest.LogCaptureFixture
 ) -> None:
-    inner = FakeInner(sse=_sse(), gzip_sse=gzip_sse)
-    with usage_context(world.ctx):
-        response = await _post(inner, stream=True)
+    with usage_context(turn.ctx):
+        await _stream(_streaming([*REPLY, _event(None, USAGE), DONE]))
 
-    assert b"[DONE]" in response.content
-    (row,) = world.rows()
+    (row,) = turn.rows()
     assert row.quantity == Decimal(1100)
-    assert world.columns() == (1000, 100, 400, 100)
-    assert inner.requests[0]["stream_options"]["include_usage"] is True
+    assert row.amount == -(500 * 3 + 100 * 15 + 400 * 0.3 + 100 * 3.75)
+    assert turn.columns() == (1000, 100, 400, 100)
+    assert warnings_of(caplog) == []
 
 
-async def test_an_unknown_model_writes_a_zero_priced_row(world: World) -> None:
-    with usage_context(world.ctx):
-        await _post(FakeInner(body=_json_body("other")), model="other")
+async def test_running_totals_in_several_chunks_book_the_last_one(
+    turn: MeteredTurn,
+) -> None:
+    def total(output: int) -> dict:
+        return {**USAGE, "completion_tokens": output, "total_tokens": 1000 + output}
 
-    (row,) = world.rows()
-    assert (row.resource, row.amount, row.unit_price) == ("other", 0, 0)
+    parts = [
+        _event({"content": "a"}, total(10)),
+        _event({"content": "b"}, total(60)),
+        _event({"content": "c"}),
+        _event(None, total(100)),
+        DONE,
+    ]
+    with usage_context(turn.ctx):
+        await _stream(_streaming(parts))
+
+    assert len(turn.rows()) == 1
+    assert turn.columns() == (1000, 100, 400, 100)
+
+
+async def test_a_stream_closed_before_its_usage_chunk_is_estimated(
+    turn: MeteredTurn, caplog: pytest.LogCaptureFixture
+) -> None:
+    model = _streaming([*REPLY, _event(None, USAGE), DONE])
+    with usage_context(turn.ctx):
+        async with model.request_stream(PROMPT, None, NO_PARAMETERS) as reply:
+            async for _ in reply:
+                if len(reply.get().tool_calls) == 2:
+                    break
+
+    _assert_estimate(turn, caplog, output_tokens=8)
+
+
+async def _cancel_mid_stream(turn: MeteredTurn, stream: _Parts) -> None:
+    with usage_context(turn.ctx):
+        task = asyncio.create_task(_stream(_streaming(stream)))
+    await stream.drained.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+async def test_a_stream_cancelled_in_the_middle_is_estimated(
+    turn: MeteredTurn, caplog: pytest.LogCaptureFixture
+) -> None:
+    await _cancel_mid_stream(turn, _Parts(REPLY, hang=True))
+
+    _assert_estimate(turn, caplog, output_tokens=8)
+
+
+async def test_a_stream_cancelled_after_its_usage_chunk_keeps_its_numbers(
+    turn: MeteredTurn, caplog: pytest.LogCaptureFixture
+) -> None:
+    await _cancel_mid_stream(turn, _Parts([*REPLY, _event(None, USAGE)], hang=True))
+
+    (row,) = turn.rows()
+    assert "estimated" not in row.detail
+    assert turn.columns() == (1000, 100, 400, 100)
+    assert warnings_of(caplog) == []
+
+
+async def test_a_stream_that_breaks_in_the_middle_is_estimated(
+    turn: MeteredTurn, caplog: pytest.LogCaptureFixture
+) -> None:
+    broken = _Parts(REPLY, error=httpx.ReadError("cut"))
+    with usage_context(turn.ctx), pytest.raises(ModelAPIError):
+        await _stream(_streaming(broken))
+
+    _assert_estimate(turn, caplog, output_tokens=8)
+
+
+async def test_a_failing_consumer_leaves_one_row(turn: MeteredTurn) -> None:
+    model = _streaming([*REPLY, _event(None, USAGE), DONE])
+
+    async def consume() -> None:
+        async with model.request_stream(PROMPT, None, NO_PARAMETERS) as reply:
+            async for _ in reply:
+                pass
+            raise RuntimeError("consumer failed")
+
+    with usage_context(turn.ctx), pytest.raises(RuntimeError, match="consumer"):
+        await consume()
+
+    assert len(turn.rows()) == 1
+    assert turn.columns() == (1000, 100, 400, 100)
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [None, {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}],
+    ids=["missing", "zero"],
+)
+async def test_a_stream_ending_without_usable_usage_is_estimated(
+    turn: MeteredTurn, caplog: pytest.LogCaptureFixture, usage: dict | None
+) -> None:
+    with usage_context(turn.ctx):
+        await _stream(_streaming([*REPLY, _event(None, usage), DONE]))
+
+    _assert_estimate(turn, caplog, output_tokens=8)
+
+
+async def test_a_plain_reply_without_usage_is_estimated(
+    turn: MeteredTurn, caplog: pytest.LogCaptureFixture
+) -> None:
+    function = {"name": "run", "arguments": "t" * 11}
+    message = {
+        "content": "c" * 10,
+        "reasoning_content": "r" * 9,
+        "reasoning": "r" * 9,
+        "tool_calls": [{"id": "c0", "type": "function", "function": function}],
+    }
+    with usage_context(turn.ctx):
+        await _request(_replying(completion(message)))
+
+    # 10 + 9 + 11 = 30 characters.
+    _assert_estimate(turn, caplog, output_tokens=8)
+
+
+@pytest.mark.parametrize(
+    "parts", [[], [b": keep-alive\n\n"]], ids=["headers", "keep-alive"]
+)
+async def test_a_stream_cancelled_before_its_first_chunk_books_only_what_was_sent(
+    turn: MeteredTurn, caplog: pytest.LogCaptureFixture, parts: list[bytes]
+) -> None:
+    await _cancel_mid_stream(turn, _Parts(parts, hang=True))
+
+    _assert_estimate(turn, caplog, output_tokens=0)
+
+
+async def test_a_stream_that_breaks_before_its_first_chunk_books_only_what_was_sent(
+    turn: MeteredTurn, caplog: pytest.LogCaptureFixture
+) -> None:
+    silent = _Parts([], error=httpx.ReadTimeout("silence"))
+    with usage_context(turn.ctx), pytest.raises(ModelAPIError):
+        await _stream(_streaming(silent))
+
+    _assert_estimate(turn, caplog, output_tokens=0)
+
+
+async def _cancel_before_the_answer(turn: MeteredTurn, call: Callable) -> None:
+    sent = asyncio.Event()
+
+    async def hang(_: httpx.Request) -> httpx.Response:
+        sent.set()
+        await asyncio.Event().wait()
+        raise AssertionError
+
+    with usage_context(turn.ctx):
+        task = asyncio.create_task(call(metered_model(hang)))
+    await sent.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+async def test_a_stream_cancelled_before_the_answer_writes_no_row_and_warns(
+    turn: MeteredTurn, caplog: pytest.LogCaptureFixture
+) -> None:
+    await _cancel_before_the_answer(turn, _stream)
+
+    assert turn.rows() == []
+    assert len(warnings_of(caplog)) == 1
+
+
+async def test_a_cancelled_plain_call_books_only_what_was_sent(
+    turn: MeteredTurn, caplog: pytest.LogCaptureFixture
+) -> None:
+    await _cancel_before_the_answer(turn, _request)
+
+    _assert_estimate(turn, caplog, output_tokens=0)
+
+
+async def test_a_plain_reply_the_library_rejects_books_only_what_was_sent(
+    turn: MeteredTurn, caplog: pytest.LogCaptureFixture
+) -> None:
+    body = completion(usage=USAGE)
+    body["choices"][0]["finish_reason"] = "error"
+    with usage_context(turn.ctx), pytest.raises(UnexpectedModelBehavior):
+        await _request(_replying(body))
+
+    _assert_estimate(turn, caplog, output_tokens=0)
+
+
+@pytest.mark.parametrize(
+    ("body", "error"),
+    [
+        pytest.param(b'{"id": "x", "cho', ModelAPIError, id="cut-off"),
+        pytest.param(
+            json.dumps({**completion(usage=USAGE), "choices": []}).encode(),
+            IndexError,
+            id="no-choices",
+        ),
+    ],
+)
+async def test_a_plain_reply_the_library_cannot_read_books_only_what_was_sent(
+    turn: MeteredTurn,
+    caplog: pytest.LogCaptureFixture,
+    body: bytes,
+    error: type[Exception],
+) -> None:
+    headers = {"content-type": "application/json"}
+    model = metered_model(lambda _: httpx.Response(200, headers=headers, content=body))
+    with usage_context(turn.ctx), pytest.raises(error):
+        await _request(model)
+
+    _assert_estimate(turn, caplog, output_tokens=0)
+
+
+@pytest.mark.parametrize("call", [_request, _stream], ids=["plain", "stream"])
+async def test_a_connection_that_breaks_before_the_reply_writes_no_row_and_warns(
+    turn: MeteredTurn, caplog: pytest.LogCaptureFixture, call: Callable
+) -> None:
+    def broken(_: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down")
+
+    with usage_context(turn.ctx), pytest.raises(ModelAPIError):
+        await call(metered_model(broken))
+
+    assert turn.rows() == []
+    assert len(warnings_of(caplog)) == 1
+
+
+@pytest.mark.parametrize("call", [_request, _stream], ids=["plain", "stream"])
+async def test_an_error_answer_writes_no_row(
+    turn: MeteredTurn, caplog: pytest.LogCaptureFixture, call: Callable
+) -> None:
+    refusal = _replying({"error": {"message": "boom"}}, status=500)
+    with usage_context(turn.ctx), pytest.raises(ModelHTTPError):
+        await call(refusal)
+
+    assert turn.rows() == []
+    assert turn.columns() == (None, None, None, None)
+    assert warnings_of(caplog) == []
+
+
+async def test_a_second_cancel_during_the_write_keeps_the_row(
+    turn: MeteredTurn, caplog: pytest.LogCaptureFixture
+) -> None:
+    stream = _Parts(REPLY, hang=True)
+    with usage_context(turn.ctx):
+        task = asyncio.create_task(_stream(_streaming(stream)))
+
+    async with held_insert() as reached:
+        await stream.drained.wait()
+        task.cancel()
+        await asyncio.wait_for(reached.wait(), 10)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    _assert_estimate(turn, caplog, output_tokens=8)
+
+
+async def test_an_unknown_model_writes_a_zero_priced_row_and_warns_once(
+    turn: MeteredTurn, caplog: pytest.LogCaptureFixture
+) -> None:
+    # The meter remembers warned names per process, so each database leg needs its own.
+    name = f"unpriced-{turn.message.id}"
+    model = _replying(completion(model=name, usage=USAGE), name=name)
+    with usage_context(turn.ctx):
+        await _request(model)
+        await _request(model)
+
+    row, _ = turn.rows()
+    assert (row.resource, row.amount, row.unit_price) == (name, 0, 0)
     assert row.quantity == Decimal(1100)
+    assert len(warnings_of(caplog)) == 1
 
 
-async def test_an_http_error_writes_no_row(world: World) -> None:
-    with usage_context(world.ctx):
-        await _post(FakeInner(500, body={"error": "boom"}))
+async def test_the_requested_model_prices_a_reply_under_an_unknown_name(
+    turn: MeteredTurn,
+) -> None:
+    with usage_context(turn.ctx):
+        await _request(_replying(completion(model="m-2026", usage=USAGE)))
 
-    assert world.rows() == []
-    assert world.columns() == (None, None, None, None)
-
-
-async def test_no_context_writes_no_row(world: World) -> None:
-    assert current_usage_context() is None
-    await _post(FakeInner(body=_json_body()))
-
-    assert world.rows() == []
+    (row,) = turn.rows()
+    assert row.resource == "m-2026"
+    assert row.amount == -(500 * 3 + 100 * 15 + 400 * 0.3 + 100 * 3.75)
 
 
-async def test_other_endpoints_are_not_metered(world: World) -> None:
-    inner = FakeInner(body={"data": []})
-    async with httpx.AsyncClient(transport=MeteringTransport(inner)) as client:
-        with usage_context(world.ctx):
-            await client.post("http://llm.test/v1/embeddings", json={"usage": USAGE})
+@pytest.mark.parametrize("stream", [False, True], ids=["plain", "stream"])
+async def test_a_call_without_a_context_writes_no_row_and_warns(
+    turn: MeteredTurn, caplog: pytest.LogCaptureFixture, *, stream: bool
+) -> None:
+    if stream:
+        await _stream(_streaming([*REPLY, _event(None, USAGE), DONE]))
+    else:
+        await _request(_replying(completion(usage=USAGE)))
 
-    assert world.rows() == []
+    assert turn.rows() == []
+    assert len(warnings_of(caplog)) == 1
 
 
-async def test_the_message_columns_accumulate_over_requests(world: World) -> None:
-    with usage_context(world.ctx):
-        await _post(FakeInner(body=_json_body()))
-        await _post(FakeInner(sse=_sse()), stream=True)
+async def test_the_message_columns_accumulate_over_requests(turn: MeteredTurn) -> None:
+    with usage_context(turn.ctx):
+        await _request(_replying(completion(usage=USAGE)))
+        await _stream(_streaming([*REPLY, _event(None, USAGE), DONE]))
 
-    assert len(world.rows()) == 2
-    assert world.columns() == (2000, 200, 800, 200)
+    assert len(turn.rows()) == 2
+    assert turn.columns() == (2000, 200, 800, 200)
 
 
 async def test_a_turn_that_fails_after_one_request_keeps_its_row(
-    world: World,
+    turn: MeteredTurn,
 ) -> None:
     async def failing_turn() -> None:
-        with usage_context(world.ctx):
-            await _post(FakeInner(body=_json_body()))
+        with usage_context(turn.ctx):
+            await _request(_replying(completion(usage=USAGE)))
             raise RuntimeError("turn failed")
 
     with pytest.raises(RuntimeError):
         await failing_turn()
 
-    assert len(world.rows()) == 1
-    assert world.columns() == (1000, 100, 400, 100)
+    assert len(turn.rows()) == 1
+    assert turn.columns() == (1000, 100, 400, 100)
+
+
+async def _estimated_input(
+    turn: MeteredTurn, messages: list[ModelMessage], parameters: ModelRequestParameters
+) -> int:
+    with usage_context(turn.ctx):
+        await _replying(completion()).request(messages, None, parameters)
+    (row,) = turn.rows()
+    assert row.detail["estimated"] is True
+    return row.detail["input_tokens"]
+
+
+async def test_the_estimate_counts_every_text_of_the_history(
+    turn: MeteredTurn,
+) -> None:
+    messages: list[ModelMessage] = [
+        ModelRequest(
+            parts=[SystemPromptPart("s" * 100), UserPromptPart(["u" * 60, "v" * 40])]
+        ),
+        ModelResponse(
+            parts=[
+                ThinkingPart("t" * 100),
+                TextPart("a" * 100),
+                # `{"k":"xx…"}`, 92 characters and the 8 around them.
+                ToolCallPart("run", {"k": "x" * 92}, tool_call_id="c0"),
+                ToolCallPart("run", '{"k":"' + "y" * 92 + '"}', tool_call_id="c1"),
+            ]
+        ),
+        ModelRequest(
+            parts=[
+                ToolReturnPart("run", "r" * 100, tool_call_id="c0"),
+                # The library adds "\n\nFix the errors and try again." to a retry.
+                RetryPromptPart("e" * 69, tool_name="run", tool_call_id="c1"),
+            ]
+        ),
+    ]
+
+    # Eight texts of 100 characters.
+    assert await _estimated_input(turn, messages, NO_PARAMETERS) == 200
+
+
+@pytest.mark.parametrize("source", ["parameters", "history"])
+async def test_the_estimate_counts_instructions_once(
+    turn: MeteredTurn, source: str
+) -> None:
+    # Every request of a history repeats the instructions, the provider gets them once.
+    text = "i" * 400
+    messages: list[ModelMessage] = [
+        ModelRequest(parts=[UserPromptPart("u" * 40)], instructions=text),
+        ModelResponse(parts=[TextPart("a" * 40)]),
+        ModelRequest(parts=[UserPromptPart("u" * 40)], instructions=text),
+    ]
+    parts = [InstructionPart(content="i" * 300), InstructionPart(content="i" * 100)]
+    parameters = ModelRequestParameters(
+        instruction_parts=parts if source == "parameters" else None
+    )
+
+    assert await _estimated_input(turn, messages, parameters) == 130
+
+
+async def test_the_estimate_includes_the_tool_definitions(turn: MeteredTurn) -> None:
+    schema = {"type": "object", "properties": {}}
+    tool = ToolDefinition(
+        name="n" * 10, description="d" * 53, parameters_json_schema=schema
+    )
+    messages: list[ModelMessage] = [ModelRequest(parts=[UserPromptPart("u" * 40)])]
+
+    # 40 + 10 + 53 characters, and 33 of `{"type":"object","properties":{}}`.
+    parameters = ModelRequestParameters(function_tools=[tool])
+    assert await _estimated_input(turn, messages, parameters) == 34

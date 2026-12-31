@@ -8,9 +8,9 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend.errors import BudgetExhaustedError
 from pypsa_app.backend.models import LedgerEntry, LedgerKind, Meter, Wallet
-from pypsa_app.backend.services.metering import (
+from pypsa_app.backend.services.metering.ledger import balance
+from pypsa_app.backend.services.metering.wallets import (
     admit,
-    balance,
     format_amount,
     grant,
     overdraft,

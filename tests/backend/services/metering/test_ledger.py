@@ -18,7 +18,7 @@ from pypsa_app.backend.models import (
     LedgerKind,
     Meter,
 )
-from pypsa_app.backend.services.metering import (
+from pypsa_app.backend.services.metering.ledger import (
     balance,
     record_sample,
     record_usage,
