@@ -32,7 +32,7 @@ All settings are environment variables with the `CONSOLE_` prefix, loaded by `co
 | `CONSOLE_APP_URL` | `http://localhost:8000` | Base URL of the pypsa-app instance under test |
 | `CONSOLE_APP_USER` | unset | Server-mode login only; set all three of user/email/password or none |
 | `CONSOLE_APP_EMAIL` | unset | |
-| `CONSOLE_APP_PASSWORD` | unset | |
+| `CONSOLE_APP_PASSWORD` | unset | At least 15 characters when the console creates the first admin; an existing account signs in with any length |
 | `CONSOLE_APP_TOKEN` | unset | Local mode only: the token of the running app, the content of `token` in its data folder (`$(cat ~/.local/share/pypsa-app/token)`). Each start of the app makes a new one |
 | `CONSOLE_NODE_MODELS` | unset | JSON map of node id to catalogue model id (`{"chat": "model-id"}`), sent as the session's `model_overrides`; unset nodes use the instance's own model |
 | `CONSOLE_ASSISTANT_BASE_URL` | unset | Sim fallback: the OpenAI-compatible endpoint the sim uses while `CONSOLE_SIM_API_KEY` is unset |

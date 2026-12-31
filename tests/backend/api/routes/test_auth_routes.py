@@ -290,7 +290,7 @@ def test_a_bad_name_or_a_short_password_is_422_on_every_route(
         "al\u200bice",
         "al@ice",
     )
-    short = "x" * 7
+    short = "x" * 14
     requests = [
         *(
             ("POST", path, {**_SETUP_BODY, **wrong})
@@ -313,6 +313,26 @@ def test_a_bad_name_or_a_short_password_is_422_on_every_route(
     assert accepted == []
     with new_session() as s:
         assert s.scalar(select(func.count()).select_from(User)) == 0
+
+
+def test_setup_and_register_take_any_password_of_15_characters(
+    build_app: Callable[..., FastAPI],
+) -> None:
+    client = TestClient(
+        build_app(
+            auth={"registration_enabled": True, "registration_verify_email": False}
+        )
+    )
+    password = "x" * 15
+
+    setup = client.post("/auth/setup", json={**_SETUP_BODY, "password": password})
+    register = client.post(
+        "/auth/register",
+        json={"username": "ada", "email": "ada@example.com", "password": password},
+    )
+
+    assert setup.status_code == 201
+    assert register.status_code == 201
 
 
 # --- register ---------------------------------------------------------------
@@ -761,6 +781,26 @@ def test_password_change_keeps_this_session_and_ends_the_old_password(
         new = client.post("/auth/login", json={**_LOGIN, "password": new_password})
 
     assert old.status_code == 401
+    assert new.status_code == 200
+
+
+def test_an_eight_character_password_still_signs_in_and_can_be_changed(
+    build_app: Callable[..., FastAPI],
+) -> None:
+    app = build_app()
+    old_password, new_password = "x" * 8, "x" * 15
+    seed_user(username="alice", email="alice@example.com", password=old_password)
+
+    with TestClient(app) as client:
+        old = client.post("/auth/login", json={**_LOGIN, "password": old_password})
+        changed = client.put(
+            "/auth/password",
+            json={"current_password": old_password, "new_password": new_password},
+        )
+        new = client.post("/auth/login", json={**_LOGIN, "password": new_password})
+
+    assert old.status_code == 200
+    assert changed.status_code == 204
     assert new.status_code == 200
 
 

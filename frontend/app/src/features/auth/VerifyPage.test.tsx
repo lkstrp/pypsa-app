@@ -21,7 +21,7 @@ const setup = (route = "/verify?token=abc") =>
     auth: { me: null, version: { auth: { ...VERSION.auth, registration_enabled: true } } },
   })
 
-const confirm = async (password = "hunter22") => {
+const confirm = async (password = "a few plain words") => {
   await userEvent.type(await screen.findByLabelText("Password"), password)
   await userEvent.click(screen.getByRole("button", { name: "Confirm email" }))
 }
@@ -41,7 +41,7 @@ describe("VerifyPage", () => {
     expect(await screen.findByText("Email confirmed")).toBeInTheDocument()
     expect(apiRequests(http).find((r) => r.path === VERIFY)?.body).toEqual({
       token: "abc",
-      password: "hunter22",
+      password: "a few plain words",
     })
     expect(screen.getByRole("link", { name: "Sign in" })).toBeInTheDocument()
   })

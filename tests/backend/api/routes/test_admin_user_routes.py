@@ -126,7 +126,7 @@ def test_admin_deletes_a_user(app: FastAPI, db: Session) -> None:
 
 
 def test_admin_user_routes_refuse_an_invalid_body(app: FastAPI, db: Session) -> None:
-    """Status is no role, a password needs eight characters, money has a cap."""
+    """Status is no role, a password needs 15 characters, money has a cap."""
     client = TestClient(app, raise_server_exceptions=False)
     me = f"/admin/users/{admin_user(db).id}"
     good = {"username": "human", "role": "member", "password": GOOD_PASSWORD}
@@ -138,13 +138,13 @@ def test_admin_user_routes_refuse_an_invalid_body(app: FastAPI, db: Session) -> 
                 {"role": "bot"},
                 {"role": "pending"},
                 {"password": None},
-                {"password": "x" * 7},
+                {"password": "x" * 14},
                 {"username": "   "},
                 {"username": "a@b"},
                 {"username": "a b"},
             )
         ),
-        ("POST", f"{me}/reset-password", {"password": "x" * 7}),
+        ("POST", f"{me}/reset-password", {"password": "x" * 14}),
         *(
             ("POST", f"{me}/wallet/grants", {"amount": amount})
             for amount in (0, *over_the_cap)
@@ -162,6 +162,23 @@ def test_admin_user_routes_refuse_an_invalid_body(app: FastAPI, db: Session) -> 
     ]
 
     assert accepted == []
+
+
+@pytest.mark.usefixtures("fake_session_store")
+def test_admin_sets_any_password_of_15_characters(app: FastAPI, db: Session) -> None:
+    client = TestClient(app)
+    password = "x" * 15
+
+    created = client.post(
+        "/admin/users",
+        json={"username": "human", "role": "member", "password": password},
+    )
+    reset = client.post(
+        f"/admin/users/{add_user(db).id}/reset-password", json={"password": password}
+    )
+
+    assert created.status_code == 201
+    assert reset.status_code == 204
 
 
 def test_admin_create_lowercases_the_email_and_needs_no_verification(

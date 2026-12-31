@@ -92,7 +92,7 @@ export function PasswordField({
   size,
 }: PasswordFieldProps) {
   const tooShort = value.length > 0 && !isValidPassword(value)
-  const hint = `At least ${MIN_PASSWORD} characters.`
+  const hint = `At least ${MIN_PASSWORD} characters. A few words work well.`
   return (
     <Field>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
@@ -105,7 +105,11 @@ export function PasswordField({
         aria-invalid={tooShort}
         size={size}
       />
-      {tooShort ? <FieldError>{hint}</FieldError> : <FieldDescription>{hint}</FieldDescription>}
+      {tooShort ? (
+        <FieldError className="leading-normal">{hint}</FieldError>
+      ) : (
+        <FieldDescription>{hint}</FieldDescription>
+      )}
     </Field>
   )
 }

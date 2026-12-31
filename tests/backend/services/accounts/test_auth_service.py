@@ -337,12 +337,12 @@ def test_confirm_needs_the_password_the_signup_chose(
     db: Session, smtp: FakeSmtp
 ) -> None:
     _verifying()
-    _signup(db, username="owner", password="owners-pass")
+    _signup(db, username="owner", password="the-owners-password")
     # A second submission for the same address replaces the credentials.
-    _signup(db, username="intruder", password="intruders-pass")
+    _signup(db, username="intruder", password="the-intruders-password")
 
     with pytest.raises(auth_service.SignupPasswordMismatchError):
-        auth_service.confirm_signup(db, smtp.deliver_token(), "owners-pass")
+        auth_service.confirm_signup(db, smtp.deliver_token(), "the-owners-password")
 
     assert db.scalar(select(User).where(email_matches("n@example.com"))) is None
     assert len(_pending_rows(db)) == 1
