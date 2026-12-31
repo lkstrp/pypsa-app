@@ -40,8 +40,6 @@ class ProjectUsage(BaseModel):
     project_id: uuid.UUID | None
     project_name: str | None
     amount: int
-    runs: int
-    sessions: int
 
 
 class DailyUsage(BaseModel):

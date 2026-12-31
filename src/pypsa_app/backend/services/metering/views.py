@@ -2,12 +2,19 @@
 
 import uuid
 from datetime import date, datetime
-from decimal import Decimal
+from itertools import groupby
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.models import Meter, Project, User, Wallet, utcnow
+from pypsa_app.backend.models import (
+    LedgerEntry,
+    Meter,
+    Project,
+    User,
+    Wallet,
+    utcnow,
+)
 from pypsa_app.backend.schemas.usage import (
     AdminUsageResponse,
     AdminUserUsage,
@@ -19,14 +26,13 @@ from pypsa_app.backend.schemas.usage import (
     ResourceUsage,
 )
 from pypsa_app.backend.services.metering import prices
-from pypsa_app.backend.services.metering.ledger import UsageTotal, balance, usage
+from pypsa_app.backend.services.metering.ledger import balance
 from pypsa_app.backend.services.metering.queries import (
+    DAY,
     balances,
-    daily_usage,
     first_usage_month,
     month_bounds,
-    project_usage,
-    user_usage,
+    month_usage,
 )
 from pypsa_app.backend.services.metering.wallets import wallet_for
 from pypsa_app.backend.settings import current
@@ -41,11 +47,10 @@ def parse_month(value: str | None, now: datetime) -> date:
 
 
 def check_month(value: str | None) -> str | None:
-    """Reject `YYYY-MM` months `parse_month` or `month_bounds` cannot represent."""
+    """Reject year 0 of a `YYYY-MM` month, which no date can hold."""
     if value is None:
         return value
-    year, month = (int(part) for part in value.split("-"))
-    if year == 0 or (year, month) == (9999, 12):
+    if int(value.split("-")[0]) == 0:
         msg = "month out of range"
         raise ValueError(msg)
     return value
@@ -75,34 +80,28 @@ def me_wallet(db: Session, user: User) -> MeWalletResponse:
 
 
 def _meters(db: Session, user_id: uuid.UUID, month: date) -> list[MeterUsage]:
-    since, until = month_bounds(month)
-    rows: dict[Meter, list[UsageTotal]] = {}
-    for row in usage(db, user_id=user_id, since=since, until=until):
-        if row.meter is not None:
-            rows.setdefault(row.meter, []).append(row)
+    by = (LedgerEntry.meter, LedgerEntry.resource, LedgerEntry.unit)
+    rows = month_usage(db, month, *by, user_id=user_id)
     meters = []
-    for meter, group in rows.items():
-        qty: dict[tuple[str | None, str | None], Decimal] = {}
-        amt: dict[tuple[str | None, str | None], int] = {}
-        for row in group:
-            key = (row.resource, row.unit)
-            qty[key] = qty.get(key, Decimal(0)) + row.quantity
-            amt[key] = amt.get(key, 0) - row.amount
-        units = {unit for _, unit in qty}
+    for meter, group in groupby(rows, key=lambda r: r.meter):
+        if meter is None:
+            continue
+        parts = list(group)
+        units = {r.unit for r in parts}
         meters.append(
             MeterUsage(
                 meter=meter,
                 unit=units.pop() if len(units) == 1 else None,
-                quantity=float(sum(qty.values())),
-                amount=sum(amt.values()),
+                quantity=float(sum(r.quantity for r in parts)),
+                amount=sum(r.spend for r in parts),
                 resources=[
                     ResourceUsage(
-                        resource=resource,
-                        unit=unit,
-                        quantity=float(qty[resource, unit]),
-                        amount=amt[resource, unit],
+                        resource=r.resource,
+                        unit=r.unit,
+                        quantity=float(r.quantity),
+                        amount=r.spend,
                     )
-                    for resource, unit in qty
+                    for r in parts
                 ],
             )
         )
@@ -110,8 +109,8 @@ def _meters(db: Session, user_id: uuid.UUID, month: date) -> list[MeterUsage]:
 
 
 def _projects(db: Session, user_id: uuid.UUID, month: date) -> list[ProjectUsage]:
-    spends = project_usage(db, month, user_id=user_id)
-    ids = {s.project_id for s in spends if s.project_id is not None}
+    rows = month_usage(db, month, LedgerEntry.project_id, user_id=user_id)
+    ids = {r.project_id for r in rows if r.project_id is not None}
     names = (
         dict(
             db.execute(select(Project.id, Project.name).where(Project.id.in_(ids)))
@@ -123,20 +122,19 @@ def _projects(db: Session, user_id: uuid.UUID, month: date) -> list[ProjectUsage
     )
     return [
         ProjectUsage(
-            project_id=s.project_id if s.project_id in names else None,
-            project_name=names.get(s.project_id) if s.project_id else None,
-            amount=s.spend,
-            runs=s.runs,
-            sessions=s.sessions,
+            project_id=r.project_id if r.project_id in names else None,
+            project_name=names.get(r.project_id) if r.project_id else None,
+            amount=r.spend,
         )
-        for s in spends
+        for r in sorted(rows, key=lambda r: r.spend, reverse=True)
     ]
 
 
 def _daily(db: Session, month: date, user_id: uuid.UUID | None) -> list[DailyUsage]:
+    rows = month_usage(db, month, DAY, LedgerEntry.meter, user_id=user_id)
     return [
-        DailyUsage(day=d.day, meter=d.meter, quantity=float(d.quantity), amount=d.spend)
-        for d in daily_usage(db, month, user_id=user_id)
+        DailyUsage(day=r.day, meter=r.meter, quantity=float(r.quantity), amount=r.spend)
+        for r in rows
     ]
 
 
@@ -159,7 +157,7 @@ def me_usage(db: Session, user: User, month: date) -> MeUsageResponse:
 def admin_usage(db: Session, month: date) -> AdminUsageResponse:
     """Instance spend in one month, with a row per user. Creates no wallet."""
     by_user: dict[uuid.UUID, dict[Meter, int]] = {}
-    for row in user_usage(db, month):
+    for row in month_usage(db, month, LedgerEntry.user_id, LedgerEntry.meter):
         by_user.setdefault(row.user_id, {})[row.meter] = row.spend
     wallets = {w.user_id: w for w in db.scalars(select(Wallet))}
     held = balances(db)
