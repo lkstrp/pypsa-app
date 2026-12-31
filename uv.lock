@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.13"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_machine == 'ARM64' and sys_platform == 'win32'",
@@ -622,16 +622,16 @@ wheels = [
 
 [[package]]
 name = "datarecord"
-version = "0.1.0a4"
+version = "0.1.0a5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "duckdb" },
     { name = "mathspec" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/2a/e9/956dcfc96178f1f202413e8de7ebd461a23cf582e8f006a036056977ad9c/datarecord-0.1.0a4.tar.gz", hash = "sha256:713d4b1c10291eef73c07b019f4516d3b2f63d5a04bcdb643da6233155ba4e25", size = 200327, upload-time = "2026-12-14T17:01:08.067Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/58/23/3014b62ce66a6ad3d61c218ffc39dbed4598c9d06da004e7f31f2dcef455/datarecord-0.1.0a5.tar.gz", hash = "sha256:9d0097744c79b408880ff2583f4016b441dd87bc2e3f22a1abb3720255a4280f", size = 201263, upload-time = "2026-12-17T12:50:54.208Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/91/59/49fd5e0f399ef21f450991ed625eec72845378df1608c4ddcef426b29401/datarecord-0.1.0a4-py3-none-any.whl", hash = "sha256:b179bba69d15feb876c983130449a0d6ba8565b9a7b996462f38930b5afb741f", size = 212130, upload-time = "2026-12-14T17:01:06.819Z" },
+    { url = "https://files.pythonhosted.org/packages/5a/a1/f0d9656b159288ef23c0773581d2b79b05e316ab1d1e963ffe5080bba8e9/datarecord-0.1.0a5-py3-none-any.whl", hash = "sha256:ee27a23a3e56a22efcf16b1ea54b7f81bc920fc9ad22290bbc1239dbc2c76f29", size = 212946, upload-time = "2026-12-17T12:50:52.723Z" },
 ]
 
 [[package]]
@@ -1038,8 +1038,8 @@ name = "httpcore2"
 version = "2.12.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "h11" },
-    { name = "truststore" },
+    { name = "h11", marker = "sys_platform != 'emscripten'" },
+    { name = "truststore", marker = "sys_platform != 'emscripten'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/be/ad/f4f0e57345f1870f3e8cb624e058d7eca6e5a27d33bcc3311d9b618734cd/httpcore2-2.12.0.tar.gz", hash = "sha256:9293522bba0aa7c4c8e9e3f040c16575bd8868e155a77fa30c7a9085a5eae648", size = 67548, upload-time = "2026-08-18T13:22:08.211Z" }
 wheels = [
@@ -1534,14 +1534,25 @@ wheels = [
 
 [[package]]
 name = "microsandbox"
-version = "0.7.16"
+version = "0.8.7"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "microsandbox-core" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/47/05/82703c7e73d2d5d1e69e6aa9a6513215267b08d8a124092da491a320c9e3/microsandbox-0.8.7-cp310-abi3-macosx_14_0_arm64.whl", hash = "sha256:bd5531770d2b4b4e1feac6a77dc69d28070723039337867302322f2aac455f3b", size = 53575671, upload-time = "2026-12-19T07:31:56.312Z" },
+    { url = "https://files.pythonhosted.org/packages/da/9b/32a0bb2ca511daa753c65b9466ce1a4a19b6cc0ae5165d0bb64e71da9e02/microsandbox-0.8.7-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:4b8a49d42db73ae0a6430f92441573e62a9e75ae7848bd015ddf5e56f8565348", size = 57259088, upload-time = "2026-12-24T02:51:58.834Z" },
+    { url = "https://files.pythonhosted.org/packages/7e/43/07e981c10d61fe10b69b3e5cb3e9d2e27d6c75557c3892a91a289661be53/microsandbox-0.8.7-cp310-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:1660a208b54b1afd1928725eca59c44915776ef4f2be445f37374181f698bc2c", size = 56304264, upload-time = "2026-12-24T02:52:04.279Z" },
+    { url = "https://files.pythonhosted.org/packages/fa/77/978b5804a6dee8a404fde6852a6b36c0baaa89779ad9e1b6f52697ca54ee/microsandbox-0.8.7-cp310-abi3-win_amd64.whl", hash = "sha256:610ca4b8b5a029996bb07cbf89d3b8e6168ada651e739ea166c0d9b2b04a2e4b", size = 52508405, upload-time = "2026-12-24T02:52:10.796Z" },
+    { url = "https://files.pythonhosted.org/packages/89/24/a1360f7a4ddab2df56c0219487fa91161402f62e54dccc6f77733574eac8/microsandbox-0.8.7-cp310-abi3-win_arm64.whl", hash = "sha256:d103fb4e924a42f4624f29902035e24a71fcbc1e1c180faf8e1d1aa7886d3795", size = 53705295, upload-time = "2026-12-24T02:52:16.172Z" },
+]
+
+[[package]]
+name = "microsandbox-core"
+version = "0.8.7"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e7/fc/12713a87fb75676054cd602fbb1b05629db6edbb78b6e73ae85c9413aae4/microsandbox-0.7.16-cp310-abi3-macosx_14_0_arm64.whl", hash = "sha256:33c77b22f1b01fade39e2f719d1de21f9e756168e498a5b81a2031903425c062", size = 49046093, upload-time = "2026-11-18T07:01:59.249Z" },
-    { url = "https://files.pythonhosted.org/packages/fd/27/3f5b71739206b36653e79f71f423e84975ff095510d57196cb12be2a9193/microsandbox-0.7.16-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:82404ae1f3ba29ae95567d1ee81b142ae45a926b591dc3f9a2f1200815f52dcc", size = 52290704, upload-time = "2026-11-18T07:02:03.363Z" },
-    { url = "https://files.pythonhosted.org/packages/8f/21/44918c0b9307ac7bdb360cbd86c51b95789a4bf922ac2cd42be03fc6e7f3/microsandbox-0.7.16-cp310-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:529d1805ef643d7e518cb9482ba0cf97c953e98a50524fc99894a8332fa236ca", size = 50575270, upload-time = "2026-11-18T07:02:07.213Z" },
-    { url = "https://files.pythonhosted.org/packages/5a/f1/7cc07f7df3a8636dea535dd25cde61fad8bc83cf7c065af3e458d1fbe445/microsandbox-0.7.16-cp310-abi3-win_amd64.whl", hash = "sha256:e1e7c26e2c3f6389acfeb18cd7085372bce91122bd80758a30eb083d2e2b4645", size = 47229683, upload-time = "2026-11-18T07:02:11.368Z" },
-    { url = "https://files.pythonhosted.org/packages/3a/a3/4087f378ea22a43da61b89f8448325d6e3565337b46fe5752a5d5ce9da70/microsandbox-0.7.16-cp310-abi3-win_arm64.whl", hash = "sha256:9053749ab4fe2855bb1a851c3d69582ec823ada194e831b8a4bc6a82ea233964", size = 48928877, upload-time = "2026-11-18T07:02:15.355Z" },
+    { url = "https://files.pythonhosted.org/packages/ce/ae/8fa64d0bfe9a534ab18e3a09f2eb16398e0d95b28f4145869854096d6594/microsandbox_core-0.8.7-py3-none-any.whl", hash = "sha256:2d36cf040a0019d380cc9f2f668f0867a2629d8bbe483be3c61c903f67feb527", size = 44325, upload-time = "2026-12-19T07:31:30.351Z" },
 ]
 
 [[package]]
@@ -2512,7 +2523,7 @@ requires-dist = [
     { name = "boto3", marker = "extra == 'server'", specifier = ">=1.35,<2" },
     { name = "click", specifier = ">=8.4.1,<9" },
     { name = "coverage", marker = "extra == 'dev'", specifier = ">=7.14.1,<8" },
-    { name = "datarecord", specifier = "==0.1.0a4" },
+    { name = "datarecord", specifier = "==0.1.0a5" },
     { name = "duckdb", specifier = ">=2.0,<3" },
     { name = "fastapi", specifier = ">=0.137.2,<0.142" },
     { name = "geopandas", specifier = ">=1.1.3,<2" },
@@ -2524,7 +2535,7 @@ requires-dist = [
     { name = "limits", specifier = ">=5.8,<6" },
     { name = "mapbox-vector-tile", specifier = ">=2.2,<3" },
     { name = "markupsafe", specifier = ">=3.0,<4" },
-    { name = "microsandbox", specifier = "==0.7.16" },
+    { name = "microsandbox", specifier = "==0.8.7" },
     { name = "moto", extras = ["s3"], marker = "extra == 'dev'", specifier = ">=5,<6" },
     { name = "narwhals", specifier = ">=2,<3" },
     { name = "netcdf4", specifier = ">=1.7.4,<2" },
@@ -2558,7 +2569,7 @@ requires-dist = [
     { name = "snakemake-interface-logger-plugins", specifier = ">=2.1,<3" },
     { name = "snakemake-interface-storage-plugins", marker = "extra == 'dev'", specifier = ">=4.4,<5" },
     { name = "sqlalchemy", specifier = ">=2.0.51,<3" },
-    { name = "sse-starlette", specifier = ">=3.4.5,<5" },
+    { name = "sse-starlette", specifier = ">=3.4.5,<6" },
     { name = "starlette", specifier = ">=1.3.1,<2" },
     { name = "testcontainers", extras = ["postgres", "redis"], marker = "extra == 'dev'", specifier = ">=4.13,<5" },
     { name = "tldextract", specifier = ">=5.3,<6" },
@@ -3252,15 +3263,15 @@ wheels = [
 
 [[package]]
 name = "sse-starlette"
-version = "4.0.4"
+version = "5.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
     { name = "starlette" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a2/d3/37cada7ae803bfcc3ad05d2aa12b2d7fabd3a6c23f0441346b226d3ed543/sse_starlette-4.0.4.tar.gz", hash = "sha256:bad1511af5b5033d067df6d9d45d3bb5158e31439d269eb9f6fd4ddd8e40a288", size = 63170, upload-time = "2026-12-27T10:42:31.886Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/78/4b/365ff3ce41d855993c3d8df8e1f1961810464cc68716a322408f39777b92/sse_starlette-5.0.0.tar.gz", hash = "sha256:de880ef8eb8e4385ef5eac4f45a6a017096635e50a18853d4b14cbf8de205695", size = 74139, upload-time = "2026-12-27T15:59:39.523Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8b/1c/b7f75a12a2ce1e29b61d387e105a0a0f8a90655229730f4bc3fdc3a13c89/sse_starlette-4.0.4-py3-none-any.whl", hash = "sha256:9e4527f9aa94b8ed73c41ebec1dc7be34c8558d03b3088a0dc4fa06b8b1853ca", size = 24501, upload-time = "2026-12-27T10:42:30.674Z" },
+    { url = "https://files.pythonhosted.org/packages/19/85/a2172fa76f52ed61a6d81b7a9e4762f4d0de4fc1bbcb01d3950d0dacea99/sse_starlette-5.0.0-py3-none-any.whl", hash = "sha256:b661fdea3bca44a2f5e3c0bfdcdab74437ae2562351e65dd14322acbe27608fd", size = 26965, upload-time = "2026-12-27T15:59:38.154Z" },
 ]
 
 [[package]]

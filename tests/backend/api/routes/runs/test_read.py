@@ -805,6 +805,37 @@ def test_jobs_carry_workdir_relative_files_and_edges(app: FastAPI, db: Session) 
     ]
 
 
+@pytest.mark.parametrize(
+    ("stored", "returned"),
+    [
+        ("./logs/a.log", "logs/a.log"),
+        ("../x", None),
+        ("/abs/x", None),
+        ("logs/../../x", None),
+        (None, None),
+    ],
+)
+def test_jobs_return_only_a_log_path_inside_the_workdir(
+    app: FastAPI, db: Session, stored: str | None, returned: str | None
+) -> None:
+    run = add_run(db, add_project(db, admin_user(db)))
+    db.add(
+        RunJob(
+            run_id=run.id,
+            snakemake_job_id=1,
+            rule="solve",
+            status=RunJobStatus.COMPLETED,
+            log_path=stored,
+        )
+    )
+    db.commit()
+
+    res = TestClient(app).get(f"/runs/{run.id}/jobs")
+
+    assert res.status_code == 200
+    assert res.json()["jobs"][0]["log_path"] == returned
+
+
 # ---------------------------------------------------------------------------
 # Run work summary
 # ---------------------------------------------------------------------------

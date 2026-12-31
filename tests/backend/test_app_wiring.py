@@ -8,6 +8,7 @@ build the real thing.
 import json
 import logging
 import os
+import socket
 import subprocess
 import sys
 from contextlib import nullcontext
@@ -17,6 +18,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 import pypsa_app.backend.settings as settings_module
 from pypsa_app.backend import boot, infrastructure, spa
@@ -28,6 +30,7 @@ from pypsa_app.backend.jobs.nudge import MemoryJobNudge
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.models import Instance, User, UserRole, UserStatus
 from pypsa_app.backend.services import runtime_settings
+from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
 from pypsa_app.backend.settings import API_V1_PREFIX, Settings
 from pypsa_app.backend.workdir.paths import projects_dir, store_dir
 from pypsa_app.worker.loop import Worker
@@ -294,6 +297,103 @@ def test_local_lifespan_runs_the_worker_loop_and_stops_it(engine_db) -> None:
     assert task.exception() is None
 
 
+LOCAL_STOP_ORDER = [
+    "file host",
+    "worker",
+    "settings watch",
+    "heartbeat",
+    "job nudge",
+    "session log",
+    "database",
+]
+
+
+def _stopped(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """The parts the lifespan stopped, in order."""
+    messages = [r.getMessage() for r in caplog.records if r.name == boot.__name__]
+    return [m.removeprefix("Stopped ") for m in messages if m.startswith("Stopped ")]
+
+
+def _instance_ids() -> set[object]:
+    with new_session() as db:
+        return set(db.scalars(select(Instance.id)))
+
+
+def test_a_normal_stop_ends_every_part_in_reverse_order(
+    engine_db, caplog: pytest.LogCaptureFixture
+) -> None:
+    app = create_app(worker_factory=IdleWorker, require_local_token=False)
+
+    with caplog.at_level(logging.DEBUG, logger=boot.__name__):
+        with TestClient(app):
+            assert _instance_ids() == {liveness.current_instance_id()}
+            assert _stopped(caplog) == []
+
+    assert _stopped(caplog) == LOCAL_STOP_ORDER
+    assert _instance_ids() == set()
+
+
+def test_a_start_that_fails_late_stops_every_started_part(
+    engine_db, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A taken file-host port, the last step, leaves nothing of the start behind."""
+    finished: list[bool] = []
+
+    class _RecordingWorker(IdleWorker):
+        async def run(self) -> None:
+            await super().run()
+            finished.append(True)
+
+    with socket.create_server(("127.0.0.1", 0)) as taken:
+        # A set URL turns off the fallback to a free port.
+        settings_override(
+            mode="local",
+            store={
+                "file_host_port": taken.getsockname()[1],
+                "file_host_url": "http://files.localhost",
+            },
+        )
+        app = create_app(worker_factory=_RecordingWorker, require_local_token=False)
+        with (
+            caplog.at_level(logging.DEBUG, logger=boot.__name__),
+            pytest.raises(OSError, match="in use"),
+            TestClient(app),
+        ):
+            pass
+
+    assert _stopped(caplog) == LOCAL_STOP_ORDER[1:]
+    assert finished == [True]
+    assert app.state.worker_task is None
+    assert _instance_ids() == set()
+
+
+def test_a_failing_stop_is_logged_and_the_later_stops_still_run(
+    engine_db, caplog: pytest.LogCaptureFixture
+) -> None:
+    class _BrokenLog(MemorySessionLog):
+        async def aclose(self) -> None:
+            msg = "log broke"
+            raise RuntimeError(msg)
+
+    app = create_app(
+        worker_factory=IdleWorker, serve_file_host=False, require_local_token=False
+    )
+    app.state.session_log = _BrokenLog()
+
+    with caplog.at_level(logging.DEBUG, logger=boot.__name__), TestClient(app):
+        pass
+
+    (record,) = [
+        r
+        for r in caplog.records
+        if r.name == boot.__name__ and "session log" in r.getMessage()
+    ]
+    assert record.levelno == logging.WARNING
+    assert record.exc_info is not None
+    assert "log broke" in str(record.exc_info[1])
+    assert _stopped(caplog)[-2:] == ["job nudge", "database"]
+
+
 def test_lifespan_marks_the_hub_dirs_before_any_sweep(engine_db) -> None:
     """An exec host sharing the volumes sees the marker from boot, not first sweep."""
     with TestClient(
@@ -312,7 +412,7 @@ def test_lifespan_seeds_the_catalogue_from_an_env_connection(
 ) -> None:
     """An env-only connection is ready after boot, no admin visit to the models page."""
     monkeypatch.setattr(boot, "check_server_infrastructure", lambda _settings: None)
-    cache_module.service.install(SimpleNamespace(ping=lambda: True))
+    cache_module.service.install(SimpleNamespace(ping=lambda: True, close=lambda: None))
     fakellm_endpoint.models = [{"id": "gpt-4o"}]
     settings_override(
         mode="server",

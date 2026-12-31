@@ -13416,18 +13416,6 @@
       "title": "Held",
       "type": "array"
      },
-     "message_id": {
-      "anyOf": [
-       {
-        "format": "uuid",
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Message Id"
-     },
      "origin_url": {
       "anyOf": [
        {
@@ -13612,18 +13600,6 @@
       ],
       "title": "Git Sha"
      },
-     "message_id": {
-      "anyOf": [
-       {
-        "format": "uuid",
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Message Id"
-     },
      "origin_url": {
       "anyOf": [
        {
@@ -13698,7 +13674,6 @@
      "tracked_links",
      "base_version",
      "run_id",
-     "message_id",
      "cause",
      "created_at",
      "files",

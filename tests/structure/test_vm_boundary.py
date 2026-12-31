@@ -17,7 +17,7 @@ from tests.structure.walker import parse, py_files, where
 
 VM_DIR = SRC / "runner" / "_vm"
 
-SDK_TYPES = frozenset({"Sandbox", "SandboxHandle", "ExecHandle", "Image"})
+SDK_TYPES = frozenset({"Sandbox", "ExecHandle", "Image"})
 SDK_TYPE_MODULES = frozenset(
     {
         VM_DIR / "host.py",

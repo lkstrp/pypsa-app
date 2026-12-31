@@ -16,7 +16,7 @@ class FakeSessionStore:
     """Session bookkeeping without Redis, over a `FakeRedis` unless given a client.
 
     Mirrors the public surface (create_session, get_user_id, touch,
-    delete_session, delete_user_sessions, ping) and tracks a per-session
+    delete_session, delete_user_sessions, ping, close) and tracks a per-session
     remaining TTL so touch's half-life rule is observable without a Redis server.
     """
 
@@ -75,3 +75,6 @@ class FakeSessionStore:
 
     def ping(self) -> bool:
         return True
+
+    def close(self) -> None:
+        """Leave `redis_client` open for the fixture that owns it."""

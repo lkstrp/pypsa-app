@@ -70,7 +70,8 @@ The token does not protect against:
 - anyone who can read the traffic of a `--unsafe-network` bind, which is not encrypted;
 - a server another account runs on another port of `localhost` or `127.0.0.1`. Browsers ignore ports
   for cookies, so such a server receives the cookie when the user visits it. The cookie holds the
-  token, and pages there count as the same site, so they can also send requests with it;
+  token, so the server can use it itself. Its pages can no longer change anything from the browser
+  (see Cross-site requests);
 - anyone who sees the printed link, for example in a terminal log, until the app stops.
 
 The app listens on its port before it prints or opens a link, so what answers there is this start.
@@ -89,6 +90,31 @@ not a supported way to share an instance; sharing needs server mode.
 
 Server mode has no Host check. Its session cookies are bound to the real origin, so
 a rebound page carries no identity.
+
+## Cross-site requests
+
+A page on another site can make a signed-in browser send requests with its cookies, and a sibling
+subdomain counts as another site. In both modes the app answers a `POST`, `PUT`, `PATCH` or `DELETE`
+with 403, before any token check or rate limit, when the browser says it came from elsewhere:
+`Sec-Fetch-Site` is neither `same-origin` nor `none`, or, without that header, `Origin` names another
+host than the request's `Host`.
+
+The exceptions are:
+
+- the origin of `app.base_url` (local mode also its loopback addresses) and the origins named in
+  `app.cors_origins`. `*` names none;
+- a request with a bearer token and no cookie, as runs and scripts send it. The route still checks
+  the token;
+- a request with neither header, as scripts send it.
+
+The SSO start is a `GET`, so it refuses any request that is not a page navigation
+(`Sec-Fetch-Dest`), before the login rate limit counts it.
+
+## API docs pages
+
+Server mode serves no `/docs` or `/redoc`. Those pages load scripts from a CDN, which would run on
+the origin of the session cookie. The schema stays at `/api/v1/openapi.json`. Local mode serves
+both pages.
 
 ## Run token
 

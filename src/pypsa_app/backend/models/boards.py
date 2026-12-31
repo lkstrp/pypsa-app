@@ -2,10 +2,8 @@
 
 import enum
 import uuid
-from datetime import datetime
 
 from sqlalchemy import (
-    TIMESTAMP,
     Boolean,
     ForeignKey,
     Index,
@@ -14,9 +12,9 @@ from sqlalchemy import (
     false,
 )
 from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy.sql import func, text
+from sqlalchemy.sql import text
 
-from pypsa_app.backend.models.base import Base, str_enum, utcnow
+from pypsa_app.backend.models.base import Base, Created, RowId, str_enum
 
 
 class EntryOrigin(enum.StrEnum):
@@ -70,7 +68,7 @@ class BoardEntry(Base):
         Index("ix_board_entries_scope", "project_id", "scope_kind", "scope_id"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    id: Mapped[RowId]
     project_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"),
         index=True,
@@ -89,6 +87,4 @@ class BoardEntry(Base):
         Boolean, default=False, server_default=false(), nullable=False
     )
     origin: Mapped[EntryOrigin] = mapped_column(str_enum(EntryOrigin), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
-    )
+    created_at: Mapped[Created]

@@ -182,7 +182,7 @@ def _request_publish_if_current(
     require_workdir_writable(db, project)
     # Committed ahead of the revert, so no materialise resets HEAD below a commit
     # that no snapshot holds yet.
-    request_publish(db, project.id, cause="write", message_id=row.id)
+    request_publish(db, project.id, cause="write")
     db.commit()
     # SQLite has no row locks, its write lock is what holds off a new run.
     begin_write(db)

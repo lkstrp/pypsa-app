@@ -9,15 +9,18 @@ in the unit suite.
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING
+from weakref import WeakValueDictionary
 
 from microsandbox import (
     Image,
     RootDisk,
     Sandbox,
     SandboxNotFoundError,
+    SandboxReplacedError,
     SecurityProfile,
 )
 
@@ -31,7 +34,7 @@ from runner._vm.views import ViewRoot, check_view_roots
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
-    from microsandbox import MountConfig, SandboxHandle
+    from microsandbox import MountConfig
 
     from runner._models import ViewRootStatus
     from runner._vm.image import PreparedImage
@@ -144,31 +147,43 @@ async def _create_sandbox(  # noqa: PLR0913 one call fanning out every Sandbox.c
         ephemeral=ephemeral,
         detached=detached,
         labels=labels,
-        max_duration=max_duration,
+        # The SDK refuses a fraction, and rounding down would end a VM before its call.
+        max_duration=None if max_duration is None else math.ceil(max_duration),
         pull_policy=spec.image.pull_policy,
     )
 
 
-async def _list_labelled(kind: str) -> AsyncIterator[SandboxHandle]:
-    """Every SDK handle labelled `kind`, walking the pages of `list_with`."""
+async def _list_labelled(kind: str) -> AsyncIterator[Sandbox]:
+    """Every SDK sandbox labelled `kind`, walking the pages of `list_with`."""
     cursor: str | None = None
     while True:
         page = await Sandbox.list_with(cursor=cursor, labels={LABEL_KIND: kind})
-        for handle in page.sandboxes:
-            yield handle
+        for sandbox in page.sandboxes:
+            yield sandbox
         cursor = page.next_cursor
         if cursor is None:
             return
 
 
+async def _is_live(sandbox: Sandbox) -> bool:
+    """Whether the listed `sandbox` counts towards the cap."""
+    try:
+        return await sandbox.status() in LIVE_STATUSES
+    except SandboxNotFoundError:
+        return False
+    except SandboxReplacedError:
+        # A newer VM took the name, so counting it keeps the cap from being exceeded.
+        return True
+
+
 async def live_vm_names() -> set[str]:
     """Names of the live (`STARTING` or `RUNNING`) VMs of either kind."""
-    names: set[str] = set()
-    for kind in (KIND_RUN, KIND_CALL):
-        names.update(
-            [h.name async for h in _list_labelled(kind) if h.status in LIVE_STATUSES]
-        )
-    return names
+    return {
+        sandbox.name
+        for kind in (KIND_RUN, KIND_CALL)
+        async for sandbox in _list_labelled(kind)
+        if await _is_live(sandbox)
+    }
 
 
 class VmCap:
@@ -228,6 +243,7 @@ class VmHost:
         self.view_roots: list[ViewRoot] = [ViewRoot("store", Path(settings.store_dir))]
         self._view_statuses: list[ViewRootStatus] = []
         self._image: PreparedImage | None = None
+        self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
     @property
     def pixi(self) -> PixiLayout:
@@ -355,25 +371,44 @@ class VmHost:
             await remove_shadow_root(shadow_root, name)
             raise
         vm = Vm(
-            name,
             sandbox,
+            labels=dict(labels),
+            workdir=workdir,
+            lock=self._lock(name),
             created=True,
             cap=self.cap,
             shadow_root=shadow_root,
-            labels=labels,
-            workdir=workdir,
         )
         vm.boot_started = boot_started
         return vm
 
+    def _lock(self, name: str) -> asyncio.Lock:
+        """Return the one lock every `Vm` named `name` shares."""
+        return self._locks.setdefault(name, asyncio.Lock())
+
+    async def _looked_up(self, sandbox: Sandbox) -> Vm | None:
+        """Wrap a found `sandbox`, `None` when it is gone before its config is read."""
+        try:
+            config = await sandbox.config()
+        except SandboxNotFoundError:
+            return None
+        spec = config["spec"]
+        return Vm(
+            sandbox,
+            labels=dict(spec["labels"]),
+            workdir=spec["runtime"]["workdir"],
+            lock=self._lock(sandbox.name),
+        )
+
     async def attached(self, kind: str) -> list[Vm]:
         """Every VM labelled `kind`, dead ones included, holding no slot."""
-        return [Vm(h.name, h, created=False) async for h in _list_labelled(kind)]
+        found = [await self._looked_up(s) async for s in _list_labelled(kind)]
+        return [vm for vm in found if vm is not None]
 
     async def get(self, name: str) -> Vm | None:
         """Return the VM named `name`, `None` when the SDK does not know it."""
         try:
-            handle = await Sandbox.get(name)
+            sandbox = await Sandbox.get(name)
         except SandboxNotFoundError:
             return None
-        return Vm(name, handle, created=False)
+        return await self._looked_up(sandbox)

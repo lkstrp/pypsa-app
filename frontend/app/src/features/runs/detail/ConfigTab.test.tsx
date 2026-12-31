@@ -215,8 +215,9 @@ describe("RunPage config tab", () => {
     expect(screen.queryByText(/compared run has no config snapshot/i)).not.toBeInTheDocument()
   })
 
-  const yaml = (lines: number, key: string) =>
-    Array.from({ length: lines }, (_, i) => `${key}${i}: 1\n`).join("")
+  // Only the last line differs: diffing unrelated files is slow enough to time out in CI.
+  const yaml = (lines: number, lastKey: string) =>
+    Array.from({ length: lines }, (_, i) => `${i < lines - 1 ? "key" : lastKey}${i}: 1\n`).join("")
 
   const compareSetup = (currentLines: number) =>
     setup({
