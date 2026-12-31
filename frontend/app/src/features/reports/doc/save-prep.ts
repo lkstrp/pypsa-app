@@ -147,6 +147,78 @@ function loosenMarksAtAtoms(nodes: JSONContent[]): JSONContent[] {
   })
 }
 
+const linkOf = (node: JSONContent) => {
+  const link = node.marks?.find((m) => m.type === "link")
+  return link && JSON.stringify(link.attrs)
+}
+
+const FLANKING_MARKS = ["bold", "italic", "strike"]
+const STARTS_AS_WORD = /^[^\s\p{P}\p{S}]/u
+const ENDS_AS_WORD = /[^\s\p{P}\p{S}]$/u
+
+/**
+ * Whether the delimiter of a mark that only the word has lets `type` close or open next to the
+ * code. The loader takes a `~` next to a `*` for a letter, and cannot split every run of `*`.
+ */
+function delimited(code: JSONContent, word: JSONContent, side: -1 | 1, type: string): boolean {
+  const own = (...types: string[]) => types.some((m) => hasMark(word, m) && !hasMark(code, m))
+  const shared = (m: string) => hasMark(word, m) && hasMark(code, m)
+  const either = (m: string) => hasMark(word, m) || hasMark(code, m)
+  if (either("bold") && either("italic") && (shared("bold") || shared("italic"))) return false
+  const stars = own("bold", "italic")
+  const others = own("underline", "highlight")
+  if (type === "strike") return side === 1 ? stars || others : stars !== others
+  return side === 1 ? others && !own("strike") : stars || others || own("strike")
+}
+
+/**
+ * Drops bold, italic and strike from code that touches a word without them. Their delimiter would
+ * sit between a backtick and a letter, where it reads back as text. A link that starts or ends there
+ * puts its bracket next to the word instead, unless the mark runs on past the link's other end.
+ * A mark that only the word has can put its delimiter there too.
+ */
+function dropMarksInsideWords(nodes: JSONContent[]): JSONContent[] {
+  const touches = (word: JSONContent | undefined, edge: RegExp, type: string) =>
+    word?.type === "text" && !isCode(word) && !hasMark(word, type) && edge.test(word.text ?? "")
+  /** Whether a bracket or delimiter parts the code at `i` from the word before (-1) or after (1). */
+  const separated = (i: number, side: -1 | 1, type: string) => {
+    if (delimited(nodes[i], nodes[i + side], side, type)) return true
+    const link = linkOf(nodes[i])
+    const wordLink = linkOf(nodes[i + side])
+    if (link === wordLink) return false
+    if (wordLink || !link) return true
+    // The mark ends at the word, so it can only run on the other way.
+    let end = i
+    while (nodes[end] && hasMark(nodes[end], type) && linkOf(nodes[end]) === link) end -= side
+    return !nodes[end] || !hasMark(nodes[end], type)
+  }
+  return nodes.map((node, i) => {
+    if (!isCode(node)) return node
+    const inWord = (type: string) =>
+      (touches(nodes[i - 1], ENDS_AS_WORD, type) && !separated(i, -1, type)) ||
+      (touches(nodes[i + 1], STARTS_AS_WORD, type) && !separated(i, 1, type))
+    const marks = node.marks?.filter((m) => !FLANKING_MARKS.includes(m.type) || !inWord(m.type))
+    return { ...node, marks }
+  })
+}
+
+const otherMarks = (node: JSONContent) =>
+  JSON.stringify((node.marks ?? []).filter((m) => m.type !== "code"))
+
+/**
+ * Numbers the code marks of a row, so that code ends where another mark starts or ends. The
+ * serializer keeps equal marks open, which would write that mark's delimiter inside the backticks.
+ */
+function splitCodeAtMarks(nodes: JSONContent[]): JSONContent[] {
+  let part = 0
+  return nodes.map((node, i) => {
+    if (!isCode(node)) return node
+    if (i > 0 && otherMarks(nodes[i - 1]) !== otherMarks(node)) part++
+    const marks = node.marks?.map((m) => (m.type === "code" ? { ...m, attrs: { part } } : m))
+    return { ...node, marks }
+  })
+}
+
 const BULLET_OR_HEADING = /^ {0,3}(?:[-+](?=[ \t]|$)|#{1,6}(?=\s|$))/
 const RULE = /^ {0,3}(?:-[ \t]*){3,}$/
 // `- --` is a rule too, the bullet's own dash counted.
@@ -267,7 +339,10 @@ function prepare(
     prepare(child, sentinels, hidden, inner, i === first, startsItemAsText(node, i)),
   )
   if (!content.some((child) => child.type === "text")) return { ...node, content }
-  const inline = escapeOpeners(loosenMarksAtAtoms(content), sentinels)
+  const inline = escapeOpeners(
+    splitCodeAtMarks(dropMarksInsideWords(loosenMarksAtAtoms(content))),
+    sentinels,
+  )
   if (node.type !== "paragraph" || inCell) return { ...node, content: inline }
   const inListItem = within.includes("listItem") || within.includes("taskItem")
   return {
