@@ -128,6 +128,7 @@ describe("AccountMenu", SLOW, () => {
       gating: true,
       balance: 50_000_000,
       monthly_credit: 100_000_000,
+      no_limit: false,
     }
     const route = (wallet: Partial<typeof WALLET> | null, billing = true) => {
       routeSession(ADMIN, { billing })
@@ -181,6 +182,17 @@ describe("AccountMenu", SLOW, () => {
       await userEvent.click(await account())
       await within(await screen.findByRole("menu")).findByRole("menuitem", { name: /Balance/ })
       expect(await dot()).toBeNull()
+    })
+
+    it("shows no row, dot or warning for a wallet without a limit", async () => {
+      route({ balance: -500_000_000, no_limit: true })
+      const menu = await open()
+      await new Promise((res) => setTimeout(res, 100))
+      expect(http.requests.some((r) => r.url.includes("/me/wallet"))).toBe(true)
+      expect(within(menu).queryByRole("menuitem", { name: /Balance|Out of credit/ })).toBeNull()
+      const trigger = document.querySelector("[aria-label^=Account]")
+      expect(trigger).toHaveAttribute("aria-label", "Account")
+      expect(document.querySelector("[data-slot=balance-dot]")).toBeNull()
     })
 
     it("is absent when billing is off", async () => {

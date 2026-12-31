@@ -2,7 +2,13 @@
  * Admin surfaces: runs mirror of the owner lists, backends, and user
  * management (roles, approval, resets).
  */
-import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import {
+  queryOptions,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query"
 import { toast } from "sonner"
 import { humanize } from "@/lib/format"
 import { api, unwrap, unwrapVoid } from "../client"
@@ -21,6 +27,7 @@ import type {
 } from "../types"
 import type { paths } from "../schema"
 import { showApiError, type ReadOptions } from "./shared"
+import { meKeys } from "./me"
 import type { ProjectListParams } from "./projects"
 import type { RunListParams } from "./runs"
 
@@ -34,7 +41,8 @@ export const adminKeys = {
   sessions: () => ["admin", "sessions"],
   sessionList: (params: AdminSessionListParams) => ["admin", "sessions", params],
   projectList: (params: ProjectListParams) => ["admin", "projects", params],
-  usage: (month: string | null) => ["admin", "usage", month],
+  usages: () => ["admin", "usage"],
+  usage: (month: string | null) => [...adminKeys.usages(), month],
 }
 
 /**
@@ -334,6 +342,13 @@ export function useAdminWallet(userId: string) {
   return useQuery(adminWalletQuery(userId))
 }
 
+/** Refetches the other wallet views, the own wallet too since the caller is not compared. */
+function invalidateWalletViews(qc: QueryClient) {
+  qc.invalidateQueries({ queryKey: adminKeys.users() })
+  qc.invalidateQueries({ queryKey: adminKeys.usages() })
+  qc.invalidateQueries({ queryKey: meKeys.wallet() })
+}
+
 export function useUpdateWallet(userId: string) {
   const qc = useQueryClient()
   return useMutation({
@@ -347,6 +362,7 @@ export function useUpdateWallet(userId: string) {
     onSuccess: (wallet) => {
       toast.success("Wallet updated")
       qc.setQueryData(adminKeys.wallet(userId), wallet)
+      invalidateWalletViews(qc)
     },
     onError: showApiError,
   })
@@ -366,6 +382,7 @@ export function useGrantCredit(userId: string) {
     onSuccess: (wallet) => {
       toast.success("Credit granted")
       qc.setQueryData(adminKeys.wallet(userId), wallet)
+      invalidateWalletViews(qc)
     },
     onError: showApiError,
   })

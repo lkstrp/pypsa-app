@@ -201,7 +201,7 @@ async function stubMeUsage(page: Page) {
         currency: "EUR",
         gating: true,
         balance: 42 * MICROS,
-        hard_limit: false,
+        no_limit: false,
         monthly_credit: 50 * MICROS,
         next_top_up: null,
       },
@@ -227,7 +227,7 @@ async function stubAdminUsage(page: Page) {
           user_id: `00000000-0000-4000-8000-00000000000${i + 1}`,
           username,
           balance: (40 - i * 15) * MICROS,
-          hard_limit: i === 2,
+          no_limit: i === 2,
           monthly_credit: 50 * MICROS,
           total: Math.round((total * (3 - i)) / 6),
           by_meter: {

@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from sqlalchemy import event
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.database import get_engine
@@ -10,22 +10,27 @@ from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     AgentMessage,
     Job,
+    LedgerEntry,
+    LedgerKind,
     MessageStatus,
     Project,
     ProjectRole,
     User,
     UserStatus,
 )
+from pypsa_app.backend.schemas.auth import RegisterRequest
 from pypsa_app.backend.services import runtime_settings
+from pypsa_app.backend.services.accounts.auth import register
 from pypsa_app.backend.services.assistant.turn_begin import TurnRefused, begin_turn
 from pypsa_app.backend.services.assistant.turn_input import TurnInput
+from pypsa_app.backend.services.metering.wallets import update_wallet
 from pypsa_app.backend.services.networks.verdicts import read_verdicts
 from pypsa_app.backend.workdir.paths import project_dir
 from tests.support.agent import seed_turn
 from tests.support.agent_llm import seed_agent_models
 from tests.support.jobs import drain_jobs
-from tests.support.settings import settings_override
-from tests.support.users import add_member, add_project, add_user
+from tests.support.settings import override_sign_up, settings_override
+from tests.support.users import GOOD_PASSWORD, add_member, add_project, add_user
 
 
 def _ready(db: Session) -> None:
@@ -190,7 +195,7 @@ def test_a_turn_over_an_unjudged_non_network_file_begins_and_queues_the_verdict(
     assert verdicts["notes.nc"].kind == "not_network"
 
 
-def test_a_hard_wallet_at_zero_settles_the_turn_with_a_budget_failure(
+def test_a_wallet_at_zero_settles_the_turn_with_a_budget_failure(
     engine_db: Session,
 ) -> None:
     _ready(engine_db)
@@ -207,3 +212,50 @@ def test_a_hard_wallet_at_zero_settles_the_turn_with_a_budget_failure(
     assert row.failure["kind"] == "budget"
     assert row.failure["message"] == refused.detail
     assert _job_done(engine_db, message)
+
+
+def test_a_no_limit_wallet_far_below_zero_begins_its_turn(engine_db: Session) -> None:
+    _ready(engine_db)
+    settings_override(mode="server", billing={"enabled": True})
+    user = add_user(engine_db)
+    update_wallet(engine_db, user.id, {"no_limit": True})
+    engine_db.add(LedgerEntry(user_id=user.id, kind=LedgerKind.USAGE, amount=-(10**12)))
+    message = _queued(engine_db, user=user)
+
+    assert isinstance(begin_turn(message.id), TurnInput)
+
+
+def _first_turn_after_sign_up(
+    db: Session, default_credit: int | None
+) -> TurnInput | TurnRefused | None:
+    """Register through the open sign-up, then begin the new account's first turn."""
+    _ready(db)
+    override_sign_up(open_signup=True)
+    settings_override(
+        auth={"registration_verify_email": False},
+        billing={"enabled": True, "default_monthly_credit": default_credit},
+    )
+    body = RegisterRequest(
+        username="newcomer", email="newcomer@example.com", password=GOOD_PASSWORD
+    )
+    user = register(db, body).user
+    return begin_turn(_queued(db, user=user).id)
+
+
+def test_a_new_account_without_a_default_credit_is_refused_its_first_answer(
+    engine_db: Session,
+) -> None:
+    refused = _first_turn_after_sign_up(engine_db, default_credit=None)
+
+    assert isinstance(refused, TurnRefused)
+    assert "balance" in refused.detail
+
+
+def test_a_new_account_answers_on_the_default_credit_granted_once(
+    engine_db: Session,
+) -> None:
+    turn = _first_turn_after_sign_up(engine_db, default_credit=5)
+
+    assert isinstance(turn, TurnInput)
+    topups = select(LedgerEntry.amount).where(LedgerEntry.kind == LedgerKind.TOPUP)
+    assert list(engine_db.scalars(topups)) == [5_000_000]
