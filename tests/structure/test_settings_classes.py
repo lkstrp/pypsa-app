@@ -40,8 +40,8 @@ def test_boot_fields_are_the_env_only_ones() -> None:
     assert {n for n, c in FIELD_EDITABLE.items() if c == "boot"} == BOOT
 
 
-def test_oidc_only_and_trust_cloudflare_ip_are_live() -> None:
-    assert FIELD_EDITABLE["auth.oidc_only"] == "live"
+def test_registration_and_trust_cloudflare_ip_are_live() -> None:
+    assert FIELD_EDITABLE["auth.registration_enabled"] == "live"
     assert FIELD_EDITABLE["infra.trust_cloudflare_ip"] == "live"
 
 
@@ -50,19 +50,18 @@ def test_oidc_only_and_trust_cloudflare_ip_are_live() -> None:
 def test_field_without_a_valid_marker_raises(
     monkeypatch: pytest.MonkeyPatch, marker: str, value: str | None
 ) -> None:
-    info = FIELDS["auth.oidc_only"].info
+    info = FIELDS["auth.registration_enabled"].info
     extra = dict(info.json_schema_extra or {})
     if value is None:
         extra.pop(marker)
     else:
         extra[marker] = value
     monkeypatch.setattr(info, "json_schema_extra", extra)
-    with pytest.raises(RuntimeError, match=r"auth\.oidc_only"):
+    with pytest.raises(RuntimeError, match=r"auth\.registration_enabled"):
         meta._walk()
 
 
 SECRETS = {
-    "auth.oidc_client_secret",
     "auth.smtp_password",
     "store.bucket_secret_access_key",
     "store.file_host_keys",
@@ -94,7 +93,7 @@ def test_every_field_resolves_to_a_control() -> None:
     assert control("runs.worker_kinds")[0] == "list"
     assert control("agent.model_tiers")[0] == "json"
     assert control("store.exclude_patterns")[0] == "json"
-    assert control("auth.oidc_only")[0] == "boolean"
+    assert control("auth.registration_enabled")[0] == "boolean"
     assert control("infra.sentry_dsn")[0] == "string"
     assert control("store.lazy_min_bytes")[0] == "integer"
 
@@ -108,7 +107,9 @@ def test_nullable_env_var_and_label() -> None:
     )
     assert settings_module.env_var("mode") == "PYPSA_APP_MODE"
     assert settings_module.field_label("agent.llm_base_url") == "LLM base URL"
-    assert settings_module.field_label("auth.oidc_client_id") == "OIDC client ID"
+    assert settings_module.field_label("store.bucket_access_key_id") == (
+        "Bucket access key ID"
+    )
     assert settings_module.field_label("store.app_url") == "Store URL"
 
 

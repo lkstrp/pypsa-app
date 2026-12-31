@@ -15,11 +15,6 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field
 
 from pypsa_app.backend.api.error_handlers import install_exception_handlers
-from pypsa_app.backend.auth.federation import (
-    EmailConflictError,
-    ProvisioningDisabledError,
-)
-from pypsa_app.backend.auth.oidc import OIDCError
 from pypsa_app.backend.errors import (
     KINDS,
     ConflictError,
@@ -276,9 +271,6 @@ def test_the_error_code_has_exactly_the_nine_members() -> None:
         "LOCAL_TOKEN_REQUIRED",
         "WORKFLOW_NOT_READY",
         "DOCUMENT_CONFLICT",
-        "OIDC_FAILED",
-        "PROVISIONING_DISABLED",
-        "EMAIL_CONFLICT",
         "DELIVERY_PENDING",
         "BUDGET_EXHAUSTED",
         "BLOB_GONE",
@@ -288,7 +280,6 @@ def test_the_error_code_has_exactly_the_nine_members() -> None:
         "EXEC_HOST_MISSING",
         "TURN_RUNNING",
         "PROJECT_FILE_REFUSED",
-        "EMAIL_UNVERIFIED",
         "VERIFICATION_TOKEN_INVALID",
         "SIGNUP_CONFLICT",
         "SIGNUP_PASSWORD_MISMATCH",
@@ -351,9 +342,6 @@ def test_the_error_class_tree_is_the_ten_kinds_plus_the_survivors() -> None:
         "AccountPendingError",
         "AccountDisabledError",
         "LocalTokenRequiredError",
-        "OIDCError",
-        "ProvisioningDisabledError",
-        "EmailConflictError",
         "LiveRunError",
         "DeliveryPendingError",
         "BudgetExhaustedError",
@@ -363,35 +351,7 @@ def test_the_error_class_tree_is_the_ten_kinds_plus_the_survivors() -> None:
         "BlobGoneError",
         "BlobCorruptError",
         "RunVersionGoneError",
-        "EmailUnverifiedError",
         "VerificationTokenInvalidError",
         "SignupConflictError",
         "SignupPasswordMismatchError",
     }
-
-
-@pytest.mark.parametrize(
-    ("exc", "code", "detail"),
-    [
-        (
-            OIDCError("Could not reach it."),
-            ErrorCode.OIDC_FAILED,
-            "Could not reach it.",
-        ),
-        (
-            ProvisioningDisabledError(),
-            ErrorCode.PROVISIONING_DISABLED,
-            "Sign-ups via SSO are disabled.",
-        ),
-        (
-            EmailConflictError(),
-            ErrorCode.EMAIL_CONFLICT,
-            "An account with this email already exists.",
-        ),
-    ],
-)
-def test_oidc_errors_render_detail_and_code(
-    exc: UnprocessableError, code: ErrorCode, detail: str
-) -> None:
-    assert exc.status_code == 422
-    assert exc.body() == {"detail": detail, "code": code}

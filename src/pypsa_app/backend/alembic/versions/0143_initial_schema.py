@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: 0142
+Revision ID: 0143
 Revises:
-Create Date: 2026-12-31 11:24:21.344141
+Create Date: 2026-12-31 15:47:35.754472
 
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "0142"
+revision: str = "0143"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -324,25 +324,6 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("user_id", "backend_id"),
     )
-    op.create_table(
-        "federated_identities",
-        sa.Column("id", sa.Uuid(), nullable=False),
-        sa.Column("user_id", sa.Uuid(), nullable=False),
-        sa.Column("issuer", sa.String(length=512), nullable=False),
-        sa.Column("subject", sa.String(length=255), nullable=False),
-        sa.Column("created_at", sa.TIMESTAMP(), nullable=True),
-        sa.Column("last_login", sa.TIMESTAMP(), nullable=True),
-        sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
-        sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint(
-            "issuer", "subject", name="uq_federated_identity_issuer_subject"
-        ),
-    )
-    with op.batch_alter_table("federated_identities", schema=None) as batch_op:
-        batch_op.create_index(
-            batch_op.f("ix_federated_identities_user_id"), ["user_id"], unique=False
-        )
-
     op.create_table(
         "ledger",
         sa.Column("id", sa.Uuid(), nullable=False),

@@ -1,5 +1,5 @@
-"""`FakeRedis` answers the redis-py subset `SessionStore` and the OIDC flow store
-call the way a real server does.
+"""`FakeRedis` answers the redis-py subset `SessionStore` calls the way a real
+server does.
 
 The case set runs over a `fake` leg and a `real` leg.
 """
@@ -47,14 +47,6 @@ def test_setex_then_get(leg: Leg) -> None:
 
 def test_get_of_a_missing_key_is_none(leg: Leg) -> None:
     assert leg.client.get(leg.key("missing")) is None
-
-
-def test_getdel_returns_the_value_once(leg: Leg) -> None:
-    leg.client.setex(leg.key("a"), 1000, "v")
-
-    assert leg.client.getdel(leg.key("a")) == "v"
-    assert leg.client.getdel(leg.key("a")) is None
-    assert leg.client.get(leg.key("a")) is None
 
 
 def test_delete_counts_the_keys_it_removed(leg: Leg) -> None:

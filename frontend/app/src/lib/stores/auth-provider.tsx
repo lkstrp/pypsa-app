@@ -57,9 +57,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const authDisabled = auth?.enabled === false
   const setupRequired = auth?.enabled === true && auth.setup_required
   const registrationEnabled = auth?.registration_enabled ?? false
-  const passwordLoginEnabled = auth?.password_login_enabled ?? true
-  const oidcEnabled = auth?.oidc_enabled ?? false
-  const oidcProviderName = auth?.oidc_provider_name ?? null
   const sharing = {
     instanceVisible: version?.sharing?.instance_visible ?? false,
     memberLookup: version?.sharing?.member_lookup ?? false,
@@ -98,9 +95,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     agent: version?.agent ?? "unconfigured",
     setupRequired,
     registrationEnabled,
-    passwordLoginEnabled,
-    oidcEnabled,
-    oidcProviderName,
     sharing,
     ...capabilities(mode, user, modelManagement),
   }

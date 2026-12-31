@@ -155,7 +155,6 @@ FIELD_RESTRICTS: frozenset[str] = frozenset(
 _ACRONYMS = {
     "llm": "LLM",
     "url": "URL",
-    "oidc": "OIDC",
     "cors": "CORS",
     "smtp": "SMTP",
     "api": "API",

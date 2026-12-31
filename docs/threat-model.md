@@ -107,9 +107,6 @@ The exceptions are:
   the token;
 - a request with neither header, as scripts send it.
 
-The SSO start is a `GET`, so it refuses any request that is not a page navigation
-(`Sec-Fetch-Dest`), before the login rate limit counts it.
-
 ## API docs pages
 
 Server mode serves no `/docs` or `/redoc`. Those pages load scripts from a CDN, which would run on

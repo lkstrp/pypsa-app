@@ -2,9 +2,7 @@
  * The login page posts {identifier, password} to /auth/login. A pending account
  * comes back 403 with code `account_pending` and must be told inline, not bounced. The register
  * link only exists where the server allows self-service sign-up. The payload
- * shapes here mirror backend/api/routes/auth.py. SSO is a separate path, a
- * button that hands off to the backend's redirect dance, and a set of inline
- * errors the callback bounces back as `?error=`.
+ * shapes here mirror backend/api/routes/auth.py.
  */
 import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -22,9 +20,6 @@ import LoginPage from "./LoginPage"
 
 type AuthSettings = {
   registration_enabled?: boolean
-  oidc_enabled?: boolean
-  oidc_provider_name?: string | null
-  password_login_enabled?: boolean
 }
 
 let http: FetchStub
@@ -118,48 +113,31 @@ describe("LoginPage", () => {
     expect(await screen.findByText("Incorrect username or password.")).toBeInTheDocument()
   })
 
-  it("offers the register link when registration is enabled, and no SSO without oidc", async () => {
-    await setup({ registration_enabled: true, oidc_enabled: false })
-    expect(screen.getByRole("link", { name: /sign up/i })).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: /sign in with/i })).not.toBeInTheDocument()
-  })
-
-  it("links no closed registration and hands off to the backend's oidc login route with the encoded next", async () => {
+  it("a successful login lands on the `next` path", async () => {
     const assign = vi.fn()
     vi.stubGlobal("location", { ...window.location, assign })
-    await setup(
-      { registration_enabled: false, oidc_enabled: true, oidc_provider_name: "Okta" },
-      "/login?next=%2Fprojects%2F1",
-    )
+    http.route("/api/v1/auth/login", ME)
+    await setup({}, "/login?next=%2Fprojects%2F1")
+    await userEvent.type(screen.getByLabelText("Username or email"), "ada")
+    await userEvent.type(screen.getByLabelText("Password"), "hunter2")
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }))
+
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/projects/1"))
+  })
+
+  it("offers the register link when registration is enabled", async () => {
+    await setup({ registration_enabled: true })
+    expect(screen.getByRole("link", { name: /sign up/i })).toBeInTheDocument()
+  })
+
+  it("offers no register link when it is closed", async () => {
+    await setup({ registration_enabled: false })
     expect(screen.queryByRole("link", { name: /sign up/i })).not.toBeInTheDocument()
-
-    await userEvent.click(screen.getByRole("button", { name: "Sign in with Okta" }))
-
-    expect(assign).toHaveBeenCalledWith(
-      "/api/v1/auth/oidc/login?next=" + encodeURIComponent("/projects/1"),
-    )
+    expect(screen.getByRole("button", { name: "Sign up" })).toBeInTheDocument()
   })
 
-  it("hides the password form, forgot-password hint and register link when password login is disabled", async () => {
-    await setup({ password_login_enabled: false, oidc_enabled: true, oidc_provider_name: "Okta" })
-    expect(screen.queryByLabelText("Username or email")).not.toBeInTheDocument()
-    expect(screen.queryByLabelText("Password")).not.toBeInTheDocument()
-    expect(screen.queryByText(/forgot your password/i)).not.toBeInTheDocument()
-    expect(screen.queryByText(/don't have an account/i)).not.toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Sign in with Okta" })).toBeInTheDocument()
-  })
-
-  it.each([
-    ["oidc_failed", /sign-in failed/i],
-    ["provisioning_disabled", /sign-ups via sso are disabled/i],
-    ["email_conflict", /already exists/i],
-    ["email_unverified", /not verified your email/i],
-    ["account_pending", /awaiting approval/i],
-    ["account_disabled", /your account is disabled/i],
-    ["something_new", /sign-in failed/i],
-    ["__proto__", /sign-in failed/i],
-  ])("renders the inline error for ?error=%s", async (code, expected) => {
-    await setup({}, `/login?error=${code}`)
-    expect(await screen.findByText(expected)).toBeInTheDocument()
+  it("`/login?error=oidc_failed` shows no error", async () => {
+    await setup({}, "/login?error=oidc_failed")
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
   })
 })
