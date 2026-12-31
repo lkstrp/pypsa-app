@@ -848,7 +848,7 @@ def _first_run_after_sign_up(
 
 
 def test_a_new_account_without_a_default_credit_is_refused_its_first_run(
-    app: FastAPI, db: Session, tmp_path: Path, fake_session_store
+    app: FastAPI, db: Session, tmp_path: Path
 ) -> None:
     res = _first_run_after_sign_up(app, db, tmp_path, default_credit=None)
 
@@ -857,7 +857,7 @@ def test_a_new_account_without_a_default_credit_is_refused_its_first_run(
 
 
 def test_a_new_account_runs_on_the_default_credit_granted_once(
-    app: FastAPI, db: Session, tmp_path: Path, fake_session_store
+    app: FastAPI, db: Session, tmp_path: Path
 ) -> None:
     res = _first_run_after_sign_up(app, db, tmp_path, default_credit=5)
 
