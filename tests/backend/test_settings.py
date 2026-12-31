@@ -50,7 +50,7 @@ def _server_env(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.parametrize(
     ("env", "value", "read", "expected"),
     [
-        ("RUNS_MAX_QUEUE_AGE", "123", lambda s: s.runs.max_queue_age, 123),
+        ("RUNS_MAX_DURATION", "123", lambda s: s.runs.max_duration, 123),
         (
             "STORE_BUCKET_ACCESS_KEY_ID",
             "AKIAEXAMPLE",
