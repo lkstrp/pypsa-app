@@ -1794,7 +1794,7 @@ export interface paths {
         put?: never;
         /**
          * Upload Network
-         * @description Accept a network file (`.nc`, `.h5`, `.xlsx`) and stage it for conversion.
+         * @description Accept a network file (`.nc`) and stage it for conversion.
          */
         post: operations["upload_network_api_v1_projects__project_id__networks_upload_post"];
         delete?: never;
@@ -6349,7 +6349,7 @@ export interface components {
          * ProjectOpenFileRequest
          * @description Open the network file at ``path`` as a new project.
          *
-         *     Synchronous, the file must be an existing `.nc`, `.h5` or `.xlsx`.
+         *     Synchronous, the file must be an existing `.nc`.
          */
         ProjectOpenFileRequest: {
             /** Path */

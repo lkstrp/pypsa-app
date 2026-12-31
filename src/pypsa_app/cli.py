@@ -232,8 +232,8 @@ def serve(  # noqa: PLR0913, PLR0917 one parameter per click option
 ) -> None:
     """Start the PyPSA app and open TARGET, the current folder without one.
 
-    TARGET is a folder to open as a project, or a network file (.nc, .h5, .xlsx)
-    to open in a new one. Local mode only, a server registers through its API.
+    TARGET is a folder to open as a project, or a .nc network file to open
+    in a new one. Local mode only, a server registers through its API.
     """
     # First, as the imports below fail in a deleted current folder.
     cwd_gone = _leave_deleted_folder(target, data_dir)
@@ -594,8 +594,9 @@ def _choose_page(
     from pypsa_app.backend.services.projects import local  # noqa: PLC0415
     from pypsa_app.backend.workdir.folders import is_folder  # noqa: PLC0415
     from pypsa_app.backend.workdir.record import (  # noqa: PLC0415
-        ACCEPTED_SOURCE_SUFFIXES,
+        REFUSED_SOURCE_FORMATS,
         SUPPORTED_SOURCE_SUFFIXES,
+        source_refusal,
     )
 
     project_list = "/projects"
@@ -611,10 +612,13 @@ def _choose_page(
             project = local.open_network_file(db, path, user)
         else:
             if os.path.exists(path) and not is_folder(path):  # noqa: PTH110 no PermissionError
-                msg = (
-                    "TARGET must be a directory or one of "
-                    f"{ACCEPTED_SOURCE_SUFFIXES}: {path}"
-                )
+                if path.suffix.lower() in REFUSED_SOURCE_FORMATS:
+                    msg = source_refusal(path.name)
+                else:
+                    msg = (
+                        "TARGET must be a directory or a network file "
+                        f"({', '.join(SUPPORTED_SOURCE_SUFFIXES)}): {path}"
+                    )
                 raise click.UsageError(msg)
             opening = local.inspect_folder(db, path)
             if opening.reason is not None:

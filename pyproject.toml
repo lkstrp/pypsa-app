@@ -34,10 +34,8 @@ dependencies = [
     # The grid source reads GeoTIFF inputs.
     # Keep in step with docker/guest/tools/pixi.toml.
     "rasterio>=1.4,<2",
-    # excel + hdf5 extras: the ingest formats the app accepts besides netCDF
-    # are read by pandas, which needs openpyxl and pytables to do it.
     # Keep in step with docker/guest/tools/pixi.toml.
-    "pypsa[excel,hdf5]==1.4.0",
+    "pypsa==1.4.0",
     # Keep in step with docker/guest/tools/pixi.toml.
     "datarecord==0.1.0a4",
     # datarecord pins a narrow duckdb range that recordstats.views builds on.
@@ -60,7 +58,7 @@ dependencies = [
     # docker/guest/tools/pixi.toml.
     "xarray>=2026.2,<2027",
     "netCDF4>=1.7.4,<2",
-    # utils/hdf5.py reads the storage layout, which netCDF4 and PyTables do not expose.
+    # utils/hdf5.py reads the storage layout, which netCDF4 does not expose.
     "h5py>=3.16,<4",
     "geopandas>=1.1.3,<2",
     "pandas>=3.0,<4",

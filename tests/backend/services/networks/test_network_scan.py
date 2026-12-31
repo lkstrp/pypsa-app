@@ -43,8 +43,9 @@ from tests.support.networks import (
     age_verdict,
     cutout_stub_nc,
     record_verdict,
+    skip_unless_case_sensitive,
     staged,
-    tiny,
+    stamp_record,
     write_nc,
 )
 from tests.support.users import add_project
@@ -291,28 +292,83 @@ def test_a_permanent_failure_lists_failed_with_its_detail(env) -> None:
 
 def test_a_second_source_for_a_claimed_record_fails(env) -> None:
     db, project, root = env
+    skip_unless_case_sensitive(root)
     write_nc(root / "foo.nc")
-    tiny().export_to_hdf5(root / "foo.h5")
+    write_nc(root / "foo.NC")
 
     entries = {e.path: e for e in scan(db, project, live=False).entries}
 
-    assert entries["foo.nc"].state == "converting"
-    assert entries["foo.h5"].state == "failed"
+    # foo.NC sorts first, so it claims the record.
+    assert entries["foo.NC"].state == "converting"
+    assert entries["foo.nc"].state == "failed"
     assert (
-        entries["foo.h5"].error == "another network file already converts to foo.record"
+        entries["foo.nc"].error == "another network file already converts to foo.record"
     )
 
 
 def test_a_not_network_verdict_hides_the_cutout_and_frees_the_record_path(env) -> None:
     db, project, root = env
-    cutout_stub_nc(root / "foo.nc")
-    record_verdict(db, project, root, "foo.nc", kind=VerdictKind.NOT_NETWORK)
-    tiny().export_to_hdf5(root / "foo.h5")
+    skip_unless_case_sensitive(root)
+    cutout_stub_nc(root / "foo.NC")
+    record_verdict(db, project, root, "foo.NC", kind=VerdictKind.NOT_NETWORK)
+    write_nc(root / "foo.nc")
 
     entries = {e.path: e for e in scan(db, project, live=False).entries}
 
-    assert set(entries) == {"foo.h5"}
-    assert entries["foo.h5"].state == "converting"
+    assert set(entries) == {"foo.nc"}
+    assert entries["foo.nc"].state == "converting"
+
+
+@pytest.mark.parametrize(
+    "source_path",
+    [
+        pytest.param("../outside.xlsx", id="dot-dot"),
+        pytest.param("{root}/old.xlsx", id="absolute"),
+        pytest.param(".hidden/old.xlsx", id="dot-folder"),
+        pytest.param("away/outside.xlsx", id="parent-leaves-project"),
+        pytest.param("shared/old.xlsx", id="parent-links-into-store"),
+        pytest.param("results/\0.xlsx", id="nul-name"),
+        pytest.param("res\0ults/old.xlsx", id="nul-folder"),
+        pytest.param("x" * 300 + "/old.xlsx", id="name-too-long"),
+    ],
+)
+def test_a_stamp_cannot_make_a_file_outside_the_visible_project_count(
+    env, source_path: str
+) -> None:
+    db, project, root = env
+    for path in (root.parent / "outside.xlsx", root / "old.xlsx"):
+        path.write_bytes(b"sheet")
+    (root / ".hidden").mkdir()
+    (root / ".hidden" / "old.xlsx").write_bytes(b"sheet")
+    (root / "away").symlink_to(root.parent)
+    stored = store_dir() / "sub"
+    stored.mkdir(parents=True, exist_ok=True)
+    (stored / "old.xlsx").write_bytes(b"sheet")
+    (root / "shared").symlink_to(stored)
+    stamp_record(
+        project,
+        "kept.record",
+        name="kept",
+        source_path=source_path.replace("{root}", str(root)),
+    )
+
+    listing = scan(db, project, live=False)
+
+    assert listing.orphans == ["kept.record"]
+    assert listing.entries == []
+
+
+@pytest.mark.parametrize("target", ["results/gone.nc", "../outside.nc"])
+def test_a_source_link_that_shows_no_file_leaves_an_orphan(env, target: str) -> None:
+    db, project, root = env
+    (root.parent / "outside.nc").write_bytes(b"network")
+    (root / "latest.nc").symlink_to(root / target)
+    stamp_record(project, "latest.record", name="latest", source_path="latest.nc")
+
+    listing = scan(db, project, live=False)
+
+    assert listing.orphans == ["latest.record"]
+    assert listing.entries == []
 
 
 def test_a_stampless_workflow_record_is_ready_and_never_an_orphan(

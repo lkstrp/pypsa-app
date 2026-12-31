@@ -74,7 +74,7 @@ async def upload_network(
     db: Annotated[Session, Depends(get_db)],
     file: UploadFile,
 ) -> NetworkEntry:
-    """Accept a network file (`.nc`, `.h5`, `.xlsx`) and stage it for conversion."""
+    """Accept a network file (`.nc`) and stage it for conversion."""
     return await run_in_threadpool(
         stage_upload_file,
         db,

@@ -62,8 +62,8 @@ export function OpenLocalDialog({ onOpenChange }: DialogProps<"open-local">) {
         <DialogHeader>
           <DialogTitle>Open project</DialogTitle>
           <DialogDescription>
-            Pick a workflow checkout to import as a project, or a network file (.nc, .h5, .xlsx) to
-            open as a new project. Nothing next to the original is copied or changed.
+            Pick a workflow checkout to import as a project, or a network file (.nc) to open as a
+            new project. Nothing next to the original is copied or changed.
           </DialogDescription>
         </DialogHeader>
         <FileChooser

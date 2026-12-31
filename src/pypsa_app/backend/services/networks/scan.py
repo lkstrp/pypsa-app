@@ -121,7 +121,10 @@ def _is_stale_record(source: ScannedSource, record: ScannedRecord | None) -> boo
 
 
 def _is_orphan(
-    record: ScannedRecord, sources: set[str], source_records: set[str]
+    project: Project,
+    record: ScannedRecord,
+    sources: set[str],
+    source_records: set[str],
 ) -> bool:
     """Whether the app converted `record` from a source that is gone."""
     stamp = record.stamp
@@ -131,7 +134,10 @@ def _is_orphan(
         return False
     if stamp.source_path is None:
         return record.path not in source_records
-    return stamp.source_path not in sources
+    # A source of an unread format is not scanned, yet may still be there.
+    return stamp.source_path not in sources and not workdir_networks.source_present(
+        project, stamp.source_path
+    )
 
 
 def is_due(verdict: NetworkSourceVerdict | None, now: datetime) -> bool:
@@ -265,7 +271,9 @@ def scan(db: Session, project: Project, *, live: bool) -> NetworkListing:
     now = db_clock(db)
     sources = {source.path for source in found.sources}
     source_records = {source.record for source in found.sources}
-    orphans = [r.path for r in found.records if _is_orphan(r, sources, source_records)]
+    orphans = [
+        r.path for r in found.records if _is_orphan(project, r, sources, source_records)
+    ]
     pending, due_sources, superseded = _scan_sources(found, verdicts, now)
     own_failures = {entry.source_path for entry in pending if entry.source_path}
     # A crash after the record is published leaves the source's own claim behind.

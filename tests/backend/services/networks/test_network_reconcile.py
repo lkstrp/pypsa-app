@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import os
+import pickle
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -13,6 +14,8 @@ from typing import TYPE_CHECKING
 
 import h5py
 import httpx
+import netCDF4
+import numpy as np
 import pytest
 import respx
 from sqlalchemy import select
@@ -59,10 +62,12 @@ from tests.support.networks import (
     add_network,
     age_partial,
     age_verdict,
+    clashing_network_file,
     cutout_stub_nc,
     record_verdict,
+    skip_unless_case_sensitive,
     stage_file,
-    tiny,
+    stamp_record,
     write_nc,
 )
 from tests.support.settings import settings_override
@@ -121,12 +126,13 @@ def test_an_unsniffed_cutout_gets_a_not_network_verdict(env) -> None:
 
 def test_a_cutout_does_not_reserve_the_record_path(env) -> None:
     db, project, root = env
-    cutout_stub_nc(root / "foo.nc")
-    tiny().export_to_hdf5(root / "foo.h5")
+    skip_unless_case_sensitive(root)
+    cutout_stub_nc(root / "foo.NC")
+    write_nc(root / "foo.nc")
 
     reconcile(project)
 
-    assert (root / "foo.record").is_dir()
+    assert read_stamp(root / "foo.record").source_path == "foo.nc"
     assert [e.path for e in scan(db, project, live=False).entries] == ["foo.record"]
 
 
@@ -340,6 +346,95 @@ def test_an_orphan_next_to_a_live_run_is_dropped_only_when_the_pass_allows_it(
     reconcile(project, **options(run))
 
     assert (root / rel).exists() is not dropped
+
+
+@pytest.mark.parametrize("linked", [False, True], ids=["file", "unfetched-link"])
+@pytest.mark.parametrize("suffix", [".xlsx", ".h5"])
+def test_a_record_stays_while_its_no_longer_accepted_source_is_there(
+    env, suffix: str, *, linked: bool
+) -> None:
+    db, project, root = env
+    source = root / "results" / f"old{suffix}"
+    stamp_record(
+        project, "results/old.record", name="old", source_path=f"results/old{suffix}"
+    )
+    if linked:
+        tier = Path(tier_root(str(store_dir())))
+        source.symlink_to(tier_object(tier, "c" * 64))
+    else:
+        source.write_bytes(b"an earlier network")
+
+    reconcile(project)
+
+    listing = scan(db, project, live=False)
+    assert [(e.path, e.state) for e in listing.entries] == [
+        ("results/old.record", "ready")
+    ]
+    assert not listing.due
+
+    source.unlink()
+    reconcile(project)
+
+    assert not (root / "results" / "old.record").exists()
+    assert scan(db, project, live=False).entries == []
+
+
+def test_an_nc_file_replaces_the_record_made_from_an_excel_file(env) -> None:
+    db, project, root = env
+    (root / "foo.xlsx").write_bytes(b"an earlier network")
+    stamp_record(project, "foo.record", name="foo", source_path="foo.xlsx")
+    write_nc(root / "foo.nc")
+
+    reconcile(project)
+
+    assert read_stamp(root / "foo.record").source_path == "foo.nc"
+    assert [(e.path, e.state) for e in scan(db, project, live=False).entries] == [
+        ("foo.record", "ready")
+    ]
+
+
+def test_a_broken_nc_file_keeps_the_record_made_from_an_excel_file(env) -> None:
+    db, project, root = env
+    (root / "foo.xlsx").write_bytes(b"an earlier network")
+    stamp_record(project, "foo.record", name="foo", source_path="foo.xlsx")
+    clashing_network_file(root / "foo.nc")
+
+    reconcile(project)
+
+    assert [(e.path, e.state) for e in scan(db, project, live=False).entries] == [
+        ("foo.record", "failed")
+    ]
+    assert read_stamp(root / "foo.record").source_path == "foo.xlsx"
+
+
+def test_an_hdf5_file_in_a_project_folder_is_never_opened(
+    env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, project, root = env
+    marker = tmp_path / "ran"
+
+    class Payload:
+        def __reduce__(self):
+            return Path.touch, (marker,)
+
+    with h5py.File(root / "crafted.h5", "w") as f:
+        f.create_group("network").attrs["stored"] = np.bytes_(
+            pickle.dumps(Payload(), protocol=0)
+        )
+
+    def opened(*_args, **_kwargs):
+        pytest.fail("the HDF5 file was opened")
+
+    monkeypatch.setattr(h5py, "File", opened)
+    monkeypatch.setattr(netCDF4, "Dataset", opened)
+
+    reconcile(project)
+
+    listing = scan(db, project, live=False)
+    assert listing.entries == []
+    assert not listing.due
+    assert verdicts(db, project) == {}
+    assert not marker.exists()
 
 
 def test_a_staged_file_converts_beside_its_source_and_the_staging_goes(

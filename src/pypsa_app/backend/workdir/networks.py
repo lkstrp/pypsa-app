@@ -207,6 +207,30 @@ def record_dest(project: Project, source_rel: str) -> Path:
     return resolve_visible(project, record_rel_for(source_rel), must_exist=False)
 
 
+def source_present(project: Project, source_rel: str) -> bool:
+    """Whether the source file a stamp names is still on disk inside the project.
+
+    The stamp is guest-written, so a path the project does not show is not present.
+    A link into the store not fetched yet counts, any other broken link does not.
+    """
+    rel = PurePosixPath(source_rel)
+    if rel.is_absolute() or any(part.startswith(".") for part in rel.parts):
+        return False
+    try:
+        parent = resolve_visible(
+            project, rel.parent.as_posix(), must_exist=False, fetch=False
+        )
+        # A folder link into the store passes `resolve_visible`, the project ends here.
+        if not parent.is_relative_to(project_dir(project).resolve()):
+            return False
+        if not rel.name:
+            return False
+        resolve_visible(project, source_rel, must_exist=True, fetch=False)
+    except (NotFoundError, ForbiddenError, OSError, ValueError):
+        return False
+    return True
+
+
 def discard_record(project: Project, source_rel: str) -> None:
     """Remove the record converted from `source_rel`, if there is one."""
     shutil.rmtree(record_dest(project, source_rel), ignore_errors=True)
@@ -222,7 +246,7 @@ def discard_orphan_record(project: Project, record_rel: str) -> None:
         if (
             stamp is not None
             and stamp.source_path
-            and os.path.lexists(project_dir(project) / stamp.source_path)
+            and source_present(project, stamp.source_path)
         ):
             return
         delete_network_record(project, record_rel)

@@ -3,26 +3,29 @@ import { FileUpload, FileUploadDropzone } from "@/components/ui/file-upload"
 import { toast } from "@/lib/api/queries"
 
 interface DropzoneProps {
-  /** Comma-separated extensions or MIME types, e.g. ".nc,.h5,.xlsx". */
+  /** Comma-separated extensions or MIME types. */
   accept: string
   /** Optional client-side size ceiling, rejected with a toast when exceeded. */
   maxSizeMb?: number
   /** Fires with the accepted files once they pass the accept and size checks. */
   onFiles: (files: File[]) => void
   disabled?: boolean
+  /** A file's own reason to be rejected, toasted instead of the generic one. */
+  rejection?: (file: File) => string | undefined
 }
 
 /**
  * A single drop-or-click file picker over the file-upload primitive. Rejections
  * surface as a toast so the caller only ever sees files that pass its checks.
  */
-export function Dropzone({ accept, maxSizeMb, onFiles, disabled }: DropzoneProps) {
+export function Dropzone({ accept, maxSizeMb, onFiles, disabled, rejection }: DropzoneProps) {
   return (
     <FileUpload
       accept={accept}
       maxSize={maxSizeMb ? maxSizeMb * 1024 * 1024 : undefined}
       disabled={disabled}
       onAccept={onFiles}
+      onFileValidate={rejection}
       onFileReject={(_file, message) => toast.error(message)}
     >
       <FileUploadDropzone>

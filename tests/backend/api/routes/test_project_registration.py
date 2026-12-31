@@ -286,7 +286,7 @@ def test_browse_lists_folders_and_network_files(app: FastAPI, tmp_path: Path) ->
     make_repo(root / "study")
     (root / "notes").mkdir(parents=True)
     (root / ".hidden").mkdir()
-    for name in ("readme.txt", "other.csv", "net.nc", "net.h5", "net.xlsx"):
+    for name in ("readme.txt", "other.csv", "net.nc", "NET.NC", "net.h5", "net.xlsx"):
         (root / name).write_text("x")
 
     body = TestClient(app).get("/projects/browse", params={"path": str(root)}).json()
@@ -294,14 +294,13 @@ def test_browse_lists_folders_and_network_files(app: FastAPI, tmp_path: Path) ->
     assert body["path"] == str(root)
     assert body["parent"] == str(tmp_path)
     by_name = {entry["name"]: entry for entry in body["entries"]}
-    assert set(by_name) == {"study", "notes", "net.nc", "net.h5", "net.xlsx"}
+    assert set(by_name) == {"study", "notes", "net.nc", "NET.NC"}
     assert by_name["study"]["path"] == str(root / "study")
     assert {n: (e["kind"], e["is_git_repo"]) for n, e in by_name.items()} == {
         "study": ("dir", True),
         "notes": ("dir", False),
         "net.nc": ("file", False),
-        "net.h5": ("file", False),
-        "net.xlsx": ("file", False),
+        "NET.NC": ("file", False),
     }
 
 

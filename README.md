@@ -41,7 +41,7 @@ macOS and Linux (on Windows use WSL). From a source checkout, build the frontend
 ```bash
 pypsa-app                 # open the current folder (from a source checkout: uv run pypsa-app)
 pypsa-app ~/my-study      # open this folder
-pypsa-app ~/base.nc       # open a network file (.nc, .h5, .xlsx) in a new project
+pypsa-app ~/base.nc       # open a network file (.nc) in a new project
 pypsa-app --yes           # open a folder without git without being asked
 pypsa-app --no-browser --port 8080
 pypsa-app --info          # version, interpreter, and the data/database env vars

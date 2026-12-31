@@ -725,7 +725,7 @@ class AppClient:
         return body
 
     async def upload_network(self, project_id: UUID, path: Path) -> dict[str, Any]:
-        """Upload a network file (.nc/.h5/.xlsx) into the project.
+        """Upload a network file (.nc) into the project.
 
         Returns the 202 `NetworkEntry`, still `converting`, to pass to
         `wait_network`.

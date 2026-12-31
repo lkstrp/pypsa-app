@@ -22,8 +22,8 @@ from pypsa_app.backend.utils.validation import validate_external_url
 from pypsa_app.backend.workdir import networks as workdir_networks
 from pypsa_app.backend.workdir import uploads as workdir_uploads
 from pypsa_app.backend.workdir.record import (
-    ACCEPTED_SOURCE_SUFFIXES,
     SUPPORTED_SOURCE_SUFFIXES,
+    source_refusal,
 )
 
 if TYPE_CHECKING:
@@ -42,8 +42,7 @@ def check_source_suffix(filename: str) -> str:
     """
     suffix = PurePosixPath(filename).suffix.lower()
     if suffix not in SUPPORTED_SOURCE_SUFFIXES:
-        msg = f"Only {ACCEPTED_SOURCE_SUFFIXES} files are accepted"
-        raise UnprocessableError(msg)
+        raise UnprocessableError(source_refusal(filename))
     return suffix
 
 

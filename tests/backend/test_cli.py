@@ -480,6 +480,32 @@ def test_unusable_target_is_a_usage_error(cli, tmp_path: Path, *, exists: bool):
     assert not calls.uvicorn.called
 
 
+@pytest.mark.parametrize(
+    ("name", "kind"), [("grid.h5", "HDF5"), ("grid.xlsx", "Excel")]
+)
+def test_a_target_in_another_format_shows_how_to_convert_it(
+    start, tmp_path: Path, name, kind
+):
+    (tmp_path / name).write_bytes(b"x")
+
+    run = start(name, exit_code=2)
+
+    assert (
+        f"Error: {kind} networks are not read, only .nc networks are accepted. "
+        f'Convert it with: pypsa.Network("{name}").export_to_netcdf("grid.nc")'
+    ) in run.output
+    assert not run.served
+    assert start.projects() == {}
+
+
+def test_a_target_of_another_kind_names_what_is_accepted(start, tmp_path: Path):
+    (tmp_path / "notes.txt").write_text("x")
+
+    run = start("notes.txt", exit_code=2)
+
+    assert "TARGET must be a directory or a network file (.nc): " in run.output
+
+
 def test_nonexistent_nc_target_reports_the_services_refusal(cli, tmp_path: Path):
     """A missing `.nc` is the service's refusal to relay, not a usage error.
 
