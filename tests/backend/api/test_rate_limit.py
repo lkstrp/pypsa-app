@@ -1,8 +1,11 @@
 """Tests for per-route rate limiting."""
 
+import logging
 import re
 import uuid
+from dataclasses import replace
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import APIRouter, Depends, FastAPI, Request
@@ -24,8 +27,11 @@ from pypsa_app.backend.api.ratelimit import (
     rate_limit_login,
 )
 from pypsa_app.backend.api.routes.charts import router as charts_router
+from pypsa_app.backend.auth import session as session_module
 from pypsa_app.backend.main import create_app
+from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
 from pypsa_app.backend.settings import API_V1_PREFIX, Settings
+from tests.support.fakes.session_store import FakeSessionStore
 from tests.support.schema import install_schema
 from tests.support.settings import (
     BUCKET_ENV,
@@ -266,6 +272,25 @@ def test_limits_storage_error_fails_closed_with_503() -> None:
     )
 
 
+async def test_closing_a_redis_limiter_disconnects_its_storage() -> None:
+    """The storage draws its connections from the pool the limiter closes."""
+    limiter = build_rate_limiter(_limits_settings().infra)
+    pool = limiter.storage.bridge.storage.connection_pool
+    connection = pool.make_connection()
+    connection.disconnect = AsyncMock()
+    pool._available_connections.append(connection)
+
+    await limiter.aclose()
+
+    connection.disconnect.assert_awaited_once()
+
+
+async def test_closing_a_limiter_over_an_injected_storage_does_nothing() -> None:
+    limiter = build_rate_limiter(_limits_settings().infra, storage=MemoryStorage())
+
+    await limiter.aclose()
+
+
 # --- real app assembly (create_app wiring) ------------------------------------
 
 
@@ -359,23 +384,45 @@ def test_expensive_route_enforces_the_configured_tier(app: FastAPI) -> None:
 
 
 def test_startup_refuses_an_unreachable_storage(
-    real_app, fake_session_store, monkeypatch: pytest.MonkeyPatch
+    real_app, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A limiter whose storage fails its health check refuses to serve."""
+    """A limiter whose storage fails its health check refuses to serve.
+
+    The refused start closes every client opened before the check.
+    """
+    closed: list[str] = []
+
+    class _Store(FakeSessionStore):
+        def close(self) -> None:
+            closed.append("session store")
+
+    class _Log(MemorySessionLog):
+        async def aclose(self) -> None:
+            closed.append("session log")
+
+    class _Pool:
+        async def aclose(self) -> None:
+            closed.append("rate limiter")
 
     class _DeadStorage(MemoryStorage):
         async def check(self) -> bool:
             return False
 
     # Server-mode lifespan checks the session store's Redis before the limiter.
-    cache_module.service.install(SimpleNamespace(ping=lambda: True))
+    cache_module.service.install(
+        SimpleNamespace(ping=lambda: True, close=lambda: closed.append("cache"))
+    )
+    session_module.store.install(_Store())
     # The sqlite harness has no postgres or exec host for the infrastructure check.
     monkeypatch.setattr(boot, "check_server_infrastructure", lambda _settings: None)
     app = real_app(infra={"redis_url": "redis://:hunter2@redis:6379/0"}, mode="server")
-    app.state.rate_limiter = build_rate_limiter(
-        settings_module.settings.infra, storage=_DeadStorage()
+    app.state.session_log = _Log()
+    app.state.rate_limiter = replace(
+        build_rate_limiter(settings_module.settings.infra, storage=_DeadStorage()),
+        pool=_Pool(),
     )
     with (
+        caplog.at_level(logging.DEBUG, logger=boot.__name__),
         pytest.raises(
             RuntimeError,
             match=r"^Rate limit storage unreachable at redis://:\*\*\*@redis:6379/0$",
@@ -383,6 +430,21 @@ def test_startup_refuses_an_unreachable_storage(
         TestClient(app),
     ):
         pass
+
+    assert closed == ["session store", "cache", "rate limiter", "session log"]
+    stopped = [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == boot.__name__ and r.levelno == logging.DEBUG
+    ]
+    assert stopped == [
+        "Stopped job nudge",
+        "Stopped session store",
+        "Stopped cache",
+        "Stopped rate limiter",
+        "Stopped session log",
+        "Stopped database",
+    ]
 
 
 def test_an_unparsable_redis_url_is_refused_before_the_limiter_quotes_it(

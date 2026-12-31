@@ -46,6 +46,12 @@ def test_the_two_cache_implementations_agree_on_ping(
     assert broken_cache.ping() is False
 
 
+def test_closing_the_cache_closes_its_client(broken_cache: CacheService) -> None:
+    broken_cache.close()
+
+    broken_cache.redis_client.close.assert_called_once_with()
+
+
 async def test_cache_probe_reports_memory_in_local_mode() -> None:
     settings_override(mode="local")
 
