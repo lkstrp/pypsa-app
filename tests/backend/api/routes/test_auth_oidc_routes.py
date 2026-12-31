@@ -50,7 +50,7 @@ from tests.support.oidc import mock_token as _mock_token
 from tests.support.oidc import sign as _sign
 from tests.support.schema import install_schema
 from tests.support.settings import merged, settings_override
-from tests.support.users import seed_user
+from tests.support.users import seed_user, signup_credits
 
 DEFAULT_SUBJECT = "user-123"
 DEFAULT_EMAIL = "user@example.com"
@@ -322,6 +322,27 @@ def test_first_login_jit_provisions_pending_and_redirects_with_account_pending(
             )
         )
         assert owned is None
+
+
+@respx.mock
+def test_only_the_first_sso_login_gives_the_signup_credit(
+    build_app: Callable[..., FastAPI],
+    fake_session_store: FakeSessionStore,
+    rsa_key: Any,
+    jwks: dict[str, Any],
+) -> None:
+    _mock_discovery()
+    _mock_jwks(jwks)
+    client = TestClient(build_app(billing={"enabled": True, "signup_credit": 10}))
+
+    for _ in range(2):
+        state = _login_and_get_state(client)
+        res = _complete_callback(client, fake_session_store, state, rsa_key)
+        assert res.headers["location"] == "/login?error=account_pending"
+
+    with new_session() as s:
+        user_id = s.scalar(select(User.id).where(User.email == DEFAULT_EMAIL))
+        assert signup_credits(s) == [(user_id, 10_000_000)]
 
 
 @respx.mock

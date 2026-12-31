@@ -61,7 +61,7 @@ class LedgerEntry(Base):
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
     )
-    # RESTRICT keeps a user with ledger rows from being deleted.
+    # RESTRICT refuses to delete a user with usage, even usage booked mid-delete.
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"), index=True, nullable=False
     )

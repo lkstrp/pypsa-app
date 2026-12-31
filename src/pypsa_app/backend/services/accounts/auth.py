@@ -38,6 +38,7 @@ from pypsa_app.backend.schemas.auth import (
     VerifyResponse,
 )
 from pypsa_app.backend.schemas.common import MessageResponse
+from pypsa_app.backend.services.accounts.creation import add_account
 from pypsa_app.backend.services.accounts.email_outbox import (
     queue_admin_notice,
     queue_email,
@@ -207,8 +208,8 @@ def setup(db: Session, body: SetupRequest) -> User:
         role=UserRole.ADMIN,
         status=UserStatus.ACTIVE,
     )
-    db.add(user)
     try:
+        add_account(db, user)
         db.commit()
     except IntegrityError as e:
         db.rollback()
@@ -299,11 +300,10 @@ def _register_direct(db: Session, body: RegisterRequest) -> RegisterOutcome:
         password_hash=hash_password(body.password),
         status=status,
     )
-    db.add(user)
     try:
+        add_account(db, user)
         # Nothing to approve once the account is already active.
         if status == UserStatus.PENDING:
-            db.flush()
             queue_admin_notice(db, user.id)
         db.commit()
     except IntegrityError as e:
@@ -353,11 +353,10 @@ def confirm_signup(db: Session, token: str, password: str) -> Registration:
         password_hash=pending.password_hash,
         status=status,
     )
-    db.add(user)
     db.delete(pending)
     try:
+        add_account(db, user)
         if status == UserStatus.PENDING:
-            db.flush()
             queue_admin_notice(db, user.id)
         db.commit()
     except IntegrityError as e:

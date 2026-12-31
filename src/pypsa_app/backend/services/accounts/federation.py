@@ -23,6 +23,7 @@ from pypsa_app.backend.models import (
     email_matches,
     username_matches,
 )
+from pypsa_app.backend.services.accounts.creation import add_account
 from pypsa_app.backend.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -155,8 +156,7 @@ def resolve_oidc_user(db: Session, identity: OIDCIdentity) -> User:
         role=role,
         status=status,
     )
-    db.add(user)
-    db.flush()
+    add_account(db, user)
 
     db.add(
         FederatedIdentity(

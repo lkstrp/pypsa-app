@@ -5,7 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.auth.authenticate import ensure_system_user
-from pypsa_app.backend.models import User
+from pypsa_app.backend.models import LedgerEntry, User
 
 
 @pytest.fixture
@@ -25,3 +25,12 @@ def test_ensure_system_user_reuses_a_case_variant_row(db: Session) -> None:
         db.scalar(select(func.count()).where(func.lower(User.username) == "system"))
         == 1
     )
+
+
+def test_a_new_system_user_gets_no_credit(db: Session) -> None:
+    db.delete(db.scalar(select(User).where(User.username == "system")))
+    db.commit()
+
+    ensure_system_user(db)
+
+    assert db.scalars(select(LedgerEntry)).all() == []

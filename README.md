@@ -92,6 +92,7 @@ mode with reload and the vite dev server, no Docker. See
 - [docs/assistant.md](docs/assistant.md): what the assistant does, model choice, tracing and configuration.
 - [docs/authorization.md](docs/authorization.md): project roles and the access policy.
 - [docs/backends.md](docs/backends.md): compute backends and `PYPSA_APP_RUNS_BACKENDS_FILE`.
+- [docs/billing.md](docs/billing.md): budgets, the sign-up credit and the monthly allowance.
 - [docs/charts.md](docs/charts.md): the chart forms, the pill actions and what the assistant can adjust.
 - [docs/configuration.md](docs/configuration.md): generated settings reference.
 - [docs/glossary.md](docs/glossary.md): the store, bucket, site tier, snapshot, proposal and related terms.

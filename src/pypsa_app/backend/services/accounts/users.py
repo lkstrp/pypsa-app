@@ -3,7 +3,7 @@
 import logging
 from uuid import UUID
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import delete, exists, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -24,6 +24,7 @@ from pypsa_app.backend.models import (
     ComputeBackendRow,
     EmailTemplate,
     LedgerEntry,
+    LedgerKind,
     ProjectMember,
     ProjectRole,
     User,
@@ -45,6 +46,7 @@ from pypsa_app.backend.schemas.common import (
 )
 from pypsa_app.backend.services.access.audit import audit_backend_event
 from pypsa_app.backend.services.access.policy import is_admin
+from pypsa_app.backend.services.accounts.creation import add_account
 from pypsa_app.backend.services.accounts.email_outbox import queue_email
 from pypsa_app.backend.services.documents import service as documents
 from pypsa_app.backend.services.metering import balances
@@ -124,8 +126,8 @@ def create_user(db: Session, body: UserCreate, *, actor: User) -> User:
         avatar_url=body.avatar_url,
         password_hash=hash_password(body.password),
     )
-    db.add(user)
     try:
+        add_account(db, user)
         db.commit()
     except IntegrityError as e:
         db.rollback()
@@ -272,15 +274,24 @@ def _sole_owned_project_count(db: Session, user: User) -> int:
     return len(sole_owned_ids)
 
 
+_CREDIT_KINDS = (LedgerKind.SIGNUP, LedgerKind.TOPUP, LedgerKind.GRANT)
+_HAS_USAGE = "User has usage history and cannot be deleted"
+
+
 def delete_user(db: Session, user: User, *, actor: User) -> MessageResponse:
-    """Delete a user, refusing while they still own a project outright."""
+    """Delete a user and their unused credit.
+
+    Refuses once they used something, or while they still own a project outright.
+    """
     if user.id == actor.id:
         msg = "Cannot delete yourself"
         raise UnprocessableError(msg)
 
-    if db.scalar(select(exists().where(LedgerEntry.user_id == user.id))):
-        msg = "User has usage history and cannot be deleted"
-        raise ConflictError(msg)
+    beyond_credit = exists().where(
+        LedgerEntry.user_id == user.id, LedgerEntry.kind.not_in(_CREDIT_KINDS)
+    )
+    if db.scalar(select(beyond_credit)):
+        raise ConflictError(_HAS_USAGE)
 
     still_owned = _sole_owned_project_count(db, user)
     if still_owned:
@@ -292,8 +303,19 @@ def delete_user(db: Session, user: User, *, actor: User) -> MessageResponse:
     sessions = select(AgentSession.id).where(AgentSession.user_id == user.id)
     for session_id in db.scalars(sessions).all():
         documents.delete_unlisted_of_session(db, session_id)
-    db.delete(user)
-    db.commit()
+    # Only the credit kinds, so usage booked since the check still blocks the delete
+    # through its foreign key.
+    db.execute(
+        delete(LedgerEntry).where(
+            LedgerEntry.user_id == user.id, LedgerEntry.kind.in_(_CREDIT_KINDS)
+        )
+    )
+    try:
+        db.delete(user)
+        db.commit()
+    except IntegrityError as e:
+        db.rollback()
+        raise ConflictError(_HAS_USAGE) from e
 
     logger.info("User deleted: %s by %s", username, actor.username)
 

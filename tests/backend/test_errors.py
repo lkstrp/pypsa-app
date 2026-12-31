@@ -15,10 +15,6 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field
 
 from pypsa_app.backend.api.error_handlers import install_exception_handlers
-from pypsa_app.backend.auth.federation import (
-    EmailConflictError,
-    ProvisioningDisabledError,
-)
 from pypsa_app.backend.auth.oidc import OIDCError
 from pypsa_app.backend.errors import (
     KINDS,
@@ -36,6 +32,10 @@ from pypsa_app.backend.schemas.documents import (
     ReportBody,
     ReportDocumentResponse,
     VersionInfo,
+)
+from pypsa_app.backend.services.accounts.federation import (
+    EmailConflictError,
+    ProvisioningDisabledError,
 )
 from pypsa_app.backend.services.documents.service import DocumentConflictError
 from pypsa_app.backend.services.runs.live import RunInProgressError

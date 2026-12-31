@@ -66,6 +66,22 @@ def wallet_for(db: Session, user_id: uuid.UUID) -> Wallet:
     return wallet
 
 
+def book_signup_credit(db: Session, user_id: uuid.UUID) -> LedgerEntry | None:
+    """Add the one-time credit of an account made in this transaction. No commit.
+
+    None while billing is off or no credit is set.
+    """
+    billing = current().billing
+    if not billing.enabled:
+        return None
+    amount = round((billing.signup_credit or 0) * _MICRO)
+    if amount == 0:
+        return None
+    entry = LedgerEntry(user_id=user_id, kind=LedgerKind.SIGNUP, amount=amount)
+    db.add(entry)
+    return entry
+
+
 def top_up(db: Session, wallet: Wallet, now: datetime) -> LedgerEntry | None:
     """Raise the balance to the monthly credit once per month, never lowering it."""
     credit = wallet.monthly_credit

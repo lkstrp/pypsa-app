@@ -1,13 +1,21 @@
 """Wallets, the monthly top-up and the budget gate."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.errors import BudgetExhaustedError
-from pypsa_app.backend.models import LedgerEntry, LedgerKind, Meter, Wallet
+from pypsa_app.backend.models import (
+    LedgerEntry,
+    LedgerKind,
+    Meter,
+    User,
+    Wallet,
+    utcnow,
+)
+from pypsa_app.backend.services.accounts.creation import add_account
 from pypsa_app.backend.services.metering import (
     admit,
     balance,
@@ -20,7 +28,7 @@ from pypsa_app.backend.services.metering import (
     wallet_for,
 )
 from tests.support.settings import settings_override
-from tests.support.users import add_user
+from tests.support.users import add_user, signup_credits
 from tests.support.worlds import *  # noqa: F403
 
 JAN = datetime(2026, 1, 15, 12, tzinfo=UTC)
@@ -141,6 +149,90 @@ def test_admit_passes_with_billing_off_credit_or_a_soft_wallet(
     with caplog.at_level("WARNING"):
         admit(db, soft, Meter.COMPUTE)
     assert "soft limit" in caplog.text
+
+
+def _sign_up(db: Session, username: str = "newbie") -> User:
+    user = User(username=username)
+    add_account(db, user)
+    db.commit()
+    return user
+
+
+@pytest.mark.parametrize(
+    "billing",
+    [
+        {"enabled": False, "signup_credit": 10},
+        {"enabled": True, "signup_credit": None},
+        {"enabled": True, "signup_credit": 0},
+        {"enabled": True, "signup_credit": 1e-7},
+    ],
+    ids=["billing-off", "unset", "zero", "below-one-micro-unit"],
+)
+def test_no_signup_credit_is_booked(db: Session, billing: dict[str, object]) -> None:
+    _server(billing=billing)
+    _sign_up(db)
+    assert db.scalars(select(LedgerEntry)).all() == []
+
+
+def test_the_signup_credit_alone_admits_a_new_account(db: Session) -> None:
+    _server(billing={"enabled": True, "signup_credit": 10})
+    admit(db, _sign_up(db, "funded"), Meter.LLM)
+    _server(billing={"enabled": True, "signup_credit": None})
+    with pytest.raises(BudgetExhaustedError):
+        admit(db, _sign_up(db, "empty"), Meter.LLM)
+
+
+def test_a_signup_credit_above_the_allowance_is_refilled_only_next_month(
+    db: Session,
+) -> None:
+    _server(billing={"enabled": True, "signup_credit": 10, "default_monthly_credit": 5})
+    user = _sign_up(db)
+    wallet = wallet_for(db, user.id)
+    db.commit()
+    assert balance(db, user.id) == 10_000_000
+
+    _spend(db, user, 10_000_000)
+    now = utcnow()
+    assert top_up(db, wallet, now) is None
+    db.commit()
+    assert balance(db, user.id) == 0
+
+    next_month = (now.replace(day=1) + timedelta(days=32)).replace(day=1)
+    assert top_up(db, wallet, next_month) is not None
+    db.commit()
+    assert balance(db, user.id) == 5_000_000
+
+
+def test_a_signup_credit_below_the_allowance_starts_at_the_allowance(
+    db: Session,
+) -> None:
+    _server(billing={"enabled": True, "signup_credit": 3, "default_monthly_credit": 5})
+    user = _sign_up(db)
+    wallet_for(db, user.id)
+    db.commit()
+    assert balance(db, user.id) == 5_000_000
+
+
+@pytest.mark.parametrize(
+    ("before", "booked"),
+    [
+        ({"enabled": True, "signup_credit": 10}, [10_000_000]),
+        ({"enabled": False, "signup_credit": 20}, []),
+    ],
+    ids=["amount-changed", "billing-switched-on"],
+)
+def test_a_settings_change_leaves_existing_accounts_as_they_are(
+    db: Session, before: dict[str, object], booked: list[int]
+) -> None:
+    _server(billing=before)
+    user = _sign_up(db)
+
+    _server(billing={"enabled": True, "signup_credit": 20})
+    wallet_for(db, user.id)
+    top_up_due(db, FEB)
+
+    assert [amount for _, amount in signup_credits(db)] == booked
+    assert balance(db, user.id) == sum(booked)
 
 
 def test_overdraft_has_three_states(db: Session) -> None:

@@ -2,10 +2,10 @@
 
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.auth.federation import resolve_oidc_user
 from pypsa_app.backend.auth.oidc import get_oidc_client
 from pypsa_app.backend.models import User
 from pypsa_app.backend.services.accounts.auth import record_login, require_active
+from pypsa_app.backend.services.accounts.federation import resolve_oidc_user
 from pypsa_app.backend.settings import API_V1_PREFIX, settings
 
 __all__ = ["begin_login", "callback_redirect_uri", "complete_login"]

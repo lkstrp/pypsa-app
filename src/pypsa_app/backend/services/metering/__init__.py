@@ -27,6 +27,7 @@ from pypsa_app.backend.services.metering.queries import (
 )
 from pypsa_app.backend.services.metering.wallets import (
     admit,
+    book_signup_credit,
     format_amount,
     grant,
     grant_credit,
@@ -47,6 +48,7 @@ __all__ = [
     "admit",
     "balance",
     "balances",
+    "book_signup_credit",
     "daily_usage",
     "first_usage_month",
     "format_amount",
