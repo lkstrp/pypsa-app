@@ -15,7 +15,8 @@ from pypsa_app.backend.models import (
     Meter,
     Project,
 )
-from pypsa_app.backend.services.metering import (
+from pypsa_app.backend.services.metering import prices
+from pypsa_app.backend.services.metering.queries import (
     DaySpend,
     ProjectSpend,
     UserMeterSpend,
@@ -24,7 +25,6 @@ from pypsa_app.backend.services.metering import (
     first_usage_month,
     message_costs,
     month_bounds,
-    prices,
     project_usage,
     user_usage,
 )

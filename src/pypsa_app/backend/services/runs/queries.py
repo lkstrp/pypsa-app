@@ -57,14 +57,18 @@ from pypsa_app.backend.schemas.run import (
     RunSummary,
     RunWork,
 )
-from pypsa_app.backend.services import metering
 from pypsa_app.backend.services.access.policy import (
     Access,
     effective_role,
     resolved_role,
     visible_projects_clause,
 )
-from pypsa_app.backend.services.metering import Cost, run_core_seconds, run_cost
+from pypsa_app.backend.services.metering.ledger import (
+    Cost,
+    run_core_seconds,
+    run_cost,
+    run_costs,
+)
 from pypsa_app.backend.services.monitor_subjects import armed_subject_ids
 from pypsa_app.backend.services.runs import record
 from pypsa_app.backend.services.runs.folder import run_folder_of
@@ -368,7 +372,7 @@ def _list_runs(
     )
     runs = db.scalars(runs_query).all()
     armed = armed_subject_ids(db, user=user, subject_ids=[r.id for r in runs])
-    costs = metering.run_costs(db, [r.id for r in runs])
+    costs = run_costs(db, [r.id for r in runs])
 
     return RunListResponse(
         data=[

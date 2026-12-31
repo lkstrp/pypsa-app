@@ -26,8 +26,8 @@ from pypsa_app.backend.models import (
     RuntimeSetting,
 )
 from pypsa_app.backend.services import runtime_settings
-from pypsa_app.backend.services.metering import update_wallet
 from pypsa_app.backend.services.metering.compute import record_run_samples
+from pypsa_app.backend.services.metering.wallets import update_wallet
 from pypsa_app.backend.services.runs import control as run_control
 from pypsa_app.backend.services.runs.compute import BackendBusyError
 from pypsa_app.backend.services.runs.compute.adapter import ComputeAdapter
