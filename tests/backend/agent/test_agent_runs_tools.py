@@ -175,7 +175,7 @@ async def test_run_config_surfaces_an_unexpected_exception(
 
     result = await runs_tools.run_config(run_context(deps), configfile="config.yaml")
 
-    assert result == {"error": "run failed: boom"}
+    assert result == {"error": "run failed: internal error"}
     assert deps.halt is None
 
 

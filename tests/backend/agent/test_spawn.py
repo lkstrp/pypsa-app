@@ -28,7 +28,7 @@ from contextgraph import Engine, InMemoryStore, NodeKind, Outcome, load_graph
 from pypsa_app.backend.agent import effects, spawn
 from pypsa_app.backend.agent.deps import halt_turn
 from pypsa_app.backend.agent.events import TreeBudget
-from pypsa_app.backend.agent.loop import turn_deps
+from pypsa_app.backend.agent.loop import GENERIC_FAILURE, turn_deps
 from pypsa_app.backend.agent.runner import ModelRunner, build_runners
 from pypsa_app.backend.models import AgentMessage, AgentRun, MessageStatus
 from pypsa_app.backend.schemas.agent import (
@@ -64,6 +64,7 @@ if TYPE_CHECKING:
 FIXTURE = Path(__file__).parents[2] / "fixtures" / "graph" / "spawn"
 CHAT_MODEL = "test"
 HELPER_MODEL = "helper-model"
+RAISED = "RAISED-TEXT-c3f9"
 
 
 class Probe:
@@ -171,6 +172,8 @@ def _helper(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
     if len(messages) == 1:
         PROBE.helper_firsts.append(list(messages))
     out = info.output_tools[0].name
+    if PROBE.helper == "raise":
+        raise RuntimeError(RAISED)
     if _winding_down(messages):
         return ModelResponse(parts=[ToolCallPart(out, {"answer": "partial"})])
     if PROBE.helper == "loop" or _returns(messages) == 0:
@@ -373,6 +376,45 @@ async def test_a_wrong_typed_report_is_a_failed_report_and_chat_answers(
     assert world.db.scalars(select(AgentRun)).one().status == "failed"
     history = next(s for s in events if s.__class__.__name__ == "History")
     assert "failed" in json.dumps(history.messages)
+
+
+def _raise_in_report() -> None:
+    raise RuntimeError(RAISED)
+
+
+@pytest.mark.parametrize(
+    ("helper", "in_report", "note", "warning"),
+    [
+        ("raise", None, GENERIC_FAILURE, "Spawned node failed"),
+        (
+            "ok",
+            _raise_in_report,
+            "the report could not be processed",
+            "Report hook failed",
+        ),
+    ],
+    ids=["child", "hook"],
+)
+async def test_a_raised_exception_reaches_the_log_only(
+    world: World,
+    caplog: pytest.LogCaptureFixture,
+    helper: str,
+    in_report: Callable[[], None] | None,
+    note: str,
+    warning: str,
+) -> None:
+    PROBE.helper = helper
+    PROBE.in_report = in_report
+
+    events = await world.run()
+
+    history = next(s for s in events if s.__class__.__name__ == "History")
+    assert note in json.dumps(history.messages)
+    assert RAISED not in json.dumps(history.messages)
+    assert RAISED not in repr(events)
+    assert world.db.scalars(select(AgentRun)).one().error == note
+    assert warning in caplog.text
+    assert RAISED in caplog.text
 
 
 async def test_the_request_limit_leads_to_a_salvaged_report(

@@ -7,10 +7,13 @@ import pytest
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.__version__ import __version__
+from pypsa_app.backend.models import User, UserStatus
 from pypsa_app.backend.services.version import version_response
 from tests.support.agent_llm import seed_agent_models
 from tests.support.pixi import write_fake_pixi
 from tests.support.settings import EXEC_HOST_SETTINGS, settings_override
+
+_ACTIVE = User(username="member", status=UserStatus.ACTIVE)
 
 
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
@@ -42,7 +45,7 @@ def test_server_mode_reports_auth_and_sharing_settings(db: Session) -> None:
     )
     seed_agent_models(db, "m1")
 
-    response = version_response(db)
+    response = version_response(db, _ACTIVE)
 
     assert response.mode == "server"
     assert response.auth_enabled is True
@@ -105,7 +108,34 @@ def test_billing_follows_the_setting(db: Session) -> None:
 def test_agent_models_lists_the_whole_catalogue(db: Session) -> None:
     seed_agent_models(db, "m2", "m1")
 
-    response = version_response(db)
+    response = version_response(db, _ACTIVE)
 
     assert response.agent_models == ["m1", "m2"]
+    assert response.node_models["chat"] == "m1"
+
+
+@pytest.mark.parametrize(
+    "status", [None, UserStatus.PENDING, UserStatus.DISABLED], ids=str
+)
+def test_the_model_catalogue_is_hidden_from_all_but_active_users(
+    db: Session, status: UserStatus | None
+) -> None:
+    settings_override(mode="server")
+    seed_agent_models(db, "m1")
+    user = None if status is None else User(username="u", status=status)
+
+    response = version_response(db, user)
+
+    assert response.node_models == {}
+    assert response.agent_models == []
+    assert response.agent == "ready"
+
+
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
+def test_local_mode_shows_the_model_catalogue_without_a_user(db: Session) -> None:
+    seed_agent_models(db, "m1")
+
+    response = version_response(db)
+
+    assert response.agent_models == ["m1"]
     assert response.node_models["chat"] == "m1"

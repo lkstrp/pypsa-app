@@ -6,6 +6,7 @@ a taken port ends it.
 """
 
 import itertools
+import json
 import os
 import shlex
 import socket
@@ -45,7 +46,6 @@ from pypsa_app.cli import (
     SOURCE_ROOT,
     VERSION,
     _open_when_ready,
-    _redact_url,
     main,
 )
 from tests.support import s3
@@ -388,25 +388,6 @@ def test_banner_shows_derived_sqlite_url_in_local(
     output = cli("--data-dir", tmp_path, "--no-browser").result.output
     assert f"sqlite:///{tmp_path.resolve()}/pypsa-app.db" in output
     assert "Not configured" not in output
-
-
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        ("postgresql://u:secret@h/db", "postgresql://u:***@h/db"),
-        ("redis://:pw@r:6379/0", "redis://:***@r:6379/0"),
-        ("postgresql://u@h/db", "postgresql://u@h/db"),
-        ("sqlite:////data/pypsa-app.db", "sqlite:////data/pypsa-app.db"),
-        ("(not set)", "(not set)"),
-        (
-            "postgresql://u:p@ss@Db.Example:5432/x?sslmode=require",
-            "postgresql://u:***@Db.Example:5432/x?sslmode=require",
-        ),
-    ],
-    ids=["user-password", "empty-user", "no-password", "sqlite", "not-set", "query"],
-)
-def test_redact_url(value: str, expected: str):
-    assert _redact_url(value) == expected
 
 
 def test_version_exits_without_serving(cli):
@@ -911,8 +892,17 @@ def db_url(tmp_path: Path) -> str:
     return url
 
 
-def _invoke(*args: str):
-    return CliRunner().invoke(main, ["manage", *args])
+def _invoke(*args: str, stdin: str | None = None):
+    return CliRunner().invoke(main, ["manage", *args], input=stdin)
+
+
+def _stored(name: str, db_url: str) -> object:
+    engine = create_engine(db_url)
+    with Session(engine) as db:
+        row = db.get(RuntimeSetting, name)
+        value = json.loads(row.value)
+    engine.dispose()
+    return value
 
 
 def test_manage_without_subcommand_lists_settings_not_password_commands():
@@ -1086,14 +1076,54 @@ def test_settings_set_keeps_text_fields_as_is(db_url: str) -> None:
 
 
 def test_settings_set_and_get_mask_a_secret(db_url: str) -> None:
-    result = _invoke("settings", "set", "agent.llm_api_key", "sk-very-secret")
+    result = _invoke("settings", "set", "agent.llm_api_key", stdin="sk-very-secret\n")
 
     assert result.exit_code == 0, result.output
     assert "sk-very-secret" not in result.output
+    assert _stored("agent.llm_api_key", db_url) == "sk-very-secret"
     got = _invoke("settings", "get", "agent.llm_api_key")
     assert "sk-very-secret" not in got.output
     assert "value: '***'" in got.output
     assert "sk-very-secret" not in _invoke("settings", "list").output
+
+
+def test_settings_set_prompts_without_echo_on_a_terminal(db_url: str) -> None:
+    with patch("click.testing._NamedTextIOWrapper.isatty", return_value=True):
+        result = _invoke(
+            "settings", "set", "agent.llm_api_key", stdin="sk-very-secret\n"
+        )
+
+    assert result.exit_code == 0, result.output
+    assert "sk-very-secret" not in result.output
+    assert _stored("agent.llm_api_key", db_url) == "sk-very-secret"
+
+
+def test_settings_set_refuses_a_secret_argument_without_echoing_it(
+    db_url: str, tmp_path: Path
+) -> None:
+    result = _invoke("settings", "set", "agent.llm_api_key", "sk-very-secret")
+
+    assert result.exit_code == 2
+    assert "agent.llm_api_key" in result.output
+    assert "pipe the value or type it at the prompt" in result.output
+    assert "sk-very-secret" not in result.output
+    assert not (tmp_path / "pypsa-app.db").exists()
+
+
+@pytest.mark.parametrize("stdin", ["", "\n"], ids=["nothing", "newline"])
+def test_settings_set_refuses_empty_stdin(db_url: str, stdin: str) -> None:
+    result = _invoke("settings", "set", "agent.llm_api_key", stdin=stdin)
+
+    assert result.exit_code == 2
+    assert "agent.llm_api_key: empty value" in result.output
+    assert "source: default" in _invoke("settings", "get", "agent.llm_api_key").output
+
+
+def test_settings_set_reads_a_plain_field_from_stdin(db_url: str) -> None:
+    result = _invoke("settings", "set", "auth.session_ttl", stdin="7200\n")
+
+    assert result.exit_code == 0, result.output
+    assert _stored("auth.session_ttl", db_url) == 7200
 
 
 def test_settings_list_masks_the_password_in_a_url(tmp_path: Path) -> None:

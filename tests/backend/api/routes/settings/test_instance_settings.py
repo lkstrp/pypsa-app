@@ -50,6 +50,13 @@ class TestList:
         assert field["default"] is None
         assert "sk-1" not in client.get(URL).text
 
+    def test_the_database_url_is_hidden(self, client: TestClient) -> None:
+        field = _field(client, "infra.database_url")
+
+        assert field["is_set"] is True
+        assert field["value"] is None
+        assert field["default"] is None
+
     def test_secret_unset_reports_not_set(self, client: TestClient) -> None:
         assert _field(client, "agent.llm_api_key")["is_set"] is False
 

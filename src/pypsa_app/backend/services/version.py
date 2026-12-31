@@ -75,7 +75,13 @@ def _admin_surface(
 
 
 def version_response(db: Session, user: User | None = None) -> VersionResponse:
-    """Versions, mode, feature flags and capabilities of this instance."""
+    """Versions, mode, feature flags and capabilities of this instance.
+
+    The model catalogue is empty unless auth is off or the user is active.
+    """
+    catalogue = not settings.auth_enabled or (
+        user is not None and user.status == UserStatus.ACTIVE
+    )
     agent = agent_capability(db)
     surface = _admin_surface(user)
     return VersionResponse(
@@ -87,8 +93,8 @@ def version_response(db: Session, user: User | None = None) -> VersionResponse:
         runs_enabled=settings.runs_enabled,
         exec_enabled=settings.exec_active,
         agent=agent.state,
-        node_models=node_models(db, {}),
-        agent_models=allowed_models(db),
+        node_models=node_models(db, {}) if catalogue else {},
+        agent_models=allowed_models(db) if catalogue else [],
         auth=_auth_capabilities(db),
         sharing=_sharing_capabilities(),
         local_files=settings.local_files_enabled,

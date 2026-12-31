@@ -104,6 +104,21 @@ def base_url(host: str) -> str:
     return f"{scheme}://{host}/api/v1/store"
 
 
+def _public(url: str) -> str:
+    """Drop the query of `url`, which holds a presigned signature."""
+    return url.partition("?")[0]
+
+
+def _failure(method: str, url: str, e: Exception) -> tuple[str, Exception | None]:
+    """Give the error text and cause for a request that got no answer.
+
+    An `HTTPException` may quote the URL with its query, so only its type is kept.
+    """
+    if isinstance(e, http.client.HTTPException):
+        return f"{method} {_public(url)}: {type(e).__name__}", None
+    return f"{method} {_public(url)}: {e}", e
+
+
 class _Response:
     def __init__(self, status: int, body: bytes, headers: Any) -> None:
         self.status = status
@@ -155,8 +170,8 @@ class StoreClient:
             except urllib.error.HTTPError as e:
                 status, payload, hdrs = e.code, e.read(), e.headers
             except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
-                msg = f"{method} {url}: {e}"
-                raise Unreachable(msg) from e
+                msg, cause = _failure(method, url, e)
+                raise Unreachable(msg) from cause
             if (
                 status != HTTPStatus.TOO_MANY_REQUESTS
                 or status in expected
@@ -168,10 +183,10 @@ class StoreClient:
                 data.seek(start)
             time.sleep(_retry_after(hdrs))
         if status == HTTPStatus.UNPROCESSABLE_ENTITY and status not in expected:
-            msg = f"{method} {url}: refused with status {status}"
+            msg = f"{method} {_public(url)}: refused with status {status}"
             raise Refused(msg)
         if status not in expected:
-            msg = f"{method} {url}: unexpected status {status}"
+            msg = f"{method} {_public(url)}: unexpected status {status}"
             raise Unreachable(msg)
         return _Response(status, payload, hdrs)
 
@@ -216,8 +231,8 @@ class StoreClient:
             msg = f"GET objects/{digest}: unexpected status {e.code}"
             raise Unreachable(msg) from e
         except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
-            msg = f"GET objects/{digest}: {e}"
-            raise Unreachable(msg) from e
+            msg, cause = _failure("GET", f"objects/{digest}", e)
+            raise Unreachable(msg) from cause
 
     def upload(self, digest: str, size: int, source: Path) -> None:
         resp = self._request(

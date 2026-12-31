@@ -304,7 +304,11 @@ class ModelRunner(StepRunner):
                     yield Failed(MessageFailure(kind="budget", message=budget_message))
             except _StreamClosed:
                 return
-            except Exception as e:  # noqa: BLE001 failure_message logs it, the turn reports it
+            except Exception as e:
+                logger.exception(
+                    "Turn failed",
+                    extra={"message_id": str(turn.message_id)},
+                )
                 telemetry.record_error(span, e)
                 yield Failed(
                     MessageFailure(

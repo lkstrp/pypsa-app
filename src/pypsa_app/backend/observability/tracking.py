@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from pypsa_app.backend.__version__ import __version__
 from pypsa_app.backend.observability.correlation import request_id_var
-from pypsa_app.backend.settings import Settings, env_var, settings
+from pypsa_app.backend.settings import Settings, env_var
 
 if TYPE_CHECKING:
     from sentry_sdk._types import Event
@@ -29,12 +29,6 @@ def init_error_tracking(config: Settings) -> bool:
 
     try:
         import sentry_sdk  # noqa: PLC0415 (only imported when a DSN is configured)
-        from sentry_sdk.integrations.fastapi import (  # noqa: PLC0415
-            FastApiIntegration,
-        )
-        from sentry_sdk.integrations.starlette import (  # noqa: PLC0415
-            StarletteIntegration,
-        )
     except ImportError as exc:
         msg = (
             f"{env_var('infra.sentry_dsn')} is set but sentry-sdk is not installed; "
@@ -48,16 +42,8 @@ def init_error_tracking(config: Settings) -> bool:
         release=__version__,
         send_default_pii=False,
         traces_sample_rate=0.0,
-        integrations=[FastApiIntegration(), StarletteIntegration()],
+        include_local_variables=False,
+        max_request_body_size="never",
         before_send=_before_send,
     )
     return True
-
-
-def capture_exception(exc: BaseException) -> None:
-    """Report ``exc`` to Sentry when a DSN is configured."""
-    if not settings.infra.sentry_dsn:
-        return
-    import sentry_sdk  # noqa: PLC0415 -- only with a DSN
-
-    sentry_sdk.capture_exception(exc)

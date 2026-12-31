@@ -1,7 +1,6 @@
 """The turn helpers around a PydanticAI run: failure text, history and deps."""
 
 import dataclasses
-import logging
 
 from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import (
@@ -23,9 +22,6 @@ from pypsa_app.backend.schemas.turn import (
 from pypsa_app.backend.services.assistant.turn_input import TurnInput
 from runner.calls import CallSurface
 
-logger = logging.getLogger(__name__)
-
-
 RATE_LIMITED = "The assistant is temporarily rate-limited. Please try again later."
 GENERIC_FAILURE = "The assistant ran into an error. Please try again."
 MESSAGE_CAP = 500
@@ -37,7 +33,6 @@ def failure_message(e: Exception) -> str:
 
     Built where the cause is known.
     """
-    logger.error("Turn failed", exc_info=e)
     if not isinstance(e, ModelHTTPError):
         return GENERIC_FAILURE
     if e.status_code == HTTP_TOO_MANY_REQUESTS:

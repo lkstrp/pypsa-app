@@ -51,6 +51,7 @@ from tests.support.settings import (
     merged,
     settings_override,
 )
+from tests.support.users import add_user, authenticate_as
 from tests.support.waiting import wait_for
 from tests.support.worker import IdleWorker
 
@@ -323,6 +324,8 @@ def test_lifespan_seeds_the_catalogue_from_an_env_connection(
         worker_factory=IdleWorker, serve_file_host=False, require_local_token=False
     )
     with TestClient(app) as client:
+        with new_session() as db:
+            authenticate_as(app, add_user(db))
         body = client.get(VERSION_PATH).json()
 
     assert body["agent"] == "ready"
@@ -395,8 +398,7 @@ def test_a_crashed_worker_loop_is_logged_and_unhealthy(
         )
         check = client.get("/health").json()["checks"]["worker"]
 
-    assert check["status"] == "unhealthy"
-    assert "loop broke" in check["detail"]
+    assert check == {"status": "unhealthy", "detail": "worker loop crashed"}
     record = next(r for r in caplog.records if r.name == boot.__name__)
     assert record.exc_info is not None
     assert "loop broke" in str(record.exc_info[1])
@@ -424,21 +426,53 @@ def test_the_map_values_route_references_step_and_target_components() -> None:
     assert {"$ref": "#/components/schemas/Step"} in by_name["step"]["anyOf"]
 
 
-def test_lifespan_checks_server_infrastructure_before_preparing_the_database(
-    engine_db, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    settings_override(mode="server", infra={"ratelimit_enabled": False})
+class _DatabasePreparedError(Exception):
+    pass
 
+
+@pytest.fixture
+def boot_stops_at_the_database(monkeypatch: pytest.MonkeyPatch) -> None:
     def _prepare() -> None:
-        pytest.fail("the database was prepared before the infrastructure check")
+        raise _DatabasePreparedError
 
     monkeypatch.setattr(boot, "_prepare_database", _prepare)
+
+
+@pytest.mark.usefixtures("boot_stops_at_the_database")
+def test_lifespan_checks_server_infrastructure_before_preparing_the_database(
+    engine_db,
+) -> None:
+    settings_override(mode="server", infra={"ratelimit_enabled": False})
 
     with (
         pytest.raises(RuntimeError, match="postgresql"),
         TestClient(create_app(worker_factory=IdleWorker, require_local_token=False)),
     ):
         pass
+
+
+@pytest.mark.usefixtures("boot_stops_at_the_database")
+def test_the_lifespan_logs_the_database_url_without_its_password(
+    engine_db, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(boot, "check_server_infrastructure", lambda _settings: None)
+    settings_override(
+        mode="server",
+        infra={
+            "database_url": "postgresql://u:Qz1/Qz2?Qz3#Qz4@h:5432/db",
+            "ratelimit_enabled": False,
+        },
+    )
+
+    with (
+        caplog.at_level(logging.INFO, logger=boot.__name__),
+        pytest.raises(_DatabasePreparedError),
+        TestClient(create_app(worker_factory=IdleWorker, require_local_token=False)),
+    ):
+        pass
+
+    assert "postgresql://u:***@h:5432/db" in caplog.text
+    assert "Qz" not in caplog.text
 
 
 def test_the_lifespan_builds_its_worker_through_the_app_worker_factory(

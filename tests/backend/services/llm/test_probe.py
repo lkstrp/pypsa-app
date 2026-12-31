@@ -1,16 +1,18 @@
 """The endpoint calls of `llm.probe`, over the in-process `fakellm_endpoint`."""
 
+import json
 import socket
 import threading
 import time
 from typing import Literal
+from uuid import uuid4
 
 import pytest
 
 from pypsa_app.backend.services.llm import probe
 from pypsa_app.backend.services.llm.probe import (
+    PROBE_MESSAGE_LIMIT,
     Connection,
-    _redact,
     list_endpoint_models,
     probe_model,
     refusal_text,
@@ -139,10 +141,30 @@ def test_refusal_text_trims_the_raw_body(raw: str, expected: str) -> None:
     assert refusal_text(raw) == expected
 
 
-def test_redact_hides_the_key() -> None:
-    assert _redact("key sk-1 echoed", "sk-1") == "key *** echoed"
-    assert _redact("key sk-1 echoed", None) == "key sk-1 echoed"
-    assert _redact(None, "sk-1") is None
+# The second lead puts the key across the length limit.
+@pytest.mark.parametrize("lead", [0, PROBE_MESSAGE_LIMIT - 10], ids=["short", "cut"])
+def test_a_refusal_that_echoes_the_key_is_masked_before_the_cut(
+    fakellm_endpoint: FakeEndpoint, lead: int
+) -> None:
+    key = uuid4().hex
+    said = "x" * lead + key
+    fakellm_endpoint.models_status = 401
+    fakellm_endpoint.models_error = said
+    fakellm_endpoint.probes[MODEL_ID] = json.dumps({"error": {"message": said}})
+    connection = Connection(fakellm_endpoint.url, key)
+
+    _, label, _ = list_endpoint_models(connection)
+    probed = probe_model(connection, MODEL_ID)
+
+    assert label == probed.message == "x" * lead + "***"
+
+
+def test_the_repr_of_a_connection_lacks_the_key() -> None:
+    key = uuid4().hex
+    connection = Connection("http://llm", key)
+
+    assert key not in repr(connection)
+    assert key not in str(connection)
 
 
 def test_list_endpoint_models_refuses_an_oversized_reply(

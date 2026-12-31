@@ -13,7 +13,7 @@ class ModelConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     model: str
-    api_key: str | None = None
+    api_key: str | None = Field(default=None, repr=False)
     base_url: str
 
 

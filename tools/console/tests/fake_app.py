@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
 _SETUP = re.compile(r"^/api/v1/auth/setup$")
 _LOGIN = re.compile(r"^/api/v1/auth/login$")
+_ME = re.compile(r"^/api/v1/auth/me$")
 _VERSION = re.compile(r"^/api/v1/version/$")
 _GRAPH = re.compile(r"^/api/v1/agent/graph$")
 _PROJECTS = re.compile(r"^/api/v1/projects/$")
@@ -437,7 +438,9 @@ class FakeApp:
         if method == "POST" and _LOGIN.match(path):
             return self._login()
         if method == "GET" and _VERSION.match(path):
-            return self._version()
+            return self._version(request)
+        if method == "GET" and _ME.match(path):
+            return httpx.Response(200, json={})
         if method == "GET" and _GRAPH.match(path):
             return await self._graph()
         if _PROJECTS.match(path):
@@ -559,7 +562,7 @@ class FakeApp:
             return httpx.Response(self.graph, json={"detail": "graph failed"})
         return httpx.Response(200, json=self.graph)
 
-    def _version(self) -> httpx.Response:
+    def _version(self, request: httpx.Request) -> httpx.Response:
         version = self.app_version
         if self.version_queue:
             queued = self.version_queue.pop(0)
@@ -568,12 +571,14 @@ class FakeApp:
             if isinstance(queued, int):
                 return httpx.Response(queued, json={"detail": "version failed"})
             version = queued
+        # Never a 401: an unknown caller gets the catalogue empty, as the app does.
+        shown = not self.require_auth or self._authenticated(request)
         return httpx.Response(
             200,
             json={
                 "agent": self.agent_state,
-                "node_models": self.node_models,
-                "agent_models": self.agent_models,
+                "node_models": self.node_models if shown else {},
+                "agent_models": self.agent_models if shown else [],
                 "currency": self.currency,
                 **({"version": version} if version else {}),
             },

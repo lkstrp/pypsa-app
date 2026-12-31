@@ -15,7 +15,7 @@ from pydantic_ai.toolsets import FunctionToolset
 import contextgraph
 from contextgraph import load_graph
 from pypsa_app.backend.agent.events import TreeBudget
-from pypsa_app.backend.agent.loop import turn_deps
+from pypsa_app.backend.agent.loop import GENERIC_FAILURE, turn_deps
 from pypsa_app.backend.agent.runner import FAMILIES
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import AgentModel, User, UserStatus
@@ -475,7 +475,7 @@ async def test_a_failing_node_marks_its_span_and_says_failed(
     assert node.status.status_code is StatusCode.ERROR
     assert [e.name for e in node.events] == ["exception"]
     if level == "content":
-        assert node.attributes["pypsa_app.report_note"] == "boom"
+        assert node.attributes["pypsa_app.report_note"] == GENERIC_FAILURE
     else:
         assert "pypsa_app.report_note" not in node.attributes
 

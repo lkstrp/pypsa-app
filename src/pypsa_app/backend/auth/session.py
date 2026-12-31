@@ -8,9 +8,10 @@ from uuid import UUID
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
-from pypsa_app.backend.infrastructure import redis_address, redis_client
+from pypsa_app.backend.infrastructure import redis_client
 from pypsa_app.backend.process_state import Holder
 from pypsa_app.backend.settings import settings
+from pypsa_app.redaction import redact_url
 
 # A store outage that a caller may choose to tolerate. redis-py's ConnectionError
 # descends from RedisError, not the builtin, so the builtin would catch nothing.
@@ -35,7 +36,7 @@ class SessionStore:
         logger.info(
             "Session store initialized",
             extra={
-                "redis_url": redis_address(url),
+                "redis_url": redact_url(url),
                 "session_ttl": settings.auth.session_ttl,
             },
         )
