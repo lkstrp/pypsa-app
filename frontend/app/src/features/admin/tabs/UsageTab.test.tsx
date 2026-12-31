@@ -47,7 +47,7 @@ const USAGE: AdminUsageResponse = {
       username: "small",
       balance: 3_000_000,
       monthly_credit: null,
-      hard_limit: null,
+      no_limit: false,
       total: 1_000_000,
       by_meter: { llm: 1_000_000 },
     },
@@ -56,7 +56,7 @@ const USAGE: AdminUsageResponse = {
       username: "big",
       balance: -2_000_000,
       monthly_credit: 10_000_000,
-      hard_limit: true,
+      no_limit: false,
       total: 8_000_000,
       by_meter: { llm: 3_000_000, compute: 5_000_000 },
     },
@@ -100,6 +100,16 @@ describe("UsageTab", () => {
     const balance = within(first).getByText("0.50 EUR")
     expect(balance).toHaveClass("text-warning")
     expect(balance).not.toHaveClass("text-destructive")
+  })
+
+  it("shows No limit in place of the balance, keeping the credit and the others' money", async () => {
+    const [small, big] = USAGE.users
+    setup({ ...USAGE, users: [small!, { ...big!, no_limit: true }] })
+    const [first, second] = await rows()
+    expect(within(first).getByText("No limit")).toHaveClass("text-muted-foreground")
+    expect(within(first).queryByText("-2.00 EUR")).not.toBeInTheDocument()
+    expect(within(first).getByText("10.00 EUR")).toBeInTheDocument()
+    expect(within(second).getByText("3.00 EUR")).toBeInTheDocument()
   })
 
   it("opens the Wallet dialog from the row menu", async () => {

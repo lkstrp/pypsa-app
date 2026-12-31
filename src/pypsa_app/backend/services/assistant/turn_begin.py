@@ -19,7 +19,6 @@ from pypsa_app.backend.models import (
     OPEN_STATUSES,
     AgentMessage,
     MessageStatus,
-    Meter,
     ProjectRole,
     User,
 )
@@ -100,7 +99,7 @@ def begin_turn(message_id: uuid.UUID) -> TurnInput | TurnRefused | None:
                 write=True,
             )
             require(access, ProjectRole.EDITOR)
-            admit(db, access.user, Meter.LLM)
+            admit(db, access.user)
         except DomainError as e:
             kind = "budget" if isinstance(e, BudgetExhaustedError) else "refused"
             return _refuse(db, message_id, session.id, e.detail, kind=kind)

@@ -1,11 +1,10 @@
 """Wallets, monthly top-ups and the budget gate over the ledger balance."""
 
-import logging
 import uuid
 from collections.abc import Mapping
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
@@ -15,7 +14,6 @@ from pypsa_app.backend.errors import BudgetExhaustedError
 from pypsa_app.backend.models import (
     LedgerEntry,
     LedgerKind,
-    Meter,
     User,
     Wallet,
     utcnow,
@@ -26,8 +24,6 @@ from pypsa_app.backend.settings import current
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import CursorResult
-
-logger = logging.getLogger(__name__)
 
 _MICRO = 1_000_000
 
@@ -67,7 +63,11 @@ def wallet_for(db: Session, user_id: uuid.UUID) -> Wallet:
 
 
 def top_up(db: Session, wallet: Wallet, now: datetime) -> LedgerEntry | None:
-    """Raise the balance to the monthly credit once per month, never lowering it."""
+    """Raise the balance to the monthly credit once per month, never lowering it.
+
+    A wallet with no limit is skipped and keeps its month, so it is behind once
+    it has a limit again.
+    """
     credit = wallet.monthly_credit
     if credit is None:
         return None
@@ -76,6 +76,7 @@ def top_up(db: Session, wallet: Wallet, now: datetime) -> LedgerEntry | None:
         update(Wallet)
         .where(
             Wallet.id == wallet.id,
+            Wallet.no_limit.is_(False),
             or_(Wallet.topup_month.is_(None), Wallet.topup_month < month),
         )
         .values(topup_month=month)
@@ -98,6 +99,7 @@ def top_up_due(db: Session, now: datetime) -> int:
     wallets = db.scalars(
         select(Wallet).where(
             Wallet.monthly_credit.is_not(None),
+            Wallet.no_limit.is_(False),
             or_(Wallet.topup_month.is_(None), Wallet.topup_month < month),
         )
     ).all()
@@ -125,12 +127,12 @@ def grant(
 
 
 def update_wallet(db: Session, user_id: uuid.UUID, fields: Mapping[str, Any]) -> Wallet:
-    """Set `monthly_credit` (None clears it) and `hard_limit` where given, committed."""
+    """Set `monthly_credit` (None clears it) and `no_limit` where given, committed."""
     wallet = wallet_for(db, user_id)
     if "monthly_credit" in fields:
         wallet.monthly_credit = fields["monthly_credit"]
-    if "hard_limit" in fields:
-        wallet.hard_limit = fields["hard_limit"]
+    if "no_limit" in fields:
+        wallet.no_limit = fields["no_limit"]
     db.commit()
     return wallet
 
@@ -141,50 +143,42 @@ def wallet_response(db: Session, user_id: uuid.UUID) -> WalletResponse:
     db.commit()
     return WalletResponse(
         user_id=user_id,
-        holder_kind=wallet.holder_kind,
         balance=balance(db, user_id),
         monthly_credit=wallet.monthly_credit,
-        hard_limit=wallet.hard_limit,
+        no_limit=wallet.no_limit,
         currency=current().billing.currency,
     )
 
 
-def admit(db: Session, user: User, meter: Meter) -> None:
-    """Refuse a hard-limit wallet with no credit left. A no-op while billing is off."""
+def admit(db: Session, user: User) -> None:
+    """Refuse a wallet with a limit and no credit left. A no-op while billing is off."""
     if not current().billing.enabled:
         return
-    wallet = wallet_for(db, user.id)
+    wallet = wallet_for(db, user.id)  # may top up, so read the balance after
+    if wallet.no_limit:
+        return
     funds = balance(db, user.id)
     if funds > 0:
         return
-    if wallet.hard_limit:
-        msg = f"Your balance is {format_amount(funds)}; ask an admin for credit."
-        raise BudgetExhaustedError(msg)
-    logger.warning(
-        "user %s admitted on the %s meter at balance %s (soft limit)",
-        user.id,
-        meter,
-        format_amount(funds),
-    )
+    msg = f"Your balance is {format_amount(funds)}; ask an admin for credit."
+    raise BudgetExhaustedError(msg)
 
 
-def overdraft(db: Session, user_id: uuid.UUID) -> Literal["none", "soft", "hard"]:
-    """Whether the wallet is below zero, and under which limit."""
+def overdrawn(db: Session, user_id: uuid.UUID) -> bool:
+    """Whether a wallet with a limit is below zero. False while billing is off."""
     if not current().billing.enabled:
-        return "none"
+        return False
     wallet = wallet_for(db, user_id)  # may top up, so read the balance after
-    if balance(db, user_id) >= 0:
-        return "none"
-    return "hard" if wallet.hard_limit else "soft"
+    return not wallet.no_limit and balance(db, user_id) < 0
 
 
 def patch_wallet(
     db: Session, user_id: uuid.UUID, fields: Mapping[str, Any]
 ) -> WalletResponse:
-    """Apply the given fields, skipping a null `hard_limit`, and return the wallet."""
+    """Apply the given fields, skipping a null `no_limit`, and return the wallet."""
     fields = dict(fields)
-    if fields.get("hard_limit") is None:
-        fields.pop("hard_limit", None)
+    if fields.get("no_limit") is None:
+        fields.pop("no_limit", None)
     update_wallet(db, user_id, fields)
     return wallet_response(db, user_id)
 

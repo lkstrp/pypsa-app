@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -11,7 +10,7 @@ from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Run
 from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.metering.compute import meter_spec
-from pypsa_app.backend.services.runs.budget import SoftWarning, enforce_wallet
+from pypsa_app.backend.services.runs.budget import enforce_wallet
 from pypsa_app.backend.services.runs.usage import sample_run
 from pypsa_app.backend.settings import settings
 from pypsa_app.worker.jobs._stopping import _stamp_stop
@@ -40,7 +39,6 @@ class _MeterState:
     """What one supervision remembers between meters."""
 
     last_usage: float | None = None
-    soft_warning: SoftWarning = dataclasses.field(default_factory=SoftWarning)
 
 
 async def _meter_tick(
@@ -70,20 +68,18 @@ async def _meter_tick(
     runtime_settings.reload(db)
     await sample_run(db, run, backend, str(spec.workdir), now=timing.now)
     db.commit()
-    _enforce_wallet(db, spec.run_id, user_id, meter.soft_warning)
+    _enforce_wallet(db, spec.run_id, user_id)
 
 
-def _enforce_wallet(
-    db: Session, run_id: uuid.UUID, user_id: uuid.UUID | None, warning: SoftWarning
-) -> None:
-    """Settle the user's runs once a committed sample overdraws a hard wallet.
+def _enforce_wallet(db: Session, run_id: uuid.UUID, user_id: uuid.UUID | None) -> None:
+    """Settle the user's runs once a committed sample overdraws the wallet.
 
     Does nothing when the run was deleted during the sample.
     """
     if not settings.billing.enabled or user_id is None:
         return
     if db.get(Run, run_id) is not None:
-        enforce_wallet(db, user_id, warning)
+        enforce_wallet(db, user_id)
 
 
 def _hand_over_meter(db: Session, run_id: uuid.UUID) -> None:

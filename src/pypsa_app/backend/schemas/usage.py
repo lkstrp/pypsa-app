@@ -15,7 +15,7 @@ class MeWalletResponse(BaseModel):
     gating: bool
     balance: int | None = None
     monthly_credit: int | None = None
-    hard_limit: bool | None = None
+    no_limit: bool | None = None
     next_top_up: date | None = None
 
 
@@ -68,7 +68,7 @@ class AdminUserUsage(BaseModel):
     balance: int
     # Null for a user without a wallet.
     monthly_credit: int | None
-    hard_limit: bool | None
+    no_limit: bool
     by_meter: dict[Meter, int]
     total: int
 

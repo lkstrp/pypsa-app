@@ -13,7 +13,13 @@ from decimal import Decimal
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.models import AgentMessage, LedgerEntry, LedgerKind, Meter
+from pypsa_app.backend.models import (
+    AgentMessage,
+    LedgerEntry,
+    LedgerKind,
+    Meter,
+    Wallet,
+)
 
 _USAGE = LedgerEntry.kind == LedgerKind.USAGE
 
@@ -192,3 +198,11 @@ def balances(
     if user_ids is not None:
         query = query.where(LedgerEntry.user_id.in_(user_ids))
     return {user: int(total) for user, total in db.execute(query)}
+
+
+def no_limit_users(db: Session, user_ids: Collection[uuid.UUID]) -> set[uuid.UUID]:
+    """Users whose wallet has no limit. Never creates a wallet."""
+    query = select(Wallet.user_id).where(
+        Wallet.no_limit.is_(True), Wallet.user_id.in_(user_ids)
+    )
+    return set(db.scalars(query))

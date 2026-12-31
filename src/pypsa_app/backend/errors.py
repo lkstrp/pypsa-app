@@ -200,7 +200,7 @@ KINDS: tuple[type[DomainError], ...] = (
 
 
 class BudgetExhaustedError(PaymentRequiredError):
-    """A hard-limit wallet has no credit left."""
+    """A wallet with a limit has no credit left."""
 
     code = ErrorCode.BUDGET_EXHAUSTED
 

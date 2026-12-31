@@ -80,7 +80,7 @@ const WALLET: MeWalletResponse = {
   balance: 12_340_000,
   monthly_credit: 50_000_000,
   next_top_up: "2027-01-01",
-  hard_limit: true,
+  no_limit: false,
 }
 
 let http: FetchStub
@@ -103,7 +103,7 @@ describe("UsageSection", () => {
     )
     expect(line.textContent).toMatch(/Monthly credit 50\.00 EUR/)
     expect(line.textContent).toMatch(/next top-up 1 Jan/)
-    expect(line.textContent).toMatch(/hard limit/)
+    expect(line.textContent).not.toMatch(/limit/i)
     expect(screen.getAllByText("12.34 EUR").length).toBeGreaterThan(0)
     expect(screen.getByTestId("usage-chart")).toBeInTheDocument()
     expect(screen.getByText("Compute", { selector: "td *, td" })).toBeInTheDocument()
@@ -120,6 +120,15 @@ describe("UsageSection", () => {
       }),
     ).toHaveAttribute("href", "/projects/p1")
     expect(screen.getAllByRole("link")).toHaveLength(1)
+  })
+
+  it("shows only No limit and the month's total for a wallet without a limit", async () => {
+    setup({ ...WALLET, balance: -500_000_000, no_limit: true })
+    const line = await screen.findByText("No limit")
+    expect(line.textContent).toBe("No limit")
+    expect(line).not.toHaveClass("text-destructive")
+    expect((await screen.findAllByText("12.34 EUR")).length).toBeGreaterThan(0)
+    expect(screen.queryByText(/Balance|Monthly credit|next top-up/)).not.toBeInTheDocument()
   })
 
   it("keeps the chart and table without a balance line when billing is off", async () => {
