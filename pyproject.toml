@@ -37,7 +37,7 @@ dependencies = [
     # Keep in step with docker/guest/tools/pixi.toml.
     "pypsa==1.4.0",
     # Keep in step with docker/guest/tools/pixi.toml.
-    "datarecord==0.1.0a4",
+    "datarecord==0.1.0a5",
     # datarecord pins a narrow duckdb range that recordstats.views builds on.
     "duckdb>=2.0,<3",
     # recordstats/reader.py and services/networks/tables.py import it; it
