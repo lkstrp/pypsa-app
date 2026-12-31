@@ -31,10 +31,11 @@ export function fileHref(
 
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i
 
-/** The workdir path an image `src` names, or null for a `..`, leading slash or scheme. */
+/** The workdir path an image `src` names, without `.` segments, or null for a `..`, leading slash or scheme. */
 export function workdirImagePath(src: string): string | null {
   if (!src || SCHEME.test(src) || /^[/#?]/.test(src)) return null
-  return src.split("/").includes("..") ? null : src
+  const segments = src.split("/").filter((segment) => segment !== ".")
+  return segments.includes("..") ? null : segments.join("/") || null
 }
 
 /** The 307 inline route for a workdir image path, so window-stable tokens hit the browser cache. Other `src` stay as written. */

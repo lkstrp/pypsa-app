@@ -70,7 +70,8 @@ The token does not protect against:
 - anyone who can read the traffic of a `--unsafe-network` bind, which is not encrypted;
 - a server another account runs on another port of `localhost` or `127.0.0.1`. Browsers ignore ports
   for cookies, so such a server receives the cookie when the user visits it. The cookie holds the
-  token, and pages there count as the same site, so they can also send requests with it;
+  token, so the server can use it itself. Its pages can no longer change anything from the browser
+  (see Cross-site requests);
 - anyone who sees the printed link, for example in a terminal log, until the app stops.
 
 The app listens on its port before it prints or opens a link, so what answers there is this start.
@@ -90,6 +91,31 @@ not a supported way to share an instance; sharing needs server mode.
 Server mode has no Host check. Its session cookies are bound to the real origin, so
 a rebound page carries no identity.
 
+## Cross-site requests
+
+A page on another site can make a signed-in browser send requests with its cookies, and a sibling
+subdomain counts as another site. In both modes the app answers a `POST`, `PUT`, `PATCH` or `DELETE`
+with 403, before any token check or rate limit, when the browser says it came from elsewhere:
+`Sec-Fetch-Site` is neither `same-origin` nor `none`, or, without that header, `Origin` names another
+host than the request's `Host`.
+
+The exceptions are:
+
+- the origin of `app.base_url` (local mode also its loopback addresses) and the origins named in
+  `app.cors_origins`. `*` names none;
+- a request with a bearer token and no cookie, as runs and scripts send it. The route still checks
+  the token;
+- a request with neither header, as scripts send it.
+
+The SSO start is a `GET`, so it refuses any request that is not a page navigation
+(`Sec-Fetch-Dest`), before the login rate limit counts it.
+
+## API docs pages
+
+Server mode serves no `/docs` or `/redoc`. Those pages load scripts from a CDN, which would run on
+the origin of the session cookie. The schema stays at `/api/v1/openapi.json`. Local mode serves
+both pages.
+
 ## Run token
 
 When a bucket is configured, each run gets a bearer token minted at submit. It
@@ -98,12 +124,11 @@ keeps the sha256 of the token, never the token, so a database read does not leak
 usable credentials. The token stays valid while the run is live and for
 `PYPSA_APP_RUNS_TOKEN_GRACE` seconds after it finishes, then resolves to nothing. Inside
 the grace, a token of a delivered or nothing-to-deliver run can no longer commit
-a snapshot version: proposals are taken only from live or pending runs. A run
-token publishes snapshots only as proposals: the direct numbered publish is
-refused for it. A run's
-code can read its own token, so the scope is the limit: it cannot read private
-data or act as a user, and the store reads need no credential. The shared cache
-is not isolated between users: any run can write the first-writer-wins public
+a snapshot version: proposals are taken only from live or pending runs. Run
+tokens and sessions alike publish snapshots only as proposals; no other route
+publishes one. A run's code can read its own token, so the scope is the limit:
+it cannot read private data or act as a user, and the store reads need no
+credential. The shared cache is not isolated between users: any run can write the first-writer-wins public
 pointer for a cache key, and other users' runs then reuse it. Blob hashes are
 verified on read, but the name-to-blob mapping is trusted, so a poisoned key
 serves its blob to every later run that asks for that name.

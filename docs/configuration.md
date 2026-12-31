@@ -24,7 +24,7 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 | `PYPSA_APP_APP_DEFAULT_MODEL` | Registry model id a new project is bound to when its creation names none. | `pypsa-eur` | both | live |
 | `PYPSA_APP_APP_KNOWLEDGE_DIR` | Registry root (holding `general/` and `models/`) to read the assistant's knowledge base from instead of the bundled one, e.g. from a checkout. Read in place, cards are re-read on every call. | - | both | live |
 | `PYPSA_APP_APP_TEMPLATES_DIR` | Directory holding one packed source tree per registry model at `<templates_dir>/<model_id>/`. In server mode the app publishes each as the model's template on start. The image packs its trees at `/app/workflows`, which `compose/compose.yaml` sets. | - | server | boot |
-| `PYPSA_APP_APP_CORS_ORIGINS` | Comma-separated list of other origins a browser may call the API from. Empty allows no other origin. | `` | server | restart |
+| `PYPSA_APP_APP_CORS_ORIGINS` | Comma-separated list of other origins a browser may call the API from. Listed origins may also change data, which `*` does not grant. Empty allows no other origin. | `` | server | restart |
 | `PYPSA_APP_STORE_APP_URL` | URL a run's store plugin reaches the app at, when it differs from PYPSA_APP_APP_BASE_URL, such as a loopback port forwarded to the api inside the deployment's network. Defaults to PYPSA_APP_APP_BASE_URL; the shipped compose file defaults it to the api's loopback port, which the slurm fixture forwards, so set it to an https URL a remote cluster reaches. | - | server | boot |
 | `PYPSA_APP_STORE_LOCAL_DIR` | Directory of the content-addressed store for run files fetched from compute backends. Defaults to a directory inside data_dir. | - | both | live |
 

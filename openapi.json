@@ -13338,20 +13338,13 @@
     "type": "object"
    },
    "SnapshotPublish": {
-    "description": "A snapshot request, exactly one of ``version`` and ``base_version``.\n\n``version`` is the exact next version. ``base_version`` is a proposal the hub\nmerges by path ownership, 0 meaning from nothing.",
+    "description": "A proposal the hub merges by path ownership.\n\n``base_version`` is the version it started from, 0 meaning from nothing.",
     "properties": {
      "base_version": {
-      "anyOf": [
-       {
-        "maximum": 2147483647.0,
-        "minimum": 0.0,
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Base Version"
+      "maximum": 2147483647.0,
+      "minimum": 0.0,
+      "title": "Base Version",
+      "type": "integer"
      },
      "bundle_hash": {
       "anyOf": [
@@ -13416,18 +13409,6 @@
       "title": "Held",
       "type": "array"
      },
-     "message_id": {
-      "anyOf": [
-       {
-        "format": "uuid",
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Message Id"
-     },
      "origin_url": {
       "anyOf": [
        {
@@ -13488,22 +13469,10 @@
       },
       "title": "Tracked Links",
       "type": "object"
-     },
-     "version": {
-      "anyOf": [
-       {
-        "maximum": 2147483647.0,
-        "minimum": 1.0,
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Version"
      }
     },
     "required": [
+     "base_version",
      "cause",
      "files"
     ],
@@ -13612,18 +13581,6 @@
       ],
       "title": "Git Sha"
      },
-     "message_id": {
-      "anyOf": [
-       {
-        "format": "uuid",
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Message Id"
-     },
      "origin_url": {
       "anyOf": [
        {
@@ -13698,7 +13655,6 @@
      "tracked_links",
      "base_version",
      "run_id",
-     "message_id",
      "cause",
      "created_at",
      "files",
@@ -23451,7 +23407,7 @@
   },
   "/api/v1/store/projects/{project_id}/snapshots": {
    "post": {
-    "description": "Publish the next snapshot of a project, or merge a site's proposal.",
+    "description": "Merge a proposal into the project's next snapshot.",
     "operationId": "post_snapshot_api_v1_store_projects__project_id__snapshots_post",
     "parameters": [
      {

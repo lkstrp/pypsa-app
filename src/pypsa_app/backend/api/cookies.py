@@ -23,16 +23,31 @@ def cookie_secure(base_url: str | None) -> bool:
     return not is_localhost
 
 
+def _cookie_name(base: str) -> str:
+    """Prefix `__Host-` where Secure, so a sibling subdomain cannot plant the cookie."""
+    return f"__Host-{base}" if cookie_secure(settings.app.base_url) else base
+
+
+def session_cookie_name() -> str:
+    """Return the name the session cookie goes by in this deployment."""
+    return _cookie_name(SESSION_COOKIE_NAME)
+
+
+def state_cookie_name() -> str:
+    """Return the name the OIDC state cookie goes by in this deployment."""
+    return _cookie_name(STATE_COOKIE_NAME)
+
+
 def request_session_id(request: Request) -> str | None:
     """Return the session id the request's cookie carries, if any."""
-    return request.cookies.get(SESSION_COOKIE_NAME)
+    return request.cookies.get(session_cookie_name())
 
 
 def attach_session_cookie[R: Response](response: R, user_id: UUID) -> R:
     """Set the session cookie, with no Max-Age so the Redis TTL is the sole expiry."""
     session_id = get_session_store().create_session(user_id)
     response.set_cookie(
-        key=SESSION_COOKIE_NAME,
+        key=session_cookie_name(),
         value=session_id,
         httponly=True,
         secure=cookie_secure(settings.app.base_url),
@@ -44,7 +59,7 @@ def attach_session_cookie[R: Response](response: R, user_id: UUID) -> R:
 def clear_session_cookie[R: Response](response: R) -> R:
     """Delete the session cookie with the same attributes attach set."""
     response.delete_cookie(
-        key=SESSION_COOKIE_NAME,
+        key=session_cookie_name(),
         path="/",
         httponly=True,
         secure=cookie_secure(settings.app.base_url),
@@ -56,7 +71,7 @@ def clear_session_cookie[R: Response](response: R) -> R:
 def attach_state_cookie[R: Response](response: R, state: str) -> R:
     """Carry the OIDC flow's state to the callback for ten minutes."""
     response.set_cookie(
-        key=STATE_COOKIE_NAME,
+        key=state_cookie_name(),
         value=state,
         httponly=True,
         secure=cookie_secure(settings.app.base_url),
@@ -67,11 +82,17 @@ def attach_state_cookie[R: Response](response: R, state: str) -> R:
 
 
 def clear_state_cookie[R: Response](response: R) -> R:
-    """Drop the state cookie once the callback has used or refused it."""
-    response.delete_cookie(key=STATE_COOKIE_NAME, path="/")
+    """Delete the state cookie with the same attributes attach set."""
+    response.delete_cookie(
+        key=state_cookie_name(),
+        path="/",
+        httponly=True,
+        secure=cookie_secure(settings.app.base_url),
+        samesite="lax",
+    )
     return response
 
 
 def request_state(request: Request) -> str | None:
     """Return the OIDC state the request's cookie carries, if any."""
-    return request.cookies.get(STATE_COOKIE_NAME)
+    return request.cookies.get(state_cookie_name())
