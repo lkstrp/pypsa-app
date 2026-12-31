@@ -112,7 +112,7 @@ from.
 An account that has used something refuses with 409 as well (`"User has usage history and
 cannot be deleted"`). Any usage counts, also usage priced at zero. An account that only
 holds credit (from sign-up, the monthly allowance or an admin) deletes cleanly, and its
-credit goes with it. See [billing.md](billing.md).
+credit goes with it. See [budgets.md](budgets.md).
 
 ## Instance visibility
 

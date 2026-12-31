@@ -196,7 +196,7 @@ Behind a reverse proxy, set `FORWARDED_ALLOW_IPS` too, or all visitors count as 
 | `PYPSA_APP_BILLING_EXEC_CPU_HOUR_RATE` | Price of one exec-host cpu-hour in the billing currency, for run VMs, tool calls and dry runs alike. Run VMs are billed on their CPU count times the wall-clock span from launch to the exit the worker sees. | `0` | both | live |
 | `PYPSA_APP_BILLING_BACKEND_CORE_HOUR_RATES` | Price of one core-hour per compute backend name, as JSON, in the billing currency. A backend without an entry is metered at zero. | - | both | live |
 | `PYPSA_APP_BILLING_ENABLED` | Gate turns and run dispatch on each user's wallet balance, and top wallets up monthly. Off leaves usage metered but never refused. | `false` | server | live |
-| `PYPSA_APP_BILLING_DEFAULT_MONTHLY_CREDIT` | Monthly credit in the billing currency that seeds each new wallet. Unset gives new wallets no monthly credit. | - | server | live |
+| `PYPSA_APP_BILLING_DEFAULT_MONTHLY_CREDIT` | Monthly credit in the billing currency that seeds each new wallet. Unset or 0 means new accounts are refused until an admin gives credit. It never means no limit. | - | server | live |
 | `PYPSA_APP_BILLING_SIGNUP_CREDIT` | Credit in the billing currency given once to each account made while `billing.enabled` is on. Unset or 0 gives nothing. A change does not touch existing accounts. Without email confirmation and without approval of sign-ups, anybody can make many accounts with credit. | - | server | live |
 
 ## VM host

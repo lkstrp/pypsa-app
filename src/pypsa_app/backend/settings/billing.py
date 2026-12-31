@@ -84,7 +84,8 @@ class BillingSettings(BaseModel):
         le=10**9,
         description=(
             "Monthly credit in the billing currency that seeds each new wallet. "
-            "Unset gives new wallets no monthly credit."
+            "Unset or 0 means new accounts are refused until an admin gives "
+            "credit. It never means no limit."
         ),
         json_schema_extra={
             "scope": "server",

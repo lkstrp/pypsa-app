@@ -1,16 +1,14 @@
-"""Cancelling a user's runs when their hard wallet is overdrawn."""
+"""Cancelling a user's runs when their wallet is overdrawn."""
 
 from __future__ import annotations
 
-import logging
-from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Run, RunStatus
-from pypsa_app.backend.services.metering.wallets import overdraft
+from pypsa_app.backend.services.metering.wallets import overdrawn
 from pypsa_app.backend.services.runs.control import settle_and_stop
 from pypsa_app.backend.services.runs.status import REASON_BUDGET, TERMINAL_STATUSES
 
@@ -18,15 +16,6 @@ if TYPE_CHECKING:
     import uuid
 
     from sqlalchemy.orm import Session
-
-logger = logging.getLogger(__name__)
-
-
-@dataclass
-class SoftWarning:
-    """Held by one monitor so a soft overdraft is logged once, not every interval."""
-
-    logged: bool = False
 
 
 def cancel_for_budget(db: Session, user_id: uuid.UUID) -> bool:
@@ -51,11 +40,7 @@ def cancel_for_budget(db: Session, user_id: uuid.UUID) -> bool:
     return settled
 
 
-def enforce_wallet(db: Session, user_id: uuid.UUID, warning: SoftWarning) -> None:
-    """Cancel the user's runs on a hard overdraft, warn on a soft one."""
-    state = overdraft(db, user_id)
-    if state == "hard":
+def enforce_wallet(db: Session, user_id: uuid.UUID) -> None:
+    """Cancel the user's runs once their wallet is overdrawn."""
+    if overdrawn(db, user_id):
         cancel_for_budget(db, user_id)
-    elif state == "soft" and not warning.logged:
-        logger.warning("user %s is overdrawn on a soft wallet", user_id)
-        warning.logged = True
