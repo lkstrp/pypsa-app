@@ -25,7 +25,7 @@ from pypsa_app.backend.models import (
     User,
 )
 from pypsa_app.backend.services.accounts import users as users_service
-from pypsa_app.backend.services.metering import update_wallet
+from pypsa_app.backend.services.metering.wallets import update_wallet
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import project_dir
 from runner._models import JobStatusResponse

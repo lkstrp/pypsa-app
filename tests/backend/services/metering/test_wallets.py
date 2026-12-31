@@ -16,9 +16,9 @@ from pypsa_app.backend.models import (
     utcnow,
 )
 from pypsa_app.backend.services.accounts.creation import add_account
-from pypsa_app.backend.services.metering import (
+from pypsa_app.backend.services.metering.ledger import balance
+from pypsa_app.backend.services.metering.wallets import (
     admit,
-    balance,
     format_amount,
     grant,
     overdraft,

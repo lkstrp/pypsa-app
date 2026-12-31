@@ -3,7 +3,7 @@
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.models import User
-from pypsa_app.backend.services.metering import book_signup_credit
+from pypsa_app.backend.services.metering.wallets import book_signup_credit
 
 
 def add_account(db: Session, user: User) -> None:

@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 def vm_usage(run: Run, now: datetime) -> list[UsageSample]:
     """Return the run VM's cumulative core-seconds over the row's span.
 
-    Empty without one.
+    Empty without one. A consumer keeps the highest total per job.
     """
     if run.vm_cpus is None or run.launched_at is None:
         return []
@@ -38,7 +38,6 @@ def vm_usage(run: Run, now: datetime) -> list[UsageSample]:
             job_id="vm",
             unit="core_second",
             quantity=run.vm_cpus * seconds,
-            watermark=seconds,
         )
     ]
 
@@ -64,7 +63,7 @@ async def sample_run(
     samples.
 
     `threaded` runs the database steps off the event loop, which then never waits on
-    the sample lock. Without it the writes stay on the caller's thread.
+    another writer's open entry. Without it the writes stay on the caller's thread.
     """
 
     async def step[T](work: Callable[[], T]) -> T:

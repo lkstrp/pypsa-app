@@ -11,16 +11,21 @@ from contextlib import asynccontextmanager, contextmanager
 from typing import Any
 
 import httpx
+from openai.types.chat import ChatCompletionChunk
 from pydantic_ai import RunContext
 from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError
 from pydantic_ai.messages import ModelMessage, ModelResponse
-from pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse
-from pydantic_ai.models.openai import OpenAIChatModel
+from pydantic_ai.models import ModelRequestParameters, StreamedResponse
+from pydantic_ai.models.openai import (
+    OpenAIChatModel,
+    OpenAIStreamedResponse,
+)
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.settings import ModelSettings
+from pydantic_ai.usage import RequestUsage
 
 from pypsa_app.backend.services.assistant.turn_types import ModelConfig
-from pypsa_app.backend.services.metering.llm import MeteringTransport
+from pypsa_app.backend.services.metering.llm import MeteredModel, mark_answered
 from pypsa_app.redaction import mask_key
 
 # The read bound is the longest silence between streamed chunks.
@@ -38,7 +43,8 @@ def _http_client() -> httpx.AsyncClient:
     if client is None:
         client = _clients[loop] = httpx.AsyncClient(
             timeout=LLM_REQUEST_TIMEOUT,
-            transport=MeteringTransport(httpx.AsyncHTTPTransport()),
+            # An explicit transport keeps httpx from reading the proxy variables.
+            transport=httpx.AsyncHTTPTransport(),
         )
     return client
 
@@ -74,14 +80,45 @@ def _key_masked(key: str | None) -> Generator[None]:
         ) from None
 
 
+class _LastUsageStream(OpenAIStreamedResponse):
+    """A stream whose last usage report wins.
+
+    The library adds reports up, but some providers send running totals.
+    """
+
+    def _map_usage(self, response: ChatCompletionChunk) -> RequestUsage:
+        if response.usage is not None:
+            self._usage = RequestUsage()
+        return super()._map_usage(response)
+
+
 class _KeyMaskingModel(OpenAIChatModel):
-    """An `OpenAIChatModel` whose errors never carry the key it sends."""
+    """An `OpenAIChatModel` whose errors never carry the key it sends.
+
+    It also tells the meter when the provider answers a call.
+    """
 
     def __init__(
         self, model_name: str, *, provider: OpenAIProvider, api_key: str | None
     ) -> None:
         super().__init__(model_name, provider=provider)
         self._api_key = api_key
+
+    @property
+    def _streamed_response_cls(self) -> type[OpenAIStreamedResponse]:
+        return _LastUsageStream
+
+    async def _completions_create(self, *args: Any, **kwargs: Any) -> Any:
+        # Returns once the provider has answered, before a stream's first chunk is read.
+        try:
+            response = await super()._completions_create(*args, **kwargs)
+        except ModelAPIError as e:
+            # The cause of an answer that is not valid JSON or UTF-8.
+            if isinstance(e.__cause__, ValueError):
+                mark_answered()
+            raise
+        mark_answered()
+        return response
 
     async def request(
         self,
@@ -110,10 +147,12 @@ class _KeyMaskingModel(OpenAIChatModel):
                 yield response
 
 
-def build_model(config: ModelConfig) -> Model:
+def build_model(config: ModelConfig) -> MeteredModel:
     provider = OpenAIProvider(
         api_key=config.api_key or "unused",
         base_url=config.base_url,
         http_client=_http_client(),
     )
-    return _KeyMaskingModel(config.model, provider=provider, api_key=config.api_key)
+    return MeteredModel(
+        _KeyMaskingModel(config.model, provider=provider, api_key=config.api_key)
+    )

@@ -149,9 +149,13 @@ the workdir, so none of them is billing input. A microVM run's span (`vm_cpus`, 
 authenticated `create` reply, `launched_at` from its own clock before it calls `create`, and
 `stopped_at` the first time it sees the run exited, with the first write winning. Usage is
 `vm_cpus` times the span from `launched_at` to `stopped_at`, capped at now. As a backstop, a usage
-sample with a negative quantity or watermark is rejected, and the ledger skips a cumulative sample
-below the sum it already recorded. A microVM run already active when the span columns were added
-has no span, because adoption never launches, so it stays unbilled for the rest of its life.
+sample with a negative quantity or without a job name is rejected. A microVM run already active
+when the span columns were added has no span, because adoption never launches, so it stays
+unbilled for the rest of its life.
+
+Each job of a run has one ledger entry that holds its use so far, and a unique key on the run and
+the job keeps it at one. A higher total raises the entry at the price and time of its first look,
+so two writers at once bill the run once. A lower total changes nothing and is logged.
 
 Deleting a run does not escape the bill. A run delete first records the final sample of a run
 whose `run`, `stop` or `meter` job is still open, and is refused with a 503 when it cannot, so the

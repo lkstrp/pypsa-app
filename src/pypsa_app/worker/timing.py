@@ -39,7 +39,7 @@ class Timing:
     # A child whose job finished gets this long to exit.
     done_grace: float = 30.0
     monitor_interval: float = 2.0
-    # A poll per tick would write a ledger row a tick.
+    # A poll per tick would raise the ledger entry every tick.
     usage_interval: float = 30.0
     # Slurm memoises `sacct` for 120 s, so polling faster only repeats its answer.
     slow_usage_interval: float = 120.0

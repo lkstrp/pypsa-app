@@ -11,12 +11,15 @@ import pytest
 from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError
 from pydantic_ai.messages import ModelRequest, UserPromptPart
 from pydantic_ai.models import ModelRequestParameters
+from sqlalchemy.orm import Session
 
 from pypsa_app.backend.agent import model as agent_model
 from pypsa_app.backend.agent.model import LLM_REQUEST_TIMEOUT, build_model
 from pypsa_app.backend.services.assistant.turn_types import ModelConfig
+from pypsa_app.backend.services.metering.entries import usage_context
 from tests.support.agent import make_turn
 from tests.support.fakes.fakellm_endpoint import FakeEndpoint
+from tests.support.metering import MeteredTurn
 
 
 @pytest.mark.parametrize(
@@ -130,6 +133,22 @@ async def test_an_error_without_the_key_is_the_original_one(
         await _ask(_keyed_config(fakellm_endpoint, uuid4().hex), stream=stream)
 
     assert isinstance(caught.value.__cause__, openai.APIStatusError)
+
+
+async def test_a_streamed_answer_of_a_built_model_is_booked_on_its_turn(
+    fakellm_endpoint: FakeEndpoint, engine_db: Session
+) -> None:
+    turn = MeteredTurn(engine_db)
+
+    with usage_context(turn.ctx):
+        await _ask(_keyed_config(fakellm_endpoint, "sk-test"), stream=True)
+
+    (row,) = turn.rows()
+    assert (row.source_kind, row.source_id) == ("message", str(turn.message.id))
+    assert "estimated" not in row.detail
+    # The usage every reply of the fake server reports.
+    assert turn.columns() == (10, 2, 0, 0)
+    assert (row.detail["input_tokens"], row.detail["output_tokens"]) == (10, 2)
 
 
 def test_the_repr_of_a_config_and_of_a_turn_lacks_the_key() -> None:
