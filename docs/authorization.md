@@ -202,28 +202,32 @@ One list decides which compute backends a user may run against, and both the lis
 (`GET /api/v1/runs/backends`) and run creation (`POST /api/v1/runs/`) use it rather than
 querying backends directly:
 
-- An admin gets every active backend, allowlist or not — the instance capability
-  bypasses the allowlist the same way it bypasses project membership.
+- An admin gets every active backend, restricted or not — the instance capability
+  bypasses the restriction the same way it bypasses project membership.
 - A non-admin gets every active backend whose allowlist names them, plus every active
-  backend with an *empty* allowlist that is open without one; a backend with at
-  least one allowlist row is restricted to those named users (plus admins).
-- An empty allowlist opens a backend to every member, except under open sign-up
-  (server mode with registration on and approval off). Anyone can become a member
-  then, so only the built-in `local` backend stays open and every other one is for
-  admins until users are listed. `local` can stay open because open sign-up is
+  backend that is not `restricted`. The flag alone closes a backend: a restricted one
+  with an empty allowlist is for admins only, so deleting its last listed user opens
+  nothing.
+- In server mode a backend from the backends file starts restricted, and the built-in
+  `local` backend starts open. An admin changes either under Admin, Backends, and the
+  choice survives restarts. In local mode every backend starts open.
+- Under open sign-up (server mode with registration on and approval off) anyone can
+  become a member, so an unrestricted backend other than `local` still admits only
+  admins and listed users. `local` can stay open because open sign-up is
   refused unless its runtime is `microvm` or `disabled`. A change to the sign-up
   settings applies to the next launch; runs already queued or running go on.
 - Picking a backend (a `backend_id` on the human route, a name on the assistant's
   backend and run tools) that the caller's list doesn't contain 403s
   with `"You don't have access to the requested backend"`, whether that's because the
-  backend is inactive, doesn't exist, has a non-empty allowlist that excludes them, or
-  has an empty one and is closed under open sign-up. A caller with no backend at all
+  backend is inactive, doesn't exist, is restricted without listing them, or is closed
+  to them under open sign-up. A caller with no backend at all
   gets a 503 that says so instead.
 
-An admin manages the allowlist wholesale through
-`PUT /api/v1/admin/backends/{backend_id}/allowlist` (body field `user_ids`), which replaces the set atomically —
-an unknown id 404s before anything is written, and an empty list clears the
-allowlist, which leaves the backend as open as one that never had a list.
+An admin sets the flag and the allowlist together through
+`PUT /api/v1/admin/backends/{backend_id}/allowlist` (body fields `restricted` and `user_ids`,
+both required), which replaces both atomically: an unknown id 404s before anything is
+written, and of two overlapping saves the last one wins as a whole. An open backend keeps
+the list it is sent, so closing it again restores the same users.
 
 ## Audit events
 
@@ -237,12 +241,13 @@ Six events, each carrying `actor_id` plus the fields below:
 | `member.removed` | `project_id`, `subject_id`, `role` |
 | `project.visibility_changed` | `project_id`, `instance_visible` |
 | `admin.override` | `project_id`, `action` |
-| `backend.allowlist_changed` | `backend_id`, `added`, `removed` |
+| `backend.allowlist_changed` | `backend_id`, `restricted`, `added`, `removed` |
 
 `subject_id` is the user a membership change was applied to (as opposed to
 `actor_id`, who made the change); `added`/`removed` on `backend.allowlist_changed`
-are comma-joined user ids. `project.visibility_changed` is emitted only when the flag
-actually flips, and `backend.allowlist_changed` only when the set actually changed. The
+are comma-joined user ids, and its `restricted` is the flag after the change (`true` or
+`false`). `project.visibility_changed` is emitted only when the flag
+actually flips, and `backend.allowlist_changed` only when the flag or the set actually changed. The
 five project-scoped events (everything but `backend.allowlist_changed`) always carry
 `actor_id` and `project_id`; `backend.allowlist_changed` carries `actor_id` and
 `backend_id` instead, with no `project_id`.

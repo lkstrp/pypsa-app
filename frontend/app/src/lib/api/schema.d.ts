@@ -71,7 +71,7 @@ export interface paths {
         get?: never;
         /**
          * Set Backend Allowlist
-         * @description Replace a backend's whole allowlist atomically.
+         * @description Replace a backend's restriction and its whole allowlist atomically.
          */
         put: operations["set_backend_allowlist_api_v1_admin_backends__backend_id__allowlist_put"];
         post?: never;
@@ -3097,11 +3097,28 @@ export interface components {
         };
         /**
          * BackendAllowlistUpdate
-         * @description Body replacing a backend's whole allowlist.
+         * @description Body replacing a backend's restriction and its whole allowlist.
          */
         BackendAllowlistUpdate: {
+            /** Restricted */
+            restricted: boolean;
             /** User Ids */
             user_ids: string[];
+        };
+        /**
+         * BackendAllowlistUser
+         * @description A user listed on a backend.
+         */
+        BackendAllowlistUser: {
+            /** Email */
+            email: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Username */
+            username: string;
         };
         /**
          * BackendPublicResponse
@@ -3123,8 +3140,8 @@ export interface components {
          * @description Full backend info for admin endpoints.
          */
         BackendResponse: {
-            /** Allowlist User Ids */
-            allowlist_user_ids: string[];
+            /** Allowlist Users */
+            allowlist_users: components["schemas"]["BackendAllowlistUser"][];
             /**
              * Created At
              * Format: date-time
@@ -3141,6 +3158,10 @@ export interface components {
             name: string;
             /** Open To Members */
             open_to_members: boolean;
+            /** Restricted */
+            restricted: boolean;
+            /** Signup Closed */
+            signup_closed: boolean;
             /** Updated At */
             updated_at?: string | null;
         };
