@@ -1,9 +1,8 @@
-"""The usage ledger, append-only rows, idempotent samples, balance and usage queries."""
+"""The usage ledger, append-only rows, idempotent samples, balance and costs."""
 
 import logging
 import threading
 import uuid
-from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -18,7 +17,6 @@ from pypsa_app.backend.models import (
     LedgerEntry,
     LedgerKind,
     Meter,
-    utcnow,
 )
 from pypsa_app.backend.services.metering.ledger import (
     balance,
@@ -27,7 +25,6 @@ from pypsa_app.backend.services.metering.ledger import (
     run_cost,
     run_costs,
     session_cost,
-    usage,
 )
 from pypsa_app.backend.settings import current
 from tests.support.users import add_project, add_user
@@ -149,31 +146,6 @@ def test_balance_sums_grants_and_usage(db: Session) -> None:
     _usage(db, user)
     assert balance(db, user.id) == 7_500
     assert balance(db, add_user(db).id) == 0
-
-
-def test_usage_filters_by_user_project_meter_and_window(db: Session) -> None:
-    a, b = add_user(db), add_user(db)
-    project = add_project(db, a)
-    old = _usage(db, a, project)
-    old.created_at = utcnow() - timedelta(days=10)
-    _usage(db, a, project)
-    _usage(db, a, None, meter=Meter.EXEC, resource="run", unit="core_second")
-    _usage(db, b, None)
-    db.add(LedgerEntry(user_id=a.id, kind=LedgerKind.GRANT, amount=5))
-    db.commit()
-
-    assert sum(t.amount for t in usage(db)) == -4 * 2500
-    assert [t.quantity for t in usage(db, user_id=b.id)] == [Decimal(1000)]
-    by_project = usage(db, project_id=project.id)
-    assert len(by_project) == 1
-    assert by_project[0].quantity == 2000
-    assert by_project[0].amount == -5000
-    assert [t.meter for t in usage(db, user_id=a.id, meter=Meter.EXEC)] == [Meter.EXEC]
-    now = utcnow()
-    recent = usage(db, project_id=project.id, since=now - timedelta(days=1))
-    assert recent[0].quantity == 1000
-    assert usage(db, project_id=project.id, until=old.created_at) == []
-    assert usage(db, project_id=project.id, since=old.created_at)[0].quantity == 2000
 
 
 def _session_with_messages(db: Session, user, n: int):

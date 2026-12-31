@@ -1,4 +1,4 @@
-"""Every lock holds a safe certifi, and each uv lock is age gated and updated."""
+"""Locks hold a safe certifi, uv locks are age gated, Dependabot covers every folder."""
 
 from __future__ import annotations
 
@@ -13,14 +13,25 @@ import yaml
 
 from tests.structure.walker import REPO_ROOT
 
-UV_LOCKS = subprocess.run(
-    ["git", "ls-files", "uv.lock", "*/uv.lock"],
-    cwd=REPO_ROOT,
-    capture_output=True,
-    text=True,
-    check=True,
-).stdout.split()
-UV_DIRS = sorted("/" + lock.removesuffix("uv.lock").rstrip("/") for lock in UV_LOCKS)
+
+def _tracked(name: str) -> list[str]:
+    return subprocess.run(
+        ["git", "ls-files", name, f"*/{name}"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+
+
+def _folder(path: str) -> str:
+    return "/" + path.rpartition("/")[0]
+
+
+UV_LOCKS = _tracked("uv.lock")
+UV_DIRS = sorted(map(_folder, UV_LOCKS))
+# The type generator's lock is pinned by hand because it needs TypeScript 5.
+CODEGEN_DIR = "/frontend/app/codegen"
 PIXI_LOCK = "docker/guest/tools/pixi.lock"
 # Older releases trust a root whose intermediate keys are compromised.
 MIN_CERTIFI = (2026, 10, 19)
@@ -53,27 +64,34 @@ def test_network_reader_package_is_neither_locked_nor_installed(package: str) ->
     assert importlib.util.find_spec(package) is None
 
 
-def _dependabot_uv_entry() -> dict[str, Any]:
+def _dependabot_entry(ecosystem: str) -> dict[str, Any]:
     config = yaml.safe_load(
         (REPO_ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
     )
-    [entry] = [u for u in config["updates"] if u["package-ecosystem"] == "uv"]
+    [entry] = [u for u in config["updates"] if u["package-ecosystem"] == ecosystem]
     return entry
 
 
-def test_dependabot_updates_every_uv_lock() -> None:
-    assert sorted(_dependabot_uv_entry().get("directories", [])) == UV_DIRS
+@pytest.mark.parametrize(
+    ("ecosystem", "filename"),
+    [
+        pytest.param("uv", "uv.lock", id="uv"),
+        pytest.param("npm", "package-lock.json", id="npm"),
+        pytest.param("docker", "Dockerfile", id="docker"),
+    ],
+)
+def test_dependabot_updates_every_folder(ecosystem: str, filename: str) -> None:
+    folders = {_folder(f) for f in _tracked(filename) if not f.startswith("tests/")}
+
+    assert sorted(_dependabot_entry(ecosystem).get("directories", [])) == sorted(
+        folders - {CODEGEN_DIR}
+    )
 
 
-def test_dependabot_still_opens_microsandbox_security_updates() -> None:
-    """A `versions` ignore blocks security updates too, `update-types` does not."""
-    ignores = _dependabot_uv_entry().get("ignore", [])
-    [ignore] = [i for i in ignores if i["dependency-name"] == "microsandbox"]
+def test_dependabot_follows_the_sandbox_sdk() -> None:
+    ignored = [i["dependency-name"] for i in _dependabot_entry("uv").get("ignore", [])]
 
-    assert ignore == {
-        "dependency-name": "microsandbox",
-        "update-types": ["version-update:semver-minor", "version-update:semver-major"],
-    }
+    assert "microsandbox" not in ignored
 
 
 @pytest.mark.parametrize("directory", UV_DIRS)

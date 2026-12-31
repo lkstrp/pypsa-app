@@ -24,7 +24,7 @@ const USAGE: MeUsageResponse = {
   month,
   first_month: prior,
   priced: true,
-  total: 12_340_000,
+  total: 13_340_000,
   daily: [{ day: `${month}-01`, meter: "llm", amount: 5_000_000, quantity: 1000 }],
   meters: [
     {
@@ -67,10 +67,8 @@ const USAGE: MeUsageResponse = {
       project_id: "p1",
       project_name: "Grid",
       amount: 12_340_000,
-      runs: 3,
-      sessions: 2,
     },
-    { project_id: null, project_name: null, amount: 0, runs: 1, sessions: 0 },
+    { project_id: null, project_name: null, amount: 1_000_000 },
   ],
 }
 
@@ -104,7 +102,7 @@ describe("UsageSection", () => {
     expect(line.textContent).toMatch(/Monthly credit 50\.00 EUR/)
     expect(line.textContent).toMatch(/next top-up 1 Jan/)
     expect(line.textContent).toMatch(/hard limit/)
-    expect(screen.getAllByText("12.34 EUR").length).toBeGreaterThan(0)
+    expect(screen.getAllByText("13.34 EUR").length).toBeGreaterThan(0)
     expect(screen.getByTestId("usage-chart")).toBeInTheDocument()
     expect(screen.getByText("Compute", { selector: "td *, td" })).toBeInTheDocument()
     expect(screen.queryByText("gpt-5")).not.toBeInTheDocument()
@@ -116,7 +114,7 @@ describe("UsageSection", () => {
     expect(await screen.findByText("gpt-5")).toBeInTheDocument()
     expect(
       screen.getByRole("link", {
-        name: /Grid · 12\.34 EUR · 3 runs · 2 sessions/,
+        name: /^Grid · 12\.34 EUR$/,
       }),
     ).toHaveAttribute("href", "/projects/p1")
     expect(screen.getAllByRole("link")).toHaveLength(1)
@@ -137,7 +135,7 @@ describe("UsageSection", () => {
         priced: false,
         total: 0,
         daily: [],
-        projects: [],
+        projects: USAGE.projects.map((p) => ({ ...p, amount: 0 })),
         meters: USAGE.meters.map((m) => ({ ...m, amount: 0 })),
       },
     )
@@ -150,6 +148,8 @@ describe("UsageSection", () => {
     expect(screen.queryByRole("columnheader", { name: "Amount" })).not.toBeInTheDocument()
     expect(screen.queryByText(/EUR/)).not.toBeInTheDocument()
     expect(screen.getByText("1.5M tokens")).toBeInTheDocument()
+    expect(screen.queryByText("By project:")).not.toBeInTheDocument()
+    expect(screen.queryByRole("link")).not.toBeInTheDocument()
   })
 
   it("says so when the month is empty", async () => {

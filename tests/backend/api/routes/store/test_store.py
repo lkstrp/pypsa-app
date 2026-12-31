@@ -1201,17 +1201,18 @@ def test_publishes_and_pointer_writes_are_limited_per_run(
 
 
 @pytest.mark.parametrize(
-    "refused_body",
-    [{"base_version": None, "version": 1}, {"cause": "template"}],
-    ids=["no-proposal", "template"],
+    ("refused_body", "status"),
+    [({"base_version": None}, 422), ({"cause": "template"}, 403)],
+    ids=["no-base-version", "template"],
 )
-def test_a_forbidden_publish_spends_no_budget(
+def test_a_refused_publish_spends_no_budget(
     app: FastAPI,
     client: TestClient,
     bkt: Bucket,
     run: Run,
     auth: dict[str, str],
     refused_body: dict[str, object],
+    status: int,
 ) -> None:
     _limit_expensive(app)
     url = f"/store/projects/{run.project_id}/snapshots"
@@ -1221,7 +1222,7 @@ def test_a_forbidden_publish_spends_no_budget(
     refused = client.post(url, json=body, headers=auth)
     allowed = _write(client, "snapshot", run, auth)
 
-    assert refused.status_code == 403, refused.text
+    assert refused.status_code == status, refused.text
     assert allowed.status_code == 200, allowed.text
 
 
@@ -1345,7 +1346,6 @@ def test_a_run_publishes_a_chunked_blob_of_identical_parts(
         "origin_url": None,
         "pinned_ref": None,
         "run_id": str(run.id),
-        "message_id": None,
         "cause": "run",
         "files": [{**file, "mtime_ns": 5, "mode": 420}],
     }

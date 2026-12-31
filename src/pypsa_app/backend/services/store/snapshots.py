@@ -9,15 +9,12 @@ from typing import Any
 
 from pydantic import ValidationError
 from sqlalchemy import Row, Select, func, select, update
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import InstrumentedAttribute, Session
 from sqlalchemy.sql.expression import ColumnElement
 
 from pypsa_app.backend.bucket.client import Bucket, BucketUnavailableError
 from pypsa_app.backend.database import str_position
 from pypsa_app.backend.errors import (
-    ConflictError,
-    ErrorCode,
     ForbiddenError,
     NotFoundError,
     UnavailableError,
@@ -66,12 +63,6 @@ _RowKey = tuple[str, str, str | int | None, str | int | None, int | None, int | 
 _ContentKey = tuple[str, str | None, int | None, str | None]
 
 
-class SnapshotConflictError(ConflictError):
-    """The proposed version is taken by other content or is not the next one."""
-
-    code = ErrorCode.SNAPSHOT_CONFLICT
-
-
 def _check_path(path: str) -> None:
     problem = path_problem(path)
     if problem is not None:
@@ -103,7 +94,7 @@ def refusing_invalid_publish() -> Generator[None]:
     except ValidationError as exc:
         # Not str(exc), which echoes the rejected input.
         error = exc.errors()[0]
-        # A refusal of the body as a whole has an empty location.
+        # A refusal of an entry as a whole has an empty location.
         where = "".join(f" {part}" for part in error["loc"][:1])
         msg = f"invalid snapshot{where}: {error['msg']}"
         raise UnprocessableError(msg) from exc
@@ -193,16 +184,11 @@ def _key(r: _Row) -> _RowKey:
     return (r.path, r.kind, r.target, None, r.mtime_ns, r.mode)
 
 
-def _cmp_key(r: _Row) -> tuple[object, ...]:
-    """`_key` for a file, a folder or link leaves out its mtime."""
-    if isinstance(r, SnapshotFile):
-        return _key(r)
-    return (r.path, r.kind, r.mode, r.target)
-
-
 def _flagged_key(r: _Row) -> tuple[object, ...]:
-    """`_cmp_key` with whether HEAD tracks the file."""
-    return (*_cmp_key(r), isinstance(r, SnapshotFile) and r.tracked)
+    """`_key` with whether HEAD tracks a file, a folder or link without its mtime."""
+    if isinstance(r, SnapshotFile):
+        return (*_key(r), r.tracked)
+    return (r.path, r.kind, r.mode, r.target)
 
 
 def _content(r: _Row | None) -> _ContentKey | None:
@@ -289,33 +275,6 @@ def _proposed(body: SnapshotPublish) -> list[_Row]:
     return [*body.files, *body.entries]
 
 
-def _same(db: Session, snapshot: StoreSnapshot, body: SnapshotPublish) -> bool:
-    if (snapshot.refs_digest, snapshot.git_sha) != (body.refs_digest, body.git_sha):
-        return False
-    files = db.scalar(
-        select(func.count())
-        .select_from(StorePointer)
-        .where(
-            StorePointer.namespace == StoreNamespace.SNAPSHOT,
-            StorePointer.snapshot_id == snapshot.id,
-        )
-    )
-    entries = db.scalar(
-        select(func.count())
-        .select_from(StoreSnapshotEntry)
-        .where(StoreSnapshotEntry.snapshot_id == snapshot.id)
-    )
-    if (files or 0) + (entries or 0) != len(_proposed(body)):
-        return False
-    return {_cmp_key(r) for r in _all_rows(db, snapshot).values()} == {
-        _cmp_key(r) for r in _proposed(body)
-    }
-
-
-def _conflict() -> SnapshotConflictError:
-    return SnapshotConflictError("the version holds a different snapshot")
-
-
 def _publish_index(
     tier: BlobTier,
     snapshot: StoreSnapshot,
@@ -333,9 +292,6 @@ def _publish_index(
         "tracked_links": snapshot.tracked_links,
         "base_version": snapshot.base_version,
         "run_id": None if snapshot.run_id is None else str(snapshot.run_id),
-        "message_id": (
-            None if snapshot.message_id is None else str(snapshot.message_id)
-        ),
         "cause": snapshot.cause.value,
         "created_at": snapshot.created_at.isoformat(),
     }
@@ -363,77 +319,6 @@ def lock_project(db: Session, project_id: uuid.UUID) -> Project:
         msg = "Project not found"
         raise NotFoundError(msg)
     return project
-
-
-def _lock_guarded(
-    db: Session,
-    project_id: uuid.UUID,
-    guard: Callable[[Session, Project], None] | None,
-) -> Project:
-    """Lock the project, then let ``guard`` refuse the publish."""
-    project = lock_project(db, project_id)
-    if guard is not None:
-        guard(db, project)
-    return project
-
-
-def publish_snapshot(
-    db: Session,
-    tier: BlobTier,
-    project_id: uuid.UUID,
-    body: SnapshotPublish,
-    *,
-    guard: Callable[[Session, Project], None] | None = None,
-) -> SnapshotPublished:
-    """Record ``body`` as the project's next snapshot.
-
-    First writer wins, a replay answers ``written=False``.
-
-    ``body.run_id`` only attributes the snapshot, as an exact-version publish never
-    flags a run delivered, only a proposal its deliverer commits does.
-
-    ``guard`` runs under the project lock, ahead of any replay, and raises to refuse.
-    """
-    if body.version is None:
-        msg = "publish_snapshot needs a version"
-        raise UnprocessableError(msg)
-    _check_body_counts(body)
-    _check_files(body.files, body.entries)
-    _check_tracked_links(body.tracked_links)
-    project = _lock_guarded(db, project_id, guard)
-    current = project.snapshot_version or 0
-
-    existing = _header(db, project_id, body.version)
-    if existing is not None:
-        if _same(db, existing, body):
-            return SnapshotPublished(version=body.version, written=False)
-        raise _conflict()
-    if body.version != current + 1:
-        raise _conflict()
-    latest = _header(db, project_id, current) if current else None
-    if latest is not None and _same(db, latest, body):
-        return SnapshotPublished(version=current, written=False)
-
-    try:
-        _write_snapshot(
-            db,
-            tier,
-            project,
-            body,
-            git=body,
-            files=body.files,
-            entries=body.entries,
-            version=body.version,
-            base_version=body.version - 1,
-            delivery=None,
-        )
-    except IntegrityError:
-        # A concurrent writer took the version.
-        taken = _header(db, project_id, body.version)
-        if taken is not None and _same(db, taken, body):
-            return SnapshotPublished(version=body.version, written=False)
-        raise _conflict() from None
-    return SnapshotPublished(version=body.version, written=True)
 
 
 def adopt_template(
@@ -470,7 +355,7 @@ def adopt_template(
     _check_count(len(rows))
     version = current + 1
     body = SnapshotPublish(
-        version=version,
+        base_version=current,
         cause="template",
         bundle_hash=source.bundle_hash,
         refs_digest=source.refs_digest,
@@ -514,8 +399,7 @@ def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths
 ) -> None:
     """Insert ``version`` with ``files`` and ``entries``.
 
-    Point the project at it, flag ``delivery`` delivered and write the index. An
-    ``IntegrityError`` means the version was taken.
+    Point the project at it, flag ``delivery`` delivered and write the index.
     """
     _check_blobs(db, tier, files, git.bundle_hash, site_held)
     snapshot = StoreSnapshot(
@@ -529,16 +413,11 @@ def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths
         git_sha=git.git_sha,
         tracked_links=git.tracked_links,
         run_id=body.run_id,
-        message_id=body.message_id,
         cause=SnapshotCause(body.cause),
         conflicts=conflicts or [],
     )
     db.add(snapshot)
-    try:
-        db.flush()
-    except IntegrityError:
-        db.rollback()
-        raise
+    db.flush()
     db.add_all(
         StorePointer(
             tier=StoreTier.PUBLIC,
@@ -977,16 +856,15 @@ def commit_proposal(  # noqa: PLR0913 one publish, named by its parts
 
     ``guard`` runs under the project lock, ahead of any replay, and raises to refuse.
     """
-    if body.base_version is None:
-        msg = "commit_proposal needs a base_version"
-        raise UnprocessableError(msg)
     _check_body_counts(body)
     _check_files(body.files, body.entries)
     from_site = caller_run_id is not None
     if not from_site:
         _check_tracked_links(body.tracked_links)
     _check_held(body.held)
-    project = _lock_guarded(db, project_id, guard)
+    project = lock_project(db, project_id)
+    if guard is not None:
+        guard(db, project)
     current_version = project.snapshot_version or 0
     base_version = body.base_version
     if base_version > current_version:
@@ -1136,7 +1014,6 @@ def read_snapshot(
         tracked_links=snapshot.tracked_links,
         base_version=snapshot.base_version,
         run_id=snapshot.run_id,
-        message_id=snapshot.message_id,
         cause=snapshot.cause.value,
         created_at=snapshot.created_at,
         files=_rows(db, snapshot),
@@ -1280,7 +1157,6 @@ def snapshot_folder_exists(db: Session, snapshot_id: uuid.UUID, folder: str) -> 
 __all__ = [
     "commit_proposal",
     "current_commit",
-    "publish_snapshot",
     "read_snapshot",
     "run_snapshot",
     "snapshot_by_version",

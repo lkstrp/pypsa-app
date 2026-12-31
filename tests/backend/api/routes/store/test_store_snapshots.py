@@ -113,15 +113,14 @@ def _entry(path: str, data: bytes) -> dict[str, object]:
     return {"path": path, "hash": digest, "size": size, "mtime_ns": 5, "mode": 420}
 
 
-def _body(version: int, files: list[dict[str, object]], **kw: object) -> dict:
+def _body(base: int, files: list[dict[str, object]], **kw: object) -> dict:
     return {
-        "version": version,
+        "base_version": base,
         "bundle_hash": None,
         "refs_digest": "a" * 64,
         "origin_url": None,
         "pinned_ref": None,
         "run_id": None,
-        "message_id": None,
         "cause": "upload",
         "files": files,
         **kw,
@@ -141,7 +140,7 @@ def test_first_publish_creates_version_one_rows_and_index(
 ) -> None:
     files = [_entry("a.txt", b"a"), _entry("d/b.txt", b"bb")]
 
-    res = client.post(_url(project), json=_body(1, files), headers=editor)
+    res = client.post(_url(project), json=_body(0, files), headers=editor)
 
     assert res.status_code == 200
     assert res.json() == {
@@ -168,21 +167,12 @@ def test_first_publish_creates_version_one_rows_and_index(
 def test_identical_republish_is_not_written(
     client: TestClient, project: Project, editor: dict[str, str]
 ) -> None:
-    body = _body(1, [_entry("a", b"a")])
-    client.post(_url(project), json=body, headers=editor)
+    files = [_entry("a", b"a")]
+    client.post(_url(project), json=_body(0, files), headers=editor)
 
-    same_version = client.post(_url(project), json=body, headers=editor)
-    next_version = client.post(
-        _url(project), json={**body, "version": 2}, headers=editor
-    )
+    again = client.post(_url(project), json=_body(1, files), headers=editor)
 
-    assert same_version.json() == {
-        "version": 1,
-        "written": False,
-        "merged": False,
-        "conflicts": [],
-    }
-    assert next_version.json() == {
+    assert again.json() == {
         "version": 1,
         "written": False,
         "merged": False,
@@ -216,7 +206,7 @@ def test_the_blobs_and_the_bundle_of_a_snapshot_are_downloadable_through_objects
     entry = _entry("a", b"payload")
     bundle, _size = _put_blob(b"git bundle bytes")
     posted = client.post(
-        _url(project), json=_body(1, [entry], bundle_hash=bundle), headers=editor
+        _url(project), json=_body(0, [entry], bundle_hash=bundle), headers=editor
     )
     assert posted.status_code == 200
 
@@ -230,7 +220,7 @@ def test_a_snapshot_names_the_templates_bundle_as_the_base_of_its_own(
     own, _size = _put_blob(b"thin bundle")
     base, _size = _put_blob(b"template bundle")
     entry = _entry("a", b"payload")
-    client.post(_url(project), json=_body(1, [entry], bundle_hash=own), headers=editor)
+    client.post(_url(project), json=_body(0, [entry], bundle_hash=own), headers=editor)
 
     def current() -> dict:
         return client.get(_url(project, "/current"), headers=editor).json()
@@ -280,7 +270,7 @@ def test_an_unreachable_bucket_during_blob_checks_is_503(
 
     monkeypatch.setattr(bkt, "head_blob", down)
 
-    res = client.post(_url(project), json=_body(1, [entry]), headers=editor)
+    res = client.post(_url(project), json=_body(0, [entry]), headers=editor)
 
     assert res.status_code == 503
     assert "the store is unavailable" in res.json()["detail"]
@@ -293,22 +283,26 @@ def _run_auth(db: Session, project: Project) -> tuple[dict[str, str], uuid.UUID]
 def _proposal(
     base: int, run_id: uuid.UUID | None, files: list[dict[str, object]], **kw: object
 ) -> dict:
-    body = _body(0, files, run_id=None if run_id is None else str(run_id), **kw)
-    del body["version"]
-    return {**body, "base_version": base, "cause": "run"}
+    run = None if run_id is None else str(run_id)
+    return {**_body(base, files, run_id=run, **kw), "cause": "run"}
 
 
 def _seed(
     client: TestClient, project: Project, auth: dict[str, str], files: list
 ) -> None:
-    res = client.post(_url(project), json=_body(1, files), headers=auth)
+    res = client.post(_url(project), json=_body(0, files), headers=auth)
     assert res.json()["written"] is True
 
 
 def _hub_publishes(db: Session, project: Project, body: dict) -> None:
     """Publish as the hub does while a run is live, past the session's refusal."""
-    snapshots.publish_snapshot(
-        db, require_bucket(), project.id, SnapshotPublish.model_validate(body)
+    commit_proposal(
+        db,
+        require_bucket(),
+        project.id,
+        SnapshotPublish.model_validate(body),
+        caller_run_id=None,
+        acknowledge=False,
     )
 
 
@@ -453,20 +447,13 @@ def test_a_replay_from_a_published_run_answers_not_written(
     }
 
 
-@pytest.mark.parametrize("proposal", [False, True], ids=["direct", "proposal"])
 def test_a_session_publish_is_refused_while_a_run_is_live(
-    *,
-    client: TestClient,
-    db: Session,
-    project: Project,
-    editor: dict[str, str],
-    proposal: bool,
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
 ) -> None:
-    first = _body(1, [_entry("a", b"a")])
+    first = _body(0, [_entry("a", b"a")])
     client.post(_url(project), json=first, headers=editor)
     _, run_id = _token(db, project, status=RunStatus.QUEUED)
-    files = [_entry("b", b"b")]
-    body = _proposal(1, None, files) if proposal else _body(2, files)
+    body = _proposal(1, None, [_entry("b", b"b")])
 
     res = client.post(_url(project), json=body, headers=editor)
     replay = client.post(_url(project), json=first, headers=editor)
@@ -523,7 +510,7 @@ def test_both_sides_changing_a_path_lists_it_and_the_proposal_wins(
     client: TestClient, db: Session, project: Project, editor: dict[str, str]
 ) -> None:
     auth, run_id, _a, b = _conflict_setup(client, db, project, editor)
-    _hub_publishes(db, project, _body(2, [_entry("a", b"hub-a"), b]))
+    _hub_publishes(db, project, _body(1, [_entry("a", b"hub-a"), b]))
     new_a = _entry("a", b"run-a")
 
     res = client.post(
@@ -556,7 +543,7 @@ def test_entries_round_trip_through_get_and_the_bucket_index(
     client: TestClient, bkt: Bucket, project: Project, editor: dict[str, str]
 ) -> None:
     entries = [_link("latest", "d/a"), _dir("empty")]
-    body = _with_entries(_body(1, [_entry("d/a", b"a")]), entries)
+    body = _with_entries(_body(0, [_entry("d/a", b"a")]), entries)
 
     res = client.post(_url(project), json=body, headers=editor)
 
@@ -576,7 +563,7 @@ def test_a_link_to_a_folder_holding_an_excluded_path_is_published(
     client: TestClient, project: Project, editor: dict[str, str]
 ) -> None:
     files = [_entry(".snakemake/log/x.log", b"x")]
-    body = _with_entries(_body(1, files), [_link("engine", ".snakemake")])
+    body = _with_entries(_body(0, files), [_link("engine", ".snakemake")])
 
     assert client.post(_url(project), json=body, headers=editor).status_code == 200
 
@@ -604,7 +591,7 @@ def test_a_proposal_on_current_is_written_only_for_a_real_change(
 ) -> None:
     a, d = _entry("a", b"a"), _dir("d")
     res = client.post(
-        _url(project), json=_with_entries(_body(1, [a]), [d]), headers=editor
+        _url(project), json=_with_entries(_body(0, [a]), [d]), headers=editor
     )
     assert res.json()["written"] is True
     auth, run_id = _run_auth(db, project)
@@ -626,7 +613,7 @@ def _noop_conflict_proposal(
     client: TestClient, db: Session, project: Project, editor: dict[str, str]
 ) -> tuple[dict[str, str], uuid.UUID, dict]:
     auth, run_id, a, _b = _conflict_setup(client, db, project, editor)
-    _hub_publishes(db, project, _body(2, [a, _entry("b", b"hub-b")]))
+    _hub_publishes(db, project, _body(1, [a, _entry("b", b"hub-b")]))
     body = _proposal(1, run_id, [a])
     res = client.post(_url(project), json=body, headers=auth)
     assert res.json()["conflicts"] == ["b"]
@@ -663,23 +650,6 @@ def test_a_no_op_merge_keeps_its_conflict_and_answers_it_again(
     }
 
 
-def test_a_replay_of_a_committed_snapshot_over_the_cap_is_refused(
-    client: TestClient,
-    project: Project,
-    editor: dict[str, str],
-    cap_files: Callable[[int], None],
-) -> None:
-    files = [_entry(f"f{i}.txt", b"same") for i in range(3)]
-    first = client.post(_url(project), json=_body(1, files), headers=editor)
-    assert first.status_code == 200
-    cap_files(2)
-
-    replay = client.post(_url(project), json=_body(1, files), headers=editor)
-
-    assert replay.status_code == 422, replay.text
-    assert replay.json()["detail"] == "a snapshot holds at most 2 files"
-
-
 def test_a_proposal_replay_by_run_id_over_the_cap_is_refused(
     client: TestClient,
     db: Session,
@@ -698,11 +668,11 @@ def test_a_proposal_replay_by_run_id_over_the_cap_is_refused(
 
 
 def _over_in_files(run_id: uuid.UUID) -> dict:
-    return _body(1, [_entry(f"f{i}", b"x") for i in range(3)])
+    return _body(0, [_entry(f"f{i}", b"x") for i in range(3)])
 
 
 def _over_with_entries(run_id: uuid.UUID) -> dict:
-    body = _body(1, [_entry("f", b"x")])
+    body = _body(0, [_entry("f", b"x")])
     return _with_entries(body, [_dir("d1"), _dir("d2")])
 
 
@@ -734,7 +704,7 @@ def test_a_body_over_the_cap_is_refused_before_the_path_walk_and_the_lock(
 ) -> None:
     run_auth, run_id = _run_auth(db, project)
     sent = body(run_id)
-    auth = run_auth if "base_version" in sent else editor
+    auth = run_auth if sent["run_id"] else editor
     cap_files(2)
     for name in ["_check_path", "lock_project"]:
         monkeypatch.setattr(
@@ -842,7 +812,7 @@ def test_a_held_path_keeps_the_hubs_row_on_a_same_version_proposal(
     a = _entry("a", b"a")
     res = client.post(
         _url(project),
-        json=_with_entries(_body(1, [a]), [_link("latest", "a")]),
+        json=_with_entries(_body(0, [a]), [_link("latest", "a")]),
         headers=editor,
     )
     assert res.json()["written"] is True
@@ -867,11 +837,11 @@ def test_a_held_path_keeps_the_hubs_concurrent_change(
     a, b = _entry("a", b"a"), _entry("b", b"b")
     client.post(
         _url(project),
-        json=_with_entries(_body(1, [a, b]), [_link("latest", "a")]),
+        json=_with_entries(_body(0, [a, b]), [_link("latest", "a")]),
         headers=editor,
     )
     auth, run_id = _run_auth(db, project)
-    _hub_publishes(db, project, _with_entries(_body(2, [a, b]), [_link("latest", "b")]))
+    _hub_publishes(db, project, _with_entries(_body(1, [a, b]), [_link("latest", "b")]))
 
     res = client.post(
         _url(project),
@@ -891,7 +861,7 @@ def test_a_held_descendant_wins_over_a_proposed_file_above_it(
     a = _entry("a", b"a")
     res = client.post(
         _url(project),
-        json=_with_entries(_body(1, [a]), [_dir("d/empty")]),
+        json=_with_entries(_body(0, [a]), [_dir("d/empty")]),
         headers=editor,
     )
     assert res.json()["written"] is True
@@ -913,11 +883,11 @@ def test_a_held_subtree_wins_over_a_proposed_file_above_it_on_a_stale_proposal(
     a, b = _entry("a", b"a"), _entry("b", b"b")
     client.post(
         _url(project),
-        json=_with_entries(_body(1, [a]), [_dir("d/empty")]),
+        json=_with_entries(_body(0, [a]), [_dir("d/empty")]),
         headers=editor,
     )
     auth, run_id = _run_auth(db, project)
-    _hub_publishes(db, project, _with_entries(_body(2, [a, b]), [_dir("d/empty")]))
+    _hub_publishes(db, project, _with_entries(_body(1, [a, b]), [_dir("d/empty")]))
 
     res = client.post(
         _url(project),
@@ -936,7 +906,7 @@ def test_a_viewer_reads_a_version(
     project: Project,
     editor: dict[str, str],
 ) -> None:
-    client.post(_url(project), json=_body(1, [_entry("a", b"a")]), headers=editor)
+    client.post(_url(project), json=_body(0, [_entry("a", b"a")]), headers=editor)
     viewer = add_user(db)
     add_member(db, project, viewer, ProjectRole.VIEWER)
     authenticate_as(app, viewer)
@@ -976,7 +946,7 @@ class Env:
         return self.client.get(_url(self.project, tail), headers=self.editor)
 
     def seed(self, files: list[dict[str, object]]) -> "Env":
-        assert self.post(_body(1, files)).json()["written"] is True
+        assert self.post(_body(0, files)).json()["written"] is True
         return self
 
     def run(self, **kw: object) -> tuple[dict[str, str], uuid.UUID]:
@@ -1028,14 +998,14 @@ SAFE = "safe/a"
 def _merged_over_the_cap(e: Env) -> Response:
     a = _entry("a", b"a")
     e.cap(2).seed([a])
-    e.post(_body(2, [a, _entry("h", b"h")]))
+    e.post(_body(1, [a, _entry("h", b"h")]))
     return e.propose(1, [a, _entry("n", b"n")])
 
 
 def _held_row_the_merge_drops(e: Env) -> Response:
     a, h = _entry("a", b"a"), _entry("h", b"gone")
-    e.post(_body(1, [a, h]))
-    e.post(_body(2, [a]))
+    e.post(_body(0, [a, h]))
+    e.post(_body(1, [a]))
     boto3.client("s3", region_name="us-east-1").delete_object(
         Bucket=NAME, Key=f"objects/{h['hash']}"
     )
@@ -1056,37 +1026,29 @@ def _version_read(version: str) -> Callable[[Env], Response]:
     return lambda e: e.get(f"/{version}")
 
 
-def _oversized(field: str) -> Callable[[Env], Response]:
-    def send(e: Env) -> Response:
-        body = _body(1, [])
-        del body["version"]
-        return e.post({**body, field: 2**70})
-
-    return send
+def _without_a_base_version(e: Env) -> Response:
+    body = {**_body(0, []), "version": 1}
+    del body["base_version"]
+    return e.post(body)
 
 
 @pytest.mark.parametrize(
     ("send", "detail"),
     [
         pytest.param(
-            lambda e: e.post(_body(1, [GHOST_ROW])),
+            lambda e: e.post(_body(0, [GHOST_ROW])),
             "the store lacks these blobs at the stated size: ['g']",
             id="publish-missing-blob",
         ),
         pytest.param(
-            lambda e: e.post(_body(1, [_entry("a", b"payload")], bundle_hash=GHOST)),
+            lambda e: e.post(_body(0, [_entry("a", b"payload")], bundle_hash=GHOST)),
             GHOST,
             id="publish-missing-bundle",
         ),
         pytest.param(
-            lambda e: e.post({**_body(1, []), "base_version": 0}),
-            "exactly one of version and base_version",
-            id="publish-both-versions",
-        ),
-        pytest.param(
             lambda e: e.cap(2).post(
                 _with_entries(
-                    _body(1, [_entry("f.txt", b"same")]), [_dir("d1"), _dir("d2")]
+                    _body(0, [_entry("f.txt", b"same")]), [_dir("d1"), _dir("d2")]
                 )
             ),
             "at most 2 files",
@@ -1131,12 +1093,12 @@ def _oversized(field: str) -> Callable[[Env], Response]:
             ]
         ],
         pytest.param(
-            _oversized("version"),
-            "less than or equal to 2147483647",
-            id="publish-oversized-version",
+            _without_a_base_version,
+            "base_version",
+            id="publish-without-a-base-version",
         ),
         pytest.param(
-            _oversized("base_version"),
+            lambda e: e.post(_body(2**70, [])),
             "less than or equal to 2147483647",
             id="publish-oversized-base-version",
         ),
@@ -1149,7 +1111,7 @@ def _oversized(field: str) -> Callable[[Env], Response]:
         ),
         pytest.param(
             lambda e: e.post(
-                _with_entries(_body(1, [_entry("a", b"a")]), [_link("l", "../x")])
+                _with_entries(_body(0, [_entry("a", b"a")]), [_link("l", "../x")])
             ),
             "outside the project or excluded",
             id="publish-bad-row",
@@ -1175,7 +1137,7 @@ def _other_project_token(e: Env) -> Response:
     other = Project(name="other", workflow_sha="sha1")
     e.db.add(other)
     e.db.commit()
-    return e.post(_body(1, [_entry("a", b"a")]), _token(e.db, other)[0])
+    return e.post(_body(0, [_entry("a", b"a")]), _token(e.db, other)[0])
 
 
 def _viewer_publishes(e: Env) -> Response:
@@ -1183,29 +1145,15 @@ def _viewer_publishes(e: Env) -> Response:
     viewer = add_user(e.db)
     add_member(e.db, e.project, viewer, ProjectRole.VIEWER)
     authenticate_as(e.app, viewer)
-    return e.client.post(_url(e.project), json=_body(2, [_entry("b", b"b")]))
+    return e.client.post(_url(e.project), json=_body(1, [_entry("b", b"b")]))
 
 
-def _session_names_a_run(*, proposal: bool) -> Callable[[Env], Response]:
-    def send(e: Env) -> Response:
-        run_id = e.run()[1]
-        files = [_entry("a", b"a")]
-        if proposal:
-            return e.post(_proposal(0, run_id, files))
-        return e.post(_body(1, files, run_id=str(run_id)))
-
-    return send
+def _session_names_a_run(e: Env) -> Response:
+    return e.post(_proposal(0, e.run()[1], [_entry("a", b"a")]))
 
 
-def _session_claims_the_template_cause(*, proposal: bool) -> Callable[[Env], Response]:
-    body = _proposal(0, None, []) if proposal else _body(1, [])
-    return lambda e: e.post({**body, "cause": "template"})
-
-
-def _token_direct_publish(run: Callable[[], dict]) -> Callable[[Env], Response]:
-    return lambda e: e.post(
-        _body(1, [_entry("a", b"a")], cause="upload"), e.run(**run())[0]
-    )
+def _session_claims_the_template_cause(e: Env) -> Response:
+    return e.post({**_proposal(0, None, []), "cause": "template"})
 
 
 def _token_proposal(run: Callable[[], dict]) -> Callable[[Env], Response]:
@@ -1228,18 +1176,6 @@ def _token_proposal(run: Callable[[], dict]) -> Callable[[Env], Response]:
             id="token-proposal-names-another-run",
         ),
         pytest.param(
-            _token_direct_publish(lambda: {"delivery": RunDelivery.NONE}),
-            "a run token publishes only by proposal",
-            id="token-direct-publish-while-running",
-        ),
-        pytest.param(
-            _token_direct_publish(
-                lambda: _grace(RunStatus.COMPLETED, delivery=RunDelivery.DONE)
-            ),
-            "a run token publishes only by proposal",
-            id="token-direct-publish-in-grace",
-        ),
-        pytest.param(
             _token_proposal(
                 lambda: _grace(RunStatus.COMPLETED, delivery=RunDelivery.DONE)
             ),
@@ -1257,22 +1193,12 @@ def _token_proposal(run: Callable[[], dict]) -> Callable[[Env], Response]:
             _viewer_publishes, "You need the editor role", id="viewer-publish"
         ),
         pytest.param(
-            _session_names_a_run(proposal=False),
-            "only a run token names a run",
-            id="session-publish-names-a-run",
-        ),
-        pytest.param(
-            _session_names_a_run(proposal=True),
+            _session_names_a_run,
             "only a run token names a run",
             id="session-proposal-names-a-run",
         ),
         pytest.param(
-            _session_claims_the_template_cause(proposal=False),
-            "only the hub publishes a snapshot with cause template",
-            id="session-publish-claims-the-template-cause",
-        ),
-        pytest.param(
-            _session_claims_the_template_cause(proposal=True),
+            _session_claims_the_template_cause,
             "only the hub publishes a snapshot with cause template",
             id="session-proposal-claims-the-template-cause",
         ),
@@ -1285,30 +1211,6 @@ def test_a_refused_caller_is_403(
 
     assert res.status_code == 403
     assert detail in res.json()["detail"]
-    env.assert_unwritten()
-
-
-@pytest.mark.parametrize(
-    "send",
-    [
-        pytest.param(
-            lambda e: e.seed([_entry("a", b"a")]).post(_body(1, [_entry("b", b"b")])),
-            id="second-writer-of-one-version",
-        ),
-        pytest.param(
-            lambda e: e.post(_body(3, [_entry("b", b"b")])),
-            id="version-ahead-of-current",
-        ),
-    ],
-)
-def test_a_publish_at_the_wrong_version_is_409(
-    env: Env, send: Callable[[Env], Response]
-) -> None:
-    res = send(env)
-
-    assert res.status_code == 409
-    assert res.json()["code"] == "snapshot_conflict"
-    assert "the version holds a different snapshot" in res.json()["detail"]
     env.assert_unwritten()
 
 
@@ -1326,7 +1228,7 @@ def test_the_git_fields_round_trip_through_get_and_the_bucket_index(
 ) -> None:
     files = [dict(_entry("a", b"a"), tracked=True), _entry("b", b"b")]
     links = {"data/latest": "../a"}
-    body = _body(1, files, git_sha=sha, tracked_links=links)
+    body = _body(0, files, git_sha=sha, tracked_links=links)
 
     assert client.post(_url(project), json=body, headers=editor).status_code == 200
 
@@ -1348,10 +1250,9 @@ def test_a_proposal_differing_only_in_the_commit_writes_a_version(
     editor: dict[str, str],
 ) -> None:
     files = [_entry("a", b"a")]
-    body = _body(1, files, git_sha=SHA1)
+    body = _body(0, files, git_sha=SHA1)
     client.post(_url(project), json=body, headers=editor)
     proposal = {**body, "base_version": 1, "git_sha": SHA256}
-    del proposal["version"]
 
     res = client.post(_url(project), json=proposal, headers=editor)
 
@@ -1360,29 +1261,11 @@ def test_a_proposal_differing_only_in_the_commit_writes_a_version(
     assert current["git_sha"] == SHA256
 
 
-def test_marking_a_file_tracked_alone_writes_nothing(
-    client: TestClient, project: Project, editor: dict[str, str]
-) -> None:
-    a = _entry("a", b"a")
-    client.post(_url(project), json=_body(1, [a]), headers=editor)
-
-    res = client.post(
-        _url(project), json=_body(2, [dict(a, tracked=True)]), headers=editor
-    )
-
-    assert res.json() == {
-        "version": 1,
-        "written": False,
-        "merged": False,
-        "conflicts": [],
-    }
-
-
 def test_a_proposal_correcting_only_a_tracked_flag_writes_a_version(
     client: TestClient, project: Project, editor: dict[str, str]
 ) -> None:
     a = _entry("a", b"a")
-    client.post(_url(project), json=_body(1, [a]), headers=editor)
+    client.post(_url(project), json=_body(0, [a]), headers=editor)
 
     res = client.post(
         _url(project), json=_proposal(1, None, [dict(a, tracked=True)]), headers=editor
@@ -1410,18 +1293,15 @@ def test_a_proposal_correcting_only_a_tracked_flag_writes_a_version(
         {"git_sha": "A" * 40},
     ],
 )
-@pytest.mark.parametrize("target", [{"version": 1}, {"base_version": 0}])
 def test_unsafe_git_fields_are_refused(
     client: TestClient,
     project: Project,
     editor: dict[str, str],
     git: dict[str, object],
-    target: dict[str, int],
 ) -> None:
-    body = {**_body(1, [_entry("a", b"a")]), **git}
-    del body["version"]
+    body = {**_body(0, [_entry("a", b"a")]), **git}
 
-    res = client.post(_url(project), json={**body, **target}, headers=editor)
+    res = client.post(_url(project), json=body, headers=editor)
 
     assert res.status_code == 422
     assert client.get(_url(project, "/current"), headers=editor).status_code == 404
@@ -1478,9 +1358,9 @@ def test_a_run_proposal_merges_files_and_keeps_the_hubs_git_state(
     a = _entry("a", b"a")
     bundle, _ = _put_blob(b"bundle")
     hub = {**_HUB_GIT, "bundle_hash": bundle}
-    client.post(_url(project), json=_body(1, [a], **hub), headers=editor)
+    client.post(_url(project), json=_body(0, [a], **hub), headers=editor)
     auth, run_id = _run_auth(db, project)
-    _hub_publishes(db, project, _body(2, [a, _entry("h", b"h")], **hub))
+    _hub_publishes(db, project, _body(1, [a, _entry("h", b"h")], **hub))
     new = _entry("n", b"n")
     files = [a, new] if base == 1 else [a, _entry("h", b"h"), new]
 
@@ -1539,9 +1419,9 @@ def test_a_run_proposal_keeps_edited_files_tracked_and_new_ones_untracked(
     base: int,
 ) -> None:
     a = dict(_entry("a", b"a"), tracked=True)
-    client.post(_url(project), json=_body(1, [a]), headers=editor)
+    client.post(_url(project), json=_body(0, [a]), headers=editor)
     auth, run_id = _run_auth(db, project)
-    _hub_publishes(db, project, _body(2, [a, _entry("h", b"h")]))
+    _hub_publishes(db, project, _body(1, [a, _entry("h", b"h")]))
     edited = _entry("a", b"run-a")
     new = dict(_entry("n", b"n"), tracked=True)
 
@@ -1560,10 +1440,10 @@ def test_a_stale_session_proposal_with_new_refs_moves_the_git_state(
 ) -> None:
     a = dict(_entry("a", b"a"), tracked=True)
     kept = dict(_entry("k", b"k"), tracked=True)
-    client.post(_url(project), json=_body(1, [a, kept], **_HUB_GIT), headers=editor)
+    client.post(_url(project), json=_body(0, [a, kept], **_HUB_GIT), headers=editor)
     client.post(
         _url(project),
-        json=_body(2, [a, kept, _entry("h", b"h")], **_HUB_GIT),
+        json=_body(1, [a, kept, _entry("h", b"h")], **_HUB_GIT),
         headers=editor,
     )
     moved = {**_HUB_GIT, "refs_digest": "b" * 64, "git_sha": SHA256}
@@ -1613,7 +1493,7 @@ def test_snapshot_git_fields_have_size_limits(
     fields: dict[str, object],
     status: int,
 ) -> None:
-    body = _body(1, [_entry("a", b"a")], **fields)
+    body = _body(0, [_entry("a", b"a")], **fields)
 
     res = client.post(_url(project), json=body, headers=editor)
 

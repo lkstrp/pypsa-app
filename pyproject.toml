@@ -68,7 +68,6 @@ dependencies = [
     "python-multipart>=0.0.32,<0.1",
     "alembic>=1.18,<2",
     "jinja2>=3.1,<4",
-    "markupsafe>=3.0,<4",
     "platformdirs>=4.10.0,<5",
     "limits>=5.8,<6",
     "argon2-cffi>=25.1,<26",
@@ -82,7 +81,7 @@ dependencies = [
     "opentelemetry-sdk>=1.44,<2",
     "opentelemetry-exporter-otlp-proto-http>=1.44,<2",
     # Pinned exactly: the `kvm` CI job gates every bump of this pin.
-    "microsandbox==0.7.16",
+    "microsandbox==0.8.7",
     "tldextract>=5.3,<6",
 ]
 
@@ -151,7 +150,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "knowledge" = ["base/**/*", "schemas/*.schema.json"]
-"pypsa_app.backend" = ["static/**/*", "graph/*.py", "graph/*.md", "schemas/*.json", "services/charts/*.json", "templates/*.j2", "alembic/script.py.mako"]
+"pypsa_app.backend" = ["static/**/*", "graph/*.py", "graph/*.md", "schemas/*.json", "services/charts/*.json", "templates/*.j2", "templates/*.png", "alembic/script.py.mako"]
 "pypsa_app.backend.agent" = ["context/**/*"]
 
 [tool.setuptools_scm]
@@ -405,7 +404,8 @@ unmatched_ignore_imports_alerting = "error"
 name = "only-runner-vm-imports-microsandbox"
 type = "forbidden"
 source_modules = ["pypsa_app", "runner", "recordstats"]
-forbidden_modules = ["microsandbox"]
+# `microsandbox` re-exports `microsandbox_core`, which it installs next to itself.
+forbidden_modules = ["microsandbox", "microsandbox_core"]
 # Direct imports only: runner._vm reaches the SDK, and consumers reach runner._vm.
 allow_indirect_imports = true
 ignore_imports = ["runner._vm.** -> microsandbox"]

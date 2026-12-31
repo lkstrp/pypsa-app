@@ -37,14 +37,9 @@ updates:
       applies-to: "security-updates"
       patterns: ["*"]
       update-types: ["minor", "patch"]
-  ignore:
-  # 0.8 moves alone in #2006, and security updates still come as this sets no
-  # `versions`.
-  - dependency-name: "microsandbox"
-    update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
 - package-ecosystem: "docker"
-  directory: "/"
+  directories: ["/", "/tools/console"]
   schedule:
     interval: "monthly"
   cooldown:
@@ -83,7 +78,7 @@ updates:
       update-types: ["minor", "patch"]
 
 - package-ecosystem: "npm"
-  directories: ["/frontend/app", "/e2e"]
+  directories: ["/frontend/app", "/e2e", "/tools/console/frontend"]
   schedule:
     interval: "monthly"
   cooldown:

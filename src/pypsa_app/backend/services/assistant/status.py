@@ -94,8 +94,8 @@ def reap_stale_turns(db: Session) -> int:
     ``TURN_BACKSTOP_SLACK``. The backstop alone covers a row no worker claimed
     (``lease_until`` NULL never matches). Caller commits. Returns the count reaped.
     """
-    backstop = db_now(
-        -(timedelta(seconds=settings.agent.turn_timeout) + TURN_BACKSTOP_SLACK)
+    backstop = utcnow() - (
+        timedelta(seconds=settings.agent.turn_timeout) + TURN_BACKSTOP_SLACK
     )
     stale = set(
         db.scalars(

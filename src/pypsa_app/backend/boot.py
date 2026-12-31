@@ -2,10 +2,16 @@
 
 import asyncio
 import contextlib
+import inspect
 import logging
 import signal
 from collections.abc import AsyncGenerator, Callable, Coroutine, Sequence
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import (
+    AbstractAsyncContextManager,
+    AsyncExitStack,
+    asynccontextmanager,
+)
+from functools import partial
 from typing import TYPE_CHECKING
 
 from fastapi import FastAPI
@@ -20,7 +26,6 @@ from pypsa_app.backend.database import DatabaseProbe, get_engine, new_session
 from pypsa_app.backend.filehost.listener import start_file_host
 from pypsa_app.backend.infrastructure import (
     check_server_infrastructure,
-    warn_dropped_feedback_bearer_fallback,
     warn_forwarded_allow_ips,
     warn_unsafe_process,
 )
@@ -86,13 +91,35 @@ def _prepare_database() -> None:
         db.close()
 
 
-def _start_auth() -> None:
+def _on_stop(stops: AsyncExitStack, part: str, stop: Callable[[], object]) -> None:
+    """Register `stop`, sync or async, to run when the lifespan unwinds `stops`.
+
+    A failing stop is logged, so the other stops run and a boot error stays the one
+    raised.
+    """
+
+    async def run() -> None:
+        try:
+            result = stop()
+            if inspect.isawaitable(result):
+                await result
+        except Exception:
+            logger.warning("Stopping the %s failed", part, exc_info=True)
+        else:
+            logger.debug("Stopped %s", part)
+
+    stops.push_async_callback(run)
+
+
+def _start_auth(stops: AsyncExitStack) -> None:
     """Open the session store when auth is enabled."""
     if not settings.auth_enabled:
         logger.info("Authentication disabled")
         return
 
-    if not get_cache_service().ping():
+    cache = get_cache_service()
+    _on_stop(stops, "cache", cache.close)
+    if not cache.ping():
         msg = (
             "Session based auth requires Redis. "
             f"Set {env_var('infra.redis_url')} and ensure Redis is running."
@@ -100,7 +127,7 @@ def _start_auth() -> None:
         raise RuntimeError(msg)
 
     # Connect now so a bad Redis configuration fails at startup.
-    session.get_session_store()
+    _on_stop(stops, "session store", session.get_session_store().close)
 
 
 async def _sync_backends() -> None:
@@ -220,22 +247,6 @@ def _stop_api_after_file_host_exit() -> None:
     signal.raise_signal(signal.SIGTERM)
 
 
-async def _stop_file_host(app: FastAPI) -> None:
-    handle, app.state.file_host = app.state.file_host, None
-    if handle is not None:
-        await handle.stop()
-
-
-async def _abort_boot(app: FastAPI, heartbeat_task: asyncio.Task[None]) -> None:
-    """Undo what a failed boot started: worker, heartbeat, its row."""
-    await _stop_settings_watch(app.state.settings_watch)
-    await _stop_file_host(app)
-    await _stop_worker(app)
-    await _stop_liveness(heartbeat_task)
-    await app.state.session_log.aclose()
-    await app.state.job_nudge.aclose()
-
-
 class WorkerProbe:
     """Whether the worker is up: the loop task locally, `Instance` rows on a server."""
 
@@ -344,11 +355,10 @@ def install_health_probes(app: FastAPI) -> None:
     ]
 
 
-async def _stop_worker(app: FastAPI) -> None:
+async def _stop_worker(
+    app: FastAPI, worker: "Worker", task: asyncio.Task[None]
+) -> None:
     """Ask the in-process worker to stop and wait for its loop to finish."""
-    worker, task = app.state.worker, app.state.worker_task
-    if worker is None or task is None:
-        return
     worker.request_stop()
     await asyncio.gather(task, return_exceptions=True)
     app.state.worker_task = None
@@ -358,7 +368,6 @@ def _check_environment() -> None:
     """Warn about risky settings and refuse a server without its stack."""
     warn_unsafe_process(settings)
     check_server_infrastructure(settings)
-    warn_dropped_feedback_bearer_fallback(settings)
     warn_forwarded_allow_ips(settings)
 
 
@@ -367,49 +376,58 @@ def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-        _check_environment()
-        logger.info(
-            "Starting PyPSA Web App API %s against %s",
-            __version__,
-            redact_url(settings.infra.database_url),
-        )
+        async with AsyncExitStack() as stops:
+            # `create_app` built these, so they are registered first and close last,
+            # the database after everything that writes to it.
+            _on_stop(stops, "database", lambda: get_engine().dispose())
+            _on_stop(stops, "session log", app.state.session_log.aclose)
+            if app.state.rate_limiter is not None:
+                _on_stop(stops, "rate limiter", app.state.rate_limiter.aclose)
 
-        if not spa.SPA_INDEX.exists():
-            logger.warning(
-                "No built frontend found, / will answer 503 until one exists. "
-                "Build it with: %s",
-                spa.BUILD_COMMAND,
+            _check_environment()
+            logger.info(
+                "Starting PyPSA Web App API %s against %s",
+                __version__,
+                redact_url(settings.infra.database_url),
             )
 
-        _verify_workflow_profiles()
-        _prepare_database()
-        if settings.store_bucket_enabled:
-            await asyncio.to_thread(publish_templates)
-        mark_hub_dirs()
-        _start_auth()
-        # Local mode hands this same nudge to its in-process worker.
-        job_nudge = build_job_nudge(settings.infra)
-        nudge.install(job_nudge)
-        app.state.job_nudge = job_nudge
+            if not spa.SPA_INDEX.exists():
+                logger.warning(
+                    "No built frontend found, / will answer 503 until one exists. "
+                    "Build it with: %s",
+                    spa.BUILD_COMMAND,
+                )
 
-        # A limiter that cannot count does not limit, so refuse to serve.
-        if app.state.rate_limiter is not None and not (
-            await app.state.rate_limiter.storage.check()
-        ):
-            msg = (
-                "Rate limit storage unreachable at "
-                f"{redact_url(settings.infra.redis_url or '')}"
-            )
-            raise RuntimeError(msg)
+            _verify_workflow_profiles()
+            _prepare_database()
+            if settings.store_bucket_enabled:
+                await asyncio.to_thread(publish_templates)
+            mark_hub_dirs()
+            _start_auth(stops)
+            # Local mode hands this same nudge to its in-process worker.
+            job_nudge = build_job_nudge(settings.infra)
+            _on_stop(stops, "job nudge", job_nudge.aclose)
+            nudge.install(job_nudge)
+            app.state.job_nudge = job_nudge
 
-        # Built per entry, so a second lifespan never inherits a stopped worker.
-        worker = build_worker(app)
-        app.state.worker = worker
-        heartbeat_task = _start_liveness(sorted(worker.capped) if worker else ())
-        app.state.settings_watch = asyncio.create_task(
-            runtime_settings.watch(job_nudge)
-        )
-        try:
+            # A limiter that cannot count does not limit, so refuse to serve.
+            if app.state.rate_limiter is not None and not (
+                await app.state.rate_limiter.storage.check()
+            ):
+                msg = (
+                    "Rate limit storage unreachable at "
+                    f"{redact_url(settings.infra.redis_url or '')}"
+                )
+                raise RuntimeError(msg)
+
+            # Built per entry, so a second lifespan never inherits a stopped worker.
+            worker = build_worker(app)
+            app.state.worker = worker
+            heartbeat = _start_liveness(sorted(worker.capped) if worker else ())
+            _on_stop(stops, "heartbeat", partial(_stop_liveness, heartbeat))
+            watch = asyncio.create_task(runtime_settings.watch(job_nudge))
+            _on_stop(stops, "settings watch", partial(_stop_settings_watch, watch))
+
             await _sync_backends()
             await _sync_agent_models()
             _build_node_runners()
@@ -420,6 +438,9 @@ def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
             # Assistant monitors settle in the worker's tick, so it runs without runs.
             if worker is not None:
                 worker_task = asyncio.create_task(worker.run())
+                _on_stop(
+                    stops, "worker", partial(_stop_worker, app, worker, worker_task)
+                )
                 worker_task.add_done_callback(_log_worker_exit)
                 app.state.worker_task = worker_task
                 logger.info(
@@ -429,24 +450,16 @@ def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
                 )
 
             if app.state.serve_file_host:
-                app.state.file_host = await start_file_host(
+                file_host = await start_file_host(
                     settings, on_unexpected_exit=_stop_api_after_file_host_exit
                 )
-                app.state.file_host_origin = app.state.file_host.origin
+                _on_stop(stops, "file host", file_host.stop)
+                app.state.file_host_origin = file_host.origin
 
             yield
-        except BaseException:
-            await _abort_boot(app, heartbeat_task)
-            raise
 
-        logger.info("Shutting down PyPSA Web App API")
-        await _stop_settings_watch(app.state.settings_watch)
-        await _stop_file_host(app)
-        await _stop_worker(app)
-        await _stop_liveness(heartbeat_task)
-        await app.state.session_log.aclose()
-        await app.state.job_nudge.aclose()
-        get_engine().dispose()
+            logger.info("Shutting down PyPSA Web App API")
+
         logger.info("Shutdown complete")
 
     return lifespan

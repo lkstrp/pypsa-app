@@ -150,12 +150,7 @@ def commit_pending_locked(
         # A pending request keeps a materialise from resetting HEAD below a
         # commit that no snapshot holds yet.
         with new_session() as db:
-            request_publish(
-                db,
-                project_id,
-                cause="turn" if turn_id else "write",
-                message_id=turn_id,
-            )
+            request_publish(db, project_id, cause="turn" if turn_id else "write")
             db.commit()
             # Read again, as a write may have landed while the files were read. Its
             # row stays for the next pass, only the author is taken from it here.

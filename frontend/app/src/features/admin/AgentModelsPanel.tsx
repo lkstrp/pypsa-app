@@ -47,6 +47,7 @@ import {
 import { ApiError } from "@/lib/api/errors"
 import { LockedHint } from "@/features/instance-settings"
 import { compactTokens, formatRelative, formatRelativeShort } from "@/lib/format"
+import { NoPriceBadge } from "./NoPriceBadge"
 import { splitModelId } from "@/lib/model-names"
 import { cn } from "@/lib/utils"
 
@@ -286,7 +287,7 @@ function ModelRow({ model }: { model: AgentModelEntry }) {
         onCheckedChange={(checked) => update.mutate({ id: model.id, enabled: checked })}
         aria-label={`${model.enabled ? "Disable" : "Enable"} ${model.id}`}
       />
-      <div className="flex min-w-0 flex-1 items-baseline gap-2">
+      <div className="flex min-w-0 flex-1 items-baseline gap-2 max-md:min-w-28">
         <span className="min-w-0 truncate font-mono text-xs font-medium" title={model.id}>
           {model.id}
         </span>
@@ -296,19 +297,22 @@ function ModelRow({ model }: { model: AgentModelEntry }) {
           </span>
         )}
       </div>
-      <div className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
-        {model.probe_status === "ok" && <Badge variant="success">Verified</Badge>}
-        {model.probe_status === "refused" && <Badge variant="destructive">Refused</Badge>}
-        {!model.available && (
-          <Tooltip>
-            <TooltipTrigger render={<span />}>
-              <Badge variant="secondary">Unlisted</Badge>
-            </TooltipTrigger>
-            <TooltipContent>
-              Not in the endpoint's model list, offered to the assistant anyway
-            </TooltipContent>
-          </Tooltip>
-        )}
+      <div className="flex items-center gap-3 text-xs text-muted-foreground md:shrink-0">
+        <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+          <NoPriceBadge priced={model.priced} />
+          {model.probe_status === "ok" && <Badge variant="success">Verified</Badge>}
+          {model.probe_status === "refused" && <Badge variant="destructive">Refused</Badge>}
+          {!model.available && (
+            <Tooltip>
+              <TooltipTrigger render={<span />}>
+                <Badge variant="secondary">Unlisted</Badge>
+              </TooltipTrigger>
+              <TooltipContent>
+                Not in the endpoint's model list, offered to the assistant anyway
+              </TooltipContent>
+            </Tooltip>
+          )}
+        </div>
         <span className="w-10 text-right tabular-nums">
           {model.context_length !== null ? compactTokens(model.context_length) : "–"}
         </span>

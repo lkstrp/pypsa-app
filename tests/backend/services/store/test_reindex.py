@@ -108,7 +108,6 @@ def _snapshot(
         cause=SnapshotCause.RUN,
         git_sha="1" * 40,
         tracked_links={"l": path},
-        message_id=uuid.uuid4(),
         created_at=created,
     )
     db.add(snap)
@@ -156,7 +155,6 @@ def _snapshot(
         "tracked_links": {"l": path},
         "base_version": version - 1,
         "run_id": None,
-        "message_id": str(snap.message_id),
         "cause": "run",
         "created_at": created.isoformat(),
     }
@@ -237,7 +235,6 @@ def _state(db: Session):
             s.origin_url,
             s.base_version,
             s.cause.value,
-            str(s.message_id),
             s.git_sha,
             s.tracked_links,
             s.created_at,
@@ -315,7 +312,6 @@ def test_an_index_object_without_a_row_is_adopted(world) -> None:
         "tracked_links": {},
         "base_version": 2,
         "run_id": str(uuid.uuid4()),
-        "message_id": None,
         "cause": "turn",
         "created_at": utcnow().isoformat(),
     }
@@ -339,6 +335,32 @@ def test_an_index_object_without_a_row_is_adopted(world) -> None:
     ] == ["c.txt"]
 
 
+def test_an_index_object_that_still_names_its_chat_message_is_adopted(world) -> None:
+    db, bkt, project = world
+    header = {
+        "project_id": str(project.id),
+        "version": 3,
+        "bundle_hash": H2,
+        "refs_digest": None,
+        "origin_url": None,
+        "pinned_ref": None,
+        "git_sha": None,
+        "tracked_links": {},
+        "base_version": 2,
+        "run_id": None,
+        "message_id": str(uuid.uuid4()),
+        "cause": "turn",
+        "created_at": utcnow().isoformat(),
+    }
+    index.write_snapshot_index(bkt, header, [_file("c.txt", 3)], [])
+
+    report = reindex(db, bkt)
+
+    assert (report.snapshots, report.unparseable) == (1, [])
+    db.expire_all()
+    assert db.get(Project, project.id).snapshot_version == 3
+
+
 def test_orphans_and_unparseable_objects_are_reported(world) -> None:
     db, bkt, _ = world
     ghost = uuid.uuid4()
@@ -355,7 +377,6 @@ def test_orphans_and_unparseable_objects_are_reported(world) -> None:
             "tracked_links": {},
             "base_version": 0,
             "run_id": None,
-            "message_id": None,
             "cause": "run",
             "created_at": utcnow().isoformat(),
         },
@@ -462,7 +483,6 @@ def _write_snapshot(
         "tracked_links": {},
         "base_version": 0,
         "run_id": None,
-        "message_id": str(uuid.uuid4()),
         "cause": "run",
         "created_at": utcnow().isoformat(),
     }
@@ -660,7 +680,6 @@ def test_reindex_restores_the_git_fields(db, bkt) -> None:
         "tracked_links": links,
         "base_version": 0,
         "run_id": None,
-        "message_id": None,
         "cause": "upload",
         "created_at": utcnow().isoformat(),
     }

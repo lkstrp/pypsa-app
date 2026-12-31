@@ -32,3 +32,9 @@ def test_exec_and_backend_rates_are_per_core_second() -> None:
     assert prices.exec_unit_price() == Decimal(1_000_000)
     assert prices.backend_unit_price("hpc") == Decimal(10_000)
     assert prices.backend_unit_price("nope") == Decimal(0)
+
+
+def test_a_backend_rate_of_zero_is_a_price() -> None:
+    install_overrides(billing={"backend_core_hour_rates": {"free": 0}})
+    assert prices.backend_priced("free") is True
+    assert prices.backend_priced("nope") is False
