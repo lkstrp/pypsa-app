@@ -144,7 +144,7 @@ def update_user_wallet(
     user: Annotated[User, Depends(admin_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> WalletResponse:
-    """Set the monthly credit and hard limit the client sent."""
+    """Set the monthly credit and "No limit" switch the client sent."""
     return patch_wallet(db, user.id, body.model_dump(exclude_unset=True))
 
 

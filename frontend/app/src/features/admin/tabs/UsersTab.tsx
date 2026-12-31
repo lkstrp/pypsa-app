@@ -54,7 +54,12 @@ const BALANCE_COLUMN: ListColumn<UserResponse> = {
   value: "balance",
   label: "Balance",
   numeric: true,
-  cell: (u) => <UserBalance balance={u.balance ?? null} />,
+  cell: (u) =>
+    u.no_limit ? (
+      <span className="text-muted-foreground">No limit</span>
+    ) : (
+      <UserBalance balance={u.balance ?? null} />
+    ),
 }
 
 function UserBalance({ balance }: { balance: number | null }) {

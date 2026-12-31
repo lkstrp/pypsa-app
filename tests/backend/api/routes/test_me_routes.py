@@ -73,9 +73,23 @@ def test_wallet_is_created_with_balance_and_next_top_up(
     assert body["gating"] is True
     assert body["balance"] == 5_000_000
     assert body["monthly_credit"] == 5_000_000
-    assert body["hard_limit"] is True
+    assert body["no_limit"] is False
     assert body["next_top_up"] == first_next.isoformat()
     assert db.query(Wallet).filter_by(user_id=user.id).count() == 1
+
+
+def test_a_wallet_with_no_limit_has_no_next_top_up(app: FastAPI, db: Session) -> None:
+    settings_override(mode="server", billing={"enabled": True})
+    user = add_user(db)
+    db.add(Wallet(user_id=user.id, monthly_credit=5_000_000, no_limit=True))
+    db.commit()
+    authenticate_as(app, user)
+
+    body = TestClient(app).get("/me/wallet").json()
+
+    assert body["no_limit"] is True
+    assert body["next_top_up"] is None
+    assert body["balance"] == 0
 
 
 def test_wallet_with_gating_off_is_currency_only(app: FastAPI, db: Session) -> None:
@@ -88,7 +102,7 @@ def test_wallet_with_gating_off_is_currency_only(app: FastAPI, db: Session) -> N
     assert body["gating"] is False
     assert body["balance"] is None
     assert body["monthly_credit"] is None
-    assert body["hard_limit"] is None
+    assert body["no_limit"] is None
     assert body["next_top_up"] is None
     assert db.query(Wallet).count() == 0
 

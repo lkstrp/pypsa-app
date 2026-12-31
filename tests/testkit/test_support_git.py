@@ -29,7 +29,7 @@ def test_a_commit_starts_no_background_maintenance(
     assert "maintenance run" not in traced
 
 
-def test_the_study_repository_starts_no_background_maintenance(
+def test_the_sample_repository_starts_no_background_maintenance(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     trace = tmp_path / "trace"

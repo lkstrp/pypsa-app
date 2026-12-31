@@ -87,9 +87,15 @@ export function UsageTab() {
                     </span>
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
-                    <span className={BALANCE_TONE_CLASS[balanceTone(u.balance, u.monthly_credit)]}>
-                      {money(u.balance)}
-                    </span>
+                    {u.no_limit ? (
+                      <span className="text-muted-foreground">No limit</span>
+                    ) : (
+                      <span
+                        className={BALANCE_TONE_CLASS[balanceTone(u.balance, u.monthly_credit)]}
+                      >
+                        {money(u.balance)}
+                      </span>
+                    )}
                   </TableCell>
                   <TableCell className="text-right text-muted-foreground tabular-nums">
                     {u.monthly_credit === null ? (
