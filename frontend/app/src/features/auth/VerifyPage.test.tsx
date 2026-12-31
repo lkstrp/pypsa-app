@@ -1,6 +1,7 @@
 /** The token is posted only on submit, with the sign-up password, so a mail scanner opening the link cannot spend it. */
 import { screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { Route, Routes } from "react-router"
 import { beforeEach, describe, expect, it } from "vitest"
 import { VERSION, apiRequests, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import VerifyPage from "./VerifyPage"
@@ -27,6 +28,21 @@ const confirm = async (password = "a few plain words") => {
 }
 
 describe("VerifyPage", () => {
+  it("leads to the setup while the server is not set up", async () => {
+    renderApp(
+      <Routes>
+        <Route path="/verify" element={<VerifyPage />} />
+        <Route path="/setup" element={<p>setup page</p>} />
+      </Routes>,
+      {
+        stub: http,
+        route: "/verify?token=abc",
+        auth: { me: null, version: { auth: { ...VERSION.auth, setup_required: true } } },
+      },
+    )
+    expect(await screen.findByText("setup page")).toBeInTheDocument()
+  })
+
   it("does not post on load", async () => {
     http.route(VERIFY, { status: "active" })
     setup()

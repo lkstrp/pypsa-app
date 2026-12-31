@@ -28,7 +28,7 @@ from pypsa_app.backend.api.routes.version import router as version_router
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import ConflictError
 from pypsa_app.backend.filehost.listener import configured_origin
-from pypsa_app.backend.models import User, UserRole, UserStatus
+from pypsa_app.backend.models import PendingSignup, User, UserRole, UserStatus
 from pypsa_app.backend.schemas.auth import SetupRequest
 from pypsa_app.backend.services.accounts import auth as auth_service
 from pypsa_app.backend.settings import SESSION_COOKIE_NAME
@@ -309,6 +309,7 @@ def test_register_reports_the_outcome_and_signs_nobody_in(
             "registration_approval": approval,
         }
     )
+    seed_user(username="first", password=GOOD_PASSWORD)
 
     res = TestClient(app).post("/auth/register", json=_SETUP_BODY)
 
@@ -323,6 +324,7 @@ def test_register_trims_the_name_and_lowercases_the_email(
     app = build_app(
         auth={"registration_enabled": True, "registration_verify_email": False}
     )
+    seed_user(username="first", password=GOOD_PASSWORD)
 
     res = TestClient(app).post(
         "/auth/register",
@@ -335,7 +337,9 @@ def test_register_trims_the_name_and_lowercases_the_email(
 
     assert res.status_code == 201
     with new_session() as s:
-        rows = s.execute(select(User.username, User.email)).all()
+        rows = s.execute(
+            select(User.username, User.email).where(User.username != "first")
+        ).all()
     assert rows == [("Alice", "alice@x.org")]
 
 
@@ -390,6 +394,7 @@ def test_register_without_admins_sends_no_notification(
             "smtp_host": "smtp.example.com",
         }
     )
+    seed_user(username="first", password=GOOD_PASSWORD)
 
     res = TestClient(app).post(
         "/auth/register",
@@ -434,6 +439,7 @@ def test_register_with_verification_is_202_and_sends_a_link(
     build_app: Callable[..., FastAPI], smtp: FakeSmtp
 ) -> None:
     client = TestClient(_verifying_app(build_app))
+    seed_user(username="first", password=GOOD_PASSWORD)
 
     res = client.post("/auth/register", json=_SIGNUP)
 
@@ -446,7 +452,7 @@ def test_register_with_verification_is_202_and_sends_a_link(
     assert "newbie" in mail.get_body(preferencelist=("plain",)).get_content()
     assert smtp.token()
     with new_session() as s:
-        assert s.scalar(select(func.count()).select_from(User)) == 0
+        assert s.scalar(select(User).where(User.username == "newbie")) is None
 
 
 def test_register_existing_email_gets_the_same_body_and_a_notice(
@@ -505,6 +511,7 @@ def test_verify_bad_token_is_422(
     build_app: Callable[..., FastAPI], smtp: FakeSmtp
 ) -> None:
     client = TestClient(_verifying_app(build_app))
+    seed_user(username="first", password=GOOD_PASSWORD)
 
     res = client.post("/auth/verify", json={"token": "nope", "password": GOOD_PASSWORD})
 
@@ -516,6 +523,7 @@ def test_verify_with_another_password_is_422_and_keeps_the_signup(
     build_app: Callable[..., FastAPI], smtp: FakeSmtp
 ) -> None:
     client = TestClient(_verifying_app(build_app))
+    seed_user(username="first", password=GOOD_PASSWORD)
     client.post("/auth/register", json=_SIGNUP)
     token = smtp.deliver_token()
 
@@ -533,6 +541,7 @@ def test_verify_conflicts_with_a_case_variant_created_since(
     build_app: Callable[..., FastAPI], smtp: FakeSmtp
 ) -> None:
     client = TestClient(_verifying_app(build_app))
+    seed_user(username="first", password=GOOD_PASSWORD)
     client.post("/auth/register", json=_SIGNUP)
     seed_user(username="NEWBIE", email="else@example.com", password=GOOD_PASSWORD)
 
@@ -548,6 +557,7 @@ def test_resend_answers_the_same_for_known_and_unknown_emails(
     build_app: Callable[..., FastAPI], smtp: FakeSmtp
 ) -> None:
     client = TestClient(_verifying_app(build_app))
+    seed_user(username="first", password=GOOD_PASSWORD)
     client.post("/auth/register", json=_SIGNUP)
     first = smtp.deliver_token()
 
@@ -609,6 +619,69 @@ def test_verification_routes_are_rate_limited(
     codes = [client.post(path, json=body).status_code for _ in range(3)]
 
     assert codes[-1] == 429, codes
+
+
+# --- sign-up before the setup -------------------------------------------------
+
+_NOT_SET_UP = {"detail": "This server is not set up yet"}
+
+
+@pytest.mark.parametrize("system_user", [False, True], ids=["empty", "system-user"])
+def test_register_is_refused_until_the_setup_is_done(
+    build_app: Callable[..., FastAPI], *, system_user: bool
+) -> None:
+    """The passwordless admin left by local mode does not open sign-up."""
+    app = build_app(
+        auth={"registration_enabled": True, "registration_verify_email": False}
+    )
+    if system_user:
+        seed_user(username="system", role=UserRole.ADMIN)
+    client = TestClient(app)
+
+    refused = client.post("/auth/register", json=_SIGNUP)
+
+    assert refused.status_code == 409
+    assert refused.json() == _NOT_SET_UP
+    with new_session() as s:
+        assert s.scalar(select(User).where(User.username == "newbie")) is None
+    assert client.post("/auth/setup", json=_SETUP_BODY).status_code == 201
+    assert client.post("/auth/register", json=_SIGNUP).status_code == 201
+
+
+def test_register_with_verification_before_the_setup_writes_and_sends_nothing(
+    build_app: Callable[..., FastAPI], smtp: FakeSmtp
+) -> None:
+    client = TestClient(_verifying_app(build_app))
+
+    res = client.post("/auth/register", json=_SIGNUP)
+
+    assert res.status_code == 409
+    assert res.json() == _NOT_SET_UP
+    with new_session() as s:
+        assert s.scalar(select(func.count()).select_from(PendingSignup)) == 0
+    smtp.drain()
+    assert smtp.sent == []
+
+
+def test_a_signup_link_opened_before_the_setup_works_after_it(
+    build_app: Callable[..., FastAPI], smtp: FakeSmtp
+) -> None:
+    client = TestClient(_verifying_app(build_app))
+    first = seed_user(username="first", password=GOOD_PASSWORD)
+    client.post("/auth/register", json=_SIGNUP)
+    body = {"token": smtp.deliver_token(), "password": GOOD_PASSWORD}
+    with new_session() as s:
+        s.delete(s.get_one(User, first))
+        s.commit()
+
+    refused = client.post("/auth/verify", json=body)
+
+    assert refused.status_code == 409
+    assert refused.json() == _NOT_SET_UP
+    with new_session() as s:
+        assert s.scalar(select(func.count()).select_from(PendingSignup)) == 1
+    assert client.post("/auth/setup", json=_SETUP_BODY).status_code == 201
+    assert client.post("/auth/verify", json=body).status_code == 200
 
 
 # --- login ------------------------------------------------------------------

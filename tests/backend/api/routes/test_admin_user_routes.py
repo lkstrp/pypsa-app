@@ -5,17 +5,25 @@ covers what an admin can actually do, and the self-protection rules that keep
 an admin from locking themselves out.
 """
 
+import contextlib
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from decimal import Decimal
+from typing import Annotated
 
 import pytest
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, Header
 from fastapi.testclient import TestClient
+from httpx import Response
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
+from pypsa_app.backend.api.deps import get_current_user_optional
 from pypsa_app.backend.api.routes.admin import router as admin_router
 from pypsa_app.backend.api.routes.auth import router as auth_router
-from pypsa_app.backend.database import new_session
+from pypsa_app.backend.database import new_session, session_factory
 from pypsa_app.backend.models import (
     LedgerEntry,
     LedgerKind,
@@ -30,6 +38,7 @@ from pypsa_app.backend.settings import current
 from tests.support.settings import settings_override
 from tests.support.users import (
     GOOD_PASSWORD,
+    add_admin,
     add_project,
     add_user,
     admin_user,
@@ -88,7 +97,7 @@ def test_get_user_detail(app: FastAPI, db: Session) -> None:
 def test_admin_promotes_a_user_and_never_demotes_themselves(
     app: FastAPI, db: Session
 ) -> None:
-    me, target = admin_user(db), add_user(db)
+    me, target = admin_user(db), add_user(db, password=GOOD_PASSWORD)
     client = TestClient(app)
 
     res = client.patch(f"/admin/users/{target.id}/role", json={"role": "admin"})
@@ -293,6 +302,75 @@ class TestLoginFlows:
 
 
 # --- last-admin protection --------------------------------------------------
+
+
+@pytest.mark.usefixtures("fake_session_store")
+@pytest.mark.parametrize(
+    ("method", "path", "body", "sentence"),
+    [
+        ("PATCH", "/role", {"role": "member"}, "Cannot demote the last admin"),
+        ("POST", "/disable", None, "Cannot disable the last admin"),
+        ("DELETE", "", None, "Cannot delete the last admin"),
+    ],
+    ids=["demote", "disable", "delete"],
+)
+def test_two_admins_removing_each_other_at_once_keep_one(
+    app: FastAPI,
+    db: Session,
+    method: str,
+    path: str,
+    body: dict[str, str] | None,
+    sentence: str,
+) -> None:
+    if db.get_bind().dialect.name != "postgresql":
+        pytest.skip("row locks need postgres")
+    admin_user(db).status = UserStatus.DISABLED
+    db.commit()
+    first, second = add_admin(db, "first").id, add_admin(db, "second").id
+
+    async def user_from_header(
+        x_test_user: Annotated[uuid.UUID, Header()],
+    ) -> User | None:
+        with new_session() as session:
+            return session.get(User, x_test_user)
+
+    app.dependency_overrides[get_current_user_optional] = user_from_header
+
+    # Holds each write until both are past the last-admin check, and times out when a
+    # lock keeps the other request from getting that far.
+    both_writing = threading.Barrier(2, timeout=2)
+
+    def wait_for_the_other_write(session: Session, *_: object) -> None:
+        if any(isinstance(o, User) for o in session.dirty | session.deleted):
+            with contextlib.suppress(threading.BrokenBarrierError):
+                both_writing.wait()
+
+    event.listen(session_factory.current(), "before_flush", wait_for_the_other_write)
+
+    def remove(pair: tuple[uuid.UUID, uuid.UUID]) -> Response:
+        actor, target = pair
+        return TestClient(app).request(
+            method,
+            f"/admin/users/{target}{path}",
+            json=body,
+            headers={"X-Test-User": str(actor)},
+        )
+
+    with ThreadPoolExecutor(2) as pool:
+        responses = list(pool.map(remove, [(first, second), (second, first)]))
+
+    db.expire_all()
+    left = db.scalars(
+        select(User.id).where(
+            User.role == UserRole.ADMIN, User.status == UserStatus.ACTIVE
+        )
+    ).all()
+    assert len(left) == 1
+    [refused] = [r for r in responses if r.status_code != 200]
+    # 401 or 403 when the winner committed before the loser's access check.
+    assert refused.status_code in {401, 403, 409}
+    if refused.status_code == 409:
+        assert refused.json()["detail"] == sentence
 
 
 def test_reading_a_wallet_creates_it_with_the_default_credit(

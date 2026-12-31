@@ -3,7 +3,7 @@
 import logging
 from uuid import UUID
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import exists, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -23,6 +23,7 @@ from pypsa_app.backend.models import (
     AgentSession,
     ComputeBackendRow,
     EmailTemplate,
+    FederatedIdentity,
     LedgerEntry,
     ProjectMember,
     ProjectRole,
@@ -45,6 +46,7 @@ from pypsa_app.backend.schemas.common import (
 )
 from pypsa_app.backend.services.access.audit import audit_backend_event
 from pypsa_app.backend.services.access.policy import is_admin
+from pypsa_app.backend.services.accounts.auth import password_login_enabled
 from pypsa_app.backend.services.accounts.email_outbox import queue_email
 from pypsa_app.backend.services.documents import service as documents
 from pypsa_app.backend.services.metering import balances
@@ -53,20 +55,45 @@ from pypsa_app.backend.settings import current
 
 logger = logging.getLogger(__name__)
 
+_USER_NOT_FOUND = "User not found"
+
 _USER_FIELD_MAP: FieldMap = {
     "role": FieldSpec(User.role, each(enum_coercer(UserRole))),
     "status": FieldSpec(User.status, each(enum_coercer(UserStatus))),
 }
 
 
-def _is_last_admin(db: Session, user: User) -> bool:
-    """Whether demoting or disabling this user would leave no admin at all."""
-    if not is_admin(user):
+def _lock_is_last_admin(db: Session, user: User) -> bool:
+    """Lock every admin until commit, then say if only ``user`` can still act as one.
+
+    An admin counts while active and able to sign in, by an identity linked to the
+    configured OIDC issuer or, unless `oidc_only` is set, by password.
+    Refreshes ``user``, and raises 404 when it was deleted in the meantime.
+    """
+    # key_share keeps inserts that reference an admin, such as a new run, from waiting.
+    admins = db.scalars(
+        select(User)
+        .where(User.role == UserRole.ADMIN)
+        .order_by(User.id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    ).all()
+    if db.get(User, user.id, populate_existing=True) is None:
+        raise NotFoundError(_USER_NOT_FOUND)
+    if not is_admin(user) or user.status != UserStatus.ACTIVE:
         return False
-    admin_count = db.scalar(
-        select(func.count()).select_from(User).where(User.role == UserRole.ADMIN)
+
+    others = [a for a in admins if a.id != user.id and a.status == UserStatus.ACTIVE]
+    if password_login_enabled() and any(a.password_hash is not None for a in others):
+        return False
+    issuer = current().auth.oidc_issuer_url
+    if not current().oidc_enabled or issuer is None:
+        return True
+    linked = exists().where(
+        FederatedIdentity.user_id.in_([a.id for a in others]),
+        FederatedIdentity.issuer == issuer.rstrip("/"),
     )
-    return admin_count == 1
+    return not db.scalar(select(linked))
 
 
 def user_response(user: User) -> UserResponse:
@@ -144,7 +171,7 @@ def create_user(db: Session, body: UserCreate, *, actor: User) -> User:
 
 def update_role(db: Session, user: User, role: UserRole, *, actor: User) -> User:
     """Change a user's role, guarding against orphaning admin access."""
-    if role != UserRole.ADMIN and _is_last_admin(db, user):
+    if role != UserRole.ADMIN and _lock_is_last_admin(db, user):
         msg = "Cannot demote the last admin"
         raise ConflictError(msg)
     if user.id == actor.id and role != UserRole.ADMIN:
@@ -206,7 +233,7 @@ def disable_user(db: Session, user: User, *, actor: User) -> User:
     can't undo the disable, only leave an already-open session live a little
     longer.
     """
-    if _is_last_admin(db, user):
+    if _lock_is_last_admin(db, user):
         msg = "Cannot disable the last admin"
         raise ConflictError(msg)
     if user.id == actor.id:
@@ -273,10 +300,13 @@ def _sole_owned_project_count(db: Session, user: User) -> int:
 
 
 def delete_user(db: Session, user: User, *, actor: User) -> MessageResponse:
-    """Delete a user, refusing while they still own a project outright."""
+    """Delete a user, unless they are the last admin or still own a project outright."""
     if user.id == actor.id:
         msg = "Cannot delete yourself"
         raise UnprocessableError(msg)
+    if _lock_is_last_admin(db, user):
+        msg = "Cannot delete the last admin"
+        raise ConflictError(msg)
 
     if db.scalar(select(exists().where(LedgerEntry.user_id == user.id))):
         msg = "User has usage history and cannot be deleted"
@@ -304,8 +334,7 @@ def get_user_or_raise(db: Session, user_id: UUID) -> User:
     """Fetch a user by id, refusing with 404 if it does not exist."""
     user = db.get(User, user_id)
     if user is None:
-        msg = "User not found"
-        raise NotFoundError(msg)
+        raise NotFoundError(_USER_NOT_FOUND)
     return user
 
 

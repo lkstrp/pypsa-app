@@ -175,6 +175,7 @@ def test_a_direct_pending_signup_writes_one_notice_per_admin(db: Session) -> Non
 
 def test_a_direct_pending_signup_writes_nothing_with_smtp_off(db: Session) -> None:
     _direct(approval=True, smtp=False)
+    add_admin(db)
 
     auth_service.register(
         db,
@@ -257,6 +258,7 @@ def test_register_with_verification_writes_a_pending_row_and_no_user(
     db: Session,
 ) -> None:
     _verifying()
+    add_admin(db)
 
     outcome = _signup(db)
 
@@ -271,6 +273,7 @@ def test_register_with_verification_writes_a_pending_row_and_no_user(
 
 def test_register_with_verification_but_no_smtp_is_refused(db: Session) -> None:
     _verifying()
+    add_admin(db)
     settings_override(auth={"smtp_host": None})
 
     with pytest.raises(UnavailableError):
@@ -321,6 +324,7 @@ def test_reregistering_replaces_the_row_and_the_old_token_fails(
     db: Session, smtp: FakeSmtp
 ) -> None:
     _verifying()
+    add_admin(db)
     _signup(db, username="first")
     first = smtp.deliver_token()
     _signup(db, username="second")
@@ -337,6 +341,7 @@ def test_confirm_needs_the_password_the_signup_chose(
     db: Session, smtp: FakeSmtp
 ) -> None:
     _verifying()
+    add_admin(db)
     _signup(db, username="owner", password="the-owners-password")
     # A second submission for the same address replaces the credentials.
     _signup(db, username="intruder", password="the-intruders-password")
@@ -352,6 +357,7 @@ def test_expired_token_is_refused_and_the_row_cleaned_up(
     db: Session, smtp: FakeSmtp
 ) -> None:
     _verifying()
+    add_admin(db)
     _signup(db)
     token = smtp.deliver_token()
     (row,) = _pending_rows(db)
@@ -368,6 +374,7 @@ def test_expired_token_is_refused_and_the_row_cleaned_up(
 
 def test_token_works_one_time(db: Session, smtp: FakeSmtp) -> None:
     _verifying()
+    add_admin(db)
     _signup(db)
     token = smtp.deliver_token()
 
@@ -425,6 +432,7 @@ def test_confirm_loses_to_a_user_created_in_the_meantime(
     db: Session, smtp: FakeSmtp, username: str, email: str
 ) -> None:
     _verifying()
+    add_admin(db)
     _signup(db)
     token = smtp.deliver_token()
     add_user(db, username=username, email=email, password=GOOD_PASSWORD)
@@ -441,6 +449,7 @@ def test_resend_queues_one_more_verification_and_the_newest_link_wins(
     db: Session, smtp: FakeSmtp
 ) -> None:
     _verifying()
+    add_admin(db)
     _signup(db)
     old = smtp.deliver_token()
     (pending,) = _pending_rows(db)
@@ -472,6 +481,7 @@ def test_resend_while_the_first_mail_backs_off_wakes_it_instead_of_stacking(
     db: Session, smtp: FakeSmtp
 ) -> None:
     _verifying()
+    add_admin(db)
     _signup(db)
     _back_off(db)
     (first,), (job,) = outbox(db)
@@ -493,6 +503,7 @@ def test_resignup_while_the_first_mail_backs_off_reuses_it(
     db: Session, smtp: FakeSmtp
 ) -> None:
     _verifying()
+    add_admin(db)
     _signup(db, username="first")
     _back_off(db)
 
