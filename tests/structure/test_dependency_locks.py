@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import re
 import subprocess
 import tomllib
@@ -22,6 +23,8 @@ UV_DIRS = sorted("/" + lock.removesuffix("uv.lock").rstrip("/") for lock in UV_L
 PIXI_LOCK = "docker/guest/tools/pixi.lock"
 # Older releases trust a root whose intermediate keys are compromised.
 MIN_CERTIFI = (2026, 10, 19)
+# They read `.h5` and `.xlsx`, and reading a stored HDF5 object runs its code.
+READER_PACKAGES = ("tables", "openpyxl")
 
 
 def _certifi_versions(lock: str) -> list[str]:
@@ -39,6 +42,14 @@ def test_lock_holds_a_safe_certifi(lock: str) -> None:
     assert versions
     for version in versions:
         assert tuple(map(int, version.split("."))) >= MIN_CERTIFI
+
+
+@pytest.mark.parametrize("package", READER_PACKAGES)
+def test_network_reader_package_is_neither_locked_nor_installed(package: str) -> None:
+    text = (REPO_ROOT / "uv.lock").read_text(encoding="utf-8")
+
+    assert package not in {p["name"] for p in tomllib.loads(text)["package"]}
+    assert importlib.util.find_spec(package) is None
 
 
 def test_dependabot_updates_every_uv_lock() -> None:

@@ -29,7 +29,9 @@ def _resolved_base_url() -> str:
 
 
 def _resolved_api_key() -> str | None:
-    return settings.agent.llm_api_key
+    # A mounted secret often ends in a newline, which no header takes and no mask
+    # matches once an error reprs it.
+    return (settings.agent.llm_api_key or "").strip() or None
 
 
 def resolve_connection(db: Session) -> Connection | None:  # noqa: ARG001
@@ -101,7 +103,7 @@ def save_and_test(
         return None
     fetch = probe.list_endpoint_models(connection)
     catalogue.sync(db, connection, fetch=fetch)
-    return probe.connection_test_result(*fetch, connection.api_key)
+    return probe.connection_test_result(*fetch)
 
 
 def sync_on_boot(db: Session) -> None:

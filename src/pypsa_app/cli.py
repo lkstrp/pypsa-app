@@ -25,7 +25,6 @@ import webbrowser
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
 
 import click
 import uvicorn
@@ -40,6 +39,7 @@ from pypsa_app.backend.local_instance import (
     write_token,
 )
 from pypsa_app.ports import MAX_PORT, MIN_PORT
+from pypsa_app.redaction import redact_url
 
 if typing.TYPE_CHECKING:
     from collections.abc import Callable
@@ -85,16 +85,6 @@ _INFO_ENV_KEYS = (
 )
 
 
-def _redact_url(value: str) -> str:
-    """Mask the password in a URL's userinfo, returning anything else unchanged."""
-    parts = urlsplit(value)
-    if not parts.netloc or parts.password is None:
-        return value
-    userinfo, _, hostport = parts.netloc.rpartition("@")
-    user = userinfo.split(":", 1)[0]
-    return urlunsplit(parts._replace(netloc=f"{user}:***@{hostport}"))
-
-
 def _show_info(ctx: click.Context, _param: click.Parameter, value: bool) -> None:  # noqa: FBT001 Click passes the flag's value positionally
     """Print installation info and exit, without importing the backend."""
     if not value or ctx.resilient_parsing:
@@ -108,7 +98,7 @@ def _show_info(ctx: click.Context, _param: click.Parameter, value: bool) -> None
 
     click.echo("\nEnvironment variables:")
     for key in _INFO_ENV_KEYS:
-        click.echo(f"  {key}: {_redact_url(os.getenv(key, '(not set)'))}")
+        click.echo(f"  {key}: {redact_url(os.getenv(key, '(not set)'))}")
 
     click.echo("=" * 60)
     ctx.exit()
@@ -232,8 +222,8 @@ def serve(  # noqa: PLR0913, PLR0917 one parameter per click option
 ) -> None:
     """Start the PyPSA app and open TARGET, the current folder without one.
 
-    TARGET is a folder to open as a project, or a network file (.nc, .h5, .xlsx)
-    to open in a new one. Local mode only, a server registers through its API.
+    TARGET is a folder to open as a project, or a .nc network file to open
+    in a new one. Local mode only, a server registers through its API.
     """
     # First, as the imports below fail in a deleted current folder.
     cwd_gone = _leave_deleted_folder(target, data_dir)
@@ -516,7 +506,7 @@ def _exit_on_signal(signum: int, _frame: object) -> None:
 def _echo_addresses(link: str, url: str, database_url: str) -> None:
     click.echo(f"   App: {link}")
     click.echo(f"   API docs: {url}docs")
-    click.echo(f"\n   Database: {_redact_url(database_url)}")
+    click.echo(f"\n   Database: {redact_url(database_url)}")
 
 
 def _answers(url: str) -> bool:
@@ -594,8 +584,9 @@ def _choose_page(
     from pypsa_app.backend.services.projects import local  # noqa: PLC0415
     from pypsa_app.backend.workdir.folders import is_folder  # noqa: PLC0415
     from pypsa_app.backend.workdir.record import (  # noqa: PLC0415
-        ACCEPTED_SOURCE_SUFFIXES,
+        REFUSED_SOURCE_FORMATS,
         SUPPORTED_SOURCE_SUFFIXES,
+        source_refusal,
     )
 
     project_list = "/projects"
@@ -611,10 +602,13 @@ def _choose_page(
             project = local.open_network_file(db, path, user)
         else:
             if os.path.exists(path) and not is_folder(path):  # noqa: PTH110 no PermissionError
-                msg = (
-                    "TARGET must be a directory or one of "
-                    f"{ACCEPTED_SOURCE_SUFFIXES}: {path}"
-                )
+                if path.suffix.lower() in REFUSED_SOURCE_FORMATS:
+                    msg = source_refusal(path.name)
+                else:
+                    msg = (
+                        "TARGET must be a directory or a network file "
+                        f"({', '.join(SUPPORTED_SOURCE_SUFFIXES)}): {path}"
+                    )
                 raise click.UsageError(msg)
             opening = local.inspect_folder(db, path)
             if opening.reason is not None:
@@ -712,7 +706,7 @@ def _shown(name: str, value: object) -> str:
     if value and name in FIELD_SECRETS:
         return repr("***")
     if isinstance(value, str):
-        return repr(_redact_url(value))
+        return repr(redact_url(value))
     return repr(value)
 
 
@@ -752,15 +746,39 @@ def settings_get(field: str) -> None:
     click.echo(f"scope: {v.scope}")
 
 
+def _read_value(field: str) -> str:
+    """Read FIELD's value from a hidden prompt, or from piped standard input."""
+    if sys.stdin.isatty():
+        return click.prompt(field, hide_input=True)
+    value = sys.stdin.read().removesuffix("\n")
+    if not value:
+        msg = f"{field}: empty value"
+        raise click.UsageError(msg)
+    return value
+
+
 @settings_group.command("set")
 @click.argument("field")
-@click.argument("value")
-def settings_set(field: str, value: str) -> None:
-    """Store FIELD as VALUE. Text fields take it as is, others parse it as JSON."""
+@click.argument("value", required=False)
+def settings_set(field: str, value: str | None) -> None:
+    """Store FIELD as VALUE. Text fields take it as is, others parse it as JSON.
+
+    Without VALUE it is read from standard input, or prompted for on a terminal.
+    A secret is only taken that way.
+    """
     from pypsa_app.backend.database import new_session  # noqa: PLC0415
     from pypsa_app.backend.errors import UnprocessableError  # noqa: PLC0415
     from pypsa_app.backend.services import runtime_settings  # noqa: PLC0415
+    from pypsa_app.backend.settings import FIELD_SECRETS  # noqa: PLC0415
 
+    if value is None:
+        value = _read_value(field)
+    elif field in FIELD_SECRETS:
+        msg = (
+            f"{field} is a secret and is not taken as an argument: "
+            "pipe the value or type it at the prompt."
+        )
+        raise click.UsageError(msg)
     _prepare_db(repair=True)
     parsed: object = value
     if field in _field_names() and not _wants_text(field):

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import shutil
 from typing import TYPE_CHECKING
@@ -23,6 +22,7 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.projects.history import commit_pending_locked
 from pypsa_app.backend.services.projects.publish import (
+    REQUEST_LOCK_WAIT,
     _marker_version,
     _materialise_locked,
     _publish,
@@ -72,62 +72,77 @@ def _wants_fill(project: Project | None) -> bool:
     )
 
 
-def ensure_source(project_id: uuid.UUID) -> bool:
+def ensure_source(
+    project_id: uuid.UUID, *, wait: float | None = REQUEST_LOCK_WAIT
+) -> bool:
     """Fill the project's source from its template, True when this call did.
 
     A project that is not unfilled takes no lock. Callers hold neither the workdir
-    lock nor a project row lock, and refresh their `Project` afterwards. A failure
-    is recorded on the project, leaves it unfilled for a later call to retry and
-    raises `UnavailableError`.
+    lock, a project row lock nor an open transaction, which `fill_project` sees to.
+    A failure is recorded on the project, leaves it unfilled for a later call to
+    retry and raises `UnavailableError`. So does a workdir lock still held after
+    `wait` seconds, which is no failed fill and records nothing. None waits without
+    a limit.
     """
     with new_session() as db:
         if not _wants_fill(db.get(Project, project_id)):
             return False
-    try:
-        with workdir_lock(project_id):
+    with workdir_lock(project_id, wait=wait):
+        try:
             return _fill_locked(project_id)
-    except Exception as exc:
-        logger.exception(
-            "Filling the source failed", extra={"project_id": str(project_id)}
-        )
-        cause = sanitize_error(exc)
-        with new_session() as db:
-            db.execute(
-                update(Project)
-                .where(Project.id == project_id)
-                .values(workflow_error=cause[:_ERROR_LIMIT])
+        except Exception as exc:
+            logger.exception(
+                "Filling the source failed", extra={"project_id": str(project_id)}
             )
-            db.commit()
-        msg = f"The project's workflow source could not be prepared: {cause}"
-        raise UnavailableError(msg) from exc
+            cause = sanitize_error(exc)
+            with new_session() as db:
+                db.execute(
+                    update(Project)
+                    .where(Project.id == project_id)
+                    .values(workflow_error=cause[:_ERROR_LIMIT])
+                )
+                db.commit()
+            msg = f"The project's workflow source could not be prepared: {cause}"
+            raise UnavailableError(msg) from exc
 
 
-def prepare_source(_db: Session, access: Access) -> bool:
-    """Run `ensure_source` for an editor of the project.
+def fill_project(
+    db: Session, project: Project, *, wait: float | None = REQUEST_LOCK_WAIT
+) -> bool:
+    """Run `ensure_source` on a request's own project, then refresh it.
+
+    Commits `db`'s open transaction first, so a wait for the workdir lock holds no
+    connection of the caller's.
+    """
+    # Read before the commit expires it, a later read would check a connection out.
+    project_id = project.id
+    db.commit()
+    filled = ensure_source(project_id, wait=wait)
+    db.refresh(project)
+    return filled
+
+
+def prepare_source(db: Session, access: Access) -> bool:
+    """Run `fill_project` for an editor of the project.
 
     A project that has no source raises `WorkflowNotReadyError`.
     """
     require(access, ProjectRole.EDITOR)
     if not has_source(access.project):
         raise not_ready_error(access.project)
-    return ensure_source(access.project.id)
-
-
-async def aensure_source(project_id: uuid.UUID) -> bool:
-    """Run `ensure_source` off the event loop."""
-    return await asyncio.to_thread(ensure_source, project_id)
+    return fill_project(db, access.project)
 
 
 def ensure_source_for_paths(
     db: Session, project: Project, paths: Sequence[str]
 ) -> bool:
-    """Fill the project when it is unfilled and the template has one of `paths`."""
+    """Fill an unfilled project when its template has one of `paths`."""
     if not _wants_fill(project) or project.template_id is None:
         return False
     template = db.get(WorkflowTemplate, project.template_id)
     if template is None or not any(template_has_path(db, template, p) for p in paths):
         return False
-    return ensure_source(project.id)
+    return fill_project(db, project)
 
 
 def _holds_work(workdir: Path) -> bool:

@@ -298,6 +298,15 @@ def _log_failure(project: Project, message: str, **extra: str) -> None:
     )
 
 
+def _keeps_other_source(project: Project, rel: str) -> bool:
+    """Whether the record `rel` converts to was made from another file, still there."""
+    stamp = read_stamp(workdir_networks.record_dest(project, rel))
+    other = stamp.source_path if stamp else None
+    return (
+        bool(other) and other != rel and workdir_networks.source_present(project, other)
+    )
+
+
 def _convert_source(
     project: Project,
     source: ScannedSource,
@@ -328,7 +337,8 @@ def _convert_source(
         )
     except (UnprocessableError, UnavailableError, OSError) as exc:
         _log_failure(project, "Network conversion failed", source_path=rel)
-        workdir_networks.discard_record(project, rel)
+        if not _keeps_other_source(project, rel):
+            workdir_networks.discard_record(project, rel)
         if isinstance(exc, UnprocessableError):
             _final_failure(project, rel, claim, exc.detail)
         else:

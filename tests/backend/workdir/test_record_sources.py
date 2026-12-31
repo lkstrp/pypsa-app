@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
+import os
+import pickle
 import shutil
 from pathlib import Path
 
 import h5py
 import netCDF4
-import openpyxl
+import numpy as np
 import pypsa
 import pytest
-import tables
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.workdir.record import is_network_source, load_source_network
@@ -24,16 +26,11 @@ from tests.support.linked_files import (
 EUR_MINI = Path(__file__).parents[2] / "fixtures" / "networks" / "eur_mini.nc"
 
 
-@pytest.fixture(params=[".nc", ".h5"])
-def network_file(request: pytest.FixtureRequest, tmp_path: Path) -> Path:
-    """A plain PyPSA export in each HDF5-based format."""
-    path = tmp_path / f"network{request.param}"
-    if request.param == ".nc":
-        shutil.copy(EUR_MINI, path)
-    else:
-        n = pypsa.Network()
-        n.add("Bus", "only")
-        n.export_to_hdf5(path)
+@pytest.fixture
+def network_file(tmp_path: Path) -> Path:
+    """A plain PyPSA export."""
+    path = tmp_path / "network.nc"
+    shutil.copy(EUR_MINI, path)
     return path
 
 
@@ -65,13 +62,13 @@ def test_uppercase_suffix_is_checked_too(tmp_path: Path) -> None:
 def test_network_swapped_after_the_check_is_not_read(
     network_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    real = pypsa.Network
+    real = pypsa.Network.import_from_netcdf
 
-    def swap_then_open(source: str) -> pypsa.Network:
+    def swap_then_open(n: pypsa.Network, source: Path) -> None:
         network_file.write_bytes(b"swapped")
-        return real(source)
+        real(n, source)
 
-    monkeypatch.setattr(pypsa, "Network", swap_then_open)
+    monkeypatch.setattr(pypsa.Network, "import_from_netcdf", swap_then_open)
     assert len(load_source_network(network_file).buses) > 0
 
 
@@ -92,17 +89,13 @@ def test_refused_network_is_recognised_without_opening_its_data(
         pytest.fail("a refused file was opened")
 
     monkeypatch.setattr(netCDF4, "Dataset", opened)
-    monkeypatch.setattr(tables, "open_file", opened)
     # So its conversion runs and names why the file is refused.
     assert is_network_source(network_file) is True
 
 
-@pytest.mark.parametrize("suffix", [".nc", ".h5"])
-def test_refused_file_that_is_no_network_is_no_source(
-    tmp_path: Path, suffix: str
-) -> None:
+def test_refused_file_that_is_no_network_is_no_source(tmp_path: Path) -> None:
     marker = write_marker(tmp_path / "outside")
-    path = write_linked_file(tmp_path / f"cells{suffix}", "link", marker)
+    path = write_linked_file(tmp_path / "cells.nc", "link", marker)
     assert is_network_source(path) is False
 
 
@@ -121,8 +114,49 @@ def test_a_file_without_a_suffix_is_read_by_its_name(
     assert len(load_source_network(blob, display_name=name).buses) > 0
 
 
-def test_a_workbook_without_a_suffix_is_sniffed_by_its_name(tmp_path: Path) -> None:
-    book = openpyxl.Workbook()
-    book.active.title = "network"
-    book.save(tmp_path / "blob")
-    assert is_network_source(tmp_path / "blob", "network.xlsx") is True
+@pytest.mark.parametrize("suffix", [".h5", ".xlsx", ".H5"])
+def test_another_format_is_no_source_and_is_not_opened(
+    tmp_path: Path, suffix: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / f"network{suffix}"
+    with h5py.File(path, "w") as f:
+        f.create_group("network")
+
+    def opened(*_: object, **__: object) -> None:
+        pytest.fail("a file of another format was opened")
+
+    monkeypatch.setattr(h5py, "is_hdf5", opened)
+    monkeypatch.setattr(h5py, "File", opened)
+    monkeypatch.setattr(netCDF4, "Dataset", opened)
+    assert is_network_source(path) is False
+
+
+def test_the_loader_refuses_another_format_before_it_reads(tmp_path: Path) -> None:
+    # The file is not there, so reading it first would say so instead.
+    with pytest.raises(UnprocessableError) as refusal:
+        load_source_network(tmp_path / "blob", display_name="results/grid.h5")
+    assert str(refusal.value) == (
+        "HDF5 networks are not read, only .nc networks are accepted. Convert it "
+        'with: pypsa.Network("grid.h5").export_to_netcdf("grid.nc")'
+    )
+
+
+class _StoredObject:
+    def __init__(self, marker: Path) -> None:
+        self.marker = marker
+
+    def __reduce__(self) -> tuple:
+        return (os.mkdir, (str(self.marker),))
+
+
+def test_a_stored_object_under_an_nc_name_does_not_run(tmp_path: Path) -> None:
+    marker = tmp_path / "ran"
+    path = tmp_path / "network.nc"
+    with h5py.File(path, "w") as f:
+        # PyTables unpickles such an attribute of the `network` group.
+        f.create_group("network").attrs["payload"] = np.bytes_(
+            pickle.dumps(_StoredObject(marker), protocol=0)
+        )
+    with contextlib.suppress(UnprocessableError):
+        load_source_network(path)
+    assert not marker.exists()

@@ -9,6 +9,7 @@ import json
 import logging
 import uuid
 from collections.abc import AsyncIterator
+from typing import Any
 
 import pytest
 from opentelemetry.sdk.trace import ReadableSpan
@@ -34,11 +35,14 @@ SESSION_ID = uuid.uuid4()
 MESSAGE_ID = uuid.uuid4()
 
 
-def _request(prompt: str = "list my networks") -> TurnInput:
+def _request(
+    prompt: str = "list my networks", *, feedback_enabled: bool = False
+) -> TurnInput:
     return make_turn(
         session_id=SESSION_ID,
         message_id=MESSAGE_ID,
         prompt=prompt,
+        feedback_enabled=feedback_enabled,
         model=ModelConfig(
             model="claude-sonnet-4-5",
             api_key="k",
@@ -240,26 +244,30 @@ PROMPT_MARK = "PROMPT-MARK-7f3a"
 ARG_MARK = "ARG-MARK-91bc"
 REPLY_MARK = "REPLY-MARK-c04d"
 ERROR_MARK = "ERROR-MARK-5e21"
+RETRY_MARK = "RETRY-MARK-2d6a"
 TOOL = "describe_network"
 
 
-def _tool_then_reply(messages: list, info: AgentInfo) -> ModelResponse:
-    if len(messages) == 1:
-        # A path the tool cannot open makes it answer with a retry that quotes it.
-        call = ToolCallPart(TOOL, {"path": ARG_MARK}, tool_call_id="c1")
-        return ModelResponse(parts=[call])
-    return ModelResponse(parts=[TextPart(REPLY_MARK)])
+def _calls_then_replies(tool: str, args: dict[str, Any]) -> FunctionModel:
+    """A model that calls `tool` once, then replies."""
 
+    def reply(messages: list, info: AgentInfo) -> ModelResponse:
+        if len(messages) == 1:
+            call = ToolCallPart(tool, args, tool_call_id="c1")
+            return ModelResponse(parts=[call])
+        return ModelResponse(parts=[TextPart(REPLY_MARK)])
 
-async def _tool_then_reply_stream(messages: list, info: AgentInfo):
-    if len(messages) == 1:
-        yield {
-            0: DeltaToolCall(
-                name=TOOL, json_args=json.dumps({"path": ARG_MARK}), tool_call_id="c1"
-            )
-        }
-    else:
-        yield REPLY_MARK
+    async def stream(messages: list, info: AgentInfo):
+        if len(messages) == 1:
+            yield {
+                0: DeltaToolCall(
+                    name=tool, json_args=json.dumps(args), tool_call_id="c1"
+                )
+            }
+        else:
+            yield REPLY_MARK
+
+    return FunctionModel(reply, stream_function=stream)
 
 
 def _leaked(spans: list[ReadableSpan]) -> str:
@@ -275,15 +283,19 @@ def _leaked(spans: list[ReadableSpan]) -> str:
 
 
 async def _marked_turn(
-    monkeypatch: pytest.MonkeyPatch, level: str, salt: str = "salt-a"
+    monkeypatch: pytest.MonkeyPatch,
+    level: str,
+    salt: str = "salt-a",
+    model: FunctionModel | None = None,
+    *,
+    feedback_enabled: bool = False,
 ) -> tuple[list[ReadableSpan], TurnInput]:
     install_overrides(infra={"telemetry_level": level, "telemetry_salt": salt})
     exporter = tracing(level)
     patch_build_model(
-        monkeypatch,
-        FunctionModel(_tool_then_reply, stream_function=_tool_then_reply_stream),
+        monkeypatch, model or _calls_then_replies(TOOL, {"path": ARG_MARK})
     )
-    request = _request(prompt=PROMPT_MARK)
+    request = _request(prompt=PROMPT_MARK, feedback_enabled=feedback_enabled)
     await _drain(request)
     return finished(exporter), request
 
@@ -306,6 +318,26 @@ async def test_metadata_level_drops_content_and_keeps_names_counts_and_hashes(
     assert str(request.user_id) not in leaked
     assert str(request.project_id) not in leaked
     assert turn.attributes[telemetry.ATTR_SESSION_ID] == str(SESSION_ID)
+
+
+async def test_metadata_level_drops_a_tool_retry_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # An unknown call id makes the tool answer with a retry that quotes it.
+    model = _calls_then_replies(
+        "draft_feedback",
+        {"kind": "bug", "comment": "c", "tool_call_ids": [RETRY_MARK]},
+    )
+
+    spans, _request_sent = await _marked_turn(
+        monkeypatch, "metadata", model=model, feedback_enabled=True
+    )
+
+    failed = [e for s in spans for e in s.events if e.name == "exception"]
+    assert [e.attributes["exception.type"] for e in failed] == [
+        "pydantic_ai.exceptions.ToolRetryError"
+    ]
+    assert RETRY_MARK not in _leaked(spans)
 
 
 async def test_content_level_exports_content_and_hashes(

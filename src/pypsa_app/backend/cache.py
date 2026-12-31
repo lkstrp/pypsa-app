@@ -7,11 +7,12 @@ import json
 import logging
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 
-from pypsa_app.backend.infrastructure import redis_address, redis_client
+from pypsa_app.backend.infrastructure import redis_client
 from pypsa_app.backend.observability.health import Check, healthy, unhealthy
 from pypsa_app.backend.process_state import Holder
 from pypsa_app.backend.schemas.cache import ClearCacheResponse, RedisStatsResponse
 from pypsa_app.backend.settings import settings
+from pypsa_app.redaction import redact_url
 
 if TYPE_CHECKING:
     from pypsa_app.backend.models import User
@@ -39,7 +40,7 @@ class CacheService:
         # so call sites here don't each have to unwrap it.
         url = cast("str", settings.infra.redis_url)
         self.redis_client: Any = redis_client(url)
-        logger.info("Connected to Redis at %s", redis_address(url))
+        logger.info("Connected to Redis at %s", redact_url(url))
 
     def get(self, key: str) -> Any:
         """Return the cached JSON for a key, or None when there is nothing stored.

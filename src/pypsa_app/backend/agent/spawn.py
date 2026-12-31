@@ -28,7 +28,7 @@ from pypsa_app.backend.agent import calls
 from pypsa_app.backend.agent import model as model_seam
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.events import Tag, TreeBudgetExceeded, stream_nodes
-from pypsa_app.backend.agent.loop import strip_instructions
+from pypsa_app.backend.agent.loop import failure_message, strip_instructions
 from pypsa_app.backend.agent.tree import TreeError
 from pypsa_app.backend.observability import telemetry
 from pypsa_app.backend.schemas.agent import CallTarget, GraphNode
@@ -307,11 +307,11 @@ async def _run_hooks(
             hook = getattr(family, "on_report", None)
             if hook is not None:
                 await hook(child.deps, step_id, child.output, child.partial)
-    except Exception as e:
+    except Exception:
         logger.warning(
             "Report hook failed", extra={"node": child.target}, exc_info=True
         )
-        return str(e)[:_NOTE_CAP]
+        return "the report could not be processed"
     return None
 
 
@@ -478,7 +478,7 @@ async def _run_child(
         logger.warning(
             "Spawned node failed", extra={"node": child.target}, exc_info=True
         )
-        return str(e)[:_NOTE_CAP], None
+        return failure_message(e), None
     finally:
         # Tool calls stay with the caller, its tool-call budget is its own.
         child.ctx.usage.incr(replace(child.usage, tool_calls=0))

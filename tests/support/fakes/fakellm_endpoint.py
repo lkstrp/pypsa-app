@@ -19,7 +19,8 @@ class FakeEndpoint:
     `calls` records the `n` models fetches, the `probes` model ids (requests with
     `max_tokens == 1`) and the `auth` headers of both. `models_trickle` and
     `probe_trickle` send the models or completion reply one byte at a time from the
-    headers or the body on.
+    headers or the body on. A `stream_error` answers a streamed completion with 200
+    and that error inside the stream.
     """
 
     url: str
@@ -30,6 +31,7 @@ class FakeEndpoint:
     probes: dict[str, str] = field(default_factory=dict)
     probe_status: int = 400
     probe_trickle: Literal["headers", "body"] | None = None
+    stream_error: str = ""
     calls: dict = field(default_factory=lambda: {"n": 0, "probes": [], "auth": []})
 
     @property

@@ -169,8 +169,9 @@ def check_database() -> Check:
     try:
         with new_session() as session:
             session.execute(text("SELECT 1"))
-    except Exception as exc:  # noqa: BLE001 -- reported in the check, not re-raised
-        return unhealthy(str(exc))
+    except Exception:
+        logger.warning("Database health check failed", exc_info=True)
+        return unhealthy("database unreachable")
     return healthy()
 
 

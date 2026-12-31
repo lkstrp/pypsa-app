@@ -136,10 +136,7 @@ class ExecHostHealthProbe:
         settings = current()
         if not settings.runs.exec_host_url:
             if in_process_pixi_missing(settings):
-                return unhealthy(
-                    "pixi not found "
-                    f"(PYPSA_APP_RUNS_PIXI_PATH={settings.runs.pixi_path})"
-                )
+                return unhealthy("pixi not found (PYPSA_APP_RUNS_PIXI_PATH)")
             return healthy("unsafe-process")
         probe = await probe_exec_host(settings.runs, timeout=CLIENT_TIMEOUT)
         if not probe.reachable:

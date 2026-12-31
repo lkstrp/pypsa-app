@@ -36,8 +36,11 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.metering import admit, meter_spec
 from pypsa_app.backend.services.projects.history import commit_pending, commit_run
-from pypsa_app.backend.services.projects.publish import ensure_current
-from pypsa_app.backend.services.projects.source import aensure_source
+from pypsa_app.backend.services.projects.publish import (
+    REQUEST_LOCK_WAIT,
+    ensure_current,
+)
+from pypsa_app.backend.services.projects.source import fill_project
 from pypsa_app.backend.services.projects.template import is_unfilled
 from pypsa_app.backend.services.runs.backends import (
     get_user_backends,
@@ -308,24 +311,38 @@ def _commit_run(
         raise UnavailableError(msg) from exc
 
 
-async def ensure_workdir(db: Session, project: Project) -> None:
-    """Fill an unfilled project, then restore a cold or half rebuilt workdir."""
+async def ensure_workdir(
+    db: Session, project: Project, *, wait: float | None = REQUEST_LOCK_WAIT
+) -> None:
+    """Fill an unfilled project, then restore a cold or half rebuilt workdir.
+
+    Both commit `db`'s open transaction, so the wait for the workdir lock holds no
+    connection. `wait` limits it, as in `workdir_lock`.
+    """
     if is_unfilled(project):
-        await aensure_source(project.id)
-        db.refresh(project)
+        await run_in_threadpool(fill_project, db, project, wait=wait)
     if folder_present(project) and not is_half_rebuilt(project):
         return
-    try:
-        await run_in_threadpool(ensure_current, project.id)
-    except Exception as exc:
-        logger.exception(
-            "Restoring the workdir failed", extra={"project_id": str(project.id)}
-        )
-        msg = "The project's workdir could not be restored, try again shortly."
-        raise UnavailableError(msg) from exc
+    await run_in_threadpool(_restore_workdir, db, project, wait=wait)
     # It may return without restoring, so a later layout read can be empty.
     if not folder_present(project):
         raise not_ready_error(project)
+
+
+def _restore_workdir(db: Session, project: Project, *, wait: float | None) -> None:
+    project_id = project.id
+    db.commit()
+    try:
+        ensure_current(project_id, wait=wait)
+    except UnavailableError:
+        raise
+    except Exception as exc:
+        logger.exception(
+            "Restoring the workdir failed", extra={"project_id": str(project_id)}
+        )
+        msg = "The project's workdir could not be restored, try again shortly."
+        raise UnavailableError(msg) from exc
+    db.refresh(project)
 
 
 async def dispatch_run(

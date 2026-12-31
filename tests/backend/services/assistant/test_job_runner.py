@@ -9,7 +9,6 @@ import pytest
 from contextgraph import Engine, InMemoryStore, Outcome, Session, WaitFor
 from pypsa_app.backend.services.assistant.graph import chat_graph
 from pypsa_app.backend.services.assistant.job_runner import JobRunner
-from pypsa_app.backend.services.assistant.side_branch import FAILURE_CAP
 
 
 @pytest.fixture
@@ -17,14 +16,14 @@ def chat() -> Session:
     return Engine(chat_graph(), InMemoryStore()).start("chat")
 
 
-def test_a_run_that_raises_fails_the_branch_with_a_capped_note(
-    chat: Session,
+def test_a_run_that_raises_fails_the_branch_with_a_fixed_note(
+    chat: Session, caplog: pytest.LogCaptureFixture
 ) -> None:
     branch = chat.spawn("s1", "watch", {"monitor_id": "m1"})
     step = chat.branch(branch).step_ids[0]
 
     def boom(job) -> None:
-        raise RuntimeError("x" * (FAILURE_CAP + 50))
+        raise RuntimeError("JOB-TEXT-77ab")
 
     graph = SimpleNamespace(node=lambda _id: SimpleNamespace(run=boom))
 
@@ -32,8 +31,10 @@ def test_a_run_that_raises_fails_the_branch_with_a_capped_note(
 
     report = chat.branch(branch).report
     assert report.outcome is Outcome.FAILED
-    assert report.note.startswith("RuntimeError: xxx")
-    assert len(report.note) == FAILURE_CAP
+    assert report.note == "the job failed: internal error"
+    (logged,) = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert logged.step_id == step
+    assert "JOB-TEXT-77ab" in caplog.text
 
 
 def test_the_watch_job_parks_until_a_wake_event_and_then_reports_it(

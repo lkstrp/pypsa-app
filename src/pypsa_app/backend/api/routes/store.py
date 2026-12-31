@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.api.deps import (
     StoreCaller,
     get_db,
+    release_db,
     require_run_token,
     require_run_token_or_session,
     require_store_upload,
@@ -75,6 +76,7 @@ def get_object(
     """Redirect to a presigned GET of a published blob, or stream a chunked one."""
     location = store.object_location(db, digest)
     if isinstance(location, ChunkList):
+        release_db(db)
         return StreamingResponse(
             require_bucket().iter_blob(digest),
             media_type="application/octet-stream",

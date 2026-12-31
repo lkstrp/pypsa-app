@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend.errors import ErrorCode
 from pypsa_app.backend.models import (
+    Project,
+    User,
     UserStatus,
 )
 from pypsa_app.backend.workdir.paths import (
@@ -64,6 +66,23 @@ def test_upload_over_the_limit_is_a_413(app: FastAPI, db: Session) -> None:
 
     assert res.status_code == 413, res.text
     assert not (project_dir(project) / "big.bin").exists()
+
+
+def test_an_upload_to_an_unfilled_project_fills_it_first(
+    app: FastAPI, unfilled_env: tuple[Session, User, Project]
+) -> None:
+    _db, _user, project = unfilled_env
+    root = project_dir(project)
+
+    res = TestClient(app).post(
+        f"/projects/{project.id}/workdir/files",
+        data={"path": "notes.txt"},
+        files={"file": ("notes.txt", b"mine", "text/plain")},
+    )
+
+    assert res.status_code == 201, res.text
+    assert (root / "notes.txt").read_text() == "mine"
+    assert (root / "Snakefile").exists()
 
 
 def test_an_upload_to_an_unwritable_path_is_a_4xx(

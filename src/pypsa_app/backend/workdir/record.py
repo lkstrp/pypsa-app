@@ -14,12 +14,11 @@ import re
 import shutil
 import threading
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
 import h5py
 import netCDF4
-import openpyxl
 import pandas as pd
 import pypsa
 from datarecord import Workspace
@@ -38,12 +37,10 @@ logger = logging.getLogger(__name__)
 
 # Ingest formats accepted anywhere in the app, in the rank order of sources sharing a
 # record path.
-SUPPORTED_SOURCE_SUFFIXES: tuple[str, ...] = (".nc", ".h5", ".xlsx")
+SUPPORTED_SOURCE_SUFFIXES: tuple[str, ...] = (".nc",)
 
-_HDF5_SUFFIXES = frozenset({".nc", ".h5"})
-
-# Listed in error messages, so the user is told what the app does accept.
-ACCEPTED_SOURCE_SUFFIXES = ", ".join(sorted(SUPPORTED_SOURCE_SUFFIXES))
+# Formats PyPSA writes that are not read, as a refusal names them.
+REFUSED_SOURCE_FORMATS = {".h5": "HDF5", ".xlsx": "Excel"}
 
 # A record sits next to its source with the source's suffix swapped for this one.
 RECORD_SUFFIX = ".record"
@@ -59,19 +56,49 @@ _publish_lock = threading.Lock()
 _TRANSIENT_DETAIL = "the record could not be written"
 
 
+def source_refusal(name: str) -> str:
+    """Return the client-facing refusal of file `name`, whose suffix is not accepted.
+
+    Only the base name of `name` is used.
+    """
+    path = PurePosixPath(PurePosixPath(name).name)
+    suffix = path.suffix.lower()
+    accepted = ", ".join(SUPPORTED_SOURCE_SUFFIXES)
+    kind = REFUSED_SOURCE_FORMATS.get(suffix)
+    if kind is None:
+        return f"Only {accepted} files are accepted"
+    source = path.with_suffix(suffix).name
+    # PyPSA picks its reader by the suffix, and only in lower case.
+    convert = "Convert it with: "
+    if path.name != source:
+        convert = f"Rename the file to {source}, then convert it with: "
+    read, write = (
+        json.dumps(n, ensure_ascii=False)
+        for n in (source, path.with_suffix(".nc").name)
+    )
+    return (
+        f"{kind} networks are not read, only {accepted} networks are accepted. "
+        f"{convert}pypsa.Network({read}).export_to_netcdf({write})"
+    )
+
+
 def load_source_network(
     path: Path, *, display_name: str | None = None
 ) -> pypsa.Network:
     """Read an uploaded source file as a network.
 
-    An HDF5-based file that keeps data in another file is refused.
+    A file of another format, or one that keeps data in another file, is refused.
     """
     shown = display_name or path.name
+    # HDF5 and Excel readers can run code or fill the memory, so no file picks one.
+    suffix = (path.suffix or Path(shown).suffix).lower()
+    if suffix not in SUPPORTED_SOURCE_SUFFIXES:
+        raise UnprocessableError(source_refusal(shown))
     try:
         with private_copy(path, shown) as source, HDF5_LOCK:
-            if source.suffix in _HDF5_SUFFIXES:
-                require_self_contained(source, shown)
-            n = pypsa.Network(str(source))
+            require_self_contained(source, shown)
+            n = pypsa.Network()
+            n.import_from_netcdf(source)
     except (UnavailableError, UnprocessableError):
         raise
     except Exception as exc:
@@ -324,29 +351,6 @@ def _has_network_attribute(path: Path) -> bool:
             return any(name.startswith("network_") for name in ds.ncattrs())
 
 
-def _has_network_node(path: Path) -> bool:
-    with HDF5_LOCK, h5py.File(path, "r") as f:
-        # Unlike `in f`, this does not open what an external link names.
-        return f.id.links.exists(b"network")
-
-
-def _has_network_sheet(path: Path) -> bool:
-    # openpyxl refuses a path without the suffix, as a store file is, not a stream.
-    with path.open("rb") as stream:
-        book = openpyxl.load_workbook(stream, read_only=True)
-        try:
-            return "network" in book.sheetnames
-        finally:
-            book.close()
-
-
-_SNIFFERS = {
-    ".nc": _has_network_attribute,
-    ".h5": _has_network_node,
-    ".xlsx": _has_network_sheet,
-}
-
-
 def is_network_source(path: Path, name: str = "") -> bool:
     """Return whether `path` looks like a PyPSA network, from its header alone.
 
@@ -354,11 +358,11 @@ def is_network_source(path: Path, name: str = "") -> bool:
     one is still a source, as its conversion then says why it is refused. `name` gives
     the suffix of a content store file, which has none.
     """
-    sniff = _SNIFFERS.get((path.suffix or Path(name).suffix).lower())
-    if sniff is None:
+    suffix = (path.suffix or Path(name).suffix).lower()
+    if suffix not in SUPPORTED_SOURCE_SUFFIXES:
         return False
     try:
-        return sniff(path)
+        return _has_network_attribute(path)
     except Exception:
         logger.debug("header of %s is not readable", path.name, exc_info=True)
         return False

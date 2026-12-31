@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import time
+import traceback
 import urllib.request
 from typing import TYPE_CHECKING
 
@@ -16,7 +18,9 @@ from runner.plugin.pypsa_app_snapshot import (
     StoreError,
     publish,
 )
+from runner.plugin.pypsa_app_snapshot._client import put_part
 from tests.support.fakes.rate_limited import rate_limited
+from tests.support.presigned import FAILURES, assert_unsigned, failing_url
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -252,3 +256,40 @@ def test_a_snapshot_without_a_git_field_is_refused(
 
     with pytest.raises(StoreError):
         store.snapshot(None)
+
+
+@pytest.mark.parametrize("call", ["put_part", "request"])
+@pytest.mark.parametrize("failure", FAILURES)
+def test_an_error_about_a_presigned_url_leaves_out_its_query(
+    store: HttpStore,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+    call: str,
+) -> None:
+    url, signature = failing_url(failure, monkeypatch)
+    source = tmp_path / "blob"
+    source.write_bytes(b"x")
+
+    calls = {
+        "put_part": lambda: put_part(url, source, 0, 1, GOOD),
+        "request": lambda: store._request("PUT", url),
+    }
+
+    with pytest.raises(StoreError) as error:
+        calls[call]()
+
+    assert_unsigned(error.value, signature)
+
+
+def test_a_redirect_to_an_invalid_url_leaves_out_its_query(
+    store: HttpStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*_a: object, **_k: object) -> None:
+        raise http.client.InvalidURL("/bucket/blob?X-Amz-Signature=sig-in-redirect")
+
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+    with pytest.raises(StoreError, match="InvalidURL") as error:
+        store.fetch(GOOD, tmp_path / "out")
+
+    assert "sig-in-redirect" not in "".join(traceback.format_exception(error.value))

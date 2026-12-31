@@ -141,6 +141,7 @@ class InfraSettings(BaseModel):
             "scope": "server",
             "editable": "boot",
             "category": "Database",
+            "secret": True,
         },
     )
 

@@ -5,6 +5,7 @@ A job that returns without reporting or failing is parked again on an event.
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, cast
 
 from contextgraph import WaitFor
@@ -13,6 +14,8 @@ from pypsa_app.backend.services.assistant.side_branch import FAILURE_CAP
 if TYPE_CHECKING:
     from contextgraph import Graph, Job, Received, Session
     from contextgraph.state import JsonValue
+
+logger = logging.getLogger(__name__)
 
 
 class JobCall:
@@ -53,9 +56,10 @@ class JobRunner:
         call = JobCall(session, step_id)
         try:
             node.run(call)
-        except Exception as e:  # noqa: BLE001 a job's failure is the branch's report
+        except Exception:
+            logger.warning("A job failed", extra={"step_id": step_id}, exc_info=True)
             if not call.settled:
-                call.fail(f"{type(e).__name__}: {e}")
+                call.fail("the job failed: internal error")
             return
         if not call.settled:
             session.wait(step_id, WaitFor.EVENT)

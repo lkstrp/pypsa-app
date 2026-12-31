@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 import pytest
@@ -25,11 +26,12 @@ from pypsa_app.backend.services.projects.publish import (
     ensure_current,
     publish_project,
     request_publish,
+    workdir_lock,
 )
 from pypsa_app.backend.services.projects.source import (
-    aensure_source,
     ensure_source,
     ensure_source_for_paths,
+    fill_project,
 )
 from pypsa_app.backend.services.projects.workflow import workflow_state
 from pypsa_app.backend.services.store.snapshots import (
@@ -49,10 +51,12 @@ from tests.support.gitstate import (
 from tests.support.template import evict_bundles, failed_fill
 from tests.support.turns import add_prompt, add_reply
 from tests.support.users import admin_user
+from tests.support.worlds import single_connection
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from sqlalchemy import Engine
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import User
@@ -372,6 +376,20 @@ def test_concurrent_triggers_fill_once(world) -> None:
     assert [s.cause.value for s in _snapshots(db, project)] == ["template"]
 
 
+def test_a_fill_that_waited_too_long_is_no_failed_fill(world) -> None:
+    db, project, _commit = world
+
+    with (
+        workdir_lock(project.id, wait=None),
+        pytest.raises(UnavailableError, match="being prepared or published"),
+    ):
+        ensure_source(project.id, wait=0)
+
+    db.refresh(project)
+    assert project.workflow_error is None
+    assert workflow_state(project)[0] != "failed"
+
+
 def test_a_failed_fill_stays_failed_once_the_template_is_gone(world) -> None:
     db, project, _commit = world
     project.template_id = None
@@ -416,12 +434,33 @@ def test_a_registered_project_is_a_no_op(world, tmp_path: Path) -> None:
     assert _snapshots(db, project) == []
 
 
-async def test_the_async_wrapper_fills(world) -> None:
-    _db, project, _commit = world
+def test_a_waiting_fill_leaves_the_only_connection_free(
+    world, db_engine: Engine
+) -> None:
+    db, project, _commit = world
+    project_id = project.id
+    db.commit()
+    let_go = threading.Event()
 
-    assert await aensure_source(project.id) is True
+    def fill() -> None:
+        with new_session() as mine:
+            sa.event.listen(mine, "after_commit", lambda _s: let_go.set())
+            fill_project(mine, mine.get_one(Project, project_id), wait=2)
 
-    assert (project_dir(project) / "Snakefile").exists()
+    with (
+        workdir_lock(project_id, wait=None),
+        single_connection(db_engine),
+        ThreadPoolExecutor(1) as pool,
+    ):
+        waiter = pool.submit(fill)
+        assert let_go.wait(timeout=10), "the fill kept its transaction open"
+
+        with new_session() as other:
+            assert other.get_one(Project, project_id).workflow_error is None
+        assert not waiter.done(), "the query only ran once the wait had ended"
+
+        with pytest.raises(UnavailableError, match="being prepared or published"):
+            waiter.result(timeout=30)
 
 
 def _on_a_second_hub(project: Project) -> Path:

@@ -342,7 +342,7 @@ async def test_a_review_without_read_bundle_fails_and_stores_nothing(
     await world.run()
 
     assert SCRIPT.returned["outcome"] == "failed"
-    assert "read_bundle" in SCRIPT.returned["note"]
+    assert SCRIPT.returned["note"] == "the report could not be processed"
     assert world.stored() == (None, None)
 
 

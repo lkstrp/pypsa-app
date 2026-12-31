@@ -52,7 +52,13 @@ from tests.support.flows import local_git_origin
 from tests.support.git import git, seed_workflow
 from tests.support.jobs import drain_jobs
 from tests.support.linked_files import add_reference, write_marker
-from tests.support.networks import listing, settled, unconvertible_network, upload
+from tests.support.networks import (
+    listing,
+    settled,
+    stage_file,
+    unconvertible_network,
+    upload,
+)
 from tests.support.settings import settings_override
 from tests.support.users import (
     add_member,
@@ -71,8 +77,6 @@ if TYPE_CHECKING:
     from fastapi import APIRouter, FastAPI
     from sqlalchemy.orm import Session
 
-FORMATS = [".nc", ".h5", ".xlsx"]
-
 
 @pytest.fixture
 def routers() -> tuple[tuple[APIRouter, str], ...]:
@@ -83,22 +87,13 @@ def routers() -> tuple[tuple[APIRouter, str], ...]:
     )
 
 
-_EXPORTS: dict[str, bytes] = {}
-
-
 @pytest.fixture
 def sources(sample_network: pypsa.Network, tmp_path: Path) -> dict[str, Path]:
-    """The same tiny network in each accepted source format, exported once."""
+    """The same tiny network in each accepted source format."""
     src = tmp_path / "sources"
     src.mkdir()
-    paths = {suffix: src / f"grid{suffix}" for suffix in FORMATS}
-    if not _EXPORTS:
-        sample_network.export_to_netcdf(paths[".nc"])
-        sample_network.export_to_hdf5(paths[".h5"])
-        sample_network.export_to_excel(paths[".xlsx"])
-        _EXPORTS.update({s: path.read_bytes() for s, path in paths.items()})
-    for suffix, path in paths.items():
-        path.write_bytes(_EXPORTS[suffix])
+    paths = {".nc": src / "grid.nc"}
+    sample_network.export_to_netcdf(paths[".nc"])
     return paths
 
 
@@ -148,10 +143,10 @@ def assert_networks_dir(root: Path, *names: str) -> None:
 # --- file upload ----------------------------------------------------------
 
 
-@pytest.mark.parametrize("suffix", FORMATS)
 def test_a_file_upload_keeps_its_record_and_source_side_by_side(
-    app: FastAPI, sources: dict[str, Path], suffix: str, db: Session
+    app: FastAPI, sources: dict[str, Path], db: Session
 ) -> None:
+    suffix = ".nc"
     client = TestClient(app)
     project = add_project(db, admin_user(db))
 
@@ -202,7 +197,7 @@ def test_an_unsupported_extension_is_refused_before_anything_is_staged(
     )
 
     assert res.status_code == 422
-    assert res.json()["detail"] == "Only .h5, .nc, .xlsx files are accepted"
+    assert res.json()["detail"] == "Only .nc files are accepted"
     assert not list_staged_uploads(project)
 
 
@@ -269,12 +264,11 @@ def test_a_corrupt_upload_under_a_taken_name_lists_failed_beside_the_network(
     assert_networks_dir(workdir_of(project.id), "grid.nc", "grid.record")
 
 
-@pytest.mark.parametrize("suffix", [".nc", ".h5"])
 def test_an_upload_with_data_in_another_file_lists_failed_with_the_reason(
-    app: FastAPI, sources: dict[str, Path], tmp_path: Path, suffix: str, db: Session
+    app: FastAPI, sources: dict[str, Path], tmp_path: Path, db: Session
 ) -> None:
-    linked = tmp_path / f"linked{suffix}"
-    shutil.copy(sources[suffix], linked)
+    linked = tmp_path / "linked.nc"
+    shutil.copy(sources[".nc"], linked)
     with h5py.File(linked, "r+") as f:
         add_reference(f, "storage", write_marker(tmp_path / "outside"))
     client = TestClient(app)
@@ -369,10 +363,10 @@ def public_urls(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.usefixtures("public_urls")
-@pytest.mark.parametrize("suffix", FORMATS)
 def test_a_url_upload_keeps_its_record_and_source_side_by_side(
-    app: FastAPI, sources: dict[str, Path], suffix: str, db: Session
+    app: FastAPI, sources: dict[str, Path], db: Session
 ) -> None:
+    suffix = ".nc"
     client = TestClient(app)
     project = add_project(db, admin_user(db))
     url = f"https://example.com/data/grid{suffix}"
@@ -396,7 +390,7 @@ def test_a_url_of_an_unsupported_type_is_refused(app: FastAPI, db: Session) -> N
     res = upload_url(TestClient(app), str(project.id), "https://example.com/grid.zip")
 
     assert res.status_code == 422
-    assert res.json()["detail"] == "Only .h5, .nc, .xlsx files are accepted"
+    assert res.json()["detail"] == "Only .nc files are accepted"
     assert not list_staged_uploads(project)
 
 
@@ -429,7 +423,7 @@ def test_a_url_to_a_private_address_is_refused(app: FastAPI, db: Session) -> Non
 
 @pytest.mark.parametrize(
     ("filename", "expected"),
-    [("net.nc", ".nc"), ("net.h5", ".h5"), ("net.xlsx", ".xlsx"), ("NET.NC", ".nc")],
+    [("net.nc", ".nc"), ("NET.NC", ".nc")],
 )
 def test_accepted_extensions_are_normalized(filename: str, expected: str) -> None:
     assert ingest.check_source_suffix(filename) == expected
@@ -437,8 +431,93 @@ def test_accepted_extensions_are_normalized(filename: str, expected: str) -> Non
 
 @pytest.mark.parametrize("filename", ["net.zip", "net", "net.csv"])
 def test_other_extensions_are_refused_naming_the_accepted_ones(filename: str) -> None:
-    with pytest.raises(UnprocessableError, match=r"\.h5, \.nc, \.xlsx"):
+    with pytest.raises(UnprocessableError, match=r"Only \.nc files are accepted"):
         ingest.check_source_suffix(filename)
+
+
+REFUSALS = {
+    "grid.h5": (
+        "HDF5 networks are not read, only .nc networks are accepted. Convert it "
+        'with: pypsa.Network("grid.h5").export_to_netcdf("grid.nc")'
+    ),
+    "grid.xlsx": (
+        "Excel networks are not read, only .nc networks are accepted. Convert it "
+        'with: pypsa.Network("grid.xlsx").export_to_netcdf("grid.nc")'
+    ),
+    "GRID.XLSX": (
+        "Excel networks are not read, only .nc networks are accepted. Rename the "
+        "file to GRID.xlsx, then convert it with: "
+        'pypsa.Network("GRID.xlsx").export_to_netcdf("GRID.nc")'
+    ),
+}
+
+
+@pytest.mark.usefixtures("public_urls")
+@pytest.mark.parametrize("name", REFUSALS)
+def test_an_upload_in_another_format_shows_how_to_convert_it(
+    app: FastAPI, db: Session, name: str
+) -> None:
+    client = TestClient(app)
+    project = add_project(db, admin_user(db))
+
+    for res in (
+        post_file(client, str(project.id), name),
+        upload_url(client, str(project.id), f"https://example.com/data/{name}?v=1"),
+    ):
+        assert res.status_code == 422, res.text
+        assert res.json()["detail"] == REFUSALS[name]
+    assert not list_staged_uploads(project)
+
+
+@pytest.mark.parametrize(
+    ("name", "detail"),
+    [
+        *REFUSALS.items(),
+        (
+            'my "grid".h5',
+            (
+                "HDF5 networks are not read, only .nc networks are accepted. Convert "
+                r'it with: pypsa.Network("my \"grid\".h5")'
+                r'.export_to_netcdf("my \"grid\".nc")'
+            ),
+        ),
+    ],
+)
+def test_opening_another_format_shows_how_to_convert_it(
+    app: FastAPI, db: Session, tmp_path: Path, name: str, detail: str
+) -> None:
+    (tmp_path / name).write_bytes(b"x")
+    before = set(db.scalars(select(Project.id)))
+
+    res = TestClient(app).post(
+        "/projects/open-file", json={"path": str(tmp_path / name)}
+    )
+
+    assert res.status_code == 422, res.text
+    assert res.json()["detail"] == detail
+    db.expire_all()
+    assert set(db.scalars(select(Project.id))) == before
+
+
+def test_an_hdf5_upload_staged_before_the_update_fails_unopened(
+    app: FastAPI, db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "grid.h5"
+    with h5py.File(source, "w") as f:
+        f.create_group("network")
+    client = TestClient(app)
+    project = add_project(db, admin_user(db))
+    stage_file(project, source)
+
+    def opened(*_: object, **__: object) -> None:
+        pytest.fail("the staged file was opened")
+
+    monkeypatch.setattr(h5py, "File", opened)
+
+    entry = settled(client, project.id, "networks/grid.h5", "failed")
+
+    assert entry["error"] == REFUSALS["grid.h5"]
+    assert not list_staged_uploads(project)
 
 
 def test_stream_writes_all_chunks(tmp_path: Path) -> None:

@@ -16,13 +16,6 @@ ASYNC_SOCKET_TIMEOUT = 30.0
 """Read timeout of the async client, above the longest blocking read (SSE_WAIT)."""
 
 
-def redis_address(url: str) -> str:
-    """Return the URL without its credentials and query, fit for a log line."""
-    parts = urllib.parse.urlsplit(url)
-    host = parts.netloc.rpartition("@")[2]
-    return f"{parts.scheme}://{host}{parts.path}"
-
-
 def redis_client(url: str) -> redis.Redis:
     """Return a sync Redis client on a lazy pool, replies decoded to str."""
     return redis.Redis.from_url(url, decode_responses=True)

@@ -15,32 +15,28 @@ import { Dropzone } from "@/components/ui/dropzone"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
-import { useCreateProject, useUploadNetwork } from "@/lib/api/queries"
+import { toast, useCreateProject, useUploadNetwork } from "@/lib/api/queries"
+import { networkRefusal } from "@/lib/network-format"
 import { stemOf } from "@/lib/stem"
 import { useAuth } from "@/lib/stores/auth"
 import type { DialogProps } from "@/lib/stores/dialogs"
 
-/** A file or URL's stem, the last path segment stemmed the same way the
- *  backend names a single-file registration's project. `undefined` when
- *  nothing survives (e.g. a URL reduced to nothing but slashes, or one with
- *  an empty path). Parsed with `URL` rather than a hand-rolled split, so a
- *  query string, fragment, or a bare host never falls back into naming the
- *  project. */
-function pickedStem(source: { file: File } | { url: string }): string | undefined {
-  const raw =
-    "file" in source
-      ? source.file.name
-      : (() => {
-          try {
-            const segment = new URL(source.url).pathname.replace(/\/+$/, "").split("/").pop()
-            return segment ? decodeURIComponent(segment) : undefined
-          } catch {
-            // Not a parseable absolute URL (e.g. reduced to nothing but
-            // slashes). No stem to name the project after.
-            return undefined
-          }
-        })()
-  return raw ? stemOf(raw) : undefined
+/** A file's name, or the decoded last segment of a URL's path, `undefined` when there is none. */
+function pickedName(source: { file: File } | { url: string }): string | undefined {
+  if ("file" in source) return source.file.name
+  let segment: string | undefined
+  try {
+    segment = new URL(source.url).pathname.replace(/\/+$/, "").split("/").pop()
+  } catch {
+    return undefined
+  }
+  if (!segment) return undefined
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    // A stray `%` is no escape, and the name still has to be checked.
+    return segment
+  }
 }
 
 /**
@@ -66,11 +62,19 @@ export function UploadNetworkDialog({ request, onOpenChange }: DialogProps<"uplo
    * otherwise the reader would have no way back to what they just imported into.
    */
   const start = (source: { file: File } | { url: string }) => {
+    // The stem names a new project the way the backend names a single-file registration's.
+    const name = pickedName(source)
+    // Before any project is created, so a refused file leaves no empty one behind.
+    const refusal = name && networkRefusal(name)
+    if (refusal) {
+      toast.error(refusal)
+      return
+    }
     void (async () => {
       let targetProjectId = projectId
       if (!targetProjectId) {
         try {
-          const project = await createProject.mutateAsync({ name: pickedStem(source) })
+          const project = await createProject.mutateAsync({ name: name ? stemOf(name) : undefined })
           targetProjectId = project.id
           navigate(`/projects/${project.id}`)
         } catch {
@@ -105,7 +109,8 @@ export function UploadNetworkDialog({ request, onOpenChange }: DialogProps<"uplo
         <form onSubmit={submit} className="flex flex-col gap-4">
           <Field>
             <Dropzone
-              accept=".nc, .h5, .xlsx"
+              accept=".nc"
+              rejection={(picked) => networkRefusal(picked.name)}
               onFiles={(files) => {
                 setFile(files[0] ?? null)
                 setUrl("")

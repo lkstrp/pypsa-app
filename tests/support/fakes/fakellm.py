@@ -470,6 +470,10 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
+            if endpoint is not None and endpoint.stream_error:
+                error = {"error": {"message": endpoint.stream_error}}
+                self.wfile.write(f"data: {json.dumps(error)}\n\n".encode())
+                return
             options = body.get("stream_options") or {}
             include_usage = options.get("include_usage") is True
             for piece in completion_chunks(reply, model, include_usage=include_usage):

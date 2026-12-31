@@ -19,7 +19,7 @@ from knowledge import GENERIC_CONFIG
 from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.schemas.study import Bundle, Verdict
 from pypsa_app.backend.services.projects.project import current_workflow
-from pypsa_app.backend.services.projects.source import ensure_source
+from pypsa_app.backend.services.projects.source import fill_project
 from pypsa_app.backend.services.projects.template import is_unfilled
 from pypsa_app.backend.services.study.bundle import check_bundle
 from pypsa_app.backend.services.study.checks.reference import (
@@ -163,7 +163,11 @@ def _parse(draft: Any) -> tuple[Bundle | None, Verdict]:
 
 
 def gate(db: Session, study: Study, project: Project) -> Gated:
-    """Every check a draft must pass before it can be submitted. Writes nothing."""
+    """Every check a draft must pass before it can be submitted.
+
+    Changes no row of its own, but fills an unfilled project, which commits `db`'s
+    open transaction.
+    """
     bundle, verdict = _parse(study.bundle)
     profile = profile_for_project(project)
     if bundle is None:
@@ -181,8 +185,7 @@ def gate(db: Session, study: Study, project: Project) -> Gated:
         return Gated(bundle, profile, verdict)
 
     if is_unfilled(project):
-        ensure_source(project.id)
-        db.refresh(project)
+        fill_project(db, project)
     model_root = project_dir(project)
     layout = profile.config if profile is not None else GENERIC_CONFIG
     default_cfg = load_default_config(

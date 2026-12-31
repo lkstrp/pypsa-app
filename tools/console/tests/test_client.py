@@ -649,6 +649,15 @@ async def test_stream_session_relogs_in_and_yields_frames() -> None:
     assert _logins(fake) == before + 1
 
 
+async def test_version_keeps_the_model_catalogue_after_an_expired_session() -> None:
+    fake = FakeApp()
+    fake.require_auth = True
+    async with AppClient(_auth_config(), transport=fake.transport) as client:
+        assert (await client.version())["agent_models"] == fake.agent_models
+        fake.expire_session()
+        assert (await client.version())["agent_models"] == fake.agent_models
+
+
 async def test_has_admin_raises_on_a_wrong_password_instead_of_reading_no_admin() -> (
     None
 ):
@@ -872,9 +881,6 @@ async def test_every_public_client_call_logs_in_cold_and_after_an_expired_sessio
     fake.calls.clear()
     async with AppClient(_auth_config(), transport=fake.transport) as client:
         await call(client)
-        if name == "version":
-            assert fake.calls == [("GET", "/api/v1/version/")]
-            return
         assert fake.calls[:2] == [
             ("POST", "/api/v1/auth/setup"),
             ("POST", "/api/v1/auth/login"),

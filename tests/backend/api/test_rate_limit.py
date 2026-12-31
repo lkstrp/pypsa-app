@@ -378,7 +378,7 @@ def test_startup_refuses_an_unreachable_storage(
     with (
         pytest.raises(
             RuntimeError,
-            match=r"^Rate limit storage unreachable at redis://redis:6379/0$",
+            match=r"^Rate limit storage unreachable at redis://:\*\*\*@redis:6379/0$",
         ),
         TestClient(app),
     ):

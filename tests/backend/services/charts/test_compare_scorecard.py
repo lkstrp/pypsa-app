@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
+import pypsa
 import pytest
 
 from pypsa_app.backend.errors import UnprocessableError
@@ -25,8 +26,6 @@ from tests.recordstats.sector_networks import sector_network
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
-
-    import pypsa
 
     from tests.recordstats.fixtures import FixtureStore
 
@@ -212,3 +211,73 @@ def test_a_same_carrier_link_is_no_production(tmp_path: Path) -> None:
     assert share["value"].iloc[0] == pytest.approx(expected)
     hydrogen = out[out["indicator"] == "Hydrogen production"]
     assert hydrogen["value"].iloc[0] == pytest.approx(h2.drop("H2 pipeline").sum())
+
+
+def _with_reservoir(inflow: float | list[float], path: Path) -> Path:
+    """10 MW wind, 80 MW reservoir hydro and 10 MW gas on average, plus cycling storage.
+
+    The load alternates around that mean, so the storage without inflow has to cycle.
+    """
+    n = pypsa.Network()
+    n.set_snapshots(pd.date_range("2030-01-01", periods=4, freq="h"))
+    n.add("Carrier", ["AC", "wind", "hydro", "PHS", "battery"])
+    n.add("Carrier", "gas", co2_emissions=0.2)
+    n.add("Bus", "bus", carrier="AC")
+    n.add("Load", "load", bus="bus", p_set=[90.0, 110.0, 90.0, 110.0])
+    n.add("Generator", "wind", bus="bus", carrier="wind", p_nom=20, p_max_pu=[0.5] * 4)
+    n.add("Generator", "gas", bus="bus", carrier="gas", p_nom=10, marginal_cost=50)
+    n.add(
+        "StorageUnit",
+        "reservoir",
+        bus="bus",
+        carrier="hydro",
+        p_nom=80,
+        max_hours=6,
+        p_min_pu=0,
+        inflow=inflow,
+    )
+    for name in ("PHS", "battery"):
+        n.add("StorageUnit", name, bus="bus", carrier=name, p_nom=5, max_hours=6)
+    write_network_record(solved(n), path)
+    return path
+
+
+@pytest.mark.parametrize(
+    "inflow",
+    [80.0, [80.0] * 4, [90.0, 70.0, 90.0, 70.0]],
+    ids=["scalar", "constant-series", "varying-series"],
+)
+def test_reservoir_hydro_counts_as_renewable(
+    inflow: float | list[float], tmp_path: Path
+) -> None:
+    records = [_with_reservoir(inflow, tmp_path / name) for name in ("a", "b")]
+    out = frame(scorecard(["a", "b"], records))
+    share = out[out["indicator"] == "Renewable share of electricity"]
+    assert share["value"].tolist() == pytest.approx([90.0, 90.0])
+
+
+def test_a_pumping_reservoir_counts_its_net_output(tmp_path: Path) -> None:
+    """The reservoir stores the 5 MWh wind surplus of the first hour."""
+    n = pypsa.Network()
+    n.set_snapshots(pd.date_range("2030-01-01", periods=4, freq="h"))
+    n.add("Carrier", ["AC", "wind", "hydro"])
+    n.add("Carrier", "gas", co2_emissions=0.2)
+    n.add("Bus", "bus", carrier="AC")
+    n.add("Load", "load", bus="bus", p_set=[90.0, 110.0, 90.0, 110.0])
+    wind = [0.95, 0.1, 0.1, 0.1]
+    n.add("Generator", "wind", bus="bus", carrier="wind", p_nom=100, p_max_pu=wind)
+    n.add("Generator", "gas", bus="bus", carrier="gas", p_nom=100, marginal_cost=50)
+    n.add(
+        "StorageUnit",
+        "reservoir",
+        bus="bus",
+        carrier="hydro",
+        p_nom=80,
+        max_hours=6,
+        inflow=40.0,
+    )
+    write_network_record(solved(n), tmp_path / "a")
+    out = frame(scorecard(["a", "b"], [tmp_path / "a"] * 2))
+    share = out[out["indicator"] == "Renewable share of electricity"]
+    # 125 MWh wind and 160 MWh inflow of a 400 MWh load
+    assert share["value"].tolist() == pytest.approx([71.25, 71.25])

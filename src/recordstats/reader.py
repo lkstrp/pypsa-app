@@ -452,6 +452,19 @@ class RecordReader:
         )
         return frozenset(found["name"].astype(str))
 
+    def positive_members(self, component: str, attribute: str) -> frozenset[str]:
+        """Return the `component` names with a positive value of an input `attribute`.
+
+        A value counts with or without a snapshot. A name shared across components
+        also matches on another component's value, as in `varying_members`.
+        """
+        members = self.static_view(component)
+        found = self.query(
+            f"SELECT DISTINCT name FROM {self.attribute_view(attribute)} "  # noqa: S608
+            f"WHERE value > 0 AND name IN (SELECT name FROM {members})"
+        )
+        return frozenset(found["name"].astype(str))
+
     def relation(self, component: str) -> nw.LazyFrame[Any]:
         """`component`'s static frame as a lazy frame over the cursor, `name` first.
 

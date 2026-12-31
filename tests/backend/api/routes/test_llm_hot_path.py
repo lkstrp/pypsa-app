@@ -15,7 +15,7 @@ from pypsa_app.backend.services.assistant.turn_input import build_turn_input
 from pypsa_app.backend.settings import API_V1_PREFIX
 from tests.support.agent import capture_opened_turns, networks_payload, seed_turn
 from tests.support.agent_llm import forbid_http, seed_agent_models
-from tests.support.users import add_project, admin_user
+from tests.support.users import add_project, admin_user, authenticate_as
 
 AGENT_PREFIX = f"{API_V1_PREFIX}/agent"
 VERSION_PATH = f"{API_V1_PREFIX}/version"
@@ -46,11 +46,12 @@ def client(app: FastAPI) -> TestClient:
 
 
 def test_the_hot_path_runs_off_rows_with_http_forbidden(
-    client: TestClient, db: Session, monkeypatch: pytest.MonkeyPatch
+    app: FastAPI, client: TestClient, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seed_agent_models(db, "m1", "m2")
     opened = capture_opened_turns(monkeypatch)
     project = add_project(db, admin_user(db))
+    authenticate_as(app, admin_user(db))
 
     version = client.get(VERSION_PATH).json()
     assert version["agent"] == "ready"

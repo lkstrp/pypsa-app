@@ -45,6 +45,7 @@ from runner.plugin.snakemake_storage_plugin_pypsa_app.remote import (
 )
 from tests.support.fakes.rate_limited import rate_limited
 from tests.support.fakes.storeapi import FakeStoreApi
+from tests.support.presigned import FAILURES, assert_unsigned, failing_url
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -788,3 +789,15 @@ def test_a_parts_request_outlasts_the_retries_of_other_calls(
     client._upload_parts(_digest(b"ab"), 2, blob, 2)
 
     assert len(calls) == 22
+
+
+@pytest.mark.parametrize("failure", FAILURES)
+def test_an_error_about_a_presigned_url_leaves_out_its_query(
+    monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    url, signature = failing_url(failure, monkeypatch)
+
+    with pytest.raises(Unreachable) as error:
+        StoreClient("127.0.0.1:1", None)._put(url, _digest(b"x"), 1, b"x")
+
+    assert_unsigned(error.value, signature)

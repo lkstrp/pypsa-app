@@ -1,13 +1,22 @@
 """Model construction from per-turn config."""
 
 import asyncio
+import json
+import traceback
+from uuid import uuid4
 
 import httpx
+import openai
 import pytest
+from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError
+from pydantic_ai.messages import ModelRequest, UserPromptPart
+from pydantic_ai.models import ModelRequestParameters
 
 from pypsa_app.backend.agent import model as agent_model
 from pypsa_app.backend.agent.model import LLM_REQUEST_TIMEOUT, build_model
 from pypsa_app.backend.schemas.turn import ModelConfig
+from tests.support.agent import make_turn
+from tests.support.fakes.fakellm_endpoint import FakeEndpoint
 
 
 @pytest.mark.parametrize(
@@ -59,3 +68,74 @@ async def test_a_new_event_loop_gets_its_own_client() -> None:
 
 async def _client_of_a_fresh_loop() -> httpx.AsyncClient:
     return agent_model._http_client()
+
+
+async def _ask(config: ModelConfig, *, stream: bool) -> None:
+    model = build_model(config)
+    messages = [ModelRequest(parts=[UserPromptPart(content="hi")])]
+    if not stream:
+        await model.request(messages, None, ModelRequestParameters())
+        return
+    async with model.request_stream(messages, None, ModelRequestParameters()) as reply:
+        async for _ in reply:
+            pass
+
+
+def _keyed_config(endpoint: FakeEndpoint, key: str) -> ModelConfig:
+    return ModelConfig(model="llama3", api_key=key, base_url=endpoint.url)
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["plain", "streaming"])
+async def test_a_refusal_that_echoes_the_key_is_masked(
+    fakellm_endpoint: FakeEndpoint, *, stream: bool
+) -> None:
+    key = uuid4().hex
+    fakellm_endpoint.probe_status = 401
+    fakellm_endpoint.probes["llama3"] = json.dumps(
+        {"error": {"message": f"Bad key {key}", "seen": [{key: f"Bearer {key}"}]}}
+    )
+
+    with pytest.raises(ModelHTTPError) as caught:
+        await _ask(_keyed_config(fakellm_endpoint, key), stream=stream)
+
+    error = caught.value
+    assert error.status_code == 401
+    assert error.headers
+    assert error.body == {"message": "Bad key ***", "seen": [{"***": "Bearer ***"}]}
+    assert key not in str(error)
+    assert key not in "".join(traceback.format_exception(error))
+
+
+async def test_an_error_read_from_the_stream_is_masked(
+    fakellm_endpoint: FakeEndpoint,
+) -> None:
+    key = uuid4().hex
+    fakellm_endpoint.stream_error = f"Key {key} has no quota"
+
+    with pytest.raises(ModelAPIError) as caught:
+        await _ask(_keyed_config(fakellm_endpoint, key), stream=True)
+
+    assert caught.value.message == "Key *** has no quota"
+    assert key not in "".join(traceback.format_exception(caught.value))
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["plain", "streaming"])
+async def test_an_error_without_the_key_is_the_original_one(
+    fakellm_endpoint: FakeEndpoint, *, stream: bool
+) -> None:
+    fakellm_endpoint.probe_status = 401
+    fakellm_endpoint.probes["llama3"] = json.dumps({"error": {"message": "no"}})
+
+    with pytest.raises(ModelHTTPError) as caught:
+        await _ask(_keyed_config(fakellm_endpoint, uuid4().hex), stream=stream)
+
+    assert isinstance(caught.value.__cause__, openai.APIStatusError)
+
+
+def test_the_repr_of_a_config_and_of_a_turn_lacks_the_key() -> None:
+    key = uuid4().hex
+    config = ModelConfig(model="llama3", api_key=key, base_url="http://llm")
+
+    for held in (config, make_turn(model=config)):
+        assert key not in repr(held)
+        assert key not in str(held)

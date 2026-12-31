@@ -40,7 +40,7 @@ def test_check_database_is_healthy_against_sqlite() -> None:
 
 
 @pytest.mark.usefixtures("_isolated_database")
-async def test_database_probe_reports_the_error_text(
+async def test_database_probe_answers_a_fixed_text(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def _raise_new_session() -> Any:
@@ -51,8 +51,7 @@ async def test_database_probe_reports_the_error_text(
     check = await DatabaseProbe().check()
 
     assert DatabaseProbe.name == "database"
-    assert check["status"] == "unhealthy"
-    assert "connection refused" in check["detail"]
+    assert check == {"status": "unhealthy", "detail": "database unreachable"}
 
 
 @pytest.mark.usefixtures("_isolated_database")

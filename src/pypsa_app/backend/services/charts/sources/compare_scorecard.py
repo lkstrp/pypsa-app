@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import Path
 
-__all__ = ["INDICATORS", "renewable_carriers", "scorecard"]
+__all__ = ["INDICATORS", "inflow_carriers", "renewable_carriers", "scorecard"]
 
 NONE_LEFT: Final = "no indicator measures two or more members"
 _DISPATCH: Final = ("Generator", "Link")
@@ -55,6 +55,18 @@ def renewable_carriers(record: Path, emission_factors: dict[str, float]) -> set[
         str(carrier)
         for name, carrier in zip(generators["name"], generators["carrier"], strict=True)
         if str(name) in names and str(carrier) not in emission_factors
+    }
+
+
+def inflow_carriers(record: Path) -> set[str]:
+    """Return storage unit carriers with a member that has natural inflow."""
+    with open_record(record) as reader:
+        units = reader.static("StorageUnit", ["carrier"])
+        names = reader.positive_members("StorageUnit", "inflow")
+    return {
+        str(carrier)
+        for name, carrier in zip(units["name"], units["carrier"], strict=True)
+        if str(name) in names
     }
 
 
@@ -112,18 +124,32 @@ def _produced(member: Member, bus_carrier: str | list[str]) -> Measured:
 
 
 def _renewable_share(member: Member) -> _Reading:
+    """Storage units count with their net output when their carrier has inflow.
+
+    Electricity they only store and return was already counted.
+    """
     if "Generator" not in member.profile.components:
         return _Reading(None)
     bus = _electricity(member)
     if bus is None:
         return _Reading(None)
     rows = _produced(member, bus).rows
+    factors = member.profile.emission_factors
+    green = renewable_carriers(member.record, factors)
     total = rows[VALUE].sum()
-    if rows.empty or total <= 0:
+    renewable = rows.loc[rows["carrier"].isin(green), VALUE].sum()
+    if "StorageUnit" in member.profile.components:
+        fed = inflow_carriers(member.record)
+        stored = measure(
+            member, "energy_balance", bus_carrier=bus, components=["StorageUnit"]
+        ).rows
+        # a carrier that draws more than it returns produced nothing
+        stored = stored[stored["carrier"].isin(fed) & (stored[VALUE] > 0)]
+        total += stored[VALUE].sum()
+        renewable += stored.loc[~stored["carrier"].isin(factors), VALUE].sum()
+    if total <= 0:
         return _Reading(None)
-    green = renewable_carriers(member.record, member.profile.emission_factors)
-    share = rows.loc[rows["carrier"].isin(green), VALUE].sum() / total * 100
-    return _Reading(float(share), "%")
+    return _Reading(float(renewable / total * 100), "%")
 
 
 def _new_capacity(member: Member) -> _Reading:

@@ -5,7 +5,7 @@ import json
 import logging
 import threading
 from concurrent.futures import Future
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
 
@@ -13,6 +13,7 @@ import httpx
 
 from pypsa_app.backend.models import utcnow
 from pypsa_app.backend.schemas.settings import AgentConnectionTestResult
+from pypsa_app.redaction import mask_key
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +29,7 @@ FetchedModel = tuple[str, int | None]
 @dataclass(frozen=True)
 class Connection:
     base_url: str
-    api_key: str | None
+    api_key: str | None = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -54,15 +55,12 @@ def refusal_text(raw: str) -> str:
     return raw.strip()
 
 
-def _reply_text(resp: httpx.Response, body: bytes) -> str:
-    return body.decode(resp.encoding or "utf-8", errors="replace")
-
-
-def _redact(message: str | None, api_key: str | None) -> str | None:
-    """Hide the key a provider may echo back in its refusal body."""
-    if message is None or not api_key:
-        return message
-    return message.replace(api_key, "***")
+def _refusal_reply(resp: httpx.Response, body: bytes, api_key: str | None) -> str:
+    """Return what a refusing provider said, its echo of the key masked."""
+    raw = body.decode(resp.encoding or "utf-8", errors="replace")
+    # Mask before the cut, which can leave part of a key that no longer matches.
+    text = mask_key(refusal_text(raw), api_key)[:PROBE_MESSAGE_LIMIT]
+    return text or f"HTTP {resp.status_code}"
 
 
 async def _read_reply(
@@ -128,9 +126,8 @@ def list_endpoint_models(
             return None, "The model list reply is over 1 MiB", None
         if not resp.is_success:
             logger.warning("Could not list models from %s: %s", url, resp.status_code)
-            code = resp.status_code
-            text = refusal_text(_reply_text(resp, body))[:PROBE_MESSAGE_LIMIT]
-            return None, text or f"HTTP {code}", code
+            said = _refusal_reply(resp, body, connection.api_key)
+            return None, said, resp.status_code
         data = json.loads(body).get("data", [])
         models: list[FetchedModel] = []
         for entry in data:
@@ -177,8 +174,7 @@ def probe_model(
         elif ok:
             message = None
         else:
-            text = refusal_text(_reply_text(resp, body))[:PROBE_MESSAGE_LIMIT]
-            message = text or f"HTTP {status}"
+            message = _refusal_reply(resp, body, connection.api_key)
     except Exception as exc:
         logger.warning("Could not probe model %s at %s", model_id, url, exc_info=True)
         message = f"Could not reach the endpoint: {type(exc).__name__}"
@@ -189,7 +185,6 @@ def connection_test_result(
     fetched: list[FetchedModel] | None,
     label: str | None,
     status: int | None,
-    api_key: str | None,
 ) -> AgentConnectionTestResult:
     """Return the test-button outcome for one `list_endpoint_models` result."""
     if fetched is not None:
@@ -203,7 +198,7 @@ def connection_test_result(
         outcome=outcome,
         model_count=None,
         status_code=status,
-        message=_redact(label, api_key),
+        message=label,
     )
 
 
@@ -213,4 +208,4 @@ def test_connection(connection: Connection) -> AgentConnectionTestResult:
     `ok` means reachable, not that the key was accepted.
     """
     fetched, label, status = list_endpoint_models(connection)
-    return connection_test_result(fetched, label, status, connection.api_key)
+    return connection_test_result(fetched, label, status)

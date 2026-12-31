@@ -90,9 +90,9 @@ async def _guarded(probe: Probe) -> Check:
         return await asyncio.wait_for(probe.check(), PROBE_TIMEOUT)
     except TimeoutError:
         return unhealthy(f"no answer within {PROBE_TIMEOUT:.0f}s")
-    except Exception as exc:
-        logger.debug("Health probe %s failed", probe.name, exc_info=True)
-        return unhealthy(str(exc))
+    except Exception:
+        logger.warning("Health probe %s failed", probe.name, exc_info=True)
+        return unhealthy("check failed")
 
 
 async def check_health(

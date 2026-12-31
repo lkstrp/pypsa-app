@@ -48,6 +48,23 @@ def test_local_mode_resolves_the_env_key_and_a_save_is_refused(db: Session) -> N
     assert connection.api_key == "sk-env"
 
 
+@pytest.mark.parametrize(
+    ("settings_overrides", "expected"),
+    [
+        ({"mode": "server", "agent": {"llm_api_key": " sk-env\t\n"}}, "sk-env"),
+        ({"mode": "server", "agent": {"llm_api_key": " \n"}}, None),
+    ],
+    ids=["padded", "blank"],
+)
+def test_the_env_key_resolves_without_surrounding_whitespace(
+    db: Session, expected: str | None
+) -> None:
+    connection = resolve_connection(db)
+
+    assert (connection and connection.api_key) == expected
+    assert connection_settings(db)[1] is (expected is not None)
+
+
 def test_save_and_resolve_round_trip_with_the_key_masked(db: Session) -> None:
     save_connection(
         db, {"base_url": "http://host/v1", "api_key": "sk-secret"}, actor="test"

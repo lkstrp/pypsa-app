@@ -43,8 +43,8 @@ from pypsa_app.backend.workdir.paths import (
     write_project_identity,
 )
 from pypsa_app.backend.workdir.record import (
-    ACCEPTED_SOURCE_SUFFIXES,
     SUPPORTED_SOURCE_SUFFIXES,
+    source_refusal,
 )
 from pypsa_app.backend.workflows.selection import model_for_repo_url
 
@@ -297,8 +297,7 @@ def _validate_path(path: Path) -> None:
     except DomainError as exc:
         raise UnprocessableError(exc.detail) from exc
     if path.suffix.lower() not in SUPPORTED_SOURCE_SUFFIXES:
-        msg = f"only {ACCEPTED_SOURCE_SUFFIXES} files can be opened"
-        raise UnprocessableError(msg)
+        raise UnprocessableError(source_refusal(path.name))
     if not path.is_file():
         msg = f"File not found: {path}"
         raise NotFoundError(msg)

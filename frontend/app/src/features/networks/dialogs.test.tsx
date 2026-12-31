@@ -49,6 +49,22 @@ const setup = (auth?: RenderAppOptions["auth"]) => {
 const importButton = () => screen.getByRole("button", { name: "Import network" })
 const fileInput = () => document.querySelector<HTMLInputElement>('input[type="file"]')!
 
+const errors = () =>
+  toasts()
+    .filter((t) => t.kind === "error")
+    .map((t) => t.message)
+
+const REFUSED = [
+  [
+    "grid.h5",
+    'HDF5 networks are not read, only .nc networks are accepted. Convert it with: pypsa.Network("grid.h5").export_to_netcdf("grid.nc")',
+  ],
+  [
+    "grid.xlsx",
+    'Excel networks are not read, only .nc networks are accepted. Convert it with: pypsa.Network("grid.xlsx").export_to_netcdf("grid.nc")',
+  ],
+]
+
 function LocationProbe() {
   const { pathname } = useLocation()
   return <div data-testid="location">{pathname}</div>
@@ -73,29 +89,26 @@ const stemProject = (name: string) =>
   }) satisfies components["schemas"]["ProjectResponse"]
 
 describe("UploadNetworkDialog", () => {
-  it.each(["grid.nc", "grid.h5", "grid.xlsx"])(
-    "closes as soon as a URL import of %s starts, rather than waiting it out",
-    async (name) => {
-      const { onOpenChange } = setup()
-      const url = `https://example.org/${name}`
-      await userEvent.type(screen.getByLabelText(/url to network file/i), url)
-      await userEvent.click(importButton())
+  it("closes as soon as a URL import starts, rather than waiting it out", async () => {
+    const { onOpenChange } = setup()
+    const url = "https://example.org/grid.nc"
+    await userEvent.type(screen.getByLabelText(/url to network file/i), url)
+    await userEvent.click(importButton())
 
-      // Asserted without waiting: the close must not depend on the import finishing.
-      expect(onOpenChange).toHaveBeenCalledWith(false)
-      await waitFor(() =>
-        expect(
-          apiRequests(http).some(
-            (r) => r.method === "POST" && r.path === "/api/v1/projects/p1/networks/upload-url",
-          ),
-        ).toBe(true),
-      )
-      const post = apiRequests(http).find(
-        (r) => r.method === "POST" && r.path === "/api/v1/projects/p1/networks/upload-url",
-      )
-      expect(post?.body).toEqual({ url })
-    },
-  )
+    // No waitFor, since the close must not depend on the import finishing.
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    await waitFor(() =>
+      expect(
+        apiRequests(http).some(
+          (r) => r.method === "POST" && r.path === "/api/v1/projects/p1/networks/upload-url",
+        ),
+      ).toBe(true),
+    )
+    const post = apiRequests(http).find(
+      (r) => r.method === "POST" && r.path === "/api/v1/projects/p1/networks/upload-url",
+    )
+    expect(post?.body).toEqual({ url })
+  })
 
   it("sends a .nc file upload and closes at once", async () => {
     const { onOpenChange } = setup()
@@ -106,7 +119,7 @@ describe("UploadNetworkDialog", () => {
     await userEvent.click(importButton())
 
     expect(onOpenChange).toHaveBeenCalledWith(false)
-    // Method and path only: the fetch stub cannot read a FormData body.
+    // Method and path only, since the fetch stub cannot read a FormData body.
     await waitFor(() =>
       expect(
         apiRequests(http).some(
@@ -117,12 +130,13 @@ describe("UploadNetworkDialog", () => {
     await waitFor(() => expect(toasts().map((t) => t.message)).toContain("Import started"))
   })
 
-  it.each(["grid.h5", "grid.xlsx"])("also accepts a %s upload", async (name) => {
+  it("also accepts an upper-case .NC upload", async () => {
     const { onOpenChange } = setup()
-    const file = new File(["data"], name, { type: "application/octet-stream" })
+    const file = new File(["netcdf"], "BASE.NC", { type: "application/x-netcdf" })
     fireEvent.change(fileInput(), { target: { files: [file] } })
 
     await waitFor(() => expect(importButton()).toBeEnabled())
+    expect(toasts()).toEqual([])
     await userEvent.click(importButton())
 
     expect(onOpenChange).toHaveBeenCalledWith(false)
@@ -135,22 +149,44 @@ describe("UploadNetworkDialog", () => {
     )
   })
 
-  it("accepts an upload whose extension is uppercase", async () => {
-    const { onOpenChange } = setup()
-    const file = new File(["netcdf"], "BASE.NC", { type: "application/x-netcdf" })
+  it.each(REFUSED)("refuses a picked %s with the conversion line", async (name, refusal) => {
+    setup()
+    const file = new File(["data"], name, { type: "application/octet-stream" })
     fireEvent.change(fileInput(), { target: { files: [file] } })
 
-    await waitFor(() => expect(importButton()).toBeEnabled())
+    await waitFor(() => expect(errors()).toEqual([refusal]))
+    expect(importButton()).toBeDisabled()
+    expect(apiRequests(http).some((r) => r.method === "POST")).toBe(false)
+  })
+
+  it.each(REFUSED)("refuses a URL to %s and sends nothing", async (name, refusal) => {
+    const { onOpenChange } = setup()
+    await userEvent.type(
+      screen.getByLabelText(/url to network file/i),
+      `https://example.org/data/${name}?token=a.nc`,
+    )
     await userEvent.click(importButton())
 
-    expect(onOpenChange).toHaveBeenCalledWith(false)
-    await waitFor(() =>
-      expect(
-        apiRequests(http).some(
-          (r) => r.method === "POST" && r.path === "/api/v1/projects/p1/networks/upload",
-        ),
-      ).toBe(true),
+    expect(errors()).toEqual([refusal])
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(apiRequests(http).some((r) => r.method === "POST")).toBe(false)
+  })
+
+  it.each(REFUSED)("refuses %s when the dialog was opened with it", async (name, refusal) => {
+    const onOpenChange = vi.fn()
+    renderApp(
+      <UploadNetworkDialog
+        request={{ kind: "upload-network", file: new File(["data"], name) }}
+        onOpenChange={onOpenChange}
+      />,
+      { stub: http },
     )
+    await userEvent.click(importButton())
+
+    expect(errors()).toEqual([refusal])
+    expect(onOpenChange).not.toHaveBeenCalled()
+    // A refused file must not leave a new project behind.
+    expect(apiRequests(http).some((r) => r.method === "POST")).toBe(false)
   })
 
   it("rejects an unsupported file with a toast and never uploads it", async () => {
@@ -158,7 +194,7 @@ describe("UploadNetworkDialog", () => {
     const file = new File(["plain"], "notes.txt", { type: "text/plain" })
     fireEvent.change(fileInput(), { target: { files: [file] } })
 
-    await waitFor(() => expect(toasts().filter((t) => t.kind === "error")).toHaveLength(1))
+    await waitFor(() => expect(errors()).toEqual(["File type not accepted"]))
     expect(importButton()).toBeDisabled()
     expect(apiRequests(http).some((r) => r.method === "POST")).toBe(false)
     expect(onOpenChange).not.toHaveBeenCalled()
@@ -241,6 +277,32 @@ describe("UploadNetworkDialog with no project", () => {
       (r) => r.method === "POST" && r.path === "/api/v1/projects/p9/networks/upload",
     )
     expect(importIdx).toBeGreaterThan(projectIdx)
+  })
+
+  it.each(REFUSED)("creates no project for a URL to %s", async (name, refusal) => {
+    setupNoProject()
+    await userEvent.type(
+      screen.getByLabelText(/url to network file/i),
+      `https://example.org/${name}`,
+    )
+    await userEvent.click(importButton())
+
+    expect(errors()).toEqual([refusal])
+    expect(apiRequests(http).some((r) => r.method === "POST")).toBe(false)
+  })
+
+  it("creates no project for a refused URL with a stray % in its name", async () => {
+    setupNoProject()
+    await userEvent.type(
+      screen.getByLabelText(/url to network file/i),
+      "https://example.org/load_100%.h5",
+    )
+    await userEvent.click(importButton())
+
+    expect(errors()).toEqual([
+      'HDF5 networks are not read, only .nc networks are accepted. Convert it with: pypsa.Network("load_100%.h5").export_to_netcdf("load_100%.nc")',
+    ])
+    expect(apiRequests(http)).toEqual([])
   })
 
   it("names the project after a URL's decoded last segment stem, dropping the extension", async () => {

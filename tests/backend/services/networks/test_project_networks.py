@@ -51,6 +51,7 @@ from tests.support.networks import (
     listing,
     settled,
     sited_network,
+    skip_unless_case_sensitive,
     unconvertible_network,
 )
 from tests.support.record_copies import add_record_copy, copy_record, template
@@ -227,14 +228,17 @@ def test_a_failed_conversion_is_not_retried_until_the_file_changes(
 
 def test_two_sources_for_one_record_list_one_as_failed(env) -> None:
     app, project, root = env
+    skip_unless_case_sensitive(root)
     n = tiny()
     write_nc(n, root / "net.nc")
-    n.export_to_hdf5(root / "net.h5")
+    write_nc(n, root / "net.NC")
     client = TestClient(app)
 
     settled(client, project.id, "net.record", "ready")
 
-    conflict = listing(client, project.id)["net.h5"]
+    # net.NC sorts first, so it is the one converted.
+    assert read_stamp(root / "net.record").source_path == "net.NC"
+    conflict = listing(client, project.id)["net.nc"]
     assert conflict["state"] == "failed"
     assert conflict["error"] == "another network file already converts to net.record"
 
