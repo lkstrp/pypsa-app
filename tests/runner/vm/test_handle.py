@@ -123,7 +123,7 @@ async def test_destroy_logs_a_shadow_root_removal_failure_and_does_not_retry(
     assert record.vm == "call-a"
 
 
-async def test_a_looked_up_vm_refuses_exec_shell_fs_and_detach(
+async def test_a_looked_up_vm_refuses_exec_shell_and_detach(
     host: VmHost, fake_sdk: FakeSandboxSDK
 ) -> None:
     await fake_sdk.create("run-x", labels={LABEL_KIND: KIND_RUN}, workdir="/w")
@@ -134,8 +134,6 @@ async def test_a_looked_up_vm_refuses_exec_shell_fs_and_detach(
         await vm.exec_stream("true", [], cwd="/w", timeout=1)
     with pytest.raises(TypeError, match="looked up"):
         await vm.shell("true", cwd="/w", timeout=1)
-    with pytest.raises(TypeError, match="looked up"):
-        await vm.write_text("/w/a", "x")
     with pytest.raises(TypeError, match="looked up"):
         await vm.detach()
 
@@ -266,28 +264,10 @@ async def test_exec_stream_returns_a_vm_exec_over_the_handles_events(
     )
 
 
-async def test_shell_mkdir_and_write_text_reach_the_guest(
-    host: VmHost, fake_sdk: FakeSandboxSDK
-) -> None:
+async def test_shell_reaches_the_guest(host: VmHost, fake_sdk: FakeSandboxSDK) -> None:
     vm = await _create(host)
 
     await vm.shell("true", cwd="/work", timeout=30)
-    await vm.mkdir("/work/sub")
-    await vm.write_text("/work/sub/a.txt", "text")
 
     handle = fake_sdk.handles["call-a"]
     assert handle.shell_calls == [{"command": "true", "cwd": "/work", "timeout": 30}]
-    assert handle.log == [
-        ("mkdir", "/work/sub"),
-        ("write", "/work/sub/a.txt", b"text"),
-    ]
-
-
-async def test_a_refused_write_raises_the_sdk_error(
-    host: VmHost, fake_sdk: FakeSandboxSDK
-) -> None:
-    fake_sdk.fail_writes = True
-    vm = await _create(host)
-
-    with pytest.raises(MicrosandboxError, match="refused"):
-        await vm.write_text("/work/a.txt", "text")

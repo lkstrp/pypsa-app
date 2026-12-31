@@ -1,8 +1,8 @@
 """The one fake microsandbox SDK for the `runner._vm` suites.
 
-`FakeSandbox` stands in for the SDK's `Sandbox`, with exec, fs and detach but
-no `status` or `config()`. `FakeSandboxHandle` stands in for its `SandboxHandle`,
-with `status` and `config()` but no exec, fs or detach. Both are views of one VM
+`FakeSandbox` stands in for the SDK's `Sandbox`, with exec and detach but no
+`status` or `config()`. `FakeSandboxHandle` stands in for its `SandboxHandle`,
+with `status` and `config()` but no exec or detach. Both are views of one VM
 state held on the `FakeSandbox`. `test_fake_fidelity.py` holds the fake to the
 real SDK. `install_fake_sdk` binds the fakes to the names `runner._vm` imports
 from `microsandbox`, real SDK types staying real.
@@ -63,27 +63,6 @@ class FakeExecHandle:
         self.kill_calls += 1
 
 
-class FakeGuestFs:
-    """Stand-in for `Sandbox.fs`, journaling into the handle's `log`."""
-
-    def __init__(self, handle: FakeSandbox) -> None:
-        self._handle = handle
-        self.files: dict[str, bytes] = {}
-
-    async def write(self, path: str, data: bytes) -> None:
-        self._handle.log.append(("write", path, data))
-        if self._handle.fail_writes:
-            msg = f"write refused: {path}"
-            raise MicrosandboxError(msg)
-        self.files[path] = data
-
-    async def mkdir(self, path: str) -> None:
-        self._handle.log.append(("mkdir", path))
-        if self._handle.fail_writes:
-            msg = f"mkdir refused: {path}"
-            raise MicrosandboxError(msg)
-
-
 def _simulate(handle: FakeSandbox, cmd: str, args: list[str]) -> list[FakeExecEvent]:
     """The events of the few commands the fidelity suite runs, a missing binary ending in `FAILED`."""
     events: list[FakeExecEvent] = []
@@ -91,7 +70,10 @@ def _simulate(handle: FakeSandbox, cmd: str, args: list[str]) -> list[FakeExecEv
         code = 0
         for raw in args[1].split(";"):
             part = raw.strip()
-            if part.startswith("echo "):
+            text, redirect, path = part.partition(" > ")
+            if text.startswith("echo ") and redirect:
+                handle.files[path] = f"{text.removeprefix('echo ')}\n".encode()
+            elif part.startswith("echo "):
                 body = part.removeprefix("echo ")
                 kind = (
                     ExecEventType.STDERR
@@ -100,6 +82,8 @@ def _simulate(handle: FakeSandbox, cmd: str, args: list[str]) -> list[FakeExecEv
                 )
                 text = body.removesuffix(" 1>&2")
                 events.append(FakeExecEvent(kind, data=f"{text}\n".encode()))
+            elif part.startswith("mkdir "):
+                code = 0
             elif part.startswith("exit "):
                 code = int(part.removeprefix("exit "))
                 break
@@ -107,7 +91,7 @@ def _simulate(handle: FakeSandbox, cmd: str, args: list[str]) -> list[FakeExecEv
     elif cmd in ("cat", "/bin/cat"):
         code = 0
         for path in args:
-            data = handle.fs.files.get(path)
+            data = handle.files.get(path)
             if data is None:
                 events.append(
                     FakeExecEvent(ExecEventType.STDERR, data=b"cat: no such file\n")
@@ -140,9 +124,7 @@ class FakeSandbox:
         self.vm_status = status
         self.vm_labels = dict(labels) if labels else {}
         self.vm_workdir = workdir
-        self.fail_writes = parent.fail_writes
-        self.fs = FakeGuestFs(self)
-        self.log: list[tuple[Any, ...]] = []
+        self.files: dict[str, bytes] = {}
         self.exec_calls: list[dict[str, Any]] = []
         self.exec_handles: list[FakeExecHandle] = []
         self.shell_calls: list[dict[str, Any]] = []
@@ -303,7 +285,6 @@ class FakeSandboxSDK:
         # None simulates the commands `_simulate` knows, a list answers every exec_stream.
         self.exec_events: list[FakeExecEvent] | None = None
         self.exec_error: BaseException | None = None
-        self.fail_writes = False
         self.shell_error: BaseException | None = None
         self.detach_error: BaseException | None = None
         self.page_size = page_size

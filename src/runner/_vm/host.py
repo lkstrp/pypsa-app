@@ -129,7 +129,6 @@ async def _create_sandbox(  # noqa: PLR0913 one call fanning out every Sandbox.c
     max_duration: float | None,
     detached: bool,
     labels: dict[str, str] | None,
-    idle_timeout: float | None,
 ) -> Sandbox:
     return await Sandbox.create(
         name,
@@ -146,7 +145,6 @@ async def _create_sandbox(  # noqa: PLR0913 one call fanning out every Sandbox.c
         detached=detached,
         labels=labels,
         max_duration=max_duration,
-        idle_timeout=idle_timeout,
         pull_policy=spec.image.pull_policy,
     )
 
@@ -323,7 +321,6 @@ class VmHost:
         detached: bool,
         labels: dict[str, str],
         max_duration: float | None,
-        idle_timeout: float | None = None,
         shadow_root: Path | None = None,
         busy: type[Exception],
         wait: float,
@@ -351,7 +348,6 @@ class VmHost:
                 max_duration=max_duration,
                 detached=detached,
                 labels=labels,
-                idle_timeout=idle_timeout,
             )
         except BaseException:
             if reserved:

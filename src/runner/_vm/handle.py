@@ -3,7 +3,7 @@
 A created `Vm` owns its `VmCap` slot and shadow scratch root, released by
 `destroy` (the slot also by `detach`). A `Vm` from `VmHost.get` or
 `VmHost.attached` holds neither and cannot exec, since the SDK's
-`SandboxHandle` has no exec, fs or detach.
+`SandboxHandle` has no exec or detach.
 """
 
 from __future__ import annotations
@@ -110,7 +110,7 @@ class Vm:
         if not self._created:
             msg = (
                 f"VM {self.name!r} was looked up, not created by this host: "
-                "the SDK's SandboxHandle has no exec, shell, fs or detach"
+                "the SDK's SandboxHandle has no exec, shell or detach"
             )
             raise TypeError(msg)
         return cast("Sandbox", self._handle)
@@ -141,14 +141,6 @@ class Vm:
     ) -> None:
         """Run `script` in the guest shell to completion."""
         await self._sandbox().shell(script, cwd=cwd, timeout=timeout)
-
-    async def write_text(self, path: str, text: str) -> None:
-        """Write `text` to `path` through the guest filesystem."""
-        await self._sandbox().fs.write(path, text.encode())
-
-    async def mkdir(self, path: str) -> None:
-        """Create the guest directory `path`."""
-        await self._sandbox().fs.mkdir(path)
 
     async def detach(self) -> None:
         """Let the VM outlive this process.
