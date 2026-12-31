@@ -26,7 +26,6 @@ class Producer:
 
     cause: str
     run_id: str | None = None
-    message_id: str | None = None
     pinned_ref: str | None = None
     origin_url: str | None = None
 
@@ -266,7 +265,6 @@ def publish(  # noqa: PLR0913 the options are keyword-only
         git_sha=state.sha if state else None,
         tracked_links=state.links if state else {},
         run_id=producer.run_id,
-        message_id=producer.message_id,
         cause=producer.cause,
     )
     done = store.publish(header, files, entries, held=list(refused))

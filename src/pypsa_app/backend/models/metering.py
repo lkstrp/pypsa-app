@@ -2,13 +2,11 @@
 
 import enum
 import uuid
-from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
     JSON,
-    TIMESTAMP,
     BigInteger,
     ForeignKey,
     Index,
@@ -17,9 +15,8 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy.sql import func
 
-from pypsa_app.backend.models.base import Base, str_enum, utcnow
+from pypsa_app.backend.models.base import Base, Created, RowId, str_enum
 
 
 class LedgerKind(enum.StrEnum):
@@ -57,10 +54,8 @@ class LedgerEntry(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
-    created_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
-    )
+    id: Mapped[RowId]
+    created_at: Mapped[Created]
     # RESTRICT keeps a user with ledger rows from being deleted.
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"), index=True, nullable=False

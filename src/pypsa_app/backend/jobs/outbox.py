@@ -6,8 +6,7 @@ from typing import TYPE_CHECKING, Any, cast
 from sqlalchemy import Delete, and_, delete, exists, or_
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.database import db_now
-from pypsa_app.backend.models import DeliveryState, Job
+from pypsa_app.backend.models import DeliveryState, Job, utcnow
 from pypsa_app.backend.settings import JobKind
 
 if TYPE_CHECKING:
@@ -22,10 +21,11 @@ def prune_outbox(db: Session, model: type[DeliveryState], kind: JobKind) -> int:
 
     The caller commits.
     """
+    now = utcnow()
     stmt: Delete = delete(model).where(
         or_(
-            model.sent_at < db_now(-SENT_RETENTION),
-            model.failed_at < db_now(-FAILED_RETENTION),
+            model.sent_at < now - SENT_RETENTION,
+            model.failed_at < now - FAILED_RETENTION,
         ),
         ~exists().where(
             and_(Job.kind == kind, Job.ref_id == model.id, Job.done_at.is_(None))

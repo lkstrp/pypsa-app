@@ -65,15 +65,10 @@ def test_dependabot_updates_every_uv_lock() -> None:
     assert sorted(_dependabot_uv_entry().get("directories", [])) == UV_DIRS
 
 
-def test_dependabot_still_opens_microsandbox_security_updates() -> None:
-    """A `versions` ignore blocks security updates too, `update-types` does not."""
-    ignores = _dependabot_uv_entry().get("ignore", [])
-    [ignore] = [i for i in ignores if i["dependency-name"] == "microsandbox"]
+def test_dependabot_follows_the_sandbox_sdk() -> None:
+    ignored = [i["dependency-name"] for i in _dependabot_uv_entry().get("ignore", [])]
 
-    assert ignore == {
-        "dependency-name": "microsandbox",
-        "update-types": ["version-update:semver-minor", "version-update:semver-major"],
-    }
+    assert "microsandbox" not in ignored
 
 
 @pytest.mark.parametrize("directory", UV_DIRS)

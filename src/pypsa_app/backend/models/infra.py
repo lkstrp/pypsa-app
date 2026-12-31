@@ -15,9 +15,9 @@ from sqlalchemy.orm import (
     Mapped,
     mapped_column,
 )
-from sqlalchemy.sql import false, func, text
+from sqlalchemy.sql import false, text
 
-from pypsa_app.backend.models.base import Base, utcnow
+from pypsa_app.backend.models.base import Base, Created, RowId, Updated
 
 
 class Job(Base):
@@ -47,13 +47,11 @@ class Job(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    id: Mapped[RowId]
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
     ref_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
     group_key: Mapped[str | None] = mapped_column(String(255))
-    created_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP, server_default=func.now(), nullable=False
-    )
+    created_at: Mapped[Created]
     # No foreign key: the reaper deletes instances and their jobs in either order.
     claimed_by: Mapped[uuid.UUID | None] = mapped_column()
     lease_until: Mapped[datetime | None] = mapped_column(TIMESTAMP)
@@ -100,11 +98,5 @@ class RuntimeSetting(Base):
 
     key: Mapped[str] = mapped_column(String(128), primary_key=True)
     value: Mapped[str] = mapped_column(Text, nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP,
-        default=utcnow,
-        onupdate=utcnow,
-        server_default=func.now(),
-        nullable=False,
-    )
+    updated_at: Mapped[Updated]
     updated_by: Mapped[str | None] = mapped_column(String(128), nullable=True)

@@ -447,7 +447,7 @@ Snapshot index, `projects/<project_id>/snapshots/<version:010d>.json`:
  "pinned_ref": "<str>" | null, "git_sha": "<hex>" | null,
  "tracked_links": {"<relpath>": "<target>"},
  "run_id": "<uuid>" | null,
- "message_id": "<uuid>" | null, "cause": "run|turn|upload|write|backfill",
+ "cause": "run|turn|upload|write|backfill",
  "created_at": "<iso8601>",
  "files": [{"path": "<relpath>", "hash": "<sha256>", "size": <int>,
             "mtime_ns": <int> | null, "mode": <int> | null, "tracked": <bool>}]}

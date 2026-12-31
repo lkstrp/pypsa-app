@@ -278,7 +278,7 @@ def serve(  # noqa: PLR0913, PLR0917 one parameter per click option
         raise click.UsageError(msg)
 
     url = f"http://{host}:{port}/"
-    _echo_addresses(url, url, app_settings.infra.database_url)
+    _echo_addresses(url, url, app_settings)
     _run_uvicorn(APP_FACTORY, **_uvicorn_options(host, port, reload=reload))
 
 
@@ -328,7 +328,7 @@ def _start_local(  # noqa: PLR0913 the options of one start
         # Written here, so that every reload child reads the same token.
         link = open_url(url, page, write_token(data_dir))
         local_instance.publish(data_dir, RunningApp(version=VERSION, url=url))
-        _echo_addresses(link, url, app_settings.infra.database_url)
+        _echo_addresses(link, url, app_settings)
         if not no_browser:
             # Daemon, so a failed start does not leave the waiter hanging.
             opener = threading.Thread(
@@ -503,10 +503,11 @@ def _exit_on_signal(signum: int, _frame: object) -> None:
     sys.exit(128 + signum)
 
 
-def _echo_addresses(link: str, url: str, database_url: str) -> None:
+def _echo_addresses(link: str, url: str, app_settings: "Settings") -> None:
     click.echo(f"   App: {link}")
-    click.echo(f"   API docs: {url}docs")
-    click.echo(f"\n   Database: {redact_url(database_url)}")
+    if app_settings.api_docs_enabled:
+        click.echo(f"   API docs: {url}docs")
+    click.echo(f"\n   Database: {redact_url(app_settings.infra.database_url)}")
 
 
 def _answers(url: str) -> bool:

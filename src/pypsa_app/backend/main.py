@@ -15,6 +15,7 @@ from starlette.responses import Response
 
 from pypsa_app.backend import boot, local_instance, spa
 from pypsa_app.backend.__version__ import __description__, __version__
+from pypsa_app.backend.api.cross_site import CrossSiteMiddleware
 from pypsa_app.backend.api.error_handlers import install_exception_handlers
 from pypsa_app.backend.api.framing import FramingMiddleware
 from pypsa_app.backend.api.local_host import LocalHostMiddleware
@@ -79,7 +80,9 @@ def _add_middleware(app: FastAPI, settings: Settings, token: str | None) -> None
             # The CLI's default, for a factory run that named no port.
             port=settings.app.port or 8000,
         )
-    origins = [o.strip() for o in settings.app.cors_origins.split(",") if o.strip()]
+    # Outside the token check, so a foreign write is a 403, not a 401.
+    app.add_middleware(CrossSiteMiddleware, trusted=settings.trusted_origins)
+    origins = settings.cors_origin_list
     if origins:
         app.add_middleware(
             CORSMiddleware,
@@ -253,8 +256,8 @@ def create_app(
         version=__version__,
         description=__description__,
         openapi_url=f"{API_V1_PREFIX}/openapi.json",
-        docs_url="/docs",
-        redoc_url="/redoc",
+        docs_url="/docs" if settings.api_docs_enabled else None,
+        redoc_url="/redoc" if settings.api_docs_enabled else None,
         lifespan=boot.make_lifespan(),
     )
 

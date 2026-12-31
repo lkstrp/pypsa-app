@@ -2,8 +2,10 @@
 
 The engine and session factory are built on first use, so the URL can be set first.
 
-Timestamps another process compares are written with ``db_now``, ``models.base.utcnow``
-is for stamps nobody compares across processes.
+Leases, heartbeats and due times that other processes compare are written with
+``db_now``. Created, updated and last-login times come from ``models.base.utcnow``. Both
+are naive UTC. A cutoff comes from the clock that stamped the column it is compared
+with.
 """
 
 import asyncio

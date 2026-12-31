@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING
 
 import pytest
 from microsandbox import (
     ExecEventType,
+    ExecTimeoutError,
     MicrosandboxError,
+    SandboxReplacedError,
     SandboxStatus,
     StopTimeoutError,
 )
@@ -17,7 +20,7 @@ from runner._errors import VmBusyError
 from runner._vm.handle import VmExec
 from runner._vm.host import KIND_CALL, KIND_RUN, LABEL_KIND, VmCap, VmHost
 from runner._vm.mounts import STOP_TIMEOUT
-from tests.support.fakes.sdk import FakeExecEvent, FakeSandboxSDK
+from tests.support.fakes.sdk import FakeExecEvent, FakeExecHandle, FakeSandboxSDK
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -43,13 +46,14 @@ async def _create(
     *,
     shadow_root: Path | None = None,
     labels: dict[str, str] | None = None,
+    ephemeral: bool = True,
 ) -> Vm:
     return await host.create(
         name,
         "tool",
         workdir="/work",
         mounts={},
-        ephemeral=True,
+        ephemeral=ephemeral,
         detached=False,
         labels=labels if labels is not None else {LABEL_KIND: KIND_CALL},
         max_duration=60,
@@ -78,8 +82,8 @@ async def test_destroy_releases_the_slot_and_removes_the_shadow_root(
     assert host.cap._reserved == {}
     assert not shadow.exists()
     assert handle.destroy_kwargs == [{"force": True, "timeout": STOP_TIMEOUT}]
-    assert vm.status == SandboxStatus.STOPPED
-    assert vm.live is False
+    assert await vm.status() == SandboxStatus.STOPPED
+    assert await vm.live() is False
 
 
 async def test_destroy_still_releases_and_cleans_up_when_the_sdk_raises(
@@ -178,7 +182,7 @@ async def test_a_looked_up_vm_releases_nothing_on_destroy(
     assert "run-x" not in fake_sdk.handles
 
 
-async def test_a_looked_up_vm_reads_status_labels_and_workdir_from_the_handle(
+async def test_a_looked_up_vm_reads_status_labels_and_workdir_from_the_sdk(
     host: VmHost, fake_sdk: FakeSandboxSDK
 ) -> None:
     labels = {LABEL_KIND: KIND_RUN, "pypsa-app.job": "j"}
@@ -191,28 +195,52 @@ async def test_a_looked_up_vm_reads_status_labels_and_workdir_from_the_handle(
     assert vm.name == "run-j"
     assert vm.labels == labels
     assert vm.workdir == "/w/j"
-    assert vm.status == SandboxStatus.CRASHED
-    assert vm.live is False
+    assert await vm.status() == SandboxStatus.CRASHED
+    assert await vm.live() is False
     assert vm.shadow_root is None
 
 
-async def test_a_created_vm_reports_running_until_its_own_stop(
+async def test_a_created_ephemeral_vm_reads_live_then_stopped_after_its_own_stop(
     host: VmHost, fake_sdk: FakeSandboxSDK, tmp_path: Path
 ) -> None:
     shadow = _shadow(tmp_path)
     vm = await _create(host, shadow_root=shadow)
-    assert not hasattr(fake_sdk.handles["call-a"], "status")
+    assert fake_sdk.handles["call-a"].vm_ephemeral is True
 
-    assert vm.status == SandboxStatus.RUNNING
-    assert vm.live is True
+    assert await vm.status() == SandboxStatus.RUNNING
+    assert await vm.live() is True
     assert vm.labels == {LABEL_KIND: KIND_CALL}
     assert vm.workdir == "/work"
     assert vm.shadow_root == shadow
 
     await vm.stop(timeout=5)
 
-    assert vm.status == SandboxStatus.STOPPED
-    assert vm.live is False
+    assert "call-a" not in fake_sdk.handles
+    assert await vm.status() == SandboxStatus.STOPPED
+    assert await vm.live() is False
+
+
+async def test_status_follows_a_vm_that_ends_without_this_vm_stopping_it(
+    host: VmHost, fake_sdk: FakeSandboxSDK
+) -> None:
+    vm = await _create(host)
+
+    fake_sdk.set_status("call-a", SandboxStatus.CRASHED)
+    assert await vm.status() == SandboxStatus.CRASHED
+
+    del fake_sdk.handles["call-a"]
+    assert await vm.status() == SandboxStatus.STOPPED
+
+
+async def test_status_propagates_a_replaced_name(
+    host: VmHost, fake_sdk: FakeSandboxSDK
+) -> None:
+    vm = await _create(host)
+    del fake_sdk.handles["call-a"]
+    await fake_sdk.create("call-a")
+
+    with pytest.raises(SandboxReplacedError):
+        await vm.status()
 
 
 async def test_a_stop_that_raises_leaves_the_vm_running(
@@ -224,18 +252,19 @@ async def test_a_stop_that_raises_leaves_the_vm_running(
     with pytest.raises(StopTimeoutError):
         await vm.stop(timeout=5)
 
-    assert vm.live is True
+    assert await vm.live() is True
 
 
 async def test_kill_marks_the_vm_stopped(
     host: VmHost, fake_sdk: FakeSandboxSDK
 ) -> None:
     vm = await _create(host)
+    sandbox = fake_sdk.handles["call-a"]
 
     await vm.kill(timeout=5)
 
-    assert fake_sdk.handles["call-a"].kill_calls == 1
-    assert vm.live is False
+    assert sandbox.kill_calls == 1
+    assert await vm.live() is False
 
 
 async def test_exec_stream_returns_a_vm_exec_over_the_handles_events(
@@ -271,3 +300,82 @@ async def test_shell_reaches_the_guest(host: VmHost, fake_sdk: FakeSandboxSDK) -
 
     handle = fake_sdk.handles["call-a"]
     assert handle.shell_calls == [{"command": "true", "cwd": "/work", "timeout": 30}]
+
+
+@pytest.mark.parametrize("command", ["exec_stream", "shell"])
+async def test_a_kill_racing_a_command_never_leaves_the_vm_running(
+    host: VmHost,
+    fake_sdk: FakeSandboxSDK,
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+) -> None:
+    """The kill lands after the command saw `RUNNING` and before it starts."""
+    # A command only restarts a VM that outlives its stop.
+    vm = await _create(host, ephemeral=False)
+    other = await host.get("call-a")
+    assert other is not None
+    sandbox = fake_sdk.handles["call-a"]
+    real_status = sandbox.status
+    checked, go_on = asyncio.Event(), asyncio.Event()
+
+    async def _slow_status() -> SandboxStatus:
+        status = await real_status()
+        checked.set()
+        await go_on.wait()
+        return status
+
+    monkeypatch.setattr(sandbox, "status", _slow_status)
+    run = (
+        vm.exec_stream("true", [], cwd="/work", timeout=30)
+        if command == "exec_stream"
+        else vm.shell("true", cwd="/work", timeout=30)
+    )
+    started = asyncio.create_task(run)
+    await asyncio.wait_for(checked.wait(), timeout=5)
+    killed = asyncio.create_task(other.kill(timeout=5))
+    # Long enough for an unguarded kill to finish.
+    await asyncio.wait({killed}, timeout=0.05)
+    go_on.set()
+    await asyncio.gather(started, killed)
+
+    assert sandbox.kill_calls == 1
+    assert sandbox.vm_status == SandboxStatus.STOPPED
+
+
+async def test_a_long_shell_script_does_not_delay_a_kill(
+    host: VmHost, fake_sdk: FakeSandboxSDK, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vm = await _create(host)
+    other = await host.get("call-a")
+    assert other is not None
+    collecting, finish = asyncio.Event(), asyncio.Event()
+
+    async def _slow_collect(self: FakeExecHandle) -> None:
+        del self
+        collecting.set()
+        await finish.wait()
+
+    monkeypatch.setattr(FakeExecHandle, "collect", _slow_collect)
+    script = asyncio.create_task(vm.shell("sleep 60", cwd="/work", timeout=90))
+    await asyncio.wait_for(collecting.wait(), timeout=5)
+
+    await asyncio.wait_for(other.kill(timeout=5), timeout=5)
+
+    assert not script.done()
+    finish.set()
+    await script
+
+
+async def test_a_shell_script_the_guest_never_ends_times_out(
+    host: VmHost, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vm = await _create(host)
+
+    async def _hang(self: FakeExecHandle) -> None:
+        del self
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(FakeExecHandle, "collect", _hang)
+
+    with pytest.raises(ExecTimeoutError):
+        await asyncio.wait_for(vm.shell("true", cwd="/work", timeout=0.01), timeout=5)

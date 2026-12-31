@@ -30,6 +30,7 @@ from pypsa_app.backend.models import (
     Job,
     Run,
     RunStatus,
+    utcnow,
 )
 from pypsa_app.backend.services.runs import reconcile
 from pypsa_app.backend.services.runs.backend_sync import LOCAL_BACKEND_NAME
@@ -38,6 +39,7 @@ from pypsa_app.backend.services.runs.status import REASON_TIMED_OUT
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.jobs import assert_one_archive_log
 from tests.support.settings import settings_override
+from tests.support.statements import database_clock_ahead
 from tests.support.users import add_project, add_user
 from tests.support.worker import IdleWorker
 
@@ -124,6 +126,16 @@ def _stop_groups(db: Session) -> list[str | None]:
 def _status(db: Session, run_id: uuid.UUID) -> RunStatus:
     db.expire_all()
     return db.get(Run, run_id).status
+
+
+@pytest.mark.usefixtures("_caps")
+async def test_run_duration_is_measured_on_the_app_clock(engine_db: Session) -> None:
+    running = _run(engine_db, status=RunStatus.RUNNING)
+    engine_db.get(Run, running).started_at = utcnow()
+    engine_db.commit()
+
+    with database_clock_ahead(timedelta(hours=1)):
+        assert await reconcile.sweep_stuck_runs() == 0
 
 
 # --- queued runs -------------------------------------------------------------

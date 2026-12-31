@@ -1,48 +1,55 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { expectLinearCost } from "./fastest-ms"
 
 const SIZE = 200_000
 const BOUND_MS = 1000
 
-let now = 0
-
-beforeEach(() => {
-  now = 0
+/** A `run` that takes `cost(size)` ms on a fake clock, times the slowdown of the nth run. */
+function clockedRun(
+  cost: (size: number) => number,
+  slowdown: (runIndex: number) => number = () => 1,
+) {
+  let now = 0
+  let runIndex = 0
   vi.spyOn(performance, "now").mockImplementation(() => now)
-})
-
-afterEach(() => {
-  vi.restoreAllMocks()
-})
-
-/** Work that takes `cost(quarters)` ms, `slowdown` times that during the first `slowRuns` runs. */
-function measured(cost: (quarters: number) => number, slowdown = 1, slowRuns = 0) {
-  let runs = 0
   return (size: number) => () => {
-    now += cost(size / (SIZE / 4)) * (runs++ < slowRuns ? slowdown : 1)
+    now += cost(size) * slowdown(runIndex++)
   }
 }
 
 describe("expectLinearCost", () => {
-  it("accepts linear work when the machine is busy during the first runs only", () => {
-    // The timings of a CI failure: 2231 ms for the whole, 190 ms for a quarter.
-    const run = measured((q) => 190 * q, 2231 / 760, 3)
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it("accepts linear work when the machine was busy only while timing the whole input", () => {
+    const run = clockedRun(
+      (size) => (1200 * size) / SIZE,
+      (runIndex) => (runIndex < 3 ? 2.02 : 1),
+    )
     expect(() => expectLinearCost(run, SIZE, BOUND_MS)).not.toThrow()
   })
 
   it("accepts linear work on a machine that stays slow", () => {
-    const run = measured((q) => 900 * q)
+    const run = clockedRun((size) => (3600 * size) / SIZE)
     expect(() => expectLinearCost(run, SIZE, BOUND_MS)).not.toThrow()
   })
 
-  it.each([1, 3])("rejects quadratic work with the first runs slowed %i times", (slowdown) => {
-    const run = measured((q) => 190 * q ** 2, slowdown, 3)
-    expect(() => expectLinearCost(run, SIZE, BOUND_MS)).toThrow("the whole input")
+  it("rejects quadratic work", () => {
+    const run = clockedRun((size) => 4000 * (size / SIZE) ** 2)
+    expect(() => expectLinearCost(run, SIZE, BOUND_MS)).toThrow(/a quarter took 250 ms/)
   })
 
-  it("rejects a quarter of the input over the bound", () => {
-    const run = measured((q) => 1100 * q)
-    expect(() => expectLinearCost(run, SIZE, BOUND_MS)).toThrow("a quarter of the input")
+  it("rejects quadratic work when the machine was busy only while timing the whole input", () => {
+    const run = clockedRun(
+      (size) => 4000 * (size / SIZE) ** 2,
+      (runIndex) => (runIndex < 3 ? 3 : 1),
+    )
+    expect(() => expectLinearCost(run, SIZE, BOUND_MS)).toThrow(/a quarter took 250 ms/)
+  })
+
+  it("rejects linear work too slow for the bound at a quarter of the input", () => {
+    const run = clockedRun((size) => (12_000 * size) / SIZE)
+    expect(() => expectLinearCost(run, SIZE, BOUND_MS)).toThrow(/a quarter of the input/)
   })
 })
