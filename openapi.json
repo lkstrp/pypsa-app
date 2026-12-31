@@ -839,6 +839,10 @@
       "title": "Id",
       "type": "string"
      },
+     "priced": {
+      "title": "Priced",
+      "type": "boolean"
+     },
      "probe_checked_at": {
       "anyOf": [
        {
@@ -882,6 +886,7 @@
      "id",
      "context_length",
      "enabled",
+     "priced",
      "available",
      "probe_status",
      "probe_message",
@@ -1825,6 +1830,17 @@
       "title": "Open To Members",
       "type": "boolean"
      },
+     "priced": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Priced"
+     },
      "restricted": {
       "title": "Restricted",
       "type": "boolean"
@@ -1854,6 +1870,7 @@
      "restricted",
      "signup_closed",
      "open_to_members",
+     "priced",
      "allowlist_users"
     ],
     "title": "BackendResponse",

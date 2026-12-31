@@ -2748,6 +2748,8 @@ export interface components {
             enabled: boolean;
             /** Id */
             id: string;
+            /** Priced */
+            priced: boolean;
             /** Probe Checked At */
             probe_checked_at: string | null;
             /** Probe Message */
@@ -3162,6 +3164,8 @@ export interface components {
             name: string;
             /** Open To Members */
             open_to_members: boolean;
+            /** Priced */
+            priced: boolean | null;
             /** Restricted */
             restricted: boolean;
             /** Signup Closed */

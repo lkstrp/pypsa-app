@@ -54,6 +54,8 @@ class AgentModelEntry(BaseModel):
     id: str
     context_length: int | None
     enabled: bool
+    # Whether a price is entered for the id, 0 included.
+    priced: bool
     # False on an enabled row the endpoint's model list does not return.
     available: bool
     probe_status: Literal["ok", "refused"] | None
