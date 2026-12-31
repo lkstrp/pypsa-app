@@ -284,7 +284,6 @@ jobs:
           frontend/app/package-lock.json
           e2e/package-lock.json
 
-    # tests/conftest.py imports authlib from the server extra.
     - run: make sync
 
     # Keyed on the Playwright version. The OS libraries below install even on a hit.

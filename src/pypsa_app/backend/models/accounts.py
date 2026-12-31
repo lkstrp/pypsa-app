@@ -1,16 +1,13 @@
-"""Users, roles and federated identities."""
+"""Users, their roles and the account records around them."""
 
 import enum
-import uuid
 from datetime import datetime
 
 from sqlalchemy import (
     TIMESTAMP,
     ColumnElement,
-    ForeignKey,
     Index,
     String,
-    UniqueConstraint,
 )
 from sqlalchemy.orm import (
     Mapped,
@@ -50,7 +47,7 @@ class User(Base):
     email: Mapped[str | None] = mapped_column(String(255), unique=True, index=True)
     avatar_url: Mapped[str | None] = mapped_column(String(512))
 
-    # Argon2id hash for internal accounts. Null for the system user.
+    # Argon2id hash, null for the system user.
     password_hash: Mapped[str | None] = mapped_column(String(255))
 
     # Timestamps
@@ -95,30 +92,6 @@ def username_matches(name: str) -> ColumnElement[bool]:
     SQLite's `lower()` folds ASCII only, so non-ASCII case variants differ there.
     """
     return func.lower(User.username) == func.lower(name)
-
-
-class FederatedIdentity(Base):
-    """Maps one OIDC provider identity to a user.
-
-    Exact match on (issuer, subject).
-    """
-
-    __tablename__ = "federated_identities"
-    __table_args__ = (
-        UniqueConstraint(
-            "issuer", "subject", name="uq_federated_identity_issuer_subject"
-        ),
-    )
-
-    id: Mapped[RowId]
-    user_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"),
-        index=True,
-    )
-    issuer: Mapped[str] = mapped_column(String(512))
-    subject: Mapped[str] = mapped_column(String(255))
-    created_at: Mapped[Created | None]
-    last_login: Mapped[datetime | None] = mapped_column(TIMESTAMP)
 
 
 class PendingSignup(Base):

@@ -1,10 +1,10 @@
-"""Authentication: sessions, registration, OIDC, email and sharing."""
+"""Authentication: sessions, registration, email and sharing."""
 
 from pydantic import BaseModel, ConfigDict, Field
 
 
 class AuthSettings(BaseModel):
-    """Authentication: sessions, registration, OIDC, email and sharing."""
+    """Authentication: sessions, registration, email and sharing."""
 
     model_config = ConfigDict(frozen=True, extra="ignore")
 
@@ -59,91 +59,6 @@ class AuthSettings(BaseModel):
             "editable": "live",
             "category": "Authentication",
             "depends_on": "auth.registration_enabled",
-        },
-    )
-
-    oidc_issuer_url: str | None = Field(
-        default=None,
-        description=(
-            "OIDC provider issuer URL (e.g. https://accounts.example.com). "
-            "Enables SSO login when set together with the client id and secret."
-        ),
-        json_schema_extra={
-            "scope": "server",
-            "editable": "restart",
-            "category": "Authentication",
-        },
-    )
-
-    oidc_client_id: str | None = Field(
-        default=None,
-        description="OIDC client id registered with the provider.",
-        json_schema_extra={
-            "scope": "server",
-            "editable": "restart",
-            "category": "Authentication",
-            "depends_on": "auth.oidc_issuer_url",
-        },
-    )
-
-    oidc_client_secret: str | None = Field(
-        default=None,
-        description="OIDC client secret registered with the provider.",
-        json_schema_extra={
-            "secret": True,
-            "scope": "server",
-            "editable": "restart",
-            "category": "Authentication",
-            "depends_on": "auth.oidc_issuer_url",
-        },
-    )
-
-    oidc_provider_name: str = Field(
-        default="SSO",
-        description="Label shown on the SSO login button.",
-        json_schema_extra={
-            "scope": "server",
-            "editable": "live",
-            "category": "Authentication",
-            "depends_on": "auth.oidc_issuer_url",
-        },
-    )
-
-    oidc_jit_enabled: bool = Field(
-        default=True,
-        description=(
-            "Provision a new user on first OIDC login. Off requires a user with "
-            "a matching federated identity to already exist."
-        ),
-        json_schema_extra={
-            "restricts": True,
-            "scope": "server",
-            "editable": "live",
-            "category": "Authentication",
-            "depends_on": "auth.oidc_issuer_url",
-        },
-    )
-
-    oidc_only: bool = Field(
-        default=False,
-        description=("Disable password login."),
-        json_schema_extra={
-            "restricts": True,
-            "scope": "server",
-            "editable": "live",
-            "category": "Authentication",
-            "depends_on": "auth.oidc_issuer_url",
-        },
-    )
-
-    oidc_initial_admin: str | None = Field(
-        default=None,
-        description="Email of the OIDC user to promote to admin on first login.",
-        json_schema_extra={
-            "scope": "server",
-            "editable": "live",
-            "category": "Authentication",
-            "depends_on": "auth.oidc_issuer_url",
         },
     )
 

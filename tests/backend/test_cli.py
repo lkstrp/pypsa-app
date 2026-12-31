@@ -1065,7 +1065,7 @@ def test_settings_set_on_a_restart_field_says_so(db_url: str) -> None:
 
 
 def test_settings_set_parses_json_for_non_text_fields(db_url: str) -> None:
-    result = _invoke("settings", "set", "auth.oidc_only", "false")
+    result = _invoke("settings", "set", "auth.registration_enabled", "false")
 
     assert result.exit_code == 0, result.output
 

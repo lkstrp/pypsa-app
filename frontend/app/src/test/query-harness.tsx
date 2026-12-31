@@ -145,9 +145,6 @@ export const VERSION: components["schemas"]["VersionResponse"] = {
     registration_approval: false,
     registration_verify_email: false,
     setup_required: false,
-    password_login_enabled: true,
-    oidc_enabled: false,
-    oidc_provider_name: null,
   },
   sharing: {
     instance_visible: true,

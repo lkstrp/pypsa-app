@@ -30,9 +30,8 @@ it to every worker of the session. Copy from it, never write to it.
 ## Real backends
 
 Tests that touch the database run on both dialects (`[sqlite]` and `[postgres]`), and the tests
-that use redis run against a real server when one is available, the in-memory `FakeRedis`
-otherwise. The session starts Postgres, redis and Garage (S3) itself with testcontainers, once
-per session and shared by every xdist worker.
+that need a real redis skip when none is available. The session starts Postgres, redis and Garage
+(S3) itself with testcontainers, once per session and shared by every xdist worker.
 
 Each worker runs the alembic migration once per dialect. `engine_db` then starts every test on a
 fresh copy of that schema (`install_schema` in `tests/support/schema.py`), a new Postgres database
@@ -43,7 +42,7 @@ empty database, and migrates it for real.
   without a pin, they skip and the session prints one summary line naming the skipped legs and the
   docker error.
 - **Pin.** `PYPSA_APP_TEST_BACKENDS=sqlite|postgres|both` sets the legs explicitly. `sqlite`
-  starts nothing and uses the fake redis; `postgres` and `both` start Postgres and redis.
+  starts nothing and skips the real redis legs; `postgres` and `both` start Postgres and redis.
   `PYPSA_APP_TEST_REDIS=fake|real` overrides redis alone.
 - **Require.** A pin that names a real leg implies require: if its backend cannot start, the
   session fails instead of skipping. `PYPSA_APP_TEST_REQUIRE_POSTGRES=1` and
@@ -127,9 +126,8 @@ The integration suite runs in two shapes:
 The stack's assistant talks to a scripted fake model (service `fakellm` in
 `compose/compose.test.yaml`) instead of a real provider.
 
-**A second stack.** `COMPOSE_PROJECT_NAME=x APP_PORT=18000 DEX_PORT=15556 FILE_HOST_PORT=18001 make test-stack-up`
-boots a stack beside a running default one. The OIDC suite only passes on the default port 8000,
-because the dex config pins it.
+**A second stack.** `COMPOSE_PROJECT_NAME=x APP_PORT=18000 FILE_HOST_PORT=18001 make test-stack-up`
+boots a stack beside a running default one.
 
 **Slurm.** `STACK=slurm make test-stack-up` adds a single-node slurmctld/slurmd/slurmdbd fixture
 cluster (`tests/integration/fixtures/slurm/`) for the `slurm-ssh` compute backend, and
@@ -143,7 +141,7 @@ Garage resolves by its service name.
 
 **Slurm behind a local-mode hub.** `STACK=slurm-local make test-stack-up` boots the same cluster
 behind an api running `PYPSA_APP_MODE=local` on SQLite (`compose/compose.slurm-local.yaml`): no
-Garage, Postgres, Redis, OIDC, server worker or exec host, and no sign-in.
+Garage, Postgres, Redis, server worker or exec host, and no sign-in.
 `STACK=slurm-local make test-integration` runs the `slurm_local` tests, which send the
 registered checkout to the cluster and check the files that come back. `PYPSA_APP_TEST_REQUIRE_SLURM=1`
 makes a stack that is not a local-mode hub a failure, and the CI leg sets it.

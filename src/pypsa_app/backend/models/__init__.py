@@ -1,7 +1,6 @@
 """SQLAlchemy tables, their enums and the declarative base, one module per domain."""
 
 from pypsa_app.backend.models.accounts import (
-    FederatedIdentity,
     PendingSignup,
     User,
     UserRole,
@@ -96,7 +95,6 @@ __all__ = [
     "Email",
     "EmailTemplate",
     "EntryOrigin",
-    "FederatedIdentity",
     "Instance",
     "Job",
     "LedgerEntry",

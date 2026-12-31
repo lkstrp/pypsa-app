@@ -90,8 +90,12 @@ def test_unset_refuses_an_unknown_name_without_a_row(db: Session) -> None:
 
 
 def test_a_refused_write_names_its_field_and_stores_nothing(db: Session) -> None:
+    settings_override(
+        auth={"registration_enabled": True, "registration_verify_email": False},
+        runs={"exec_runtime": "unsafe-process"},
+    )
     before = settings.model_dump()
-    oidc = "auth.oidc_only"
+    approval = "auth.registration_approval"
 
     for edits, field, reason in (
         ({"runs.worker_runs": "many"}, "runs.worker_runs", "integer"),
@@ -103,7 +107,7 @@ def test_a_refused_write_names_its_field_and_stores_nothing(db: Session) -> None
         ({"mode": "server"}, "mode", "set only by the environment at startup"),
         ({"nope": 1}, "nope", "unknown setting"),
         ({"store_lazy_min_bytes": 1}, "store_lazy_min_bytes", "unknown setting"),
-        ({oidc: True}, oidc, "PYPSA_APP_AUTH_OIDC_ONLY requires"),
+        ({approval: False}, approval, "PYPSA_APP_AUTH_REGISTRATION_APPROVAL=false"),
         (
             {"app.upstream_url": "http://up.example"},
             "app.upstream_url",

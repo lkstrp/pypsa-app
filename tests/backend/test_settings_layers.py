@@ -102,39 +102,33 @@ def test_restart_override_applies_at_boot_not_on_rebuild(
     assert current().store.lazy_min_bytes == 4
 
 
-def test_stored_oidc_only_without_oidc_refuses_boot(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    for key in ("PYPSA_APP_AUTH_OIDC_ONLY", "PYPSA_APP_AUTH_OIDC_ISSUER_URL"):
+OPEN_SIGN_UP = {
+    "auth.registration_enabled": True,
+    "auth.registration_approval": False,
+}
+
+
+def _unconfined_base(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A server base on which stored open sign-up is refused."""
+    for key in (
+        "PYPSA_APP_AUTH_REGISTRATION_ENABLED",
+        "PYPSA_APP_AUTH_REGISTRATION_APPROVAL",
+    ):
         monkeypatch.delenv(key, raising=False)
-    settings_override(mode="server")
-    before = current()
-
-    with pytest.raises(StoredSettingsRefusedError) as exc_info:
-        install_layered({"auth.oidc_only": True}, at_boot=True)
-
-    message = str(exc_info.value)
-    assert "PYPSA_APP_AUTH_OIDC_ONLY" in message
-    assert "pypsa-app manage settings unset auth.oidc_only" in message
-    assert current() is before
+    settings_override(mode="server", runs={"exec_runtime": "unsafe-process"})
 
 
 def test_a_refused_boot_logs_the_rows_dropped_before_it(
-    caplog: pytest.LogCaptureFixture,
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    settings_override(mode="server")
-    stored = {
-        "auth.oidc_issuer_url": "https://idp.example.org",
-        "auth.oidc_client_secret": "x",
-        "auth.oidc_only": True,
-    }
+    _unconfined_base(monkeypatch)
 
-    with pytest.raises(StoredSettingsRefusedError, match="oidc_only"):
+    with pytest.raises(StoredSettingsRefusedError, match="registration_approval"):
         install_layered(
-            stored, at_boot=True, rejected={"auth.oidc_client_id": "not JSON"}
+            OPEN_SIGN_UP, at_boot=True, rejected={"runs.worker_runs": "not JSON"}
         )
 
-    assert "auth.oidc_client_id: not JSON" in caplog.text
+    assert "runs.worker_runs: not JSON" in caplog.text
 
 
 BAD_MODEL = "stored-nope"
@@ -204,7 +198,6 @@ def test_independent_bad_values_are_all_dropped() -> None:
         {
             "app.default_model": BAD_MODEL,
             "runs.worker_io": 0,
-            "auth.oidc_client_id": "client",
             "store.lazy_min_bytes": 4,
         },
         at_boot=True,
@@ -212,11 +205,9 @@ def test_independent_bad_values_are_all_dropped() -> None:
     )
 
     assert current().store.lazy_min_bytes == 4
-    assert current().auth.oidc_client_id is None
     assert set(dropped_overrides()) == {
         "app.default_model",
         "runs.worker_io",
-        "auth.oidc_client_id",
         "runs.worker_runs",
     }
 
@@ -253,19 +244,19 @@ def test_an_environment_pin_gets_past_a_rejected_row() -> None:
 
 def test_stored_open_sign_up_over_an_unconfined_environment_refuses_boot() -> None:
     settings_override(mode="server", runs={"exec_runtime": "unsafe-process"})
-    stored = {
-        "auth.registration_enabled": True,
-        "auth.registration_approval": False,
-    }
+    before = current()
 
     with pytest.raises(StoredSettingsRefusedError) as exc_info:
-        install_layered(stored, at_boot=True)
+        install_layered(OPEN_SIGN_UP, at_boot=True)
 
-    assert "PYPSA_APP_AUTH_REGISTRATION_APPROVAL" in str(exc_info.value)
-    assert "PYPSA_APP_RUNS_EXEC_RUNTIME" in str(exc_info.value)
+    message = str(exc_info.value)
+    assert "PYPSA_APP_AUTH_REGISTRATION_APPROVAL" in message
+    assert "PYPSA_APP_RUNS_EXEC_RUNTIME" in message
+    assert "pypsa-app manage settings unset auth.registration_approval" in message
+    assert current() is before
 
     settings_override(auth={"registration_approval": True})
-    install_layered(stored, at_boot=True)
+    install_layered(OPEN_SIGN_UP, at_boot=True)
     assert current().auth.registration_enabled is True
 
 
@@ -350,11 +341,10 @@ def test_broken_manifest_override_falls_back_at_boot(
 def test_a_refused_override_keeps_the_installed_model_on_rebuild(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("PYPSA_APP_AUTH_OIDC_ONLY", raising=False)
-    settings_override(mode="server")
+    _unconfined_base(monkeypatch)
     before = install_layered({"runs.worker_runs": 9}, at_boot=True)
 
-    after = install_layered({"auth.oidc_only": True}, at_boot=False)
+    after = install_layered(OPEN_SIGN_UP, at_boot=False)
 
     assert after is before
     assert current() is before
@@ -390,9 +380,12 @@ def test_a_rebuild_does_not_need_the_named_env_file(
     assert current().store.lazy_min_bytes == 4
 
 
-def test_build_candidate_propagates_validation_errors() -> None:
-    with pytest.raises(ValueError, match="PYPSA_APP_AUTH_OIDC_ONLY"):
-        build_candidate({"auth.oidc_only": True}, edited=["auth.oidc_only"])
+def test_build_candidate_propagates_validation_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _unconfined_base(monkeypatch)
+    with pytest.raises(ValueError, match="PYPSA_APP_AUTH_REGISTRATION_APPROVAL"):
+        build_candidate(OPEN_SIGN_UP, edited=list(OPEN_SIGN_UP))
 
 
 def test_field_default_resolves_per_mode() -> None:
