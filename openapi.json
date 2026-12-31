@@ -22530,7 +22530,7 @@
   },
   "/api/v1/runs/{run_id}": {
    "delete": {
-    "description": "Delete a run: settle it CANCELLED if still active, then remove the row.\n\nA 503 leaves the row in place when the run's final usage could not be recorded or\nthe backend could not remove the job, so the delete can be retried.",
+    "description": "Delete a run: settle it CANCELLED if still active, then remove the row.\n\nA 503 leaves the row in place when the run's final usage could not be recorded, or\nwhen the backend could not remove the job of a run that is not closed, so the delete\ncan be retried.",
     "operationId": "delete_run_api_v1_runs__run_id__delete",
     "parameters": [
      {

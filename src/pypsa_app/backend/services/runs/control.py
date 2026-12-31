@@ -377,24 +377,40 @@ async def release_run(db: Session, run: Run) -> None:
     await run_in_threadpool(console.delete, run_id)
 
 
+def _is_closed(db: Session, run: Run) -> bool:
+    """Whether nothing of the run is left on its backend that a delete could lose.
+
+    A closed run has ended, has no open job that stops it or records its usage, and has
+    no files still to be fetched.
+    """
+    return (
+        run.status in TERMINAL_STATUSES
+        and run.delivery is not RunDelivery.PENDING
+        and all(queue.open_job(db, kind, run.id) is None for kind in _SAMPLING_JOBS)
+    )
+
+
 async def _delete_run(db: Session, run: Run, *, force: bool) -> MessageResponse:
     """Settle and sample the run, remove its job, logs and row.
 
     A failed final sample refuses the delete before anything is removed. When the
-    backend cannot remove the job, the ``stop`` job of a run that was active keeps
-    retrying the cancel. The row and logs stay until a second delete removes them.
-    ``force`` removes the row regardless. An active run is settled CANCELLED either
-    way.
+    backend cannot remove the job, a closed run (`_is_closed`) goes anyway. Any other
+    run keeps its row and logs until a second delete removes them, and the ``stop`` job
+    of a run that was active keeps retrying the cancel. ``force`` removes the row
+    regardless. An active run is settled CANCELLED either way.
     """
     run_id = run.id
+    # Read first, since settling changes the status and opens a `stop` job.
+    closed = await run_in_threadpool(_is_closed, db, run)
     target = await _settle_and_sample(db, run, force=force)
     await run_in_threadpool(_hold_stop, db, run_id)
     try:
         await _backend_delete(run_id, target)
     except UnavailableError:
-        if not force:
+        if force:
+            logger.warning("Removing run %s with its job left behind", run_id)
+        elif not closed:
             raise
-        logger.warning("Removing run %s with its job left behind", run_id)
     await run_in_threadpool(console.delete, run_id)
     await run_in_threadpool(_remove_row, db, run_id)
     return MessageResponse(message="Run removed")
@@ -403,8 +419,8 @@ async def _delete_run(db: Session, run: Run, *, force: bool) -> MessageResponse:
 async def delete_run(db: Session, access: Access, run: Run) -> MessageResponse:
     """Run `_delete_run` for an editor of the run's project.
 
-    It is refused while the run's final usage cannot be recorded or the backend
-    cannot remove the job.
+    It is refused while the run's final usage cannot be recorded or, unless the run is
+    closed, the backend cannot remove the job.
     """
     require(access, ProjectRole.EDITOR)
     return await _delete_run(db, run, force=False)

@@ -1967,8 +1967,9 @@ export interface paths {
          * Delete Run
          * @description Delete a run: settle it CANCELLED if still active, then remove the row.
          *
-         *     A 503 leaves the row in place when the run's final usage could not be recorded or
-         *     the backend could not remove the job, so the delete can be retried.
+         *     A 503 leaves the row in place when the run's final usage could not be recorded, or
+         *     when the backend could not remove the job of a run that is not closed, so the delete
+         *     can be retried.
          */
         delete: operations["delete_run_api_v1_runs__run_id__delete"];
         options?: never;
