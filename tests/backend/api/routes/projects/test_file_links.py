@@ -60,6 +60,7 @@ from tests.support.file_links import (
     get_link,
 )
 from tests.support.katalog import FakeKatalog, write_run
+from tests.support.ratelimit import limit_expensive_to_one
 from tests.support.settings import settings_override
 from tests.support.statements import captured_statements
 from tests.support.users import add_member, add_project, add_user, authenticate_as
@@ -884,3 +885,21 @@ def test_the_presence_heads_of_distinct_blobs_run_concurrently(
     ]
 
     file_links._Presence().require(entries)
+
+
+def test_only_zip_links_count_against_the_expensive_limit(local) -> None:
+    _db, project, app = local
+    put_file(project, "d/a.txt", b"aaa")
+    limit_expensive_to_one(app)
+    client = TestClient(app)
+
+    def codes(path: str, as_: str) -> list[int]:
+        url = f"/projects/{project.id}/files/{path}"
+        return [
+            client.get(url, params={"as": as_}, follow_redirects=False).status_code
+            for _ in range(2)
+        ]
+
+    assert codes("d/a.txt", "download") == [307, 307]
+    assert codes("d", "zip") == [307, 429]
+    assert codes("d/a.txt", "download") == [307, 307]

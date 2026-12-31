@@ -1,4 +1,4 @@
-"""Deep health checks, one verdict per dependency, computed at request time.
+"""Deep health checks, one verdict per dependency, computed on request.
 
 Aggregates injected probes, each defined beside what it probes.
 `boot.install_health_probes` picks the set for the deployment shape.
@@ -6,7 +6,8 @@ Aggregates injected probes, each defined beside what it probes.
 
 import asyncio
 import logging
-from collections.abc import Callable, Mapping, Sequence
+import time
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Literal, Protocol, TypedDict
 
 logger = logging.getLogger(__name__)
@@ -18,6 +19,7 @@ PROBE_TIMEOUT = 3.0
 # Probes that talk over httpx time out inside `PROBE_TIMEOUT`, so their own
 # error reaches the report instead of the generic "no answer" one.
 CLIENT_TIMEOUT = PROBE_TIMEOUT - 0.5
+HEALTH_TTL = 3.0
 
 
 class Check(TypedDict):
@@ -120,3 +122,33 @@ async def check_health(
         status = "healthy"
 
     return {"status": status, "version": version, "mode": mode, "checks": checks}
+
+
+class SharedHealth:
+    """One probe round, shared between callers for `HEALTH_TTL` seconds.
+
+    Per process on purpose, since it reports this process's own probes.
+    """
+
+    def __init__(self) -> None:
+        self._report: HealthReport | None = None
+        self._completed = 0.0
+        self._lock = asyncio.Lock()
+
+    def _fresh(self) -> HealthReport | None:
+        if time.monotonic() - self._completed < HEALTH_TTL:
+            return self._report
+        return None
+
+    async def report(
+        self, compute: Callable[[], Awaitable[HealthReport]]
+    ) -> HealthReport:
+        """Return a fresh report, running `compute` only if there is none."""
+        if fresh := self._fresh():
+            return fresh
+        async with self._lock:
+            if fresh := self._fresh():
+                return fresh
+            self._report = await compute()
+            self._completed = time.monotonic()
+            return self._report

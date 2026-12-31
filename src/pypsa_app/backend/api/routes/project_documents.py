@@ -3,12 +3,14 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.api.deps import Authorized, get_db, require_project
+from pypsa_app.backend.api.ratelimit import enforce_expensive
 from pypsa_app.backend.models import Project
 from pypsa_app.backend.schemas.documents import (
+    ChartDocumentSave,
     DocumentCreate,
     DocumentKind,
     DocumentListItem,
@@ -56,6 +58,7 @@ def get_document(
 
 @router.put("/{project_id}/documents/{document_id}")
 def save_document(
+    request: Request,
     document_id: UUID,
     body: DocumentSave,
     auth: Annotated[Authorized[Project], Depends(require_project)],
@@ -65,6 +68,9 @@ def save_document(
 
     A newer version answers 409 with the current document.
     """
+    # A board showing the chart draws the new body before it is saved.
+    if isinstance(body, ChartDocumentSave) and body.body is not None:
+        enforce_expensive(request, auth.user)
     return service.save(
         db,
         auth.access,

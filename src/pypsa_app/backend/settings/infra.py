@@ -225,8 +225,20 @@ class InfraSettings(BaseModel):
         default="60/minute;600/hour",
         description=(
             "Rate limit for the app's expensive synchronous routes "
-            "(network export, statistics and chart renders)."
+            "(network export, statistics and chart renders, map reads, board figures, "
+            "folder zips, forks and store publishes)."
         ),
+        json_schema_extra={
+            "restricts": True,
+            "scope": "server",
+            "editable": "restart",
+            "category": "Rate limiting",
+        },
+    )
+
+    ratelimit_feedback: str = Field(
+        default="10/hour",
+        description="Rate limit for feedback reports relayed to the console.",
         json_schema_extra={
             "restricts": True,
             "scope": "server",

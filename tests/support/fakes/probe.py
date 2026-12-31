@@ -19,8 +19,12 @@ class FakeProbe:
         self._check = check if check is not None else healthy()
         self._delay = delay
         self._error = error
+        self.calls = 0
+        self.started = asyncio.Event()
 
     async def check(self) -> Check:
+        self.calls += 1
+        self.started.set()
         await asyncio.sleep(self._delay)
         if self._error is not None:
             raise self._error

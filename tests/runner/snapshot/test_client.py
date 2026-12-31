@@ -19,6 +19,7 @@ from runner.plugin.pypsa_app_snapshot import (
     publish,
 )
 from runner.plugin.pypsa_app_snapshot._client import put_part
+from tests.support.fakes.rate_limited import rate_limited
 from tests.support.presigned import FAILURES, assert_unsigned, failing_url
 
 if TYPE_CHECKING:
@@ -84,35 +85,7 @@ def test_a_timeout_while_fetching_is_a_store_error(
 def test_repro_a_rate_limited_chunked_completion_is_retried(
     store: HttpStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import email.message
-    import io
-    import urllib.error
-
-    calls: list[str] = []
-
-    class _Ok:
-        status = 200
-
-        def __enter__(self) -> _Ok:  # noqa: PYI034
-            return self
-
-        def __exit__(self, *_a: object) -> None:
-            return None
-
-        def read(self) -> bytes:
-            return b"{}"
-
-    def limited(request: urllib.request.Request, **_k: object) -> _Ok:
-        calls.append(request.full_url)
-        if len(calls) == 1:
-            headers = email.message.Message()
-            headers["Retry-After"] = "0"
-            raise urllib.error.HTTPError(
-                request.full_url, 429, "Too Many Requests", headers, io.BytesIO(b"")
-            )
-        return _Ok()
-
-    monkeypatch.setattr(urllib.request, "urlopen", limited)
+    calls = rate_limited(monkeypatch, 1)
 
     store.complete_upload(GOOD, 2, [GOOD, GOOD])
 
@@ -145,6 +118,16 @@ def test_a_completion_waits_out_a_long_join_before_it_raises(
 
     assert len(calls) == 21
     assert sleeps == [30] * 20
+
+
+def test_a_parts_request_outlasts_the_retries_of_other_calls(
+    store: HttpStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = rate_limited(monkeypatch, 20, b'{"urls": [null]}')
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+
+    assert store.request_parts(GOOD, 2, [GOOD]) == [None]
+    assert len(calls) == 21
 
 
 def test_entries_are_read_and_a_snapshot_without_them_reads_empty(
@@ -193,6 +176,24 @@ def test_unsafe_entries_are_refused(
     api.snapshots[store.project_id][-1]["entries"] = [entry]
     with pytest.raises(StoreError):
         store.snapshot(None)
+
+
+def test_a_publish_waits_out_a_spent_budget_but_an_upload_request_does_not(
+    store: HttpStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = rate_limited(
+        monkeypatch, 20, b'{"version": 1, "written": true, "merged": false}'
+    )
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+
+    published = store.publish(Header(version=1, base_version=0), [], [])
+
+    assert published.version == 1
+    assert len(calls) == 21
+    calls.clear()
+    with pytest.raises(StoreError, match="429"):
+        store.request_upload(GOOD, 1)
+    assert len(calls) == 4
 
 
 def test_the_git_fields_survive_publish_and_read(

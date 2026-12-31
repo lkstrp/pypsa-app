@@ -14,7 +14,14 @@ from pypsa_app.backend.models import Project, ProjectRole, Run, RunStatus
 from pypsa_app.backend.services.documents import service as documents
 from tests.support.agent_monitors import add_run
 from tests.support.boards import seed_added_rows
-from tests.support.networks import add_example_project, stamp_run_record
+from tests.support.networks import (
+    add_example_project,
+    add_project_record,
+    dispatch_network,
+    solved,
+    stamp_run_record,
+)
+from tests.support.ratelimit import limit_expensive_to_one
 from tests.support.users import (
     add_member,
     add_project,
@@ -297,3 +304,21 @@ def test_a_board_holds_at_most_200_added_figures(app: FastAPI, db: Session) -> N
 
     assert refused.status_code == 422, refused.text
     assert "at most 200" in refused.json()["detail"]
+
+
+def test_a_second_add_past_the_expensive_limit_is_429(
+    app: FastAPI, db: Session
+) -> None:
+    record = add_project_record(db, admin_user(db), solved(dispatch_network()))
+    board = Board(TestClient(app), record.project, board_url(record), record.path)
+    body = add_body(db, board, "definition", "title")
+    limit_expensive_to_one(app)
+
+    codes = [
+        board.client.post(
+            f"{board.base}/entries", params=board.params, json=body
+        ).status_code
+        for _ in range(2)
+    ]
+
+    assert codes == [200, 429]
