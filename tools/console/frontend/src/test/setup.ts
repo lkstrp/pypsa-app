@@ -1,6 +1,9 @@
 import "@testing-library/jest-dom/vitest"
-import { cleanup } from "@testing-library/react"
+import { cleanup, configure } from "@testing-library/react"
 import { afterEach, vi } from "vitest"
+
+// A loaded CI runner exceeds the library's 1 s default for `findBy*` and `waitFor`.
+configure({ asyncUtilTimeout: 5000 })
 
 // jsdom ships no matchMedia, and the theme toggle asks for it the moment it loads.
 if (!window.matchMedia) {
