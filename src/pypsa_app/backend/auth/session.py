@@ -142,6 +142,10 @@ class SessionStore:
             logger.debug("Redis ping failed", exc_info=True)
             return False
 
+    def close(self) -> None:
+        """Close the client's connections. A later use opens new ones."""
+        self.redis_client.close()
+
 
 store: Holder[SessionStore] = Holder(SessionStore)
 
