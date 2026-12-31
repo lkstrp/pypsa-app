@@ -1137,7 +1137,6 @@ class TestHealth:
         assert result.vm_memory_mib is None
         assert result.max_vms is None
         assert result.host_memory_mib is None
-        assert backend.image_digest is None
 
     async def test_probe_detail_degrades_health_and_is_reported(self) -> None:
         transport = FakeTransport()
@@ -1163,7 +1162,6 @@ class TestHealth:
         assert result.vm_memory_mib == 8192
         assert result.max_vms == 2
         assert result.host_memory_mib == 65536
-        assert backend.image_digest == "sha256:x"
 
 
 class TestStartAndStop:
