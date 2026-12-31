@@ -153,6 +153,7 @@ const routes = ({
     role: "member",
     status: "active",
     created_at: "2025-01-01T00:00:00Z",
+    no_limit: false,
   })
   http.route("/api/v1/projects/", {
     data: [project(ALPHA, "Alpha"), project(BETA, "Beta")],

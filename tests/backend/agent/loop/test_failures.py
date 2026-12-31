@@ -254,11 +254,11 @@ async def test_used_up_credit_stops_the_turn_before_its_next_call(
 
 
 @pytest.mark.usefixtures("rows")
-async def test_a_soft_limit_wallet_goes_on_below_zero(
+async def test_a_wallet_with_no_limit_goes_on_below_zero(
     engine_db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     settings_override(mode="server", billing={"enabled": True})
-    add_credit(engine_db, USER_ID, hard_limit=False)
+    add_credit(engine_db, USER_ID, no_limit=True)
     model = _PaidCalls(monkeypatch)
 
     events = await collect_events(_exec_request())
@@ -288,7 +288,7 @@ async def test_a_database_error_in_the_credit_check_ends_the_turn(
     engine_db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     settings_override(mode="server", billing={"enabled": True})
-    add_credit(engine_db, USER_ID, hard_limit=False)
+    add_credit(engine_db, USER_ID, no_limit=True)
     model = _PaidCalls(monkeypatch)
 
     def fail(conn, cursor, statement, parameters, context, executemany) -> None:

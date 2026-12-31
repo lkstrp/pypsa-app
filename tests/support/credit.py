@@ -14,9 +14,9 @@ CALL_COST = 1_240_000
 OVERDRAWN = "-1.23 EUR"
 
 
-def add_credit(db: Session, user_id: uuid.UUID, *, hard_limit: bool = True) -> None:
+def add_credit(db: Session, user_id: uuid.UUID, *, no_limit: bool = False) -> None:
     """Give the user a wallet holding one cent, committed."""
-    update_wallet(db, user_id, {"hard_limit": hard_limit})
+    update_wallet(db, user_id, {"no_limit": no_limit})
     grant(db, user_id, CREDIT, actor_id=user_id, note="x")
 
 

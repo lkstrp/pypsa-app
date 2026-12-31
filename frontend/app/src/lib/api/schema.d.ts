@@ -417,7 +417,7 @@ export interface paths {
         head?: never;
         /**
          * Update User Wallet
-         * @description Set the monthly credit and hard limit the client sent.
+         * @description Set the monthly credit and "No limit" switch the client sent.
          */
         patch: operations["update_user_wallet_api_v1_admin_users__user_id__wallet_patch"];
         trace?: never;
@@ -2556,10 +2556,10 @@ export interface components {
             by_meter: {
                 [key: string]: number;
             };
-            /** Hard Limit */
-            hard_limit: boolean | null;
             /** Monthly Credit */
             monthly_credit: number | null;
+            /** No Limit */
+            no_limit: boolean;
             /** Total */
             total: number;
             /**
@@ -5764,12 +5764,12 @@ export interface components {
             currency: string;
             /** Gating */
             gating: boolean;
-            /** Hard Limit */
-            hard_limit?: boolean | null;
             /** Monthly Credit */
             monthly_credit?: number | null;
             /** Next Top Up */
             next_top_up?: string | null;
+            /** No Limit */
+            no_limit?: boolean | null;
         };
         /**
          * MemberLookupResponse
@@ -8488,6 +8488,11 @@ export interface components {
             id: string;
             /** Last Login */
             last_login?: string | null;
+            /**
+             * No Limit
+             * @default false
+             */
+            no_limit: boolean;
             /** Role */
             role: string;
             /** Status */
@@ -8620,12 +8625,10 @@ export interface components {
             balance: number;
             /** Currency */
             currency: string;
-            /** Hard Limit */
-            hard_limit: boolean;
-            /** Holder Kind */
-            holder_kind: string;
             /** Monthly Credit */
             monthly_credit: number | null;
+            /** No Limit */
+            no_limit: boolean;
             /**
              * User Id
              * Format: uuid
@@ -8634,10 +8637,10 @@ export interface components {
         };
         /** WalletUpdate */
         WalletUpdate: {
-            /** Hard Limit */
-            hard_limit?: boolean | null;
             /** Monthly Credit */
             monthly_credit?: number | null;
+            /** No Limit */
+            no_limit?: boolean | null;
         };
         WireFrame: components["schemas"]["MessageFrame"] | components["schemas"]["TextDeltaFrame"] | components["schemas"]["PartFrame"] | components["schemas"]["ToolResultFrame"] | components["schemas"]["SessionFrame"] | components["schemas"]["ProjectFrame"] | components["schemas"]["MonitorsFrame"];
         /**
