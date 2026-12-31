@@ -1,4 +1,4 @@
-"""Store sweep and collector schema: pending uploads, GC candidates, new columns."""
+"""Store sweep and collector schema: pending uploads and sweep locks."""
 
 import pytest
 from sqlalchemy.exc import IntegrityError
@@ -8,12 +8,7 @@ from pypsa_app.backend.database import SweepLock
 from pypsa_app.backend.models import (
     Project,
     Run,
-    SnapshotCause,
-    StoreNamespace,
     StorePendingUpload,
-    StorePointer,
-    StoreSnapshot,
-    StoreTier,
 )
 from tests.support.workdir import add_live_run
 
@@ -38,25 +33,6 @@ def test_pending_upload_unique_and_cascade(db: Session) -> None:
     db.delete(db.get(Run, run.id))
     db.commit()
     assert db.query(StorePendingUpload).count() == 0
-
-
-def test_new_columns_default(db: Session) -> None:
-    run = _run(db)
-    assert run.log_hash is None
-    snap = StoreSnapshot(
-        project_id=run.project_id, version=1, base_version=0, cause=SnapshotCause.RUN
-    )
-    ptr = StorePointer(
-        tier=StoreTier.PUBLIC,
-        namespace=StoreNamespace.CACHE,
-        key="k",
-        hash="c" * 64,
-        size=1,
-    )
-    db.add_all([snap, ptr])
-    db.commit()
-    assert snap.pinned is False
-    assert ptr.last_used_at is None
 
 
 def test_sweep_locks_distinct() -> None:

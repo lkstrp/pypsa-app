@@ -1345,7 +1345,6 @@ def test_a_run_publishes_a_chunked_blob_of_identical_parts(
         "origin_url": None,
         "pinned_ref": None,
         "run_id": str(run.id),
-        "message_id": None,
         "cause": "run",
         "files": [{**file, "mtime_ns": 5, "mode": 420}],
     }

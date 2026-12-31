@@ -28,8 +28,7 @@ def missing_build_response() -> HTMLResponse:
         f"<h1>PyPSA Web App API {__version__}</h1>\n"
         "<p>The frontend has not been built in this checkout. Build it once:</p>\n"
         f"<pre><code>{BUILD_COMMAND}</code></pre>\n"
-        "<p>then refresh this page. The API is up: "
-        '<a href="/docs">/docs</a>.</p>\n'
+        "<p>then refresh this page. The API is up.</p>\n"
         "</body></html>\n",
         status_code=503,
     )

@@ -6,6 +6,7 @@ resolve_current_user answers from the session id alone.
 """
 
 from typing import Annotated, Any
+from unittest.mock import Mock
 
 import pytest
 from fastapi import Depends, FastAPI, Request
@@ -51,6 +52,14 @@ def migrated_db(tmp_path) -> None:
         mode="server", infra={"database_url": f"sqlite:///{tmp_path}/test.db"}
     )
     install_schema()
+
+
+def test_closing_the_store_closes_its_client() -> None:
+    client = Mock()
+
+    _store_over(client).close()
+
+    client.close.assert_called_once_with()
 
 
 # --- SessionStore.touch half-life rule --------------------------------------

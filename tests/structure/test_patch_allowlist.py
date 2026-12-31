@@ -175,7 +175,7 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("runner._transports.slurm_ssh", "SYSTEM_PROFILE_ROOT"): 1,
     ("runner._transports.slurm_ssh.SlurmSshTransport", "resolve_profile"): 1,
     ("runner._vm.host", "Image"): 1,
-    ("runner._vm.host", "Sandbox"): 2,
+    ("runner._vm.host", "Sandbox"): 1,
     ("runner._vm.host", "_read_meminfo"): 2,
     ("runner._vm.host", "check_vm_host"): 2,
     ("runner._vm.host", "host_memory_mib"): 2,

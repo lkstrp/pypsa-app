@@ -19,6 +19,7 @@ from pypsa_app.backend.api.cookies import (
     clear_state_cookie,
     request_state,
 )
+from pypsa_app.backend.api.cross_site import require_navigation
 from pypsa_app.backend.api.deps import get_db
 from pypsa_app.backend.api.ratelimit import rate_limit_login
 from pypsa_app.backend.errors import DomainError, ErrorCode
@@ -64,7 +65,11 @@ def _error_redirect(code: ErrorCode | None) -> RedirectResponse:
     )
 
 
-@router.get("/login", dependencies=[Depends(rate_limit_login)])
+# The navigation check first, so a refused start spends no login budget.
+@router.get(
+    "/login",
+    dependencies=[Depends(require_navigation), Depends(rate_limit_login)],
+)
 def login(next: str | None = None) -> RedirectResponse:  # noqa: A002 query param name is API surface
     """Start a login, redirecting to the IdP with the flow's state in a cookie."""
     try:

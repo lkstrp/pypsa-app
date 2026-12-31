@@ -30,6 +30,7 @@ from pypsa_app.backend.models import (
     Job,
     Run,
     RunStatus,
+    utcnow,
 )
 from pypsa_app.backend.services.runs import reconcile
 from pypsa_app.backend.services.runs.backend_sync import LOCAL_BACKEND_NAME
@@ -38,6 +39,7 @@ from pypsa_app.backend.services.runs.status import REASON_TIMED_OUT
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.jobs import assert_one_archive_log
 from tests.support.settings import settings_override
+from tests.support.statements import database_clock_ahead
 from tests.support.users import add_project, add_user
 from tests.support.worker import IdleWorker
 
@@ -124,6 +126,16 @@ def _stop_groups(db: Session) -> list[str | None]:
 def _status(db: Session, run_id: uuid.UUID) -> RunStatus:
     db.expire_all()
     return db.get(Run, run_id).status
+
+
+@pytest.mark.usefixtures("_caps")
+async def test_run_duration_is_measured_on_the_app_clock(engine_db: Session) -> None:
+    running = _run(engine_db, status=RunStatus.RUNNING)
+    engine_db.get(Run, running).started_at = utcnow()
+    engine_db.commit()
+
+    with database_clock_ahead(timedelta(hours=1)):
+        assert await reconcile.sweep_stuck_runs() == 0
 
 
 # --- queued runs -------------------------------------------------------------
@@ -269,7 +281,7 @@ def test_lifespan_server_boot_with_a_backends_file_syncs_the_slurm_ssh_backend(
             "backends_file": str(backends_path),
         },
     )
-    cache_module.service.install(SimpleNamespace(ping=lambda: True))
+    cache_module.service.install(SimpleNamespace(ping=lambda: True, close=lambda: None))
     install_fake_backend(FakeComputeBackend())
 
     app = create_app(
@@ -303,7 +315,7 @@ def test_lifespan_server_boot_with_no_backends_file_deactivates_stale_rows(
         db.add(ComputeBackendRow(name="stale", type="slurm-ssh"))
         db.add(ComputeBackendRow(name=LOCAL_BACKEND_NAME, type="local"))
         db.commit()
-    cache_module.service.install(SimpleNamespace(ping=lambda: True))
+    cache_module.service.install(SimpleNamespace(ping=lambda: True, close=lambda: None))
 
     app = create_app(
         worker_factory=IdleWorker, serve_file_host=False, require_local_token=False
@@ -341,7 +353,7 @@ def test_lifespan_server_boot_with_local_off_fails_a_queued_local_run(
             "backends_file": str(backends_path),
         },
     )
-    cache_module.service.install(SimpleNamespace(ping=lambda: True))
+    cache_module.service.install(SimpleNamespace(ping=lambda: True, close=lambda: None))
     run_id = _run(engine_db, status=RunStatus.QUEUED)
     local = ComputeBackendRow(name=LOCAL_BACKEND_NAME, type="local")
     engine_db.add(local)
@@ -380,7 +392,7 @@ def test_lifespan_server_boot_with_an_explicit_missing_backends_file_refuses_to_
         infra={"redis_url": "redis://:pw@localhost:6379/0", "ratelimit_enabled": False},
         runs={"backends_file": str(missing_path)},
     )
-    cache_module.service.install(SimpleNamespace(ping=lambda: True))
+    cache_module.service.install(SimpleNamespace(ping=lambda: True, close=lambda: None))
 
     app = create_app(
         worker_factory=IdleWorker, serve_file_host=False, require_local_token=False
@@ -437,7 +449,7 @@ def test_lifespan_server_boot_with_local_off_stops_a_running_local_run(
             "backends_file": str(backends_path),
         },
     )
-    cache_module.service.install(SimpleNamespace(ping=lambda: True))
+    cache_module.service.install(SimpleNamespace(ping=lambda: True, close=lambda: None))
     # The fake even bypasses the inactive-row refusal, so any stop attempt lands.
     fake = install_fake_backend(FakeComputeBackend())
     run_id = _run(engine_db, status=RunStatus.RUNNING)

@@ -20,9 +20,6 @@ if TYPE_CHECKING:
 
 
 class JobSurface(Protocol):
-    @property
-    def image_digest(self) -> str | None: ...
-
     async def start(self) -> None: ...
 
     async def stop(self) -> None: ...

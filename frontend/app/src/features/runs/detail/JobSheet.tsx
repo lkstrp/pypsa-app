@@ -225,20 +225,15 @@ function LogTab({
   loading: boolean
 }) {
   const own = useMemo(() => scopeLines(lines, new Set([job.snakemake_job_id])), [lines, job])
+  const logHref = jobLogHref(run.project_id, run.id, job.log_path ?? "")
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
       <div className="flex items-center justify-end gap-2">
-        {job.log_path && (
+        {logHref && (
           <Button
             variant="link"
             size="xs"
-            render={
-              <a
-                href={jobLogHref(run.project_id, run.id, job.log_path)}
-                target="_blank"
-                rel="noopener"
-              />
-            }
+            render={<a href={logHref} target="_blank" rel="noopener" />}
           >
             Open job log
           </Button>

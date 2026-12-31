@@ -121,6 +121,10 @@ class CacheService:
             logger.debug("Redis ping failed", exc_info=True)
             return False
 
+    def close(self) -> None:
+        """Close the client's connections. A later use opens new ones."""
+        self.redis_client.close()
+
 
 class DummyCacheService:
     """No-op cache for local mode."""
@@ -139,6 +143,9 @@ class DummyCacheService:
 
     def ping(self) -> bool:
         return False
+
+    def close(self) -> None:
+        return None
 
 
 def _build_cache_service() -> CacheService | DummyCacheService:

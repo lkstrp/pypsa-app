@@ -27,6 +27,10 @@ describe("fileImageSrc", () => {
     (src) => expect(fileImageSrc(src, PID)).toBe(src),
   )
 
+  it.each(["./figures/x.png", "figures/./x.png"])("drops the dot segment of %s", (src) =>
+    expect(fileImageSrc(src, PID)).toBe(`/api/v1/projects/${PID}/files/figures/x.png?as=inline`),
+  )
+
   it("leaves a path unchanged without a project", () => {
     expect(fileImageSrc("a.png", undefined)).toBe("a.png")
   })

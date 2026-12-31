@@ -154,7 +154,6 @@ async def test_unreachable_host_is_transport_error() -> None:
     )
     with pytest.raises(TransportError):
         await client.start()
-    assert client.image_digest is None
     with pytest.raises(TransportError):
         await client.status("j", "/w")
     with pytest.raises(TransportError):
@@ -227,29 +226,6 @@ async def test_early_aclose_closes_the_response() -> None:
     await client.stop()
 
     assert closed == [True]
-
-
-async def test_start_records_the_hosts_image_digest() -> None:
-    body = json.dumps(
-        {
-            "status": "ok",
-            "transport": True,
-            "runtime": "unsafe-process",
-            "image_digest": "sha256:abc",
-        }
-    )
-    client = ExecHostClient(
-        "http://x",
-        SECRET,
-        transport=httpx.MockTransport(
-            lambda _r: httpx.Response(200, content=body.encode())
-        ),
-    )
-    await client.start()
-    try:
-        assert client.image_digest == "sha256:abc"
-    finally:
-        await client.stop()
 
 
 async def test_started_client_answers_the_hosts_call_class_cpus(

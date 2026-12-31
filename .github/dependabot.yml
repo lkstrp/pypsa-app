@@ -37,11 +37,6 @@ updates:
       applies-to: "security-updates"
       patterns: ["*"]
       update-types: ["minor", "patch"]
-  ignore:
-  # 0.8 moves alone in #2006, and security updates still come as this sets no
-  # `versions`.
-  - dependency-name: "microsandbox"
-    update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
 - package-ecosystem: "docker"
   directory: "/"
