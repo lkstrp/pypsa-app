@@ -7,6 +7,7 @@ import { act, waitFor } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 import type { SettingField } from "@/lib/api/types"
 import { recordInvalidations, renderAppHook } from "@/test/query-harness"
+import { adminKeys } from "./admin"
 import { authKeys } from "./auth"
 import {
   settingsKeys,
@@ -112,6 +113,63 @@ describe("settings write hooks", () => {
     await act(() => result.current.mutateAsync({ name: "other", value: "y" }))
     expect(seen).toEqual([authKeys.version()])
     expect(stub.requests.some((r) => r.path.startsWith(MODELS_PATH))).toBe(false)
+  })
+})
+
+describe("price writes", () => {
+  const PRICES = "billing.llm_prices"
+  const RATES = "billing.backend_core_hour_rates"
+
+  const useBoth = () => ({ write: useWriteSetting(), reset: useResetSetting() })
+
+  it.each(["write", "reset"] as const)(
+    "%s of the model prices re-marks a cached model list without a request",
+    async (kind) => {
+      const { result, client, stub } = renderAppHook(useBoth)
+      stub.route(`/api/v1/settings/instance/${PRICES}`, {
+        ...field(PRICES),
+        value: { "new/priced": { input: 0, output: 0 } },
+      })
+      const list = (oldPriced: boolean, newPriced: boolean) => ({
+        models: [
+          { id: "old/priced", enabled: true, priced: oldPriced },
+          { id: "new/priced", enabled: false, priced: newPriced },
+        ],
+        error: null,
+        bootstrap_refusal: null,
+      })
+      client.setQueryDefaults(settingsKeys.agentModels(), { gcTime: Infinity })
+      client.setQueryData(settingsKeys.agentModels(), list(true, false))
+      await act(() =>
+        kind === "write"
+          ? result.current.write.mutateAsync({ name: PRICES, value: {} })
+          : result.current.reset.mutateAsync(PRICES),
+      )
+      expect(client.getQueryData(settingsKeys.agentModels())).toEqual(list(false, true))
+      expect(stub.requests.some((r) => r.path.startsWith(MODELS_PATH))).toBe(false)
+    },
+  )
+
+  it.each(["write", "reset"] as const)(
+    "%s of the model prices probes nothing with no cached list",
+    async (kind) => {
+      const { result, stub } = renderAppHook(useBoth)
+      stub.route(`/api/v1/settings/instance/${PRICES}`, field(PRICES))
+      await act(() =>
+        kind === "write"
+          ? result.current.write.mutateAsync({ name: PRICES, value: {} })
+          : result.current.reset.mutateAsync(PRICES),
+      )
+      expect(stub.requests.some((r) => r.path.startsWith(MODELS_PATH))).toBe(false)
+    },
+  )
+
+  it("stales the backend list after a rate write", async () => {
+    const { result, client, stub } = renderAppHook(() => useWriteSetting())
+    stub.route(`/api/v1/settings/instance/${RATES}`, field(RATES))
+    const seen = recordInvalidations(client)
+    await act(() => result.current.mutateAsync({ name: RATES, value: {} }))
+    expect(seen).toEqual([adminKeys.backends(), authKeys.version()])
   })
 })
 

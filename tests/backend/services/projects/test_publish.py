@@ -27,7 +27,7 @@ from pypsa_app.backend.services.store import snapshots
 from pypsa_app.backend.services.store.tier import durable_tier
 from pypsa_app.backend.workdir import history
 from pypsa_app.backend.workdir.paths import project_dir
-from runner.plugin.pypsa_app_snapshot import FileRow, Header
+from runner.plugin.pypsa_app_snapshot import EntryRow, FileRow, Header
 from tests.support.git import git
 from tests.support.hubstore import current_files, hub_bucket
 from tests.support.users import editor_access
@@ -204,7 +204,7 @@ def _site_adds(
     digest = _sha(data)
     bkt.put_bytes(f"objects/{digest}", data)
     with new_session() as other:
-        version = snapshots.read_snapshot(other, project.id, None).version + 1
+        base = snapshots.read_snapshot(other, project.id, None).version
         files = [
             SnapshotFile(path=f.path, hash=f.hash, size=f.size)
             for f in current_files(other, project.id).values()
@@ -215,11 +215,13 @@ def _site_adds(
                 path=name, hash=digest, size=len(data), mtime_ns=mtime_ns, mode=mode
             )
         )
-        snapshots.publish_snapshot(
+        snapshots.commit_proposal(
             other,
             bkt,
             project.id,
-            SnapshotPublish(version=version, cause="run", files=files),
+            SnapshotPublish(base_version=base, cause="run", files=files),
+            caller_run_id=None,
+            acknowledge=False,
         )
 
 
@@ -496,9 +498,10 @@ def test_a_publish_of_too_many_files_is_refused_with_a_sentence(world) -> None:
         store.publish(Header(version=None, base_version=0), files, [])
 
 
-def test_a_publish_refused_as_a_whole_says_why(world) -> None:
+def test_an_entry_refused_as_a_whole_says_why(world) -> None:
     db, project, _ = world
     store = hub.HubStore(lambda: contextlib.nullcontext(db), durable_tier(), project.id)
+    link = EntryRow(path="l", kind="link", target=None, mtime_ns=0, mode=None)
 
-    with pytest.raises(UnprocessableError, match=r"^invalid snapshot: .*base_version"):
-        store.publish(Header(version=None, base_version=None), [], [])
+    with pytest.raises(UnprocessableError, match=r"^invalid snapshot: .*a target"):
+        store.publish(Header(version=None, base_version=0), [], [link])

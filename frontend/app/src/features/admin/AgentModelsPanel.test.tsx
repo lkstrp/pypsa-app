@@ -9,7 +9,14 @@ import type {
   InstanceSettingsResponse,
   SettingField,
 } from "@/lib/api/types"
-import { apiRequests, renderApp, stubFetch, toasts, type FetchStub } from "@/test/query-harness"
+import {
+  apiRequests,
+  renderApp,
+  routeAuth,
+  stubFetch,
+  toasts,
+  type FetchStub,
+} from "@/test/query-harness"
 import { useWriteSetting } from "@/lib/api/queries"
 import { AgentModelsPanel } from "./AgentModelsPanel"
 
@@ -64,6 +71,7 @@ const MODELS: AgentModelsResponse = {
       context_length: 128000,
       enabled: true,
       available: true,
+      priced: true,
       ...PROBE_NONE,
     },
     {
@@ -71,6 +79,7 @@ const MODELS: AgentModelsResponse = {
       context_length: 128000,
       enabled: false,
       available: true,
+      priced: true,
       ...PROBE_NONE,
     },
     {
@@ -78,6 +87,7 @@ const MODELS: AgentModelsResponse = {
       context_length: 200000,
       enabled: false,
       available: true,
+      priced: true,
       ...PROBE_NONE,
     },
     {
@@ -85,6 +95,7 @@ const MODELS: AgentModelsResponse = {
       context_length: null,
       enabled: true,
       available: false,
+      priced: true,
       ...PROBE_NONE,
     },
   ],
@@ -325,6 +336,7 @@ describe("AgentModelsPanel model list", () => {
       context_length: null,
       enabled: true,
       available: true,
+      priced: true,
       ...PROBE_NONE,
     })),
   })
@@ -745,5 +757,38 @@ describe("AgentModelsPanel tiers", () => {
         message: "Remap tier standard before disabling this model",
       }),
     )
+  })
+})
+
+describe("AgentModelsPanel price mark", () => {
+  const UNPRICED: AgentModelsResponse = {
+    ...MODELS,
+    models: MODELS.models.map((m) => ({ ...m, priced: !m.id.startsWith("openai/") })),
+  }
+
+  it("marks every unpriced model, allowed or not, while budgets are on", async () => {
+    routeAuth(http, { version: { billing: true } })
+    setup(UNPRICED)
+    await screen.findByText("openai/gpt-4o")
+    // The two openai rows of the open group, not the priced mistral one.
+    await waitFor(() => expect(screen.getAllByText("No price")).toHaveLength(2))
+    expect(screen.getByText("mistral-large")).toBeInTheDocument()
+  })
+
+  it("shows no mark with budgets off", async () => {
+    routeAuth(http, { version: { billing: false } })
+    setup(UNPRICED)
+    await screen.findByText("openai/gpt-4o")
+    expect(screen.queryByText("No price")).not.toBeInTheDocument()
+  })
+
+  it("explains the mark on keyboard focus", async () => {
+    routeAuth(http, { version: { billing: true } })
+    setup(UNPRICED)
+    const allowed = await screen.findByRole("switch", { name: "Disable openai/gpt-4o" })
+    await screen.findAllByText("No price")
+    act(() => allowed.focus())
+    await userEvent.tab()
+    expect(await screen.findByText("Use is counted and costs nothing.")).toBeInTheDocument()
   })
 })

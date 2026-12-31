@@ -55,12 +55,26 @@ describe("CapacityMapControls", () => {
     expect(screen.getByRole("checkbox", { name: "wind" })).not.toBeChecked()
   })
 
-  it("renders 200 chosen carriers of 255 characters within budget, all checked", () => {
+  // Counted, since the time is the checkbox library's and the runner's, not the lookup's.
+  it("reads each of 200 chosen carriers a fixed number of times, all checked", () => {
     const carrier = Array.from({ length: 200 }, (_, i) => String(i).padStart(255, "c"))
     const params = capacityMapParams.parse({ query: { carrier } })
-    const start = performance.now()
-    render(<CapacityMapControls params={params} data={null} onParams={vi.fn()} />)
-    expect(performance.now() - start).toBeLessThan(1500)
+    let reads = 0
+    const counted = new Proxy(params.query.carrier!, {
+      get(target, key, receiver) {
+        if (typeof key === "string" && /^\d+$/.test(key)) reads++
+        return Reflect.get(target, key, receiver)
+      },
+    })
+    render(
+      <CapacityMapControls
+        params={{ ...params, query: { ...params.query, carrier: counted } }}
+        data={null}
+        onParams={vi.fn()}
+      />,
+    )
+    expect(reads).toBeGreaterThan(0)
+    expect(reads).toBeLessThanOrEqual(5 * carrier.length)
     const boxes = screen.getAllByRole("checkbox")
     expect(boxes).toHaveLength(200)
     expect(boxes.every((b) => b.getAttribute("aria-checked") === "true")).toBe(true)

@@ -13,6 +13,7 @@ import time
 from dataclasses import dataclass
 from ipaddress import IPv6Address, IPv6Network, ip_address
 from math import ceil
+from typing import cast
 from uuid import UUID
 
 import anyio.from_thread
@@ -24,6 +25,7 @@ from limits.aio.strategies import (
     SlidingWindowCounterRateLimiter,
 )
 from limits.errors import StorageError
+from redis.asyncio import ConnectionPool
 
 from pypsa_app.backend.api.deps import get_current_user_optional
 from pypsa_app.backend.errors import TooManyRequestsError, UnavailableError
@@ -85,17 +87,28 @@ class RateLimiter:
     login: list[RateLimitItem]
     expensive: list[RateLimitItem]
     feedback: list[RateLimitItem]
+    pool: ConnectionPool | None = None
+    """The connections of a Redis storage built here, None for an injected one."""
+
+    async def aclose(self) -> None:
+        """Close the pool, since `limits` gives its storages no close."""
+        if self.pool is not None:
+            await self.pool.aclose()
 
 
 def build_rate_limiter(
     settings: InfraSettings, storage: Storage | None = None
 ) -> RateLimiter:
     """Parse the configured tiers; default to Redis-backed counters."""
+    pool = None
     if storage is None:
+        pool = ConnectionPool.from_url(cast("str", settings.redis_url))
         storage = RedisStorage(
             f"async+{settings.redis_url}",
             implementation="redispy",
             wrap_exceptions=True,
+            # Documented, but missing from the type of `**options`.
+            connection_pool=pool,  # ty: ignore[invalid-argument-type]
         )
     return RateLimiter(
         storage=storage,
@@ -105,6 +118,7 @@ def build_rate_limiter(
         login=parse_many(settings.ratelimit_login),
         expensive=parse_many(settings.ratelimit_expensive),
         feedback=parse_many(settings.ratelimit_feedback),
+        pool=pool,
     )
 
 
