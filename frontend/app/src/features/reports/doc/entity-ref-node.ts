@@ -1,10 +1,10 @@
 /** `:run{id="…"}` / `:network{…}` / `:report{…}`, an inline atom referencing another project entity. */
-import { Node } from "@tiptap/core"
+import { mergeAttributes, Node } from "@tiptap/core"
 import type { MarkdownToken, MarkdownTokenizer } from "@tiptap/core"
 import { ReactNodeViewRenderer } from "@tiptap/react"
 import { backspaceDeletesAtom } from "./inline-atom"
 import { EntityRefNodeView } from "../EntityRefNodeView"
-import { REF_KINDS } from "@/workspace/references/kinds"
+import { isRefKind, REF_KINDS } from "@/workspace/references/kinds"
 import { entityRefOpener, formatEntityRef, parseEntityRef, REF_WINDOW } from "@/lib/directive"
 import { inlineStart } from "./tokenizer-start"
 
@@ -34,17 +34,33 @@ export const EntityRefNode = Node.create({
 
   addAttributes() {
     return {
-      kind: { default: null },
-      id: { default: null },
+      kind: {
+        default: null,
+        renderHTML: ({ kind }) => ({ "data-kind": kind }),
+        parseHTML: (el) => el.getAttribute("data-kind"),
+      },
+      id: {
+        default: null,
+        renderHTML: ({ id }) => ({ "data-id": id }),
+        parseHTML: (el) => el.getAttribute("data-id"),
+      },
     }
   },
 
   parseHTML() {
-    return [{ tag: `span[data-type="${ENTITY_REF_NAME}"]` }]
+    return [
+      {
+        tag: `span[data-type="${ENTITY_REF_NAME}"]`,
+        getAttrs: (el) =>
+          isRefKind(el.getAttribute("data-kind") ?? "") && el.getAttribute("data-id")
+            ? null
+            : false,
+      },
+    ]
   },
 
-  renderHTML() {
-    return ["span", { "data-type": ENTITY_REF_NAME }]
+  renderHTML({ HTMLAttributes }) {
+    return ["span", mergeAttributes(HTMLAttributes, { "data-type": ENTITY_REF_NAME })]
   },
 
   addNodeView() {

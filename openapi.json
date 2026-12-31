@@ -832,6 +832,10 @@
       "title": "Id",
       "type": "string"
      },
+     "priced": {
+      "title": "Priced",
+      "type": "boolean"
+     },
      "probe_checked_at": {
       "anyOf": [
        {
@@ -875,6 +879,7 @@
      "id",
      "context_length",
      "enabled",
+     "priced",
      "available",
      "probe_status",
      "probe_message",
@@ -1818,6 +1823,17 @@
       "title": "Open To Members",
       "type": "boolean"
      },
+     "priced": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Priced"
+     },
      "restricted": {
       "title": "Restricted",
       "type": "boolean"
@@ -1847,6 +1863,7 @@
      "restricted",
      "signup_closed",
      "open_to_members",
+     "priced",
      "allowlist_users"
     ],
     "title": "BackendResponse",
@@ -10497,22 +10514,12 @@
        }
       ],
       "title": "Project Name"
-     },
-     "runs": {
-      "title": "Runs",
-      "type": "integer"
-     },
-     "sessions": {
-      "title": "Sessions",
-      "type": "integer"
      }
     },
     "required": [
      "project_id",
      "project_name",
-     "amount",
-     "runs",
-     "sessions"
+     "amount"
     ],
     "title": "ProjectUsage",
     "type": "object"
@@ -13331,20 +13338,13 @@
     "type": "object"
    },
    "SnapshotPublish": {
-    "description": "A snapshot request, exactly one of ``version`` and ``base_version``.\n\n``version`` is the exact next version. ``base_version`` is a proposal the hub\nmerges by path ownership, 0 meaning from nothing.",
+    "description": "A proposal the hub merges by path ownership.\n\n``base_version`` is the version it started from, 0 meaning from nothing.",
     "properties": {
      "base_version": {
-      "anyOf": [
-       {
-        "maximum": 2147483647.0,
-        "minimum": 0.0,
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Base Version"
+      "maximum": 2147483647.0,
+      "minimum": 0.0,
+      "title": "Base Version",
+      "type": "integer"
      },
      "bundle_hash": {
       "anyOf": [
@@ -13469,22 +13469,10 @@
       },
       "title": "Tracked Links",
       "type": "object"
-     },
-     "version": {
-      "anyOf": [
-       {
-        "maximum": 2147483647.0,
-        "minimum": 1.0,
-        "type": "integer"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Version"
      }
     },
     "required": [
+     "base_version",
      "cause",
      "files"
     ],
@@ -17200,7 +17188,7 @@
       "schema": {
        "anyOf": [
         {
-         "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+         "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
          "type": "string"
         },
         {
@@ -19037,7 +19025,7 @@
       "schema": {
        "anyOf": [
         {
-         "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+         "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
          "type": "string"
         },
         {
@@ -23419,7 +23407,7 @@
   },
   "/api/v1/store/projects/{project_id}/snapshots": {
    "post": {
-    "description": "Publish the next snapshot of a project, or merge a site's proposal.",
+    "description": "Merge a proposal into the project's next snapshot.",
     "operationId": "post_snapshot_api_v1_store_projects__project_id__snapshots_post",
     "parameters": [
      {

@@ -4,7 +4,10 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { MonthNavigator } from "./MonthNavigator"
 import { currentUtcMonth } from "./month"
 
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllEnvs()
+})
 
 function pinNow() {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-05T10:00:00Z") })
@@ -22,6 +25,13 @@ describe("MonthNavigator", () => {
     expect(screen.getByText("December 2026")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Next month" })).toBeDisabled()
     expect(screen.getByRole("button", { name: "Previous month" })).toBeEnabled()
+  })
+
+  it("labels January as itself in a zone west of UTC", () => {
+    vi.stubEnv("TZ", "America/New_York")
+    pinNow()
+    render(<MonthNavigator month="2026-01" firstMonth="2025-01" onChange={() => {}} />)
+    expect(screen.getByText("January 2026")).toBeInTheDocument()
   })
 
   it("steps back and forward across a year boundary", async () => {

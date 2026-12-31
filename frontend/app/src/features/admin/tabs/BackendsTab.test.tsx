@@ -1,9 +1,9 @@
 /** The admin backends list: name/active/created/access columns, skeleton rows while pending, the row menu and the empty copy. */
-import { screen } from "@testing-library/react"
+import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import type { BackendResponse } from "@/lib/api/types"
-import { renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
+import { renderApp, routeAuth, stubFetch, type FetchStub } from "@/test/query-harness"
 import { useDialogStore } from "@/lib/stores/dialogs"
 import { BackendsTab } from "./BackendsTab"
 
@@ -21,6 +21,7 @@ const backend = (id: string, allowlist: string[] = [], isActive = true): Backend
   restricted: allowlist.length > 0,
   signup_closed: false,
   open_to_members: allowlist.length === 0,
+  priced: true,
   allowlist_users: allowlist.map((id) => ({ id, username: id, email: null })),
   created_at: "2026-01-01T00:00:00Z",
 })
@@ -81,6 +82,31 @@ describe("BackendsTab", () => {
       id: "b1",
       label: "backend-b1",
     })
+  })
+
+  const priceList = [
+    { ...backend("b1"), priced: false },
+    { ...backend("b2", [], false), priced: false },
+    { ...backend("b3"), priced: true },
+    { ...backend("b4"), priced: null },
+  ]
+
+  it("marks the unpriced backends, inactive ones too, while budgets are on", async () => {
+    routeAuth(http, { version: { billing: true } })
+    http.route("/api/v1/admin/backends", priceList)
+    renderApp(<BackendsTab />, { stub: http })
+    await waitFor(() => expect(screen.getAllByText("No price")).toHaveLength(2))
+    const marked = screen.getAllByText("No price").map((el) => el.closest("tr")?.textContent)
+    expect(marked[0]).toContain("backend-b1")
+    expect(marked[1]).toContain("backend-b2")
+  })
+
+  it("shows no mark with budgets off", async () => {
+    routeAuth(http, { version: { billing: false } })
+    http.route("/api/v1/admin/backends", priceList)
+    renderApp(<BackendsTab />, { stub: http })
+    await screen.findByText("backend-b1")
+    expect(screen.queryByText("No price")).not.toBeInTheDocument()
   })
 
   it("shows the empty copy when no backend is configured", async () => {

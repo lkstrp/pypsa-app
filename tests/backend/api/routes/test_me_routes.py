@@ -149,12 +149,12 @@ def test_usage_refuses_a_month_outside_the_calendar(app: FastAPI, db: Session) -
     expected = {
         "2026-13": 422,
         "0000-01": 422,
-        "9999-12": 422,
         "\u0660\u0660\u0660\u0660-01": 422,
         "\uff19\uff19\uff19\uff19-12": 422,
         "0001-01": 200,
         "9999-01": 200,
         "9999-11": 200,
+        "9999-12": 200,
     }
 
     codes = {
@@ -163,6 +163,29 @@ def test_usage_refuses_a_month_outside_the_calendar(app: FastAPI, db: Session) -
     }
 
     assert codes == expected
+
+
+def test_usage_of_a_deleted_project_stays_in_the_totals(
+    app: FastAPI, db: Session
+) -> None:
+    settings_override(mode="server")
+    user = add_user(db)
+    project = Project(name="Gone")
+    db.add(project)
+    db.commit()
+    project_id = str(project.id)
+    _row(db, user, -300, datetime(2026, 3, 5, 10), project=project)
+    db.delete(project)
+    db.commit()
+    authenticate_as(app, user)
+
+    body = TestClient(app).get("/me/usage?month=2026-03").json()
+
+    assert body["total"] == 300
+    assert [m["amount"] for m in body["meters"]] == [300]
+    assert [d["amount"] for d in body["daily"]] == [300]
+    assert project_id not in {p["project_id"] for p in body["projects"]}
+    assert "Gone" not in {p["project_name"] for p in body["projects"]}
 
 
 def test_usage_of_a_future_month_is_empty(app: FastAPI, db: Session) -> None:

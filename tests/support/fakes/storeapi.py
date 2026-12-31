@@ -288,55 +288,40 @@ class FakeStoreApi(urllib.request.BaseHandler):
         for f in body["files"]:
             if self.blob_size(f["hash"]) != f["size"]:
                 return self._reply(req, 422, {"detail": "blob"})
-        if "version" not in body:
-            # A proposal: the fake never merges, it appends unless nothing changed.
-            merged = body["base_version"] != len(history)
-            if body.get("held") and history:
-                body = _hold(body, history[-1], body["held"])
-            if (
-                history
-                and _snapshot_key(history[-1]) == _snapshot_key(body)
-                and _tracked(history[-1]) == _tracked(body)
-            ):
-                last = history[-1]["version"]
-                return self._reply(
-                    req,
-                    200,
-                    {
-                        "version": last,
-                        "written": False,
-                        "merged": merged,
-                        "conflicts": self.conflicts,
-                    },
-                )
-            version = len(history) + 1
-            history.append(
-                {**body, "version": version, "created_at": "2026-01-01T00:00:00Z"}
-            )
+        # The fake never merges, it appends unless nothing changed.
+        merged = body["base_version"] != len(history)
+        if body.get("held") and history:
+            body = _hold(body, history[-1], body["held"])
+        if (
+            history
+            and _snapshot_key(history[-1]) == _snapshot_key(body)
+            and _tracked(history[-1]) == _tracked(body)
+        ):
+            last = history[-1]["version"]
             return self._reply(
                 req,
                 200,
                 {
-                    "version": version,
-                    "written": True,
+                    "version": last,
+                    "written": False,
                     "merged": merged,
                     "conflicts": self.conflicts,
                 },
             )
-        version = body["version"]
-        same = next((s for s in history if s["version"] == version), None)
-        if same is not None:
-            if _snapshot_key(same) == _snapshot_key(body):
-                return self._reply(req, 200, {"version": version, "written": False})
-            return self._reply(req, 409, {"code": "snapshot_conflict"})
-        if version != len(history) + 1:
-            return self._reply(req, 409, {"code": "snapshot_conflict"})
-        if history and _snapshot_key(history[-1]) == _snapshot_key(body):
-            return self._reply(
-                req, 200, {"version": history[-1]["version"], "written": False}
-            )
-        history.append({**body, "created_at": "2026-01-01T00:00:00Z"})
-        return self._reply(req, 200, {"version": version, "written": True})
+        version = len(history) + 1
+        history.append(
+            {**body, "version": version, "created_at": "2026-01-01T00:00:00Z"}
+        )
+        return self._reply(
+            req,
+            200,
+            {
+                "version": version,
+                "written": True,
+                "merged": merged,
+                "conflicts": self.conflicts,
+            },
+        )
 
 
 def _hold(body: dict, current: dict, held: list[str]) -> dict:

@@ -24,7 +24,7 @@
  */
 import type { ComponentType } from "react"
 import type { Extensions } from "@tiptap/core"
-import { Extension } from "@tiptap/core"
+import { Extension, getExtensionField, InputRule, PasteRule } from "@tiptap/core"
 import type { Mark } from "@tiptap/core"
 import { Plugin, PluginKey } from "@tiptap/pm/state"
 import type { Transaction } from "@tiptap/pm/state"
@@ -59,14 +59,88 @@ import { keepMarkedOpaqueWhole, OpaqueInline } from "./opaque-inline"
 import { opensOrderedList } from "./ordered-list-tokenizer"
 import { blockScope, opensTable, reportMarked } from "./report-marked"
 import { RowContainer } from "./row-node"
+import { SoftBreakClipboard } from "./soft-break"
 import { TableDirective } from "./table-directive-node"
 import { inlineStart, lineAt, neverStarts } from "./tokenizer-start"
 
 function writeLinkDestination(link: Mark): Mark {
   return link.extend({
+    addAttributes() {
+      return {
+        ...this.parent?.(),
+        // The default parser turns a title such as "01" into a number.
+        title: { default: null, parseHTML: (el: HTMLElement) => el.getAttribute("title") },
+      }
+    },
     renderMarkdown: (node, helpers) =>
       `[${helpers.renderChildren(node)}]` +
       markdownDestination(node.attrs?.href ?? "", node.attrs?.title ?? ""),
+  })
+}
+
+/** The stock code mark excludes every other one, so a paste would drop the link or bold around code. */
+function allowMarksOnCode(code: Mark): Mark {
+  // The lowest priority is written innermost, as a delimiter inside the backticks would be text.
+  return code.extend({ excludes: "", priority: 1, addPasteRules: () => [] })
+}
+
+/**
+ * The stock code paste rule, apart from the mark so it keeps its place among the other rules. It
+ * clears the marks they set between the backticks, as the stock exclusion did.
+ */
+function codePasteRules(code: Mark): Extension {
+  return Extension.create({
+    name: "codePasteRules",
+    addPasteRules() {
+      const type = this.editor.schema.marks.code
+      const stock = getExtensionField<() => PasteRule[]>(code, "addPasteRules", { ...this, type })
+      return stock().map(
+        ({ find, handler }) =>
+          new PasteRule({
+            find,
+            handler: (props) => {
+              props.state.tr.removeMark(props.range.from, props.range.to)
+              return handler(props)
+            },
+          }),
+      )
+    },
+  })
+}
+
+/** Code is literal, so `__init__` in it does not turn bold, typed or pasted. The stock exclusion did this too. */
+function skipCode(mark: Mark): Mark {
+  return mark.extend({
+    addInputRules() {
+      const { code } = this.editor.schema.marks
+      return (this.parent?.() ?? []).map(
+        ({ find, handler, undoable }) =>
+          new InputRule({
+            find,
+            undoable,
+            handler: (props) => {
+              const { state, range, match } = props
+              const from = range.from + match[0].search(/\S/)
+              return state.doc.rangeHasMark(from, range.to, code) ? null : handler(props)
+            },
+          }),
+      )
+    },
+    addPasteRules() {
+      const { code } = this.editor.schema.marks
+      return (this.parent?.() ?? []).map(
+        ({ find, handler }) =>
+          new PasteRule({
+            find,
+            handler: (props) => {
+              const { state, range, match } = props
+              // A match may start with the space before it, which can be code of its own.
+              const from = range.to - match[0].trimStart().length
+              return state.doc.rangeHasMark(from, range.to, code) ? null : handler(props)
+            },
+          }),
+      )
+    },
   })
 }
 
@@ -101,11 +175,14 @@ function boundUnderlineStart(underline: Mark): Mark {
 // Bold, italic, strike, link and the rest keep a span holding math or a chip whole.
 const ReportStarterKit = StarterKit.extend({
   addExtensions() {
-    return (this.parent?.() ?? []).map((ext) => {
+    return (this.parent?.() ?? []).flatMap((ext) => {
       if (ext.type !== "mark") return ext
       const bounded = ext.name === "underline" ? boundUnderlineStart(ext as Mark) : (ext as Mark)
       const mark = keepMarkedOpaqueWhole(bounded)
-      return mark.name === "link" ? openLinkWithoutOpener(writeLinkDestination(mark)) : mark
+      if (mark.name === "code") return [allowMarksOnCode(mark), codePasteRules(mark)]
+      return skipCode(
+        mark.name === "link" ? openLinkWithoutOpener(writeLinkDestination(mark)) : mark,
+      )
     })
   },
 })
@@ -202,7 +279,7 @@ export function reportExtensions(
     ReportListItem,
     ReportOrderedList,
     CodeHighlight,
-    ReportHighlight,
+    skipCode(ReportHighlight),
     ReportTableKit,
     numericColumns(),
     ReportTaskList,
@@ -222,6 +299,7 @@ export function reportExtensions(
     math.inlineMath,
     math.mathEdit,
     OpaqueInline,
+    SoftBreakClipboard,
     // An instance of its own, or every editor adds its tokenizers to the shared global one.
     Markdown.configure({ marked: reportMarked() as unknown as typeof marked }),
     AgentCaret,

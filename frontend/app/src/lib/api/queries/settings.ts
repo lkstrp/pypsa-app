@@ -18,6 +18,7 @@ import type {
   InstanceSettingsResponse,
   SettingField,
 } from "../types"
+import { adminKeys } from "./admin"
 import { authKeys } from "./auth"
 import { showApiError, type ReadOptions } from "./shared"
 
@@ -174,7 +175,7 @@ interface WriteOptions {
   deferSync?: boolean
 }
 
-/** Replaces the cached row with the write's answer and stales the capabilities and model table. */
+/** Replaces the cached row with the write's answer and stales what that setting shows up in. */
 function useFieldMutation<TVars extends WriteOptions | string>(
   request: (vars: TVars) => Promise<SettingField>,
 ) {
@@ -193,9 +194,24 @@ function useFieldMutation<TVars extends WriteOptions | string>(
       )
       if (field.name.startsWith("agent.llm_")) {
         if (typeof vars === "string" || !vars.deferSync) void syncAgentLLM()
-      } else {
-        qc.invalidateQueries({ queryKey: authKeys.version() })
+        return
       }
+      if (field.name === "billing.llm_prices") {
+        // Marked in place, as a refetch would drop every listed model that is not stored.
+        const prices = (field.value ?? {}) as Record<string, unknown>
+        qc.setQueryData<AgentModelsResponse>(
+          settingsKeys.agentModels(),
+          (list) =>
+            list && {
+              ...list,
+              models: list.models.map((m) => ({ ...m, priced: Object.hasOwn(prices, m.id) })),
+            },
+        )
+      }
+      if (field.name === "billing.backend_core_hour_rates") {
+        qc.invalidateQueries({ queryKey: adminKeys.backends() })
+      }
+      qc.invalidateQueries({ queryKey: authKeys.version() })
     },
     onError: showUnlessRefused,
   })

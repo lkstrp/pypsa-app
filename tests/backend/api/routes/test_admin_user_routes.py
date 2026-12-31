@@ -20,6 +20,7 @@ from pypsa_app.backend.models import (
     LedgerEntry,
     LedgerKind,
     Meter,
+    Project,
     User,
     UserRole,
     UserStatus,
@@ -27,7 +28,13 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.settings import current
 from tests.support.settings import settings_override
-from tests.support.users import GOOD_PASSWORD, add_user, admin_user, authenticate_as
+from tests.support.users import (
+    GOOD_PASSWORD,
+    add_project,
+    add_user,
+    admin_user,
+    authenticate_as,
+)
 
 
 @pytest.fixture
@@ -394,10 +401,12 @@ def _ledger(
     kind: LedgerKind = LedgerKind.USAGE,
     meter: Meter | None = Meter.LLM,
     at: datetime | None = None,
+    project: Project | None = None,
 ) -> None:
     db.add(
         LedgerEntry(
             user_id=user.id,
+            project_id=project.id if project else None,
             kind=kind,
             meter=meter,
             resource="model-a",
@@ -471,14 +480,43 @@ def test_outstanding_credit_leaves_out_wallets_with_no_limit(
     assert body["outstanding_credit"] == 320
 
 
-def test_admin_usage_rejects_a_month_past_the_calendar(
-    app: FastAPI, db: Session
+@pytest.mark.parametrize(
+    ("month", "status"),
+    [
+        ("0001-01", 200),
+        ("9999-12", 200),
+        ("0000-01", 422),
+        ("2026-13", 422),
+        ("\uff19\uff19\uff19\uff19-12", 422),
+    ],
+    ids=["first", "last", "year-zero", "month-13", "full-width"],
+)
+def test_admin_usage_answers_at_the_edges_of_the_calendar(
+    app: FastAPI, db: Session, month: str, status: int
 ) -> None:
     settings_override(mode="server")
     authenticate_as(app, admin_user(db))
     client = TestClient(app, raise_server_exceptions=False)
 
-    assert client.get("/admin/usage?month=9999-12").status_code == 422
+    response = client.get("/admin/usage", params={"month": month})
+
+    assert response.status_code == status
+
+
+def test_admin_usage_totals_the_usage_of_a_deleted_project(
+    app: FastAPI, db: Session
+) -> None:
+    settings_override(mode="server")
+    admin = admin_user(db)
+    project = add_project(db, admin)
+    _ledger(db, admin, -300, project=project)
+    db.delete(project)
+    db.commit()
+    authenticate_as(app, admin)
+
+    body = TestClient(app).get("/admin/usage?month=2026-03").json()
+
+    assert body["total"] == 300
 
 
 def test_users_list_carries_balances_when_gating_is_on(

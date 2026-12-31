@@ -54,6 +54,7 @@ const backend = (
   restricted: true,
   signup_closed: false,
   open_to_members: false,
+  priced: true,
   allowlist_users: listed.map(({ id, username, email }) => ({
     id,
     username,

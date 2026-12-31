@@ -55,7 +55,6 @@ class ErrorCode(StrEnum):
     VERIFICATION_TOKEN_INVALID = "verification_token_invalid"  # noqa: S105
     SIGNUP_CONFLICT = "signup_conflict"
     SIGNUP_PASSWORD_MISMATCH = "signup_password_mismatch"  # noqa: S105
-    SNAPSHOT_CONFLICT = "snapshot_conflict"
     DELIVERY_PENDING = "delivery_pending"
     BUDGET_EXHAUSTED = "budget_exhausted"
     BLOB_GONE = "blob_gone"
