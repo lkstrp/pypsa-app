@@ -4,7 +4,6 @@ import logging
 import uuid
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
-from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
@@ -27,17 +26,6 @@ logger = logging.getLogger(__name__)
 # The scales of the `quantity` and `unit_price` columns.
 _QUANTITY_SCALE = Decimal("1e-6")
 _PRICE_SCALE = Decimal("1e-9")
-
-
-@dataclass(frozen=True)
-class UsageTotal:
-    user_id: uuid.UUID
-    project_id: uuid.UUID | None
-    meter: Meter | None
-    resource: str | None
-    unit: str | None
-    quantity: Decimal
-    amount: int
 
 
 @dataclass(frozen=True)
@@ -226,53 +214,6 @@ def balance(db: Session, user_id: uuid.UUID) -> int:
         )
     )
     return int(total or 0)
-
-
-def usage(
-    db: Session,
-    *,
-    user_id: uuid.UUID | None = None,
-    project_id: uuid.UUID | None = None,
-    meter: Meter | None = None,
-    since: datetime | None = None,
-    until: datetime | None = None,
-) -> list[UsageTotal]:
-    """Usage totals per user, project, meter, resource, unit in [since, until)."""
-    keys = (
-        LedgerEntry.user_id,
-        LedgerEntry.project_id,
-        LedgerEntry.meter,
-        LedgerEntry.resource,
-        LedgerEntry.unit,
-    )
-    query = (
-        select(*keys, func.sum(LedgerEntry.quantity), func.sum(LedgerEntry.amount))
-        .where(LedgerEntry.kind == LedgerKind.USAGE)
-        .group_by(*keys)
-        .order_by(*keys)
-    )
-    if user_id is not None:
-        query = query.where(LedgerEntry.user_id == user_id)
-    if project_id is not None:
-        query = query.where(LedgerEntry.project_id == project_id)
-    if meter is not None:
-        query = query.where(LedgerEntry.meter == meter)
-    if since is not None:
-        query = query.where(LedgerEntry.created_at >= since)
-    if until is not None:
-        query = query.where(LedgerEntry.created_at < until)
-    return [
-        UsageTotal(
-            user_id=uid,
-            project_id=pid,
-            meter=m,
-            resource=res,
-            unit=u,
-            quantity=Decimal(qty),
-            amount=int(amt),
-        )
-        for uid, pid, m, res, u, qty, amt in db.execute(query)
-    ]
 
 
 def _cost(db: Session, *conditions: Any) -> Cost:

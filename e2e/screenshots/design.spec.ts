@@ -190,8 +190,6 @@ async function stubMeUsage(page: Page) {
             project_id: null,
             project_name: "Design screenshots",
             amount: total,
-            runs: 6,
-            sessions: 4,
           },
         ],
       },
