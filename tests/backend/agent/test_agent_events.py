@@ -4,9 +4,10 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
-from pydantic_ai import Agent, RunContext
+from pydantic_ai import Agent, AgentRun, RunContext
 from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
@@ -33,6 +34,7 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     TurnSignal,
 )
 from pypsa_app.backend.services.assistant.turn_types import ProjectDirInfo
+from pypsa_app.backend.services.metering import grant
 from pypsa_app.backend.services.projects.history import commit_pending
 from pypsa_app.backend.services.projects.workdir import upload_workdir_file
 from pypsa_app.backend.workdir import history
@@ -44,7 +46,7 @@ from tests.support.agent_monitors import add_run
 from tests.support.git import clone_seeded
 from tests.support.settings import settings_override
 from tests.support.turns import add_prompt, add_reply
-from tests.support.users import add_project, admin_user, editor_access
+from tests.support.users import add_project, add_user, admin_user, editor_access
 
 
 def _model(tool: str = "write_file") -> FunctionModel:
@@ -74,9 +76,15 @@ def _agent() -> Agent[TurnDeps, str]:
     return child
 
 
+def _stream(
+    run: AgentRun[TurnDeps, str], *, limit: int = 10, tag: Tag | None = None
+) -> AsyncIterator[TurnSignal]:
+    return stream_nodes(run, budget=TreeBudget(limit), user_id=uuid4(), tag=tag)
+
+
 async def _events(tag: Tag | None) -> list[TurnSignal]:
     async with _agent().iter("hi", deps=bare_deps()) as run:
-        return [e async for e in stream_nodes(run, budget=TreeBudget(10), tag=tag)]
+        return [e async for e in _stream(run, tag=tag)]
 
 
 async def test_untagged_stream_carries_text_and_tool_events() -> None:
@@ -97,7 +105,7 @@ async def test_an_unknown_tool_yields_a_result_with_no_effects() -> None:
     agent: Agent[TurnDeps, str] = Agent(_model("nope"), deps_type=TurnDeps)
 
     async with agent.iter("hi", deps=bare_deps()) as run:
-        events = [e async for e in stream_nodes(run, budget=TreeBudget(10), tag=None)]
+        events = [e async for e in _stream(run)]
 
     results = [e for e in events if isinstance(e, ToolResult)]
     assert len(results) == 1
@@ -117,8 +125,24 @@ async def test_tagged_stream_drops_text_and_tags_tool_call_parts() -> None:
 async def test_budget_spends_per_model_request() -> None:
     async with _agent().iter("hi", deps=bare_deps()) as run:
         with pytest.raises(TreeBudgetExceeded, match="Request budget of 1"):
-            async for _ in stream_nodes(run, budget=TreeBudget(1)):
+            async for _ in _stream(run, limit=1):
                 pass
+
+
+async def test_concurrent_spends_stop_at_the_limit(engine_db: Session) -> None:
+    settings_override(mode="server", billing={"enabled": True})
+    user = add_user(engine_db)
+    grant(engine_db, user.id, 1, actor_id=user.id, note="x")
+    user_id = user.id
+    engine_db.commit()
+    budget = TreeBudget(limit=2)
+
+    results = await asyncio.gather(
+        *(budget.spend(user_id) for _ in range(5)), return_exceptions=True
+    )
+
+    assert results.count(None) == 2
+    assert sum(isinstance(r, TreeBudgetExceeded) for r in results) == 3
 
 
 async def test_closing_the_event_stream_cancels_a_running_tool(
@@ -206,7 +230,7 @@ async def test_a_study_tool_is_recorded_by_name_after_its_result(
     )
 
     async with agent.iter("hi", deps=bare_deps()) as run:
-        events = [e async for e in stream_nodes(run, budget=TreeBudget(10))]
+        events = [e async for e in _stream(run)]
 
     kinds = [type(e) for e in events if isinstance(e, ToolResult | ChangesRecorded)]
     assert kinds == [ToolResult, ChangesRecorded]
@@ -232,7 +256,7 @@ async def test_a_change_a_tool_noted_is_streamed_once(engine_db: Session) -> Non
 
     deps = deps_for(engine_db, user=user, project_row=project)
     async with agent.iter("hi", deps=deps) as run:
-        events = [e async for e in stream_nodes(run, budget=TreeBudget(10))]
+        events = [e async for e in _stream(run)]
 
     recorded = [e for e in events if isinstance(e, ChangesRecorded)]
     assert [r.record["runs"] for r in recorded] == [[str(run_id)]]
@@ -291,7 +315,7 @@ async def test_a_workdir_tool_records_the_paths_it_changed_and_no_others(
     )
 
     async with agent.iter("hi", deps=deps) as run:
-        events = [e async for e in stream_nodes(run, budget=TreeBudget(10))]
+        events = [e async for e in _stream(run)]
 
     assert set(deps.turn_changes.paths) == {"config.yaml"}
     recorded = [e.record for e in events if isinstance(e, ChangesRecorded)]
@@ -337,7 +361,7 @@ async def test_a_node_that_fails_leaves_the_turn_untracked_and_not_writing(
 
     async def drain() -> None:
         async with agent.iter("hi", deps=deps) as run:
-            async for event in stream_nodes(run, budget=TreeBudget(10)):
+            async for event in _stream(run):
                 events.append(event)  # noqa: PERF401 kept up to the raise
 
     with pytest.raises(UnexpectedModelBehavior):
@@ -377,7 +401,7 @@ async def test_undo_reverts_the_edits_of_the_turn_that_filled_the_project(
         deps_type=TurnDeps,
     )
     async with agent.iter("hi", deps=unfilled_deps) as run:
-        _ = [e async for e in stream_nodes(run, budget=TreeBudget(10))]
+        _ = [e async for e in _stream(run)]
     changes = unfilled_deps.turn_changes
     assert not changes.untracked
     assert set(changes.paths) == {"Snakefile", "config/config.yaml"}
