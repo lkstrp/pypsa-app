@@ -4,8 +4,11 @@ Every test mocks smtplib.SMTP so nothing touches the network. The message is
 inspected as the EmailMessage handed to send_message.
 """
 
+import re
 import ssl
+from collections.abc import Callable
 from email.message import EmailMessage
+from html import unescape
 from smtplib import SMTPAuthenticationError, SMTPServerDisconnected
 from unittest.mock import ANY, MagicMock
 
@@ -62,6 +65,31 @@ def test_send_builds_and_sends_message(
     assert "alice" in html
     assert "Sign in" in html
     assert SIGN_IN_BUTTON in html
+
+
+def test_logo_is_an_inline_png_the_html_references(
+    smtp_config: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    smtp_cls = MagicMock()
+    monkeypatch.setattr(email_module.smtplib, "SMTP", smtp_cls)
+
+    email_module.send(
+        "alice@example.com", email_module.render_account_approved("alice")
+    )
+
+    msg = _sent_message(smtp_cls)
+    images = [part for part in msg.walk() if part.get_content_maintype() == "image"]
+    assert len(images) == 1
+    logo = images[0]
+    assert logo.get_content_type() == "image/png"
+    assert logo.get_content_disposition() == "inline"
+    assert logo.get_content().startswith(b"\x89PNG\r\n\x1a\n")
+
+    html = msg.get_body(preferencelist=("html",)).get_content()
+    content_id = logo["Content-ID"].removeprefix("<").removesuffix(">")
+    assert re.findall(r'<img src="([^"]*)"', html) == [f"cid:{content_id}"]
+    text = msg.get_body(preferencelist=("plain",)).get_content()
+    assert text.startswith("Hi alice,")
 
 
 def test_ssl_port_uses_smtp_ssl(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -152,45 +180,83 @@ def test_send_with_smtp_off_raises_not_configured(
 # --- renders ---------------------------------------------------------------
 
 
-def test_render_verification_carries_link_in_html_and_text(smtp_config: None) -> None:
-    link = "http://app.test/verify?token=abc123"
-
-    mail = email_module.render_verification("<b>alice</b>", link)
-
-    assert mail.subject == "Verify your email address"
-    assert link in mail.html
-    assert link in mail.text
-    assert "Verify email" in mail.html
-    assert "24 hours" in mail.text
-    assert "<b>alice</b>" not in mail.html
+VERIFY_LINK = "http://app.test/verify?token=abc123&next=home"
 
 
-def test_render_signup_attempt_links_to_login(smtp_config: None) -> None:
-    mail = email_module.render_signup_attempt("alice@example.com")
+@pytest.mark.parametrize(
+    ("render", "subject", "action_label", "action_url"),
+    [
+        pytest.param(
+            lambda: email_module.render_account_approved("alice"),
+            "Your account has been approved",
+            "Sign in",
+            "http://app.test",
+            id="approved",
+        ),
+        pytest.param(
+            lambda: email_module.render_new_user_pending("alice"),
+            "New user pending approval",
+            "Review user",
+            "http://app.test/admin/users",
+            id="pending",
+        ),
+        pytest.param(
+            lambda: email_module.render_verification("alice", VERIFY_LINK),
+            "Verify your email address",
+            "Verify email",
+            VERIFY_LINK,
+            id="verification",
+        ),
+        pytest.param(
+            lambda: email_module.render_signup_attempt("o'hara@example.com"),
+            "Sign-up attempt for your account",
+            "Sign in",
+            "http://app.test/login",
+            id="signup-attempt",
+        ),
+    ],
+)
+def test_html_and_text_carry_the_same_paragraphs_and_link(
+    smtp_config: None,
+    render: Callable[[], email_module.RenderedEmail],
+    subject: str,
+    action_label: str,
+    action_url: str,
+) -> None:
+    mail = render()
 
-    assert mail.subject == "Sign-up attempt for your account"
-    assert "alice@example.com" in mail.html
-    assert "already exists" in mail.text
-    assert "ignore" in mail.text
-    assert "http://app.test/login" in mail.html
+    assert mail.subject == subject
+    *paragraphs, action = mail.text.split("\n\n")
+    assert paragraphs
+    assert [unescape(p) for p in re.findall(r"<p>(.*?)</p>", mail.html)] == paragraphs
+    assert action == f"{action_label}:\n{action_url}\n"
+    button = re.search(
+        r'<a href="([^"]*)" target="_blank"[^>]*>(.*?)</a>', mail.html, re.DOTALL
+    )
+    assert button is not None
+    assert unescape(button[1]) == action_url
+    assert button[2].strip() == action_label
 
 
-def test_render_new_user_pending_links_to_admin_users(smtp_config: None) -> None:
-    mail = email_module.render_new_user_pending("bob")
+@pytest.mark.parametrize(
+    "render",
+    [
+        pytest.param(email_module.render_account_approved, id="approved"),
+        pytest.param(email_module.render_new_user_pending, id="pending"),
+        pytest.param(
+            lambda name: email_module.render_verification(name, VERIFY_LINK),
+            id="verification",
+        ),
+    ],
+)
+def test_markup_in_a_username_shows_as_text(
+    smtp_config: None, render: Callable[[str], email_module.RenderedEmail]
+) -> None:
+    mail = render("<b>alice</b>")
 
-    assert mail.subject == "New user pending approval"
-    assert "bob" in mail.html
-    assert "bob" in mail.text
-    assert "http://app.test/admin/users" in mail.html
-    assert "http://app.test/admin/users" in mail.text
-
-
-def test_render_account_approved_links_to_app(smtp_config: None) -> None:
-    mail = email_module.render_account_approved("alice")
-
-    assert mail.subject == "Your account has been approved"
-    assert SIGN_IN_BUTTON in mail.html
-    assert "Sign in at: http://app.test\n" in mail.text
+    assert "&lt;b&gt;alice&lt;/b&gt;" in mail.html
+    assert "<b>" not in mail.html
+    assert "<b>alice</b>" in mail.text
 
 
 # --- error contract -------------------------------------------------------
