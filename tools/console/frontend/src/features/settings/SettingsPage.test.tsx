@@ -81,6 +81,13 @@ describe("Settings page", () => {
     })
   })
 
+  it("names the retention default and what an empty field does", async () => {
+    renderPage()
+    const panel = await screen.findByRole("region", { name: "Retention" })
+    expect(panel).toHaveTextContent("90 days by default")
+    expect(panel).toHaveTextContent("Save an empty field to keep everything")
+  })
+
   it("alerts on a half-filled price row and sends nothing", async () => {
     const user = userEvent.setup()
     renderPage()

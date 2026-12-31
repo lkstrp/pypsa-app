@@ -2267,8 +2267,11 @@ export interface components {
             k?: number | null;
             /** Threshold */
             threshold?: number | null;
-            /** Retention Days */
-            retention_days?: number | null;
+            /**
+             * Retention Days
+             * @default 90
+             */
+            retention_days: number | null;
             /**
              * Idle Hours
              * @default 24
@@ -2290,8 +2293,11 @@ export interface components {
             k?: number | null;
             /** Threshold */
             threshold?: number | null;
-            /** Retention Days */
-            retention_days?: number | null;
+            /**
+             * Retention Days
+             * @default 90
+             */
+            retention_days: number | null;
             /**
              * Idle Hours
              * @default 24
