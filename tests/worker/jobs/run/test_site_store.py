@@ -23,7 +23,7 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.schemas.store import SnapshotFile, SnapshotPublish
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.runs.status import REASON_WORKDIR_UNAVAILABLE
-from pypsa_app.backend.services.store.snapshots import publish_snapshot
+from pypsa_app.backend.services.store.snapshots import commit_proposal
 from pypsa_app.backend.services.store.tier import durable_tier
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import project_dir
@@ -232,8 +232,15 @@ def test_a_shared_storage_run_starts_on_the_current_snapshot(world) -> None:
     digest = hashlib.sha256(b"new\n").hexdigest()
     durable_tier().put_bytes(f"objects/{digest}", b"new\n")
     newer = SnapshotFile(path="uploads/in.csv", hash=digest, size=4)
-    body = SnapshotPublish(version=2, cause="write", files=[newer])
-    publish_snapshot(db, durable_tier(), project.id, body)
+    body = SnapshotPublish(base_version=1, cause="write", files=[newer])
+    commit_proposal(
+        db,
+        durable_tier(),
+        project.id,
+        body,
+        caller_run_id=None,
+        acknowledge=False,
+    )
     hub.request_publish(db, project.id, cause="write")
     db.commit()
     fake, run = _launchable(db, project, shares_storage=True)

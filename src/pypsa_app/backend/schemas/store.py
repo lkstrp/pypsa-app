@@ -128,14 +128,12 @@ class SnapshotEntry(BaseModel):
 
 
 class SnapshotPublish(BaseModel):
-    """A snapshot request, exactly one of ``version`` and ``base_version``.
+    """A proposal the hub merges by path ownership.
 
-    ``version`` is the exact next version. ``base_version`` is a proposal the hub
-    merges by path ownership, 0 meaning from nothing.
+    ``base_version`` is the version it started from, 0 meaning from nothing.
     """
 
-    version: int | None = Field(None, ge=1, le=MAX_VERSION)
-    base_version: int | None = Field(None, ge=0, le=MAX_VERSION)
+    base_version: int = Field(ge=0, le=MAX_VERSION)
     bundle_hash: Digest | None = None
     refs_digest: Digest | None = None
     origin_url: str | None = Field(None, max_length=2048)
@@ -150,13 +148,6 @@ class SnapshotPublish(BaseModel):
     # Paths of the base a site could not restore: the proposal leaves them as the
     # hub has them, and its rows at or under them are ignored.
     held: list[PathText] = Field([], max_length=MAX_SNAPSHOT_FILES)
-
-    @model_validator(mode="after")
-    def _one_of_version_and_base(self) -> Self:
-        if (self.version is None) == (self.base_version is None):
-            msg = "send exactly one of version and base_version"
-            raise ValueError(msg)
-        return self
 
 
 class SnapshotPublished(BaseModel):

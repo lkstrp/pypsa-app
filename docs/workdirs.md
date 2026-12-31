@@ -243,9 +243,10 @@ and the engine directories
 all matched without regard to case. A folder that holds nothing but a nested `.git` is left out too,
 unless the snapshot already lists it.
 
-Versions are strict: the next one is always the current version plus 1, and a stale or taken
-version is refused with 409. A tree equal to the current snapshot publishes nothing, so a no-op
-run and `publish-all` are idempotent.
+Every publish is a proposal against a `base_version`, and the next version is always the current
+one plus 1. A proposal with a stale base is merged into the current snapshot, and one with a base
+ahead of the current version is refused with 422. A tree equal to the current snapshot publishes
+nothing, so a no-op run and `publish-all` are idempotent.
 
 **Publish points.** A change reaches the snapshot through a publish request, a row in
 `store_publish_requests` with a cause: `run` (a run that touched the workdir ended), `turn` (an
