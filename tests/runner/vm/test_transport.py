@@ -28,7 +28,12 @@ from runner._vm import host as host_module
 from runner._vm import transport as transport_module
 from runner._vm.host import LABEL_JOB, LABEL_KIND, LABEL_WORKDIR
 from runner._vm.transport import vm_name
-from tests.support.fakes.sdk import FakeImage, FakeSandbox, FakeSandboxSDK
+from tests.support.fakes.sdk import (
+    FakeExecHandle,
+    FakeImage,
+    FakeSandbox,
+    FakeSandboxSDK,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -451,6 +456,37 @@ class TestCancelDuringLaunch:
         assert name not in fake_sdk.handles
         assert JOB_ID not in transport._cancelled_during_launch
 
+    async def test_terminate_between_boot_and_wrapper_launch_does_not_start_the_run_again(
+        self,
+        make_transport: MakeTransport,
+        fake_sdk: FakeSandboxSDK,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The cancel finds the booted VM, so it stops it and leaves no tombstone."""
+        transport = await make_transport()
+        real_create = fake_sdk.create
+        booted: list[FakeSandbox] = []
+
+        async def _create_then_cancel(create_name: str, **kwargs: Any) -> FakeSandbox:
+            sandbox = await real_create(create_name, **kwargs)
+            booted.append(sandbox)
+            assert await transport.terminate(JOB_ID, WORKDIR) is True
+            return sandbox
+
+        monkeypatch.setattr(fake_sdk, "create", _create_then_cancel)
+
+        with pytest.raises(LaunchError):
+            await transport.spawn_detached(
+                str(tmp_path / "run.sh"), job_id=JOB_ID, workdir=WORKDIR
+            )
+
+        [sandbox] = booted
+        assert sandbox.shell_calls == []
+        assert sandbox.vm_status == SandboxStatus.STOPPED
+        assert vm_name(JOB_ID) not in fake_sdk.handles
+        assert transport._host.cap._reserved == {}
+
     async def test_a_tombstone_of_an_earlier_attempt_does_not_cancel_a_later_spawn(
         self, make_transport: MakeTransport, fake_sdk: FakeSandboxSDK, tmp_path: Path
     ) -> None:
@@ -794,13 +830,15 @@ class TestHostSeam:
         transport = await make_transport(max_vms=2)
         name = vm_name(JOB_ID)
         reserved_at_shell: list[dict[str, int]] = []
-        real_shell = FakeSandbox.shell
+        real_shell = FakeSandbox.shell_stream
 
-        async def _spy_shell(self: FakeSandbox, *args: Any, **kwargs: Any) -> None:
+        async def _spy_shell(
+            self: FakeSandbox, *args: Any, **kwargs: Any
+        ) -> FakeExecHandle:
             reserved_at_shell.append(dict(transport._host.cap._reserved))
-            await real_shell(self, *args, **kwargs)
+            return await real_shell(self, *args, **kwargs)
 
-        monkeypatch.setattr(FakeSandbox, "shell", _spy_shell)
+        monkeypatch.setattr(FakeSandbox, "shell_stream", _spy_shell)
         await transport.spawn_detached(
             str(tmp_path / "run.sh"), job_id=JOB_ID, workdir=WORKDIR
         )

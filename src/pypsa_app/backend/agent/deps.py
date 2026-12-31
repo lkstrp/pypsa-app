@@ -16,16 +16,16 @@ from pypsa_app.backend.agent.events import (
 )
 from pypsa_app.backend.observability.telemetry import StepWalk
 from pypsa_app.backend.schemas.agent import StageNode
-from pypsa_app.backend.schemas.exec import ExecConfig
-from pypsa_app.backend.schemas.turn import (
+from pypsa_app.backend.services.assistant.stage import StagePlan
+from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
+from pypsa_app.backend.services.assistant.turn_sink import TurnSignal
+from pypsa_app.backend.services.assistant.turn_types import (
     BackendInfo,
+    ExecConfig,
     ModelConfig,
     MonitorContext,
     ProjectDirInfo,
 )
-from pypsa_app.backend.services.assistant.stage import StagePlan
-from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
-from pypsa_app.backend.services.assistant.turn_sink import TurnSignal
 from runner.calls import EnvSurface, Executor
 
 

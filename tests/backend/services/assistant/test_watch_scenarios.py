@@ -255,7 +255,7 @@ async def test_the_fold_reports_the_wake_and_the_wake_job_reports_nothing_twice(
 
     opened = open_interactive(db, session, "hi")
 
-    assert opened.monitors["notes"]
+    assert opened.monitors.notes
     report = report_of(db, session, branch_id)
     assert report is not None
     assert report.outcome == Outcome.DONE

@@ -198,7 +198,7 @@ function SettingsForm({ settings, save }: { settings: SettingsData; save: Return
       </Panel>
       <Panel
         title="Retention"
-        description="How long spans and eval sessions are kept. Empty keeps everything."
+        description="How long spans and eval sessions are kept, 90 days by default. Save an empty field to keep everything."
       >
         <Field id="settings-retention" label="Days">
           <Input

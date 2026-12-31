@@ -15,12 +15,12 @@ from sqlalchemy import select
 from contextgraph import Interactive, StepStatus
 from pypsa_app.backend.agent.runner import FAMILIES
 from pypsa_app.backend.models import AgentMessage, Study, StudyRun, utcnow
-from pypsa_app.backend.schemas.turn import ProjectDirInfo
 from pypsa_app.backend.services.assistant.graph import (
     chat_graph,
     current_step,
     is_study_node,
 )
+from pypsa_app.backend.services.assistant.turn_types import ProjectDirInfo
 from pypsa_app.backend.services.study.lifecycle import open_study_of
 from tests.support.agent import (
     bare_deps,

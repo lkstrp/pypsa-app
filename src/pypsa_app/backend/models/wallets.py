@@ -2,10 +2,9 @@
 
 import enum
 import uuid
-from datetime import date, datetime
+from datetime import date
 
 from sqlalchemy import (
-    TIMESTAMP,
     BigInteger,
     Boolean,
     Date,
@@ -13,9 +12,8 @@ from sqlalchemy import (
     true,
 )
 from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy.sql import func
 
-from pypsa_app.backend.models.base import Base, str_enum, utcnow
+from pypsa_app.backend.models.base import Base, Created, RowId, str_enum
 
 
 class HolderKind(enum.StrEnum):
@@ -27,10 +25,8 @@ class Wallet(Base):
 
     __tablename__ = "wallets"
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
-    created_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
-    )
+    id: Mapped[RowId]
+    created_at: Mapped[Created]
     holder_kind: Mapped[HolderKind] = mapped_column(
         str_enum(HolderKind), default=HolderKind.USER, nullable=False
     )

@@ -2,8 +2,10 @@
 
 The engine and session factory are built on first use, so the URL can be set first.
 
-Timestamps another process compares are written with ``db_now``, ``models.base.utcnow``
-is for stamps nobody compares across processes.
+Leases, heartbeats and due times that other processes compare are written with
+``db_now``. Created, updated and last-login times come from ``models.base.utcnow``. Both
+are naive UTC. A cutoff comes from the clock that stamped the column it is compared
+with.
 """
 
 import asyncio
@@ -254,11 +256,12 @@ class SweepLock(enum.IntEnum):
 # The first keys of the two-int advisory locks.
 STORE_JOIN_NAMESPACE = 0x7079736A  # "pysj", per project
 STORE_PENDING_NAMESPACE = 0x70797370  # "pysp", per run
+FORK_NAMESPACE = 0x70796672  # "pyfr", per user
 
 
 @dataclass(frozen=True)
 class OwnerLock:
-    """An advisory lock key per project or run, in its own namespace."""
+    """An advisory lock key per project, run or user, in its own namespace."""
 
     namespace: int
     owner_id: uuid.UUID

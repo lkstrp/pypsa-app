@@ -11,11 +11,6 @@ from pypsa_app.backend.schemas.agent import (
     AgentSessionUpdate,
     AgentSessionView,
 )
-from pypsa_app.backend.schemas.turn import (
-    ModelConfig,
-    ProjectDirInfo,
-    SummaryEntry,
-)
 
 
 def test_tool_call_part_roundtrips_delegation_tags() -> None:
@@ -97,20 +92,6 @@ def test_change_card_part_roundtrip() -> None:
     assert card.files[1].additions is None
 
 
-def test_model_config_rejects_extras() -> None:
-    with pytest.raises(ValidationError):
-        ModelConfig.model_validate(
-            {"model": "claude", "base_url": "http://llm", "bogus_field": "nope"}
-        )
-
-
-def test_project_dir_info_rejects_extras() -> None:
-    with pytest.raises(ValidationError):
-        ProjectDirInfo.model_validate(
-            {"project_id": "p1", "workdir": "/data/p1", "bogus_field": "nope"}
-        )
-
-
 def test_agent_session_schemas_carry_no_instructions() -> None:
     body = AgentSessionCreate.model_validate(
         {"project_id": "6f1c2a40-0000-4000-8000-000000000001", "instructions": "x"}
@@ -159,11 +140,6 @@ def test_agent_message_response_cache_tokens_default_to_null() -> None:
     dumped = response.model_dump(mode="json")
     assert dumped["cache_read_tokens"] is None
     assert dumped["cache_write_tokens"] is None
-
-
-def test_a_summary_entry_rejects_extras() -> None:
-    with pytest.raises(ValidationError):
-        SummaryEntry.model_validate({"content": "x", "extra": 1})
 
 
 def test_ask_and_answer_parts_roundtrip() -> None:

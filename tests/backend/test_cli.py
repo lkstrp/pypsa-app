@@ -205,11 +205,13 @@ def test_server_mode_binds_all_interfaces_and_opens_no_browser(cli):
     assert calls.uvicorn.call_args.kwargs["host"] == "0.0.0.0"
     assert browser_url(calls) is None
     assert "token=" not in calls.result.output
+    assert "API docs" not in calls.result.output
 
 
 def test_no_browser_flag_suppresses_the_browser(cli):
     calls = cli("--no-browser")
     assert calls.uvicorn.called
+    assert "API docs: http://127.0.0.1:8000/docs" in calls.result.output
     assert browser_url(calls) is None
 
 

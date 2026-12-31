@@ -34,10 +34,7 @@ from pypsa_app.backend.services.projects.source import (
     fill_project,
 )
 from pypsa_app.backend.services.projects.workflow import workflow_state
-from pypsa_app.backend.services.store.snapshots import (
-    adopt_template,
-    current_files,
-)
+from pypsa_app.backend.services.store.snapshots import adopt_template
 from pypsa_app.backend.services.store.tier import durable_tier
 from pypsa_app.backend.workdir.paths import local_store, project_dir
 from tests.support.agent_monitors import add_session
@@ -48,6 +45,7 @@ from tests.support.gitstate import (
     commit_on_app_ref,
     git_state,
 )
+from tests.support.hubstore import current_files
 from tests.support.template import evict_bundles, failed_fill
 from tests.support.turns import add_prompt, add_reply
 from tests.support.users import admin_user

@@ -18,6 +18,7 @@ from pypsa_app.backend.services.assistant.graph import chat_engine
 from pypsa_app.backend.services.assistant.graph_store import MessageThreads
 from pypsa_app.backend.services.assistant.history import build_history
 from pypsa_app.backend.services.assistant.turn_open import open_regenerate_turn
+from pypsa_app.backend.services.assistant.turn_types import SummaryEntry, TextEntry
 from pypsa_app.backend.settings import API_V1_PREFIX
 from tests.backend.api.routes.agent.helpers import (
     _add_project,
@@ -177,8 +178,9 @@ def test_switching_versions_flips_the_listing_and_the_next_history(
     session = db.get(AgentMessage, reply.id).session
     db.refresh(session)
     contents = [
-        h.get("content")
+        h.content
         for h in build_history(MessageThreads(db).rows(str(session.id), "s1"))
+        if isinstance(h, TextEntry | SummaryEntry)
     ]
     assert "v1" in contents
     assert "v2" not in contents

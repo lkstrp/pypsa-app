@@ -163,8 +163,8 @@ def settle_all(
 def add_backend(
     db: Session, name: str = "local", *, kind: str = "local"
 ) -> ComputeBackendRow:
-    """A committed active compute backend of the kind named `kind`."""
-    backend = ComputeBackendRow(name=name, type=kind, is_active=True)
+    """A committed active compute backend of the kind named `kind`, open to members."""
+    backend = ComputeBackendRow(name=name, type=kind, is_active=True, restricted=False)
     db.add(backend)
     db.commit()
     return backend

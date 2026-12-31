@@ -112,7 +112,7 @@ class MicroVMTransport(LocalFiles):
 
         The rest are left running.
         """
-        if not vm.live:
+        if not await vm.live():
             await vm.destroy(force=True)
             return
         job_id, workdir = self._job_and_workdir(vm)
@@ -166,7 +166,6 @@ class MicroVMTransport(LocalFiles):
             detached=True,
             labels={LABEL_KIND: KIND_RUN, LABEL_JOB: job_id, LABEL_WORKDIR: workdir},
             max_duration=max_duration,
-            idle_timeout=None,
             shadow_root=None,
             busy=RunnerBusyError,
             wait=0,
@@ -195,7 +194,7 @@ class MicroVMTransport(LocalFiles):
         """
         try:
             existing = await self._host.get(name)
-            if existing is not None and existing.live:
+            if existing is not None and await existing.live():
                 return None
             if existing is not None:
                 await existing.destroy(force=True)
@@ -293,7 +292,7 @@ class MicroVMTransport(LocalFiles):
 
     async def is_alive(self, job_id: str, workdir: str) -> bool:
         vm = await self._host.get(vm_name(job_id))
-        if vm is not None and vm.live:
+        if vm is not None and await vm.live():
             return True
         return await self._launching(job_id, workdir)
 

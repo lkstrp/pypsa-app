@@ -39,9 +39,10 @@ const BACKEND_COLUMNS: ListColumn<BackendResponse>[] = [
     className: "hidden md:table-cell",
     cellClassName: "text-muted-foreground",
     cell: (b) => {
-      const n = b.allowlist_user_ids.length
-      if (n > 0) return n === 1 ? "1 user" : `${n} users`
-      return b.open_to_members ? "All members" : "Admins only"
+      if (b.open_to_members) return "All members"
+      const n = b.allowlist_users.length
+      if (n === 0) return "Admins only"
+      return n === 1 ? "1 user" : `${n} users`
     },
   },
 ]

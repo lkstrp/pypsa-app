@@ -78,7 +78,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.schemas.turn import Outcome
+    from pypsa_app.backend.services.assistant.turn_types import Outcome
 
 logger = logging.getLogger(__name__)
 
@@ -289,7 +289,7 @@ def _request_turn_publish(db: Session, row: AgentMessage) -> None:
         return
     try:
         with db.begin_nested():
-            request_publish(db, session.project_id, cause="turn", message_id=row.id)
+            request_publish(db, session.project_id, cause="turn")
     except Exception:
         logger.warning(
             "Failed to request a publish for the agent turn",

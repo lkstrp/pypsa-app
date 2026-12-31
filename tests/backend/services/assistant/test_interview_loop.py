@@ -35,10 +35,10 @@ from pypsa_app.backend.models import (
     User,
 )
 from pypsa_app.backend.schemas.study import Bundle
-from pypsa_app.backend.schemas.turn import ProjectDirInfo
 from pypsa_app.backend.services.assistant import monitors as monitors_module
 from pypsa_app.backend.services.assistant.outcomes import outcome_text
 from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
+from pypsa_app.backend.services.assistant.turn_types import ProjectDirInfo
 from pypsa_app.backend.workdir.paths import create_session_dir
 from tests.support.agent import (
     capture_opened_turns,

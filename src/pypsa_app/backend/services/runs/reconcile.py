@@ -1,10 +1,9 @@
 """The stuck-run sweep, the net for runs no worker will settle.
 
-``sweep_stuck_runs`` fails a run left QUEUED with an unclaimed or lapsed ``jobs`` row
-while no worker serves runs, and a RUNNING run past ``runs.max_duration``. Both go
-through ``transition`` so the first writer wins, and a timed-out run also gets a
-``stop`` job for its backend job. One replica at a time runs it under
-``SweepLock.RECONCILE``, from the tick (``worker/tick.py``).
+``sweep_stuck_runs`` fails a RUNNING run past ``runs.max_duration``. It goes through
+``transition`` so the first writer wins, and the run gets a ``stop`` job for its backend
+job. One replica at a time runs it under ``SweepLock.RECONCILE``, from the tick
+(``worker/tick.py``).
 """
 
 from __future__ import annotations
@@ -13,56 +12,26 @@ import asyncio
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import exists, or_, select
+from sqlalchemy import select
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
 from pypsa_app.backend.database import (
     SweepLock,
-    db_now,
     new_session,
     try_advisory_xact_lock,
 )
-from pypsa_app.backend.jobs.liveness import live_worker_exists
-from pypsa_app.backend.models import Job, Run, RunStatus
+from pypsa_app.backend.models import Run, RunStatus, utcnow
 from pypsa_app.backend.services.runs.control import settle_and_stop
-from pypsa_app.backend.services.runs.status import (
-    REASON_NO_WORKER,
-    REASON_TIMED_OUT,
-    transition,
-)
+from pypsa_app.backend.services.runs.status import REASON_TIMED_OUT
 from pypsa_app.backend.settings import settings
 
 
 def _sweep_stuck(db: Session) -> int:
-    """Fail queue-aged and over-long rows in one transaction, returning how many."""
+    """Fail over-long RUNNING rows in one transaction, returning how many."""
     settled = 0
-    if not live_worker_exists(db, "run"):
-        queue_cutoff = db_now(-timedelta(seconds=settings.runs.max_queue_age))
-        unserved = exists().where(
-            Job.kind == "run",
-            Job.ref_id == Run.id,
-            Job.done_at.is_(None),
-            or_(Job.claimed_by.is_(None), Job.lease_until <= db_now()),
-        )
-        aged = db.scalars(
-            select(Run.id).where(
-                Run.status == RunStatus.QUEUED,
-                Run.created_at < queue_cutoff,
-                unserved,
-            )
-        ).all()
-        for run_id in aged:
-            # It never launched, so there is no backend job to stop.
-            settled += transition(
-                db,
-                run_id,
-                RunStatus.FAILED,
-                reason=REASON_NO_WORKER,
-                only_from=RunStatus.QUEUED,
-            )
-    duration_cutoff = db_now(-timedelta(seconds=settings.runs.max_duration))
+    duration_cutoff = utcnow() - timedelta(seconds=settings.runs.max_duration)
     over_long = db.scalars(
         select(Run.id).where(
             Run.status == RunStatus.RUNNING,
@@ -91,11 +60,9 @@ def _sweep_locked() -> int:
 
 
 async def sweep_stuck_runs() -> int:
-    """Fail QUEUED rows past the queue age cap and RUNNING rows past the duration cap.
+    """Fail RUNNING rows past ``runs.max_duration``, returning how many it settled.
 
-    Queue age applies only while no instance serving runs is live, and to rows whose
-    open job is unclaimed or holds a lapsed lease. A timed-out run's backend job goes to
-    a ``stop`` job in the same commit. Returns how many runs it settled.
+    A timed-out run's backend job goes to a ``stop`` job in the same commit.
     """
     return await asyncio.to_thread(_sweep_locked)
 

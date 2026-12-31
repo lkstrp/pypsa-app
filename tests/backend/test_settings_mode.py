@@ -43,7 +43,6 @@ EXPECTED_SERVER_ONLY = {
     "networks.max_upload_size_mb",
     "networks.import_timeout",
     "runs.sync_interval",
-    "runs.max_queue_age",
     "runs.exec_runtime",
     "runs.local_enabled",
     "runs.exec_host_url",
@@ -71,6 +70,7 @@ EXPECTED_SERVER_ONLY = {
     "infra.ratelimit_default",
     "infra.ratelimit_login",
     "infra.ratelimit_expensive",
+    "infra.ratelimit_feedback",
     "infra.trust_cloudflare_ip",
     "auth.smtp_host",
     "auth.smtp_port",
@@ -203,9 +203,8 @@ def test_local_mode_needs_no_redis_password() -> None:
     check_server_infrastructure(Settings())
 
 
-def test_run_lifecycle_caps_have_the_specified_defaults() -> None:
+def test_run_lifecycle_cap_has_the_specified_default() -> None:
     s = Settings()
-    assert s.runs.max_queue_age == 1800
     assert s.runs.max_duration == 259200
 
 
@@ -806,6 +805,7 @@ def test_the_restrictions_are_the_pinned_set() -> None:
         "infra.ratelimit_default",
         "infra.ratelimit_login",
         "infra.ratelimit_expensive",
+        "infra.ratelimit_feedback",
         "app.cors_origins",
         "store.file_host_code_hosts",
         "store.file_host_data_hosts",

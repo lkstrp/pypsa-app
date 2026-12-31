@@ -1,60 +1,84 @@
-"""Turn shapes the turn input carries in process, not a wire request."""
+"""The in-process shapes of a turn's input, never sent over the API."""
 
-from typing import Annotated, Any, Literal
+import posixpath
+from dataclasses import dataclass, field
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
-
-from pypsa_app.backend.schemas.exec import ExecProject
+from runner.calls import MountPolicy
 
 type Outcome = Literal["complete", "error", "cancelled", "interrupted"]
 
 
-class ModelConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+@dataclass(frozen=True, kw_only=True)
+class ExecConfig:
+    python: str
+    timeout: int
+    output_cap: int
+    default_repo_url: str
+    dryrun_timeout: int
 
+
+@dataclass(frozen=True, kw_only=True)
+class ProjectNetworkInfo:
+    path: str
+    name: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class ExecProject:
+    """The project fields a call needs: where to run and which records to mount."""
+
+    project_id: str
+    workdir: str
+    networks: list[ProjectNetworkInfo] = field(default_factory=list)
+
+    def policy(self, *, workdir_readonly: bool) -> MountPolicy:
+        """Return the mount policy for a call, record paths joined onto the workdir."""
+        return MountPolicy(
+            readonly_paths=tuple(
+                posixpath.join(self.workdir, n.path) for n in self.networks
+            ),
+            workdir_readonly=workdir_readonly,
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
+class ModelConfig:
     model: str
-    api_key: str | None = Field(default=None, repr=False)
+    api_key: str | None = field(default=None, repr=False)
     base_url: str
 
 
-class TextEntry(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    kind: Literal["text"] = "text"
+@dataclass(frozen=True, kw_only=True)
+class TextEntry:
     role: Literal["user", "assistant"]
     content: str
 
 
-class RecordedEntry(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    kind: Literal["recorded"] = "recorded"
+@dataclass(frozen=True, kw_only=True)
+class RecordedEntry:
     messages: list[dict[str, Any]]
 
 
-class SummaryEntry(BaseModel):
+@dataclass(frozen=True, kw_only=True)
+class SummaryEntry:
     """A condensed stand-in for the conversation before it."""
 
-    model_config = ConfigDict(extra="forbid")
-
-    kind: Literal["summary"] = "summary"
     content: str
 
 
-HistoryEntry = Annotated[
-    TextEntry | RecordedEntry | SummaryEntry, Field(discriminator="kind")
-]
+type HistoryEntry = TextEntry | RecordedEntry | SummaryEntry
 
 
-class Leftovers(BaseModel):
+@dataclass(frozen=True, kw_only=True)
+class Leftovers:
     """The workflow edits the open study found when it took the change stage."""
-
-    model_config = ConfigDict(extra="forbid")
 
     # None when the check was not possible.
     paths: list[str] | None
 
 
+@dataclass(frozen=True, kw_only=True)
 class ProjectDirInfo(ExecProject):
     # `plain` is a registered folder without git or without a commit, `empty` an
     # app-owned project without a source.
@@ -78,10 +102,9 @@ class ProjectDirInfo(ExecProject):
     leftovers: Leftovers | None = None
 
 
-class BackendInfo(BaseModel):
+@dataclass(frozen=True, kw_only=True)
+class BackendInfo:
     """A compute backend the user may run on, as the model sees it."""
-
-    model_config = ConfigDict(extra="forbid")
 
     name: str
     type: str
@@ -89,9 +112,8 @@ class BackendInfo(BaseModel):
     default: bool
 
 
-class ArmedMonitor(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+@dataclass(frozen=True, kw_only=True)
+class ArmedMonitor:
     id: str
     subject_id: str
     name: str
@@ -99,20 +121,18 @@ class ArmedMonitor(BaseModel):
     deadline: str | None = None
 
 
-class MonitorContext(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    armed: list[ArmedMonitor] = Field(default_factory=list)
+@dataclass(frozen=True, kw_only=True)
+class MonitorContext:
+    armed: list[ArmedMonitor] = field(default_factory=list)
     # One line per monitor settled since the last turn that no event message
     # carried (a cancelled or cleared watch, or one the evaluate phase fired
     # or expired whose delivery has not run yet).
-    notes: list[str] = Field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
 
-class TitlePlan(BaseModel):
+@dataclass(frozen=True, kw_only=True)
+class TitlePlan:
     """The first title the agent proposes after a turn."""
-
-    model_config = ConfigDict(extra="forbid")
 
     kind: Literal["first"] = "first"
     user_text: str

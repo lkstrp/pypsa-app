@@ -18,7 +18,12 @@ from pypsa_app.backend.models import Job, Project, Run, RunStatus
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.store.tier import durable_tier
-from pypsa_app.backend.workdir.paths import local_store, project_dir, store_dir
+from pypsa_app.backend.workdir.paths import (
+    content_store,
+    local_store,
+    project_dir,
+    store_dir,
+)
 from runner.plugin.pypsa_app_snapshot._materialise import BlobMissing
 from runner.plugin.pypsa_app_snapshot._walk import WALK_STATE, tier_object
 from runner.sitetier import tier_root
@@ -31,6 +36,10 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from sqlalchemy.orm import Session
+
+YEAR_2000_NS = 946_684_800 * 10**9
+NET = b"netcdf" * 100
+NET_DIGEST = hashlib.sha256(NET).hexdigest()
 
 
 @pytest.fixture
@@ -550,3 +559,74 @@ def test_a_running_run_holds_with_or_without_started_only(
     assert hub.sync_to_snapshot(project.id, started_only=started_only) == (None, True)
     assert (root / "a.txt").read_bytes() == b"edited"
     assert hub._marker_version(root) == v - 1
+
+
+def _bucket_only(world) -> tuple[Project, Path]:
+    """A published project whose workdir and tier are gone, and its solved network."""
+    db, project = world
+    put_file(project, "results/net.nc", NET)
+    _publish(db, project)
+    root = project_dir(project)
+    shutil.rmtree(root)
+    shutil.rmtree(local_store().root, ignore_errors=True)
+    return project, root / "results/net.nc"
+
+
+def _read_by_open() -> None:
+    with content_store().open(NET_DIGEST) as handle:
+        assert handle.read() == NET
+
+
+def _read_by_stream() -> None:
+    assert b"".join(content_store().stream_fill(NET_DIGEST)) == NET
+
+
+@pytest.mark.parametrize(
+    "read", [_read_by_open, _read_by_stream], ids=["open", "stream_fill"]
+)
+def test_a_file_read_before_the_rebuild_is_linked_with_the_old_date(
+    world, read
+) -> None:
+    project, net = _bucket_only(world)
+    read()
+
+    assert hub.ensure_current(project.id) is not None
+
+    assert net.is_symlink()
+    assert net.read_bytes() == NET
+    assert net.stat().st_mtime_ns == YEAR_2000_NS
+
+
+def test_a_rebuild_downloads_a_file_once_and_links_that_very_file(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, net = _bucket_only(world)
+    bucket = hub.bucket()
+    download = bucket.download
+    downloads: list[tuple[str, int]] = []
+
+    def recorded_download(digest: str, dest: Path) -> None:
+        download(digest, dest)
+        downloads.append((digest, dest.stat().st_ino))
+
+    monkeypatch.setattr(bucket, "download", recorded_download)
+
+    assert hub.ensure_current(project.id) is not None
+
+    # The link leads to the inode the download wrote, not to a copy of it.
+    inodes = [inode for digest, inode in downloads if digest == NET_DIGEST]
+    assert inodes == [net.stat().st_ino]
+    assert net.stat().st_mtime_ns == YEAR_2000_NS
+    root = local_store().root
+    assert not [p for p in root.rglob("*") if p.name.startswith((".fetch-", ".put-"))]
+    assert not list(local_store().tmp_dir().iterdir())
+
+
+def test_a_rebuild_refuses_a_bucket_file_with_wrong_bytes(world) -> None:
+    project, _net = _bucket_only(world)
+    hub.bucket().put_bytes(f"objects/{NET_DIGEST}", b"x" * len(NET))
+
+    with pytest.raises(BlobCorruptError):
+        hub.ensure_current(project.id)
+
+    assert not local_store().has(NET_DIGEST)

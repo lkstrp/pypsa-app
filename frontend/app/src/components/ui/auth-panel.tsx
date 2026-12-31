@@ -18,7 +18,7 @@ function AuthPanel({ className, ...props }: React.ComponentProps<"div">) {
 
 /**
  * Auth-only tuning of the shared field parts to the boards: 5px label gap, 10px text indent,
- * page-coloured control fill in dark mode and a small hint line.
+ * page-coloured control fill in dark mode and small hint and error lines.
  */
 const AUTH_FIELDS = [
   "[&_[data-slot=field]]:gap-[5px]",
@@ -29,6 +29,7 @@ const AUTH_FIELDS = [
   // The hover fill stays the variant's.
   "dark:[&_[data-slot=button][data-variant=outline]:not(:hover)]:bg-background",
   "[&_[data-slot=field-description]]:text-xs",
+  "[&_[data-slot=field-error]]:text-xs [&_[data-slot=field-error]]:leading-normal",
 ].join(" ")
 
 function AuthForm({ className, ...props }: React.ComponentProps<"div">) {

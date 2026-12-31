@@ -117,16 +117,6 @@ class RunsSettings(BaseModel):
         json_schema_extra={"scope": "both", "editable": "live", "category": "Runs"},
     )
 
-    max_queue_age: int = Field(
-        default=1800,
-        ge=60,
-        description=(
-            "Maximum seconds a run may stay QUEUED before the reconcile loop "
-            "fails the run with a 'no worker' reason"
-        ),
-        json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
-    )
-
     max_duration: int = Field(
         default=259200,
         ge=60,

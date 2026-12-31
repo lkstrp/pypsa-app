@@ -100,7 +100,6 @@ class ExecHostClient:
         transport: httpx.AsyncBaseTransport | None = None,
         expected_runtime: str | None = None,
     ) -> None:
-        self.image_digest: str | None = None
         self._expected_runtime = expected_runtime
         self._verified = False
         self._call_cpus: dict[str, int] = {}
@@ -153,7 +152,6 @@ class ExecHostClient:
                 )
                 raise RuntimeUnavailableError(msg)
             self._verified = True
-        self.image_digest = health.image_digest
         self._call_cpus = health.call_cpus or {}
 
     def vm_cpus(self, job: JobClass) -> int:

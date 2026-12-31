@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: 0137
+Revision ID: 0141
 Revises:
-Create Date: 2026-12-29 23:18:20.217329
+Create Date: 2026-12-31 09:43:18.418956
 
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "0137"
+revision: str = "0141"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -43,24 +43,14 @@ def upgrade() -> None:
         sa.Column("type", sa.String(length=32), nullable=False),
         sa.Column("is_active", sa.Boolean(), nullable=False),
         sa.Column("is_default", sa.Boolean(), nullable=False),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=True,
-        ),
-        sa.Column(
-            "updated_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=True,
-        ),
+        sa.Column("restricted", sa.Boolean(), nullable=False),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=True),
+        sa.Column("updated_at", sa.TIMESTAMP(), nullable=True),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("name"),
     )
     op.create_table(
         "emails",
-        sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column(
             "template",
             sa.Enum(
@@ -76,12 +66,8 @@ def upgrade() -> None:
         ),
         sa.Column("ref_id", sa.Uuid(), nullable=True),
         sa.Column("recipient", sa.String(length=255), nullable=True),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=False),
         sa.Column("sent_at", sa.TIMESTAMP(), nullable=True),
         sa.Column("failed_at", sa.TIMESTAMP(), nullable=True),
         sa.Column("last_error", sa.Text(), nullable=True),
@@ -104,12 +90,7 @@ def upgrade() -> None:
         sa.Column("kind", sa.String(length=16), nullable=False),
         sa.Column("ref_id", sa.Uuid(), nullable=False),
         sa.Column("group_key", sa.String(length=255), nullable=True),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=False),
         sa.Column("claimed_by", sa.Uuid(), nullable=True),
         sa.Column("lease_until", sa.TIMESTAMP(), nullable=True),
         sa.Column("run_after", sa.TIMESTAMP(), nullable=True),
@@ -147,12 +128,7 @@ def upgrade() -> None:
         sa.Column("email", sa.String(length=255), nullable=False),
         sa.Column("password_hash", sa.String(length=255), nullable=False),
         sa.Column("token_hash", sa.String(length=64), nullable=True),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=True,
-        ),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=True),
         sa.Column("expires_at", sa.TIMESTAMP(), nullable=False),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("email"),
@@ -192,18 +168,8 @@ def upgrade() -> None:
         sa.Column(
             "name_is_default", sa.Boolean(), server_default=sa.false(), nullable=False
         ),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
-        sa.Column(
-            "updated_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=False),
+        sa.Column("updated_at", sa.TIMESTAMP(), nullable=False),
         sa.ForeignKeyConstraint(
             ["forked_from_id"], ["projects.id"], ondelete="SET NULL"
         ),
@@ -234,24 +200,14 @@ def upgrade() -> None:
         "runtime_settings",
         sa.Column("key", sa.String(length=128), nullable=False),
         sa.Column("value", sa.Text(), nullable=False),
-        sa.Column(
-            "updated_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
+        sa.Column("updated_at", sa.TIMESTAMP(), nullable=False),
         sa.Column("updated_by", sa.String(length=128), nullable=True),
         sa.PrimaryKeyConstraint("key"),
     )
     op.create_table(
         "store_gc_candidates",
         sa.Column("digest", sa.String(length=64), nullable=False),
-        sa.Column(
-            "first_unreachable_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
+        sa.Column("first_unreachable_at", sa.TIMESTAMP(), nullable=False),
         sa.PrimaryKeyConstraint("digest"),
     )
     op.create_table(
@@ -279,12 +235,7 @@ def upgrade() -> None:
         sa.Column("email", sa.String(length=255), nullable=True),
         sa.Column("avatar_url", sa.String(length=512), nullable=True),
         sa.Column("password_hash", sa.String(length=255), nullable=True),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=True,
-        ),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=True),
         sa.Column("last_login", sa.TIMESTAMP(), nullable=True),
         sa.Column(
             "role",
@@ -334,18 +285,8 @@ def upgrade() -> None:
         sa.Column("title_set_at", sa.TIMESTAMP(), nullable=True),
         sa.Column("model_overrides", sa.JSON(), nullable=False),
         sa.Column("graph_state", sa.JSON(), nullable=True),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
-        sa.Column(
-            "updated_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=False),
+        sa.Column("updated_at", sa.TIMESTAMP(), nullable=False),
         sa.ForeignKeyConstraint(
             ["parent_message_id"],
             ["agent_messages.id"],
@@ -389,12 +330,7 @@ def upgrade() -> None:
         sa.Column("user_id", sa.Uuid(), nullable=False),
         sa.Column("issuer", sa.String(length=512), nullable=False),
         sa.Column("subject", sa.String(length=255), nullable=False),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=True,
-        ),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=True),
         sa.Column("last_login", sa.TIMESTAMP(), nullable=True),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
@@ -410,12 +346,7 @@ def upgrade() -> None:
     op.create_table(
         "ledger",
         sa.Column("id", sa.Uuid(), nullable=False),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=False),
         sa.Column("user_id", sa.Uuid(), nullable=False),
         sa.Column("project_id", sa.Uuid(), nullable=True),
         sa.Column(
@@ -515,12 +446,7 @@ def upgrade() -> None:
             ),
             nullable=False,
         ),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=False),
         sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("project_id", "user_id"),
@@ -528,12 +454,7 @@ def upgrade() -> None:
     op.create_table(
         "wallets",
         sa.Column("id", sa.Uuid(), nullable=False),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=False),
         sa.Column(
             "holder_kind",
             sa.Enum("user", name="holderkind", native_enum=False, length=32),
@@ -569,12 +490,7 @@ def upgrade() -> None:
             ),
             nullable=False,
         ),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=False),
         sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="SET NULL"),
         sa.PrimaryKeyConstraint("id"),
@@ -592,12 +508,7 @@ def upgrade() -> None:
         sa.Column("pinned_ref", sa.Text(), nullable=False),
         sa.Column("project_id", sa.Uuid(), nullable=False),
         sa.Column("version", sa.Integer(), nullable=True),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=False),
         sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint(
@@ -636,12 +547,7 @@ def upgrade() -> None:
         sa.Column("compact_summary", sa.Text(), nullable=True),
         sa.Column("cache_read_tokens", sa.Integer(), nullable=True),
         sa.Column("cache_write_tokens", sa.Integer(), nullable=True),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=False),
         sa.Column("completed_at", sa.TIMESTAMP(), nullable=True),
         sa.Column(
             "parts_seq", sa.String(length=32), server_default="0-0", nullable=False
@@ -692,12 +598,7 @@ def upgrade() -> None:
         sa.Column("state", sa.String(length=8), nullable=False),
         sa.Column("outcome", sa.JSON(), nullable=True),
         sa.Column("branch_id", sa.String(length=64), nullable=True),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=False),
         sa.Column("settled_at", sa.TIMESTAMP(), nullable=True),
         sa.Column("early_fired_at", sa.TIMESTAMP(), nullable=True),
         sa.Column("delivered_message_id", sa.Uuid(), nullable=True),
@@ -804,12 +705,7 @@ def upgrade() -> None:
         sa.Column("listed_by_message_id", sa.Uuid(), nullable=True),
         sa.Column("kept", sa.Boolean(), server_default=sa.false(), nullable=False),
         sa.Column("renamed_at", sa.TIMESTAMP(), nullable=True),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=False),
         sa.ForeignKeyConstraint(
             ["listed_by_message_id"], ["agent_messages.id"], ondelete="SET NULL"
         ),
@@ -839,12 +735,7 @@ def upgrade() -> None:
         sa.Column("user_id", sa.Uuid(), nullable=True),
         sa.Column("agent_session_id", sa.Uuid(), nullable=True),
         sa.Column("study_id", sa.Uuid(), nullable=True),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=True,
-        ),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=True),
         sa.Column("workflow", sa.Text(), nullable=False),
         sa.Column("configfile", sa.String(length=512), nullable=True),
         sa.Column("snakemake_args", sa.JSON(), nullable=True),
@@ -987,12 +878,7 @@ def upgrade() -> None:
             ),
             nullable=False,
         ),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=False),
         sa.ForeignKeyConstraint(["document_id"], ["documents.id"], ondelete="SET NULL"),
         sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
@@ -1035,12 +921,7 @@ def upgrade() -> None:
         ),
         sa.Column("message_id", sa.Uuid(), nullable=True),
         sa.Column("autosave", sa.Boolean(), server_default=sa.false(), nullable=False),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=False),
         sa.ForeignKeyConstraint(["author_id"], ["users.id"], ondelete="SET NULL"),
         sa.ForeignKeyConstraint(["document_id"], ["documents.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(
@@ -1167,12 +1048,7 @@ def upgrade() -> None:
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("digest", sa.String(length=64), nullable=False),
         sa.Column("run_id", sa.Uuid(), nullable=False),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=False),
         sa.ForeignKeyConstraint(["run_id"], ["runs.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint(
@@ -1207,13 +1083,7 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("run_id", sa.Uuid(), nullable=True),
-        sa.Column("message_id", sa.Uuid(), nullable=True),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=False),
         sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["run_id"], ["runs.id"], ondelete="SET NULL"),
         sa.PrimaryKeyConstraint("id"),
@@ -1238,7 +1108,6 @@ def upgrade() -> None:
         sa.Column("tracked_links", sa.JSON(), nullable=False),
         sa.Column("base_version", sa.Integer(), nullable=False),
         sa.Column("run_id", sa.Uuid(), nullable=True),
-        sa.Column("message_id", sa.Uuid(), nullable=True),
         sa.Column(
             "cause",
             sa.Enum(
@@ -1256,12 +1125,7 @@ def upgrade() -> None:
         ),
         sa.Column("pinned", sa.Boolean(), server_default=sa.false(), nullable=False),
         sa.Column("conflicts", sa.JSON(), nullable=False),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=False),
         sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["run_id"], ["runs.id"], ondelete="SET NULL"),
         sa.PrimaryKeyConstraint("id"),
@@ -1333,12 +1197,7 @@ def upgrade() -> None:
         sa.Column("tracked", sa.Boolean(), server_default=sa.false(), nullable=False),
         sa.Column("producer_run_id", sa.Uuid(), nullable=True),
         sa.Column("last_used_at", sa.TIMESTAMP(), nullable=True),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=False),
         sa.ForeignKeyConstraint(["producer_run_id"], ["runs.id"], ondelete="SET NULL"),
         sa.ForeignKeyConstraint(
             ["snapshot_id"], ["store_snapshots.id"], ondelete="CASCADE"

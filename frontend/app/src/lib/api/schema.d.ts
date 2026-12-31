@@ -71,7 +71,7 @@ export interface paths {
         get?: never;
         /**
          * Set Backend Allowlist
-         * @description Replace a backend's whole allowlist atomically.
+         * @description Replace a backend's restriction and its whole allowlist atomically.
          */
         put: operations["set_backend_allowlist_api_v1_admin_backends__backend_id__allowlist_put"];
         post?: never;
@@ -685,7 +685,9 @@ export interface paths {
         put?: never;
         /**
          * Login
-         * @description Sign in by username or email. 401 on bad creds, 403 for a pending user.
+         * @description Sign in by username or email.
+         *
+         *     401 on bad creds, 403 for a pending user, 429 after too many wrong passwords.
          */
         post: operations["login_api_v1_auth_login_post"];
         delete?: never;
@@ -784,7 +786,9 @@ export interface paths {
         get?: never;
         /**
          * Change Password
-         * @description Change the signed-in user's password. 403 on a wrong current password.
+         * @description Change the signed-in user's password.
+         *
+         *     403 on a wrong current password, 429 after too many of them.
          */
         put: operations["change_password_api_v1_auth_password_put"];
         post?: never;
@@ -1967,8 +1971,9 @@ export interface paths {
          * Delete Run
          * @description Delete a run: settle it CANCELLED if still active, then remove the row.
          *
-         *     A 503 leaves the row in place when the run's final usage could not be recorded or
-         *     the backend could not remove the job, so the delete can be retried.
+         *     A 503 leaves the row in place when the run's final usage could not be recorded, or
+         *     when the backend could not remove the job of a run that is not closed, so the delete
+         *     can be retried.
          */
         delete: operations["delete_run_api_v1_runs__run_id__delete"];
         options?: never;
@@ -3096,11 +3101,28 @@ export interface components {
         };
         /**
          * BackendAllowlistUpdate
-         * @description Body replacing a backend's whole allowlist.
+         * @description Body replacing a backend's restriction and its whole allowlist.
          */
         BackendAllowlistUpdate: {
+            /** Restricted */
+            restricted: boolean;
             /** User Ids */
             user_ids: string[];
+        };
+        /**
+         * BackendAllowlistUser
+         * @description A user listed on a backend.
+         */
+        BackendAllowlistUser: {
+            /** Email */
+            email: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Username */
+            username: string;
         };
         /**
          * BackendPublicResponse
@@ -3122,8 +3144,8 @@ export interface components {
          * @description Full backend info for admin endpoints.
          */
         BackendResponse: {
-            /** Allowlist User Ids */
-            allowlist_user_ids: string[];
+            /** Allowlist Users */
+            allowlist_users: components["schemas"]["BackendAllowlistUser"][];
             /**
              * Created At
              * Format: date-time
@@ -3140,6 +3162,10 @@ export interface components {
             name: string;
             /** Open To Members */
             open_to_members: boolean;
+            /** Restricted */
+            restricted: boolean;
+            /** Signup Closed */
+            signup_closed: boolean;
             /** Updated At */
             updated_at?: string | null;
         };
@@ -7550,8 +7576,6 @@ export interface components {
              * @default []
              */
             held: string[];
-            /** Message Id */
-            message_id?: string | null;
             /** Origin Url */
             origin_url?: string | null;
             /** Pinned Ref */
@@ -7614,8 +7638,6 @@ export interface components {
             files: components["schemas"]["SnapshotFile"][];
             /** Git Sha */
             git_sha: string | null;
-            /** Message Id */
-            message_id: string | null;
             /** Origin Url */
             origin_url: string | null;
             /** Pinned Ref */

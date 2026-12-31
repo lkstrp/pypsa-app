@@ -20,7 +20,6 @@ from pypsa_app.backend.agent.runner import FAMILIES
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import AgentModel, User, UserStatus
 from pypsa_app.backend.observability import telemetry
-from pypsa_app.backend.schemas.turn import ProjectDirInfo
 from pypsa_app.backend.services.assistant import side_branch
 from pypsa_app.backend.services.assistant.graph import (
     chat_engine,
@@ -32,6 +31,7 @@ from pypsa_app.backend.services.assistant.monitors import arm_by_subject
 from pypsa_app.backend.services.assistant.node_models import loaded_definition
 from pypsa_app.backend.services.assistant.turn_input import build_turn_input
 from pypsa_app.backend.services.assistant.turn_sink import Failed
+from pypsa_app.backend.services.assistant.turn_types import ProjectDirInfo
 from pypsa_app.backend.services.assistant.walk import step_walk
 from runner.calls._runtime import CallSurface
 from tests.support.agent import EXEC_CONFIG, of, seed_turn

@@ -10,9 +10,15 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
+from pypsa_app.backend.database import (
+    FORK_NAMESPACE,
+    OwnerLock,
+    try_advisory_xact_lock,
+)
 from pypsa_app.backend.errors import (
     ConflictError,
     NotFoundError,
+    TooManyRequestsError,
     UnprocessableError,
 )
 from pypsa_app.backend.models import (
@@ -181,6 +187,10 @@ def fork_session(
     turn. Commits once. A failure rolls back and removes the partial directory.
     """
     require(access, ProjectRole.VIEWER)
+    # Held until the commit or rollback below, one copy per user at a time.
+    if not try_advisory_xact_lock(db, OwnerLock(FORK_NAMESPACE, user.id)):
+        msg = "another fork of yours is still being copied, try again"
+        raise TooManyRequestsError(30, msg)
     target = _find_target(db, session, message_id)
     if any(m.status in OPEN_STATUSES for m in session.messages):
         msg = "A turn is already running in this session"

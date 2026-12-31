@@ -6630,7 +6630,8 @@
                 "type": "null"
               }
             ],
-            "title": "Retention Days"
+            "title": "Retention Days",
+            "default": 90
           },
           "idle_hours": {
             "type": "integer",
@@ -6693,7 +6694,8 @@
                 "type": "null"
               }
             ],
-            "title": "Retention Days"
+            "title": "Retention Days",
+            "default": 90
           },
           "idle_hours": {
             "type": "integer",

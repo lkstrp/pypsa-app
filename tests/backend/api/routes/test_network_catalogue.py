@@ -9,7 +9,13 @@ from fastapi.testclient import TestClient
 
 from pypsa_app.backend.api.routes.charts import router as charts_router
 from pypsa_app.backend.api.routes.project_networks import router as networks_router
-from tests.support.networks import add_example_project
+from tests.support.networks import (
+    add_example_project,
+    add_project_record,
+    dispatch_network,
+    solved,
+)
+from tests.support.ratelimit import limit_expensive_to_one
 from tests.support.users import admin_user
 
 if TYPE_CHECKING:
@@ -44,3 +50,15 @@ def test_the_catalogue_profiles_the_record_and_every_definition_renders(
             },
         )
         assert rendered.status_code == 200, (entry["slug"], rendered.text)
+
+
+def test_a_second_catalogue_past_the_expensive_limit_is_429(
+    app: FastAPI, db: Session
+) -> None:
+    record = add_project_record(db, admin_user(db), solved(dispatch_network()))
+    client = TestClient(app)
+    limit_expensive_to_one(app)
+
+    codes = [record.get(client, "catalogue").status_code for _ in range(2)]
+
+    assert codes == [200, 429]

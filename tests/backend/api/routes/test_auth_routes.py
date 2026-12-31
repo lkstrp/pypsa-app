@@ -8,11 +8,15 @@ fake_session_store standing in for Redis.
 import threading
 import time
 from collections.abc import Callable
+from types import SimpleNamespace
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from limits.aio.storage import MemoryStorage
+from limits.aio.storage import memory as limits_memory
+from limits.errors import StorageError
 from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 
@@ -118,7 +122,7 @@ _SETUP_BODY = {
 def test_setup_conflicts_for_a_signed_in_caller(
     build_app: Callable[..., FastAPI],
 ) -> None:
-    """The login rate limit reads the optional user before setup takes the lock."""
+    """A session does not get its holder past the closed setup."""
     app = build_app()
     seed_user(username="alice", email="alice@example.com", password=GOOD_PASSWORD)
     client = TestClient(app)
@@ -286,7 +290,7 @@ def test_a_bad_name_or_a_short_password_is_422_on_every_route(
         "al\u200bice",
         "al@ice",
     )
-    short = "x" * 7
+    short = "x" * 14
     requests = [
         *(
             ("POST", path, {**_SETUP_BODY, **wrong})
@@ -309,6 +313,26 @@ def test_a_bad_name_or_a_short_password_is_422_on_every_route(
     assert accepted == []
     with new_session() as s:
         assert s.scalar(select(func.count()).select_from(User)) == 0
+
+
+def test_setup_and_register_take_any_password_of_15_characters(
+    build_app: Callable[..., FastAPI],
+) -> None:
+    client = TestClient(
+        build_app(
+            auth={"registration_enabled": True, "registration_verify_email": False}
+        )
+    )
+    password = "x" * 15
+
+    setup = client.post("/auth/setup", json={**_SETUP_BODY, "password": password})
+    register = client.post(
+        "/auth/register",
+        json={"username": "ada", "email": "ada@example.com", "password": password},
+    )
+
+    assert setup.status_code == 201
+    assert register.status_code == 201
 
 
 # --- register ---------------------------------------------------------------
@@ -760,6 +784,26 @@ def test_password_change_keeps_this_session_and_ends_the_old_password(
     assert new.status_code == 200
 
 
+def test_an_eight_character_password_still_signs_in_and_can_be_changed(
+    build_app: Callable[..., FastAPI],
+) -> None:
+    app = build_app()
+    old_password, new_password = "x" * 8, "x" * 15
+    seed_user(username="alice", email="alice@example.com", password=old_password)
+
+    with TestClient(app) as client:
+        old = client.post("/auth/login", json={**_LOGIN, "password": old_password})
+        changed = client.put(
+            "/auth/password",
+            json={"current_password": old_password, "new_password": new_password},
+        )
+        new = client.post("/auth/login", json={**_LOGIN, "password": new_password})
+
+    assert old.status_code == 200
+    assert changed.status_code == 204
+    assert new.status_code == 200
+
+
 def test_password_change_unauthenticated_is_401(
     build_app: Callable[..., FastAPI],
 ) -> None:
@@ -771,6 +815,168 @@ def test_password_change_unauthenticated_is_401(
     )
 
     assert res.status_code == 401
+
+
+# --- wrong passwords per account --------------------------------------------
+
+
+def _counting_app(
+    build_app: Callable[..., FastAPI], storage: MemoryStorage | None = None
+) -> FastAPI:
+    """The auth routes with the rate limiter on and the address limit out of the way."""
+    app = build_app(infra={"ratelimit_login": "1000/minute"})
+    app.state.rate_limiter = build_rate_limiter(
+        settings_module.settings.infra, storage=storage or MemoryStorage()
+    )
+    return app
+
+
+def _set_clock(monkeypatch: pytest.MonkeyPatch, now: float) -> None:
+    """Set the app's clock and the memory storage's own, which conftest pins."""
+    monkeypatch.setattr(time, "time", lambda: now)
+    monkeypatch.setattr(limits_memory, "time", SimpleNamespace(time=lambda: now))
+
+
+def _login_from(
+    app: FastAPI, address: str, identifier: str, password: str
+) -> httpx.Response:
+    return TestClient(app, client=(address, 50000)).post(
+        "/auth/login", json={"identifier": identifier, "password": password}
+    )
+
+
+def _spend_login_count(app: FastAPI, identifier: str) -> None:
+    codes = [
+        _login_from(app, f"10.0.0.{n}", identifier, "wrong").status_code
+        for n in range(10)
+    ]
+    assert codes == [401] * 10
+
+
+@pytest.mark.parametrize("identifier", ["alice", "ghost"])
+def test_the_eleventh_wrong_password_is_refused_from_any_address(
+    build_app: Callable[..., FastAPI],
+    monkeypatch: pytest.MonkeyPatch,
+    identifier: str,
+) -> None:
+    """A name nobody has gives the same answers, so a refusal reveals no account."""
+    app = _counting_app(build_app)
+    seed_user(username="alice", password=GOOD_PASSWORD)
+    _set_clock(monkeypatch, 1_800_000_000.0)
+    _spend_login_count(app, identifier)
+    _set_clock(monkeypatch, 1_800_000_060.0)
+
+    refused = _login_from(app, "10.0.0.99", identifier, "wrong")
+
+    assert refused.status_code == 429
+    assert refused.headers["retry-after"] == "540"
+    assert refused.json() == {
+        "detail": "Too many wrong passwords. Try again in 540 seconds."
+    }
+    assert set(refused.headers) == {"retry-after", "content-length", "content-type"}
+
+
+def test_the_right_password_waits_until_the_time_is_over(
+    build_app: Callable[..., FastAPI], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = _counting_app(build_app)
+    seed_user(username="alice", password=GOOD_PASSWORD)
+    _set_clock(monkeypatch, 1_800_000_000.0)
+    _spend_login_count(app, "alice")
+
+    _set_clock(monkeypatch, 1_800_000_599.0)
+    during = _login_from(app, "10.0.0.99", "alice", GOOD_PASSWORD)
+    _set_clock(monkeypatch, 1_800_000_601.0)
+    after = _login_from(app, "10.0.0.99", "alice", GOOD_PASSWORD)
+
+    assert during.status_code == 429
+    assert after.status_code == 200
+
+
+def test_case_variants_of_a_name_share_the_count(
+    build_app: Callable[..., FastAPI],
+) -> None:
+    app = _counting_app(build_app)
+    for identifier in ("iris", "IRIS", "\u0130r\u0130s", " Iris ", "ir\u0130s") * 2:
+        assert _login_from(app, "10.0.0.1", identifier, "wrong").status_code == 401
+
+    assert _login_from(app, "10.0.0.1", "iris", "wrong").status_code == 429
+    assert _login_from(app, "10.0.0.1", "irma", "wrong").status_code == 401
+
+
+def test_right_passwords_neither_count_nor_reset_the_count(
+    build_app: Callable[..., FastAPI],
+) -> None:
+    app = _counting_app(build_app)
+    seed_user(username="alice", password=GOOD_PASSWORD)
+
+    wrong = [_login_from(app, "10.0.0.1", "alice", "wrong") for _ in range(9)]
+    right = [_login_from(app, "10.0.0.1", "alice", GOOD_PASSWORD) for _ in range(11)]
+    last = [_login_from(app, "10.0.0.1", "alice", "wrong") for _ in range(2)]
+
+    assert [r.status_code for r in wrong] == [401] * 9
+    assert [r.status_code for r in right] == [200] * 11
+    assert [r.status_code for r in last] == [401, 429]
+
+
+def test_a_session_and_the_password_form_outlast_a_spent_login_count(
+    build_app: Callable[..., FastAPI],
+) -> None:
+    app = _counting_app(build_app)
+    seed_user(username="alice", email="alice@example.com", password=GOOD_PASSWORD)
+    client = TestClient(app)
+    assert client.post("/auth/login", json=_LOGIN).status_code == 200
+    _spend_login_count(app, _LOGIN["identifier"])
+    assert client.post("/auth/login", json=_LOGIN).status_code == 429
+
+    assert client.get("/auth/me").status_code == 200
+    changed = client.put(
+        "/auth/password",
+        json={"current_password": GOOD_PASSWORD, "new_password": "brand-new-secret"},
+    )
+    assert changed.status_code == 204
+
+
+def test_the_password_form_refuses_after_ten_wrong_current_passwords(
+    build_app: Callable[..., FastAPI],
+) -> None:
+    app = _counting_app(build_app)
+    seed_user(username="alice", email="alice@example.com", password=GOOD_PASSWORD)
+    client = TestClient(app)
+    client.post("/auth/login", json=_LOGIN)
+
+    def _change(current: str) -> httpx.Response:
+        return client.put(
+            "/auth/password",
+            json={"current_password": current, "new_password": "brand-new-secret"},
+        )
+
+    assert [_change("wrong").status_code for _ in range(10)] == [403] * 10
+    refused = _change(GOOD_PASSWORD)
+
+    assert refused.status_code == 429
+    assert refused.json()["detail"].startswith("Too many wrong passwords.")
+    assert client.post("/auth/login", json=_LOGIN).status_code == 200
+
+
+def test_a_failing_count_refuses_the_login_with_503(
+    build_app: Callable[..., FastAPI],
+) -> None:
+    class _BrokenStorage(MemoryStorage):
+        async def get_moving_window(
+            self, *args: object, **kwargs: object
+        ) -> tuple[float, int]:
+            raise StorageError(RuntimeError("redis down"))
+
+    app = _counting_app(build_app, _BrokenStorage())
+    seed_user(username="alice", password=GOOD_PASSWORD)
+
+    res = _login_from(app, "10.0.0.1", "alice", GOOD_PASSWORD)
+
+    assert res.status_code == 503
+    assert res.json()["detail"] == (
+        "Rate limiting temporarily unavailable. Please try again."
+    )
 
 
 # --- /version.auth capabilities ---------------------------------------------

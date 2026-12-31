@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
 
-GOOD_PASSWORD = "correct-horse"
+GOOD_PASSWORD = "correct-horse-battery"
 
 
 def add_user(

@@ -44,14 +44,19 @@ describe("PasswordField", () => {
   const field = (value: string) =>
     render(<PasswordField id="pw" label="Password" value={value} onChange={() => {}} />)
 
-  it("describes the rule, then errors below 8 characters", () => {
+  it("describes the rule, then errors below 15 characters", () => {
+    const hint = "At least 15 characters. A few words work well."
     const { rerender } = field("")
-    expect(screen.getByText("At least 8 characters.")).not.toHaveAttribute("role", "alert")
+    expect(screen.getByText(hint)).not.toHaveAttribute("role", "alert")
     expect(screen.getByLabelText("Password")).not.toHaveAttribute("aria-invalid", "true")
 
-    rerender(<PasswordField id="pw" label="Password" value="short" onChange={() => {}} />)
-    expect(screen.getByRole("alert")).toHaveTextContent("At least 8 characters.")
+    rerender(<PasswordField id="pw" label="Password" value={"x".repeat(14)} onChange={() => {}} />)
+    expect(screen.getByRole("alert")).toHaveTextContent(hint)
     expect(screen.getByLabelText("Password")).toHaveAttribute("aria-invalid", "true")
+
+    rerender(<PasswordField id="pw" label="Password" value={"x".repeat(15)} onChange={() => {}} />)
+    expect(screen.queryByRole("alert")).toBeNull()
+    expect(screen.getByLabelText("Password")).not.toHaveAttribute("aria-invalid", "true")
   })
 
   it("passes the lg size to its input group", () => {
@@ -62,8 +67,9 @@ describe("PasswordField", () => {
     )
   })
 
-  it("isValidPassword needs 8 characters", () => {
-    expect(isValidPassword("1234567")).toBe(false)
-    expect(isValidPassword("12345678")).toBe(true)
+  it("isValidPassword needs 15 characters and nothing else", () => {
+    expect(isValidPassword("x".repeat(14))).toBe(false)
+    expect(isValidPassword("x".repeat(15))).toBe(true)
+    expect(isValidPassword("a few plain words")).toBe(true)
   })
 })

@@ -20,9 +20,9 @@ from sqlalchemy.orm import (
     mapped_column,
     relationship,
 )
-from sqlalchemy.sql import func, text, true
+from sqlalchemy.sql import text, true
 
-from pypsa_app.backend.models.base import Base, str_enum, utcnow
+from pypsa_app.backend.models.base import Base, Created, RowId, Updated, str_enum
 
 if TYPE_CHECKING:
     from pypsa_app.backend.models.accounts import User
@@ -50,7 +50,7 @@ class AgentSession(Base):
 
     __tablename__ = "agent_sessions"
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    id: Mapped[RowId]
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"),
         index=True,
@@ -99,16 +99,8 @@ class AgentSession(Base):
     # The context graph's session document, null until creation. Reassign, never mutate.
     graph_state: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
 
-    created_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP,
-        default=utcnow,
-        onupdate=utcnow,
-        server_default=func.now(),
-        nullable=False,
-    )
+    created_at: Mapped[Created]
+    updated_at: Mapped[Updated]
 
     messages: Mapped[list["AgentMessage"]] = relationship(
         back_populates="session",
@@ -173,7 +165,7 @@ class AgentMessage(Base):
         Index("ix_agent_messages_session_step", "session_id", "step_id"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    id: Mapped[RowId]
     session_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("agent_sessions.id", ondelete="CASCADE"),
         index=True,
@@ -209,9 +201,7 @@ class AgentMessage(Base):
     cache_read_tokens: Mapped[int | None] = mapped_column(Integer, default=None)
     cache_write_tokens: Mapped[int | None] = mapped_column(Integer, default=None)
 
-    created_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
-    )
+    created_at: Mapped[Created]
     # Stamped on leaving "streaming", null for a row created complete.
     completed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP, default=None)
     # The session log id of the last live frame folded into `parts`, the log
@@ -233,7 +223,7 @@ class AgentRun(Base):
 
     __tablename__ = "agent_runs"
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    id: Mapped[RowId]
     session_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("agent_sessions.id", ondelete="CASCADE"),
         index=True,
@@ -287,7 +277,7 @@ class AgentMonitor(Base):
 
     __tablename__ = "agent_monitors"
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    id: Mapped[RowId]
     session_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("agent_sessions.id", ondelete="CASCADE"),
         index=True,
@@ -308,9 +298,7 @@ class AgentMonitor(Base):
     # wake. No FK, the branch lives inside the session's graph state.
     branch_id: Mapped[str | None] = mapped_column(String(64), default=None)
 
-    created_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
-    )
+    created_at: Mapped[Created]
     settled_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)
     # Set once the monitor's one early wake went out for the run's first failed job.
     early_fired_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)

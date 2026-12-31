@@ -335,32 +335,42 @@ def set_backend_allowlist(
     db: Session,
     backend: ComputeBackendRow,
     *,
+    restricted: bool,
     user_ids: list[UUID],
     actor: User,
 ) -> BackendResponse:
-    """Replace ``backend``'s whole allowlist atomically.
+    """Replace ``backend``'s restriction and its whole allowlist atomically.
 
-    An unknown id 404s before anything is written. An empty list clears the
-    allowlist, which leaves the backend as open as one that never had a list.
-    The audit event fires only when the set actually changed.
+    An unknown id 404s before anything is written. An empty list leaves a
+    restricted backend to admins, and an open one keeps the list it is sent.
+    The audit event fires only when the flag or the set actually changed.
     """
+    # The ORM writes only the difference to the loaded list, so two overlapping saves
+    # would mix unless each loads it under the lock.
+    db.refresh(backend, with_for_update=True)
+    db.expire(backend, ["allowlist_users"])
+
     unique_ids = list(dict.fromkeys(user_ids))
     users = [get_user_or_raise(db, user_id) for user_id in unique_ids]
 
-    current_ids = set(backend.allowlist_user_ids)
+    current_ids = {user.id for user in backend.allowlist_users}
     new_ids = set(unique_ids)
     added = new_ids - current_ids
     removed = current_ids - new_ids
 
+    flag_changed = backend.restricted != restricted
+
+    backend.restricted = restricted
     backend.allowlist_users = users
     db.commit()
     db.refresh(backend)
 
-    if added or removed:
+    if flag_changed or added or removed:
         audit_backend_event(
             "backend.allowlist_changed",
             actor=actor,
             backend=backend,
+            restricted=str(restricted).lower(),
             added=",".join(str(user_id) for user_id in sorted(added)),
             removed=",".join(str(user_id) for user_id in sorted(removed)),
         )

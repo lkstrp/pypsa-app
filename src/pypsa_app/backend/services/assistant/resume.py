@@ -48,6 +48,7 @@ from pypsa_app.backend.services.assistant.outcomes import (
     outcome_text,
 )
 from pypsa_app.backend.services.assistant.turn_open import open_spec
+from pypsa_app.backend.services.assistant.turn_types import ArmedMonitor, MonitorContext
 
 logger = logging.getLogger(__name__)
 
@@ -274,8 +275,8 @@ def deliver(session_id: uuid.UUID) -> Delivery:
 
 def monitor_context(
     db: Session, session: AgentSession, *, delivered_message_id: uuid.UUID
-) -> dict[str, Any]:
-    """Return the turn-opening ``MonitorContext`` shape for ``session``.
+) -> MonitorContext:
+    """Return the turn-opening ``MonitorContext`` for ``session``.
 
     It holds every still armed row plus one note per wake no event message has
     carried yet.
@@ -295,15 +296,15 @@ def monitor_context(
         .order_by(AgentMonitor.created_at)
     ).all()
     armed = [
-        {
-            "id": str(monitor.id),
-            "subject_id": str(monitor.subject_id),
-            "name": monitor.name,
-            "started_at": monitor.created_at.isoformat(),
-            "deadline": (
+        ArmedMonitor(
+            id=str(monitor.id),
+            subject_id=str(monitor.subject_id),
+            name=monitor.name,
+            started_at=monitor.created_at.isoformat(),
+            deadline=(
                 monitor.deadline.isoformat() if monitor.deadline is not None else None
             ),
-        }
+        )
         for monitor in armed_rows
     ]
 
@@ -317,7 +318,7 @@ def monitor_context(
     ).all()
     settled = sorted([*wakes.settled, *cleared], key=lambda m: m.created_at)
     _, notes = _stamp_and_note(db, settled, wakes.early, delivered_message_id)
-    return {"armed": armed, "notes": notes}
+    return MonitorContext(armed=armed, notes=notes)
 
 
 __all__ = ["deliver", "monitor_context"]

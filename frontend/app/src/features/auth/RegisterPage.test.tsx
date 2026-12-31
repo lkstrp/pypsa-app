@@ -84,19 +84,23 @@ describe("RegisterPage", () => {
     expect(screen.getByRole("heading", { name: "Create an account" })).toBeInTheDocument()
     await userEvent.type(screen.getByLabelText("Username"), "ada")
     await userEvent.type(screen.getByLabelText("Email"), "ada@example.org")
-    await userEvent.type(screen.getByLabelText("Password"), "hunter22")
+    await userEvent.type(screen.getByLabelText("Password"), "a few plain words")
     await userEvent.click(screen.getByRole("button", { name: "Create account" }))
 
     const req = apiRequests(http).find((r) => r.path === "/api/v1/auth/register")
     expect(req).toBeDefined()
     expect(req?.method).toBe("POST")
-    expect(req?.body).toEqual({ username: "ada", email: "ada@example.org", password: "hunter22" })
+    expect(req?.body).toEqual({
+      username: "ada",
+      email: "ada@example.org",
+      password: "a few plain words",
+    })
   })
 
   const fill = async () => {
     await userEvent.type(screen.getByLabelText("Username"), "ada")
     await userEvent.type(screen.getByLabelText("Email"), "ada@example.org")
-    await userEvent.type(screen.getByLabelText("Password"), "hunter22")
+    await userEvent.type(screen.getByLabelText("Password"), "a few plain words")
     await userEvent.click(screen.getByRole("button", { name: "Create account" }))
   }
 
@@ -125,7 +129,7 @@ describe("RegisterPage", () => {
     await setup()
     await userEvent.type(screen.getByLabelText("Username"), "Jane Doe")
     await userEvent.type(screen.getByLabelText("Email"), "jane@example.org")
-    await userEvent.type(screen.getByLabelText("Password"), "hunter22")
+    await userEvent.type(screen.getByLabelText("Password"), "a few plain words")
     await userEvent.click(screen.getByRole("button", { name: "Create account" }))
 
     expect(await screen.findByText(/cannot contain (spaces|whitespace)/i)).toBeInTheDocument()

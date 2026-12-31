@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import JsonValue, TypeAdapter, ValidationError
+from pydantic import JsonValue, ValidationError
 
 from knowledge import Knowledge, Policy, registry_root
 from pypsa_app.backend.errors import (
@@ -23,19 +23,9 @@ from pypsa_app.backend.schemas.agent import (
     MessageContext,
     MessagePart,
 )
-from pypsa_app.backend.schemas.exec import ExecConfig
-from pypsa_app.backend.schemas.turn import (
-    BackendInfo,
-    HistoryEntry,
-    Leftovers,
-    ModelConfig,
-    MonitorContext,
-    ProjectDirInfo,
-    TitlePlan,
-)
 from pypsa_app.backend.services.assistant.exec_view import (
-    backends_payload,
-    exec_payload,
+    backend_infos,
+    exec_config,
 )
 from pypsa_app.backend.services.assistant.graph import (
     chat_engine,
@@ -47,6 +37,17 @@ from pypsa_app.backend.services.assistant.history import build_history
 from pypsa_app.backend.services.assistant.resume import monitor_context
 from pypsa_app.backend.services.assistant.stage import TurnView, describe_stage
 from pypsa_app.backend.services.assistant.titles import title_plan
+from pypsa_app.backend.services.assistant.turn_types import (
+    BackendInfo,
+    ExecConfig,
+    HistoryEntry,
+    Leftovers,
+    ModelConfig,
+    MonitorContext,
+    ProjectDirInfo,
+    ProjectNetworkInfo,
+    TitlePlan,
+)
 from pypsa_app.backend.services.assistant.versions import prompt_text, text_of
 from pypsa_app.backend.services.assistant.walk import try_step_walk
 from pypsa_app.backend.services.llm import (
@@ -176,9 +177,6 @@ def _view(
     return describe_stage(db, project_id, context)
 
 
-_HISTORY = TypeAdapter(list[HistoryEntry])
-
-
 def _folder_kind(
     project: Project | None, workflow: WorkflowPin | None
 ) -> Literal["checkout", "plain", "empty"]:
@@ -197,7 +195,7 @@ def _below_a_repository(project: Project) -> bool:
 
 
 def build_turn_input(
-    db: Session, message: AgentMessage, networks: list[dict[str, str]]
+    db: Session, message: AgentMessage, networks: list[ProjectNetworkInfo]
 ) -> TurnInput:
     """Assemble the input of the turn ``message`` opens.
 
@@ -220,7 +218,6 @@ def build_turn_input(
     )
     folder_kind = _folder_kind(project, workflow)
     profile = profile_for_project(project) if project is not None else None
-    exec_config = exec_payload()
     study = open_study_of(db, session.id)
     step_id = message.step_id
     walked = chat_engine(db).open(str(session.id))
@@ -237,57 +234,49 @@ def build_turn_input(
         user_id=session.user_id,
         project_id=session.project_id,
         prompt=prompt_text(prompt_row) if prompt_row is not None else "",
-        history=_HISTORY.validate_python(
-            build_history(MessageThreads(db).rows(str(session.id), step_id))
-        ),
-        monitors=MonitorContext.model_validate(
-            monitor_context(db, session, delivered_message_id=message.prompt_id)
-        ),
+        history=build_history(MessageThreads(db).rows(str(session.id), step_id)),
+        monitors=monitor_context(db, session, delivered_message_id=message.prompt_id),
         model=node_model_config(db, node_id, session.model_overrides),
-        exec=ExecConfig.model_validate(exec_config) if exec_config else None,
-        project=ProjectDirInfo.model_validate(
-            {
-                "project_id": str(session.project_id),
-                "folder_kind": folder_kind,
-                "inside_repository": (
-                    project is not None
-                    and folder_kind == "plain"
-                    and _below_a_repository(project)
-                ),
-                "workflow_url": workflow_url,
-                "model_id": project.model_id if project is not None else None,
-                "source_state": (
-                    project.source_state.value
-                    if project is not None and project.source_state is not None
-                    else None
-                ),
-                "workflow_sha": workflow.sha if workflow is not None else None,
-                "no_source": (
-                    no_source_detail(project)
-                    if project is not None and not has_source(project)
-                    else None
-                ),
-                "workdir": str(project_dir(project)) if project is not None else "",
-                "networks": networks,
-                # A study step's first turn runs before any write opens the row.
-                "specs_block": (
-                    specs_block((study.specs if study else None) or {}, profile)
-                    if study is not None or is_study_node(node_id)
-                    else None
-                ),
-                "change_path": change_path() if node_id == "study_scope" else None,
-                "leftovers": (
-                    Leftovers(paths=study.leftover_edits)
-                    if study is not None and node_id == "study_change"
-                    else None
-                ),
-            }
+        exec=exec_config(),
+        project=ProjectDirInfo(
+            project_id=str(session.project_id),
+            folder_kind=folder_kind,
+            inside_repository=(
+                project is not None
+                and folder_kind == "plain"
+                and _below_a_repository(project)
+            ),
+            workflow_url=workflow_url,
+            model_id=project.model_id if project is not None else None,
+            source_state=(
+                project.source_state.value
+                if project is not None and project.source_state is not None
+                else None
+            ),
+            workflow_sha=workflow.sha if workflow is not None else None,
+            no_source=(
+                no_source_detail(project)
+                if project is not None and not has_source(project)
+                else None
+            ),
+            workdir=str(project_dir(project)) if project is not None else "",
+            networks=networks,
+            # A study step's first turn runs before any write opens the row.
+            specs_block=(
+                specs_block((study.specs if study else None) or {}, profile)
+                if study is not None or is_study_node(node_id)
+                else None
+            ),
+            change_path=change_path() if node_id == "study_scope" else None,
+            leftovers=(
+                Leftovers(paths=study.leftover_edits)
+                if study is not None and node_id == "study_change"
+                else None
+            ),
         ),
         knowledge=knowledge_for(project.model_id if project is not None else None),
         policy=Policy.open(registry_root()),
-        backends=[
-            BackendInfo.model_validate(b) for b in backends_payload(db, session.user_id)
-        ],
+        backends=backend_infos(db, session.user_id),
         local_mode=settings.backends_editable,
         feedback_enabled=settings.feedback_enabled,
         timeout=float(settings.agent.turn_timeout),

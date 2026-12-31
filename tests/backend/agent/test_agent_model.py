@@ -14,7 +14,7 @@ from pydantic_ai.models import ModelRequestParameters
 
 from pypsa_app.backend.agent import model as agent_model
 from pypsa_app.backend.agent.model import LLM_REQUEST_TIMEOUT, build_model
-from pypsa_app.backend.schemas.turn import ModelConfig
+from pypsa_app.backend.services.assistant.turn_types import ModelConfig
 from tests.support.agent import make_turn
 from tests.support.fakes.fakellm_endpoint import FakeEndpoint
 

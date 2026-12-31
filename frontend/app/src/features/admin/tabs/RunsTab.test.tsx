@@ -1,4 +1,4 @@
-/** The admin runs list: a run row, the status facet's filter_q, and the admin delete confirm. */
+/** The admin runs list: a run row, the facets' filter_q, and the admin delete confirm. */
 import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
@@ -10,7 +10,7 @@ import {
   stubFetch,
   type FetchStub,
 } from "@/test/query-harness"
-import type { RunSummary } from "@/lib/api/types"
+import type { BackendResponse, RunSummary } from "@/lib/api/types"
 import { useDialogStore } from "@/lib/stores/dialogs"
 import { RunsTab } from "./RunsTab"
 
@@ -61,6 +61,31 @@ describe("RunsTab", () => {
       expect(filterQ).toBeTruthy()
       expect(filterQ).toContain("status")
       expect(filterQ).toContain("FAILED")
+    })
+  })
+
+  it("filters by the backend's name when the backend facet is selected", async () => {
+    setup()
+    http.route("/api/v1/admin/backends", [
+      {
+        id: "b1",
+        name: "slurm-a",
+        is_active: true,
+        restricted: false,
+        signup_closed: false,
+        open_to_members: true,
+        allowlist_users: [],
+        created_at: "2026-01-01T00:00:00Z",
+      } satisfies BackendResponse,
+    ])
+    await screen.findByText("pypsa-eur")
+    await userEvent.click(screen.getAllByRole("button", { name: /backend/i })[0])
+    await userEvent.click(await screen.findByText("slurm-a"))
+
+    await waitFor(() => {
+      const filterQ = lastRunsUrl().searchParams.get("filter_q")
+      expect(filterQ).toContain("backend")
+      expect(filterQ).toContain("slurm-a")
     })
   })
 

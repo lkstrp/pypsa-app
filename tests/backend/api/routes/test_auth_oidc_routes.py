@@ -17,10 +17,12 @@ import pytest
 import respx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from limits.aio.storage import MemoryStorage
 from sqlalchemy import func, select
 
 from pypsa_app.backend.api.cookies import STATE_COOKIE_NAME
 from pypsa_app.backend.api.error_handlers import install_exception_handlers
+from pypsa_app.backend.api.ratelimit import build_rate_limiter
 from pypsa_app.backend.api.routes.auth import router as auth_router
 from pypsa_app.backend.api.routes.auth_oidc import router as oidc_router
 from pypsa_app.backend.database import new_session
@@ -33,7 +35,7 @@ from pypsa_app.backend.models import (
     UserRole,
     UserStatus,
 )
-from pypsa_app.backend.settings import SESSION_COOKIE_NAME
+from pypsa_app.backend.settings import SESSION_COOKIE_NAME, current
 from tests.support.fakes.session_store import FakeSessionStore
 from tests.support.oidc import (
     CLIENT_ID,
@@ -192,6 +194,26 @@ def test_login_with_unreachable_idp_redirects_oidc_failed(
     assert res.status_code == 307
     assert res.headers["location"] == "/login?error=oidc_failed"
     assert SESSION_COOKIE_NAME not in res.cookies
+
+
+@respx.mock
+def test_an_sso_start_that_is_not_a_navigation_spends_no_login_budget(
+    build_app: Callable[..., FastAPI],
+) -> None:
+    _mock_discovery()
+    app = build_app(infra={"ratelimit_login": "2/minute"})
+    app.state.rate_limiter = build_rate_limiter(current().infra, MemoryStorage())
+    client = TestClient(app, follow_redirects=False)
+
+    for _ in range(3):
+        refused = client.get("/auth/oidc/login", headers={"sec-fetch-dest": "image"})
+        assert refused.status_code == 403
+        assert "set-cookie" not in refused.headers
+
+    navigated = client.get("/auth/oidc/login", headers={"sec-fetch-dest": "document"})
+    assert navigated.status_code == 307
+    assert client.get("/auth/oidc/login").status_code == 307
+    assert client.get("/auth/oidc/login").status_code == 429
 
 
 # --- callback -------------------------------------------------------------------
@@ -549,3 +571,55 @@ def test_a_linked_identity_wins_over_its_email(
 
     stored = _get_user(user_id)
     assert stored.email == "original@example.com"
+
+
+# --- __Host- cookie names -----------------------------------------------------
+
+_HTTPS = "https://testserver"
+
+
+@respx.mock
+def test_an_sso_round_trip_over_https_uses_the_host_prefixed_cookies(
+    build_app: Callable[..., FastAPI],
+    fake_session_store: FakeSessionStore,
+    rsa_key: Any,
+    jwks: dict[str, Any],
+) -> None:
+    _mock_discovery()
+    _mock_jwks(jwks)
+    app = build_app(
+        app={"base_url": _HTTPS}, auth={"oidc_initial_admin": DEFAULT_SUBJECT}
+    )
+
+    client = TestClient(app, base_url=_HTTPS)
+    start = client.get("/auth/oidc/login", follow_redirects=False)
+    state = start.cookies["__Host-pypsa_oidc_state"]
+    res = _complete_callback(client, fake_session_store, state, rsa_key)
+
+    assert res.headers["location"] == "/"
+    assert set(client.cookies) == {"__Host-pypsa_session"}
+    assert client.get("/auth/me").status_code == 200
+
+
+def test_an_https_deployment_ignores_the_unprefixed_session_cookie(
+    build_app: Callable[..., FastAPI],
+    fake_session_store: FakeSessionStore,
+) -> None:
+    """A sibling subdomain can plant `pypsa_session`, but no `__Host-` cookie."""
+    app = build_app(app={"base_url": _HTTPS})
+    victim = seed_user(username="victim", email="victim@example.com")
+    attacker = seed_user(username="attacker", email="attacker@example.com")
+    own = fake_session_store.create_session(victim)
+    planted = fake_session_store.create_session(attacker)
+    client = TestClient(app, base_url=_HTTPS)
+
+    alone = client.get("/auth/me", headers={"Cookie": f"pypsa_session={planted}"})
+    both = client.get(
+        "/auth/me",
+        headers={
+            "Cookie": f"__Host-pypsa_session={own}; pypsa_session={planted}",
+        },
+    )
+
+    assert alone.status_code == 401
+    assert both.json()["username"] == "victim"

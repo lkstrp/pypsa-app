@@ -192,11 +192,33 @@ async def test_the_sweep_reads_the_setting_on_each_pass(sweeper: Sweeper) -> Non
     assert sweeper.store.session_ids() == ["s-3d"]
 
 
-async def test_no_retention_setting_keeps_everything(sweeper: Sweeper) -> None:
-    sweeper.store.ingest([_span("old", "s-old", end_ns=time.time_ns() - 400 * _DAY_NS)])
+async def test_a_console_without_a_saved_setting_deletes_after_90_days(
+    sweeper: Sweeper,
+) -> None:
+    sweeper.store.ingest(
+        [
+            _span("old", "s-91d", end_ns=_days_before_now(91)),
+            _span("new", "s-89d", end_ns=_days_before_now(89)),
+        ]
+    )
+    old_p, old_s = _interview(sweeper.batches, sweeper.fake, "old", age_days=91)
+    new_p, new_s = _interview(sweeper.batches, sweeper.fake, "new", age_days=89)
+
+    await sweeper.run(now=_NOW)
+
+    assert sweeper.store.session_ids() == ["s-89d"]
+    assert old_p not in sweeper.fake.projects
+    assert old_s not in sweeper.fake.sessions
+    assert new_p in sweeper.fake.projects
+    assert new_s in sweeper.fake.sessions
+
+
+async def test_a_saved_empty_retention_keeps_everything(sweeper: Sweeper) -> None:
+    sweeper.store.ingest([_span("old", "s-old", end_ns=_days_before_now(400))])
     project_id, session_id = _interview(
         sweeper.batches, sweeper.fake, "old", age_days=400
     )
+    sweeper.keep_days(None)
 
     await sweeper.run(now=_NOW)
 
@@ -206,6 +228,10 @@ async def test_no_retention_setting_keeps_everything(sweeper: Sweeper) -> None:
 
 
 _NOW = datetime(2026, 3, 1, tzinfo=UTC)
+
+
+def _days_before_now(days: int) -> int:
+    return int((_NOW - timedelta(days=days)).timestamp()) * 10**9
 
 
 def _interview(

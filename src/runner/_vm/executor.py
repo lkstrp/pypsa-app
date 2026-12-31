@@ -202,7 +202,6 @@ class MicroVMExecutor:
                 detached=False,
                 labels={LABEL_KIND: KIND_CALL},
                 max_duration=timeout + 30,
-                idle_timeout=None,
                 shadow_root=shadow_root,
                 busy=VmBusyError,
                 wait=host.cap.busy_wait,

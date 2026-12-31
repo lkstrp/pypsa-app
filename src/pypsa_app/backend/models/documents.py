@@ -16,9 +16,8 @@ from sqlalchemy import (
     true,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from sqlalchemy.sql import func
 
-from pypsa_app.backend.models.base import Base, utcnow
+from pypsa_app.backend.models.base import Base, Created, RowId
 
 if TYPE_CHECKING:
     from pypsa_app.backend.models.projects import Project
@@ -35,7 +34,7 @@ class Document(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    id: Mapped[RowId]
 
     project_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"),
@@ -65,9 +64,7 @@ class Document(Base):
     # A rename adds no version, so undo reads this to see one made after the turn.
     renamed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP, nullable=True)
 
-    created_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
-    )
+    created_at: Mapped[Created]
 
 
 class DocumentVersion(Base):
@@ -95,6 +92,4 @@ class DocumentVersion(Base):
     autosave: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=false(), nullable=False
     )
-    created_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
-    )
+    created_at: Mapped[Created]

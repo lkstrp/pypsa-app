@@ -38,7 +38,7 @@ Username = Annotated[
 ]
 
 # Server-side floor, no complexity rules.
-MIN_PASSWORD_LENGTH: int = 8
+MIN_PASSWORD_LENGTH: int = 15
 
 # A new or replacement password. The server floor is the only rule, with no
 # complexity checks. Below the floor is a 422 from schema validation.

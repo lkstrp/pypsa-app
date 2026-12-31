@@ -37,7 +37,7 @@ dependencies = [
     # Keep in step with docker/guest/tools/pixi.toml.
     "pypsa==1.4.0",
     # Keep in step with docker/guest/tools/pixi.toml.
-    "datarecord==0.1.0a4",
+    "datarecord==0.1.0a5",
     # datarecord pins a narrow duckdb range that recordstats.views builds on.
     "duckdb>=2.0,<3",
     # recordstats/reader.py and services/networks/tables.py import it; it
@@ -75,14 +75,14 @@ dependencies = [
     # The study layer parses and dumps config YAML in backend core.
     "pyyaml>=6,<7",
     "pydantic-ai-slim[anthropic,openai]>=2,<3",
-    "sse-starlette>=3.4.5,<5",
+    "sse-starlette>=3.4.5,<6",
     # OpenTelemetry export for the assistant's turn spans. opentelemetry-api
     # already rides in transitively via pydantic-ai, so only the SDK and the
     # OTLP/HTTP protobuf exporter are declared here.
     "opentelemetry-sdk>=1.44,<2",
     "opentelemetry-exporter-otlp-proto-http>=1.44,<2",
     # Pinned exactly: the `kvm` CI job gates every bump of this pin.
-    "microsandbox==0.7.11",
+    "microsandbox==0.8.7",
     "tldextract>=5.3,<6",
 ]
 
@@ -167,11 +167,6 @@ version_scheme = "no-guess-dev"
 # this window at work (dependabot/dependabot-core#14156): close it, don't
 # fix it.
 exclude-newer = "3 days"
-# microsandbox 0.7.11 (uploaded 2026-10-24T23:30Z) is newer than the 3-day
-# cutoff; drop this line after 2026-10-28.
-# datarecord 0.1.0a4 is newer than the cutoff, drop its entry after 2026-12-18.
-# ty 1.5.0 is newer than the 3-day cutoff, drop the ty entry after 2026-12-20.
-exclude-newer-package = { microsandbox = "2026-10-25T00:00:00Z", datarecord = "2026-12-15T00:00:00Z", ty = "2026-12-17T10:21:00Z" }
 
 [tool.check-wheel-contents]
 # W002: the general and model card trees repeat file names on purpose.
@@ -410,7 +405,8 @@ unmatched_ignore_imports_alerting = "error"
 name = "only-runner-vm-imports-microsandbox"
 type = "forbidden"
 source_modules = ["pypsa_app", "runner", "recordstats"]
-forbidden_modules = ["microsandbox"]
+# `microsandbox` re-exports `microsandbox_core`, which it installs next to itself.
+forbidden_modules = ["microsandbox", "microsandbox_core"]
 # Direct imports only: runner._vm reaches the SDK, and consumers reach runner._vm.
 allow_indirect_imports = true
 ignore_imports = ["runner._vm.** -> microsandbox"]

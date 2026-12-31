@@ -3,9 +3,13 @@
 The final user or event row is the new prompt, never part of history.
 """
 
-from typing import Any
-
 from pypsa_app.backend.models import AgentMessage, MessageStatus
+from pypsa_app.backend.services.assistant.turn_types import (
+    HistoryEntry,
+    RecordedEntry,
+    SummaryEntry,
+    TextEntry,
+)
 from pypsa_app.backend.services.assistant.versions import (
     PROMPT_ROLES,
     prompt_text,
@@ -34,8 +38,8 @@ def _compaction_cut(
     return None
 
 
-def build_history(rows: list[AgentMessage]) -> list[dict[str, Any]]:
-    """Prior turns as history entries, the payload the turn loop takes.
+def build_history(rows: list[AgentMessage]) -> list[HistoryEntry]:
+    """Prior turns as history entries, as the turn loop takes them.
 
     `rows` are the step's active rows, oldest first (`MessageThreads.rows`).
 
@@ -48,12 +52,12 @@ def build_history(rows: list[AgentMessage]) -> list[dict[str, Any]]:
         default=None,
     )
 
-    history: list[dict[str, Any]] = []
+    history: list[HistoryEntry] = []
     start = 0
     cut = _compaction_cut(messages, final_prompt_index)
     if cut is not None:
         start, summary = cut
-        history.append({"kind": "summary", "content": summary})
+        history.append(SummaryEntry(content=summary))
     for i, message in enumerate(messages):
         if i < start or i == final_prompt_index:
             continue
@@ -68,16 +72,14 @@ def build_history(rows: list[AgentMessage]) -> list[dict[str, Any]]:
                 continue
             text = prompt_text(message)
             if text:
-                history.append({"kind": "text", "role": "user", "content": text})
+                history.append(TextEntry(role="user", content=text))
         elif message.role == "assistant":
             if message.status != MessageStatus.COMPLETE:
                 continue
             if message.model_messages is not None:
-                history.append({"kind": "recorded", "messages": message.model_messages})
+                history.append(RecordedEntry(messages=message.model_messages))
             else:
                 text = text_of(message)
                 if text:
-                    history.append(
-                        {"kind": "text", "role": "assistant", "content": text}
-                    )
+                    history.append(TextEntry(role="assistant", content=text))
     return history

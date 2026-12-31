@@ -26,13 +26,13 @@ from pypsa_app.backend.schemas.agent import (
     GraphNode,
 )
 from pypsa_app.backend.schemas.study import BundleReview, ReviewFinding
-from pypsa_app.backend.schemas.turn import ProjectDirInfo
 from pypsa_app.backend.services.assistant.graph import chat_graph
 from pypsa_app.backend.services.assistant.graph_store import (
     DbSessionStore,
     MessageThreads,
 )
 from pypsa_app.backend.services.assistant.turn_sink import NewPart
+from pypsa_app.backend.services.assistant.turn_types import ProjectDirInfo
 from pypsa_app.backend.services.study.review import bundle_hash
 from pypsa_app.backend.workdir.paths import study_review_configfile
 from runner.calls._runtime import CallSurface

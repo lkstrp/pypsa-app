@@ -214,6 +214,8 @@ and `PYPSA_APP_RUNS_WORKER_TASKS` short `task` jobs at once (default 2 each; 0 n
 backend stops of cancelled, timed-out, budget-cancelled, crashed and deleted runs and account emails. A worker claiming `run` or `task` must also claim `io`, with `PYPSA_APP_RUNS_WORKER_IO` above 0. A project has at most one
 live job: a second run on the same project waits QUEUED.
 
+A queued run has no time limit: it waits until a worker takes it or it is cancelled.
+
 Compute backends themselves (`compose/backends.yaml`, `slurm-ssh`) are covered in
 [backends.md](backends.md), and the terms they use (store, site tier, snapshot, proposal) in the
 [glossary](glossary.md).

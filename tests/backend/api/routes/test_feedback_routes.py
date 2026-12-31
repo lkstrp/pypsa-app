@@ -7,19 +7,30 @@ import socket
 from collections.abc import Callable
 
 import pytest
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, Depends, FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.__version__ import __version__
+from pypsa_app.backend.api.ratelimit import rate_limit_expensive
 from pypsa_app.backend.api.routes.feedback import router as feedback_router
 from pypsa_app.backend.settings import API_V1_PREFIX
 from tests.support.app import LOCAL_BASE_URL, build, paths
 from tests.support.feedback_sink import StubSink
+from tests.support.ratelimit import limit_tiers
 from tests.support.settings import settings_override
-from tests.support.users import admin_user
+from tests.support.users import add_alice, admin_user, authenticate_as
 
 PATH = f"{API_V1_PREFIX}/feedback"
+EXPENSIVE_PATH = f"{API_V1_PREFIX}/expensive-probe"
+
+probe_router = APIRouter()
+
+
+@probe_router.get("/expensive-probe", dependencies=[Depends(rate_limit_expensive)])
+def _expensive_probe() -> None:
+    pass
+
 
 ENVIRONMENT = {
     "viewport": {"width": 1280, "height": 720, "device_pixel_ratio": 2.0},
@@ -76,7 +87,7 @@ def settings_overrides(stub_sink: StubSink) -> dict[str, object]:
 
 @pytest.fixture
 def routers() -> tuple[tuple[APIRouter, str], ...]:
-    return ((feedback_router, API_V1_PREFIX),)
+    return ((feedback_router, API_V1_PREFIX), (probe_router, API_V1_PREFIX))
 
 
 @pytest.fixture
@@ -613,3 +624,30 @@ def test_server_mode_hashes_and_drops_the_snapshot_for_an_assistant_report(
     body = stub_sink.requests[0].body
     assert re.fullmatch(r"[0-9a-f]{32}", body["context"]["user_hash"])
     assert body["diagnostics"]["snapshot"] is None
+
+
+def test_reports_past_the_feedback_tier_are_429_per_user(
+    app: FastAPI,
+    client: TestClient,
+    db: Session,
+    stub_sink: StubSink,
+) -> None:
+    limit_tiers(app, feedback="2/hour", expensive="1/minute")
+
+    # A report the console refuses counts too.
+    stub_sink.status = 500
+    assert client.post(PATH, json=REPORT).status_code == 500
+    stub_sink.status = 201
+    assert client.post(PATH, json=REPORT).status_code == 201
+
+    refused = client.post(PATH, json=REPORT)
+    assert refused.status_code == 429
+    assert int(refused.headers["Retry-After"]) > 0
+    # The client appends the wait itself.
+    assert refused.json() == {"detail": "Too many feedback reports."}
+    assert len(stub_sink.requests) == 2
+
+    assert client.get(EXPENSIVE_PATH).status_code == 200
+
+    authenticate_as(app, add_alice(db))
+    assert client.post(PATH, json=REPORT).status_code == 201

@@ -1,5 +1,5 @@
 /** The server rejects a shorter password with a 422, so forms gate on it first. */
-export const MIN_PASSWORD = 8
+export const MIN_PASSWORD = 15
 
 /** The length rule every password form shares. */
 export function isValidPassword(value: string): boolean {

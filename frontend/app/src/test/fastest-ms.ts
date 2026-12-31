@@ -17,9 +17,15 @@ export function fastestMs(run: () => void): number {
  * quadratic work 16 times.
  */
 export function expectLinearCost(run: (size: number) => () => void, size: number, boundMs: number) {
-  const ms = fastestMs(run(size))
+  let ms = fastestMs(run(size))
   if (ms < boundMs) return
-  const quarterMs = fastestMs(run(size / 4))
+  let quarterMs = fastestMs(run(size / 4))
+  // The machine may have been busy during only one of the two measurements, so time both again.
+  for (let retry = 0; retry < 2 && (quarterMs >= boundMs || ms >= 8 * quarterMs); retry++) {
+    ms = Math.min(ms, fastestMs(run(size)))
+    if (ms < boundMs) return
+    quarterMs = Math.min(quarterMs, fastestMs(run(size / 4)))
+  }
   expect(quarterMs, `a quarter of the input, the whole took ${ms} ms`).toBeLessThan(boundMs)
   expect(ms, `the whole input, a quarter took ${quarterMs} ms`).toBeLessThan(8 * quarterMs)
 }

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 import pytest
 import sqlalchemy as sa
 
+from pypsa_app.backend.bucket import bucket
 from pypsa_app.backend.database import get_engine, new_session
 from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.models import (
@@ -517,8 +518,8 @@ def test_a_commit_does_not_wait_for_a_rebuild_to_download_and_holds_it(
     (wd / "results" / "out.csv").unlink()
     shutil.rmtree(tier_root(str(store_dir())), ignore_errors=True)
     (wd / "config.yaml").write_text("scenario: high\n")
-    materialising = sys.modules["runner.plugin.pypsa_app_snapshot._materialise"]
-    real = materialising.fetch_blob
+    store_bucket = bucket()
+    real = store_bucket.download
     commits: list[Future[str | None]] = []
 
     with ThreadPoolExecutor(1) as pool:
@@ -530,7 +531,7 @@ def test_a_commit_does_not_wait_for_a_rebuild_to_download_and_holds_it(
                 assert done
             real(*args)
 
-        monkeypatch.setattr(materialising, "fetch_blob", commit_meanwhile)
+        monkeypatch.setattr(store_bucket, "download", commit_meanwhile)
         assert ensure_current(project.id) is None
 
     assert commits[0].result() == git("rev-parse", "HEAD", cwd=wd)

@@ -26,6 +26,23 @@ workflows. Pin a release with `PYPSA_APP_TAG`. The API listens on `127.0.0.1:800
 Redis publish no ports, so reach the database with
 `docker compose -f compose/compose.yaml exec postgres psql -U pypsa_app pypsa_app`.
 
+### Behind a reverse proxy
+
+Set `FORWARDED_ALLOW_IPS` to the address or network the app sees your proxy come from, for
+example in `compose/.env`. The web server (uvicorn) reads it by itself and then takes each
+visitor's address from `X-Forwarded-For`, which the proxy must set or append.
+
+- Without it, all visitors count as one address and share the rate limits, because uvicorn
+  trusts only `127.0.0.1` and `::1`.
+- With the compose stack and a proxy on the host, the address is a Docker gateway address, not
+  `127.0.0.1`. The access log of the api shows it while the setting is unset.
+- Prefer the single address over a whole Docker network: the exec host, which runs users' code,
+  shares a network with the api.
+- Never use `*` or a network of length 0 such as `0.0.0.0/0`. Visitors could then make up their
+  address, and the app logs a warning at the start.
+- It must be in the process environment. The file named by `--env-file` does not supply it.
+- Behind a Cloudflare tunnel, set `PYPSA_APP_INFRA_TRUST_CLOUDFLARE_IP=true` instead.
+
 ### Compute backends
 
 `PYPSA_APP_RUNS_BACKENDS_FILE` points at a YAML file declaring the extra clusters a deployment can run workflows

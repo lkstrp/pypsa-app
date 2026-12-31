@@ -21,6 +21,7 @@ from pypsa_app.backend.filehost.listener import start_file_host
 from pypsa_app.backend.infrastructure import (
     check_server_infrastructure,
     warn_dropped_feedback_bearer_fallback,
+    warn_forwarded_allow_ips,
     warn_unsafe_process,
 )
 from pypsa_app.backend.jobs import liveness, nudge
@@ -358,6 +359,7 @@ def _check_environment() -> None:
     warn_unsafe_process(settings)
     check_server_infrastructure(settings)
     warn_dropped_feedback_bearer_fallback(settings)
+    warn_forwarded_allow_ips(settings)
 
 
 def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:

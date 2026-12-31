@@ -1,9 +1,8 @@
 """The one fake microsandbox SDK for the `runner._vm` suites.
 
-`FakeSandbox` stands in for the SDK's `Sandbox`, with exec, fs and detach but
-no `status` or `config()`. `FakeSandboxHandle` stands in for its `SandboxHandle`,
-with `status` and `config()` but no exec, fs or detach. Both are views of one VM
-state held on the `FakeSandbox`. `test_fake_fidelity.py` holds the fake to the
+`FakeSandbox` stands in for the SDK's `Sandbox`, the one handle for a created and
+a looked-up VM. As in the SDK, a command on a stopped VM starts it again, and an
+ephemeral VM is gone after its stop. `test_fake_fidelity.py` holds the fake to the
 real SDK. `install_fake_sdk` binds the fakes to the names `runner._vm` imports
 from `microsandbox`, real SDK types staying real.
 """
@@ -19,6 +18,7 @@ from microsandbox import (
     PullPolicy,
     SandboxAlreadyExistsError,
     SandboxNotFoundError,
+    SandboxReplacedError,
     SandboxStatus,
 )
 
@@ -46,7 +46,7 @@ class FakeExecEvent:
 
 
 class FakeExecHandle:
-    """Stand-in for the SDK's `ExecHandle`, async-iterable over `events`."""
+    """Stand-in for the SDK's `ExecHandle`, async-iterable over `events` or collected."""
 
     def __init__(self, events: list[FakeExecEvent]) -> None:
         self._events = list(events)
@@ -59,29 +59,13 @@ class FakeExecHandle:
         for event in self._events:
             yield event
 
+    async def collect(self) -> None:
+        """Drain the events, the output going unread by `runner._vm`."""
+        async for _ in self:
+            pass
+
     async def kill(self) -> None:
         self.kill_calls += 1
-
-
-class FakeGuestFs:
-    """Stand-in for `Sandbox.fs`, journaling into the handle's `log`."""
-
-    def __init__(self, handle: FakeSandbox) -> None:
-        self._handle = handle
-        self.files: dict[str, bytes] = {}
-
-    async def write(self, path: str, data: bytes) -> None:
-        self._handle.log.append(("write", path, data))
-        if self._handle.fail_writes:
-            msg = f"write refused: {path}"
-            raise MicrosandboxError(msg)
-        self.files[path] = data
-
-    async def mkdir(self, path: str) -> None:
-        self._handle.log.append(("mkdir", path))
-        if self._handle.fail_writes:
-            msg = f"mkdir refused: {path}"
-            raise MicrosandboxError(msg)
 
 
 def _simulate(handle: FakeSandbox, cmd: str, args: list[str]) -> list[FakeExecEvent]:
@@ -91,7 +75,10 @@ def _simulate(handle: FakeSandbox, cmd: str, args: list[str]) -> list[FakeExecEv
         code = 0
         for raw in args[1].split(";"):
             part = raw.strip()
-            if part.startswith("echo "):
+            text, redirect, path = part.partition(" > ")
+            if text.startswith("echo ") and redirect:
+                handle.files[path] = f"{text.removeprefix('echo ')}\n".encode()
+            elif part.startswith("echo "):
                 body = part.removeprefix("echo ")
                 kind = (
                     ExecEventType.STDERR
@@ -100,6 +87,8 @@ def _simulate(handle: FakeSandbox, cmd: str, args: list[str]) -> list[FakeExecEv
                 )
                 text = body.removesuffix(" 1>&2")
                 events.append(FakeExecEvent(kind, data=f"{text}\n".encode()))
+            elif part.startswith("mkdir "):
+                code = 0
             elif part.startswith("exit "):
                 code = int(part.removeprefix("exit "))
                 break
@@ -107,7 +96,7 @@ def _simulate(handle: FakeSandbox, cmd: str, args: list[str]) -> list[FakeExecEv
     elif cmd in ("cat", "/bin/cat"):
         code = 0
         for path in args:
-            data = handle.fs.files.get(path)
+            data = handle.files.get(path)
             if data is None:
                 events.append(
                     FakeExecEvent(ExecEventType.STDERR, data=b"cat: no such file\n")
@@ -134,15 +123,17 @@ class FakeSandbox:
         status: SandboxStatus,
         labels: dict[str, str] | None = None,
         workdir: str | None = None,
+        ephemeral: bool = False,
     ) -> None:
         self._parent = parent
         self.vm_name = name
         self.vm_status = status
         self.vm_labels = dict(labels) if labels else {}
         self.vm_workdir = workdir
-        self.fail_writes = parent.fail_writes
-        self.fs = FakeGuestFs(self)
-        self.log: list[tuple[Any, ...]] = []
+        self.vm_ephemeral = ephemeral
+        self.status_error: BaseException | None = None
+        self.config_error: BaseException | None = None
+        self.files: dict[str, bytes] = {}
         self.exec_calls: list[dict[str, Any]] = []
         self.exec_handles: list[FakeExecHandle] = []
         self.shell_calls: list[dict[str, Any]] = []
@@ -156,17 +147,46 @@ class FakeSandbox:
         self.detach_error: BaseException | None = None
         self.detached = False
 
-    async def name(self) -> str:
+    @property
+    def name(self) -> str:
         return self.vm_name
 
-    def config(self) -> dict[str, Any]:
-        """The config the looked-up handle reports, not a `Sandbox` method."""
-        cfg: dict[str, Any] = {}
-        if self.vm_workdir is not None:
-            cfg["workdir"] = self.vm_workdir
-        if self.vm_labels:
-            cfg["labels"] = self.vm_labels
-        return cfg
+    def _check_known(self) -> None:
+        """Raise as the SDK does when this VM is gone or its name was taken over."""
+        current = self._parent.handles.get(self.vm_name)
+        if current is None:
+            msg = f"sandbox not found: {self.vm_name}"
+            raise SandboxNotFoundError(msg)
+        if current is not self:
+            msg = f"sandbox was replaced: {self.vm_name}"
+            raise SandboxReplacedError(msg)
+
+    async def status(self) -> SandboxStatus:
+        if self.status_error is not None:
+            raise self.status_error
+        self._check_known()
+        return self.vm_status
+
+    async def config(self) -> dict[str, Any]:
+        if self.config_error is not None:
+            raise self.config_error
+        self._check_known()
+        return {
+            "spec": {
+                "labels": dict(self.vm_labels),
+                "runtime": {"workdir": self.vm_workdir},
+            }
+        }
+
+    def _start_for_command(self) -> None:
+        """Start a stopped VM the SDK still knows, as it does on any command."""
+        self._check_known()
+        self.vm_status = SandboxStatus.RUNNING
+
+    def _stopped(self) -> None:
+        self.vm_status = SandboxStatus.STOPPED
+        if self.vm_ephemeral and self._parent.handles.get(self.vm_name) is self:
+            del self._parent.handles[self.vm_name]
 
     async def exec(
         self,
@@ -175,6 +195,7 @@ class FakeSandbox:
         **kwargs: Any,
     ) -> None:
         self.exec_calls.append({"cmd": cmd, "args": args, **kwargs})
+        self._start_for_command()
         if self._parent.exec_error is not None:
             raise self._parent.exec_error
 
@@ -190,6 +211,7 @@ class FakeSandbox:
         self.exec_calls.append(
             {"cmd": cmd, "args": args, "cwd": cwd, "timeout": timeout, **kwargs}
         )
+        self._start_for_command()
         if self._parent.exec_error is not None:
             raise self._parent.exec_error
         events = self._parent.exec_events
@@ -199,30 +221,34 @@ class FakeSandbox:
         self.exec_handles.append(handle)
         return handle
 
-    async def shell(
+    async def shell_stream(
         self,
         script: str,
         *,
         cwd: str | None = None,
         timeout: float | None = None,  # noqa: ASYNC109 matches the real SDK's signature
         **kwargs: Any,
-    ) -> None:
+    ) -> FakeExecHandle:
         del kwargs
         self.shell_calls.append({"command": script, "cwd": cwd, "timeout": timeout})
+        self._start_for_command()
         if self.shell_error is not None:
             raise self.shell_error
+        handle = FakeExecHandle([FakeExecEvent(ExecEventType.EXITED, code=0)])
+        self.exec_handles.append(handle)
+        return handle
 
     async def stop(self, timeout: float | None = None) -> None:  # noqa: ASYNC109 matches the real SDK's signature
         del timeout
         self.stop_calls += 1
         if self.stop_error is not None:
             raise self.stop_error
-        self.vm_status = SandboxStatus.STOPPED
+        self._stopped()
 
     async def kill(self, timeout: float | None = None) -> None:  # noqa: ASYNC109 matches the real SDK's signature
         del timeout
         self.kill_calls += 1
-        self.vm_status = SandboxStatus.STOPPED
+        self._stopped()
 
     async def destroy(
         self,
@@ -234,7 +260,9 @@ class FakeSandbox:
         self.destroy_kwargs.append({"force": force, "timeout": timeout})
         if self.destroy_error is not None:
             raise self.destroy_error
-        self._parent.handles.pop(self.vm_name, None)
+        self.vm_status = SandboxStatus.STOPPED
+        if self._parent.handles.get(self.vm_name) is self:
+            del self._parent.handles[self.vm_name]
 
     async def detach(self) -> None:
         if self.detach_error is not None:
@@ -242,47 +270,11 @@ class FakeSandbox:
         self.detached = True
 
 
-class FakeSandboxHandle:
-    """Stand-in for `microsandbox.SandboxHandle`, a view of one `FakeSandbox`."""
-
-    def __init__(self, sandbox: FakeSandbox) -> None:
-        self._sandbox = sandbox
-
-    @property
-    def name(self) -> str:
-        return self._sandbox.vm_name
-
-    @property
-    def status(self) -> SandboxStatus:
-        return self._sandbox.vm_status
-
-    def config(self) -> dict[str, Any]:
-        return self._sandbox.config()
-
-    async def connect(self, timeout: float | None = None) -> FakeSandbox:  # noqa: ASYNC109 matches the real SDK's signature
-        del timeout
-        return self._sandbox
-
-    async def stop(self, timeout: float | None = None) -> None:  # noqa: ASYNC109 matches the real SDK's signature
-        await self._sandbox.stop(timeout)
-
-    async def kill(self, timeout: float | None = None) -> None:  # noqa: ASYNC109 matches the real SDK's signature
-        await self._sandbox.kill(timeout)
-
-    async def destroy(
-        self,
-        *,
-        force: bool = False,
-        timeout: float | None = None,  # noqa: ASYNC109 matches the real SDK's signature
-    ) -> None:
-        await self._sandbox.destroy(force=force, timeout=timeout)
-
-
 class FakeSandboxPage:
     """Stand-in for `SandboxPage`."""
 
     def __init__(
-        self, sandboxes: list[FakeSandboxHandle], next_cursor: str | None = None
+        self, sandboxes: list[FakeSandbox], next_cursor: str | None = None
     ) -> None:
         self.sandboxes = sandboxes
         self.next_cursor = next_cursor
@@ -303,7 +295,6 @@ class FakeSandboxSDK:
         # None simulates the commands `_simulate` knows, a list answers every exec_stream.
         self.exec_events: list[FakeExecEvent] | None = None
         self.exec_error: BaseException | None = None
-        self.fail_writes = False
         self.shell_error: BaseException | None = None
         self.detach_error: BaseException | None = None
         self.page_size = page_size
@@ -319,6 +310,10 @@ class FakeSandboxSDK:
         if name in self.handles:
             msg = f"sandbox already exists: {name}"
             raise SandboxAlreadyExistsError(msg)
+        max_duration = kwargs.get("max_duration")
+        if max_duration is not None and max_duration != int(max_duration):
+            msg = "max_duration must be a whole number of seconds"
+            raise ValueError(msg)
         if self.create_error is not None:
             raise self.create_error("boom")
         handle = FakeSandbox(
@@ -327,20 +322,21 @@ class FakeSandboxSDK:
             status=SandboxStatus.RUNNING,
             labels=kwargs.get("labels"),
             workdir=kwargs.get("workdir"),
+            ephemeral=kwargs.get("ephemeral", False),
         )
         handle.shell_error = self.shell_error
         handle.detach_error = self.detach_error
         self.handles[name] = handle
         return handle
 
-    async def get(self, name: str) -> FakeSandboxHandle:
+    async def get(self, name: str) -> FakeSandbox:
         if self.get_error is not None:
             raise self.get_error
         sandbox = self.handles.get(name)
         if sandbox is None:
             msg = f"sandbox not found: {name}"
             raise SandboxNotFoundError(msg)
-        return FakeSandboxHandle(sandbox)
+        return sandbox
 
     async def list_with(
         self,
@@ -364,12 +360,10 @@ class FakeSandboxSDK:
         if cursor is not None:
             matching = [h for h in matching if h.vm_name > cursor]
         if self.page_size is None:
-            return FakeSandboxPage([FakeSandboxHandle(h) for h in matching])
+            return FakeSandboxPage(matching)
         page_items = matching[: self.page_size]
         next_cursor = page_items[-1].vm_name if len(matching) > self.page_size else None
-        return FakeSandboxPage(
-            [FakeSandboxHandle(h) for h in page_items], next_cursor=next_cursor
-        )
+        return FakeSandboxPage(page_items, next_cursor=next_cursor)
 
 
 class FakeImageHandle:

@@ -43,7 +43,11 @@ def set_backend_allowlist(
     admin: Annotated[User, Depends(get_active_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> BackendResponse:
-    """Replace a backend's whole allowlist atomically."""
+    """Replace a backend's restriction and its whole allowlist atomically."""
     return users_service.set_backend_allowlist(
-        db, backend, user_ids=body.user_ids, actor=admin
+        db,
+        backend,
+        restricted=body.restricted,
+        user_ids=body.user_ids,
+        actor=admin,
     )

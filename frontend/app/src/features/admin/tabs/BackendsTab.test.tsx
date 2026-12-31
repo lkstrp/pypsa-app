@@ -18,13 +18,15 @@ const backend = (id: string, allowlist: string[] = [], isActive = true): Backend
   id,
   name: `backend-${id}`,
   is_active: isActive,
-  allowlist_user_ids: allowlist,
-  open_to_members: true,
+  restricted: allowlist.length > 0,
+  signup_closed: false,
+  open_to_members: allowlist.length === 0,
+  allowlist_users: allowlist.map((id) => ({ id, username: id, email: null })),
   created_at: "2026-01-01T00:00:00Z",
 })
 
 describe("BackendsTab", () => {
-  it("lists name, active state and access: All members for an empty allowlist, N users otherwise", async () => {
+  it("lists name, active state and access: All members for an open backend, N users for a restricted one", async () => {
     http.route("/api/v1/admin/backends", [backend("b1", []), backend("b2", ["u1", "u2"], false)])
     renderApp(<BackendsTab />, { stub: http })
     expect(await screen.findByText("backend-b1")).toBeInTheDocument()
@@ -43,8 +45,19 @@ describe("BackendsTab", () => {
     expect(await screen.findByText("1 user")).toBeInTheDocument()
   })
 
-  it("reads Admins only for an empty allowlist that is closed to members", async () => {
-    http.route("/api/v1/admin/backends", [{ ...backend("b1"), open_to_members: false }])
+  it("reads All members for an open backend that keeps a list", async () => {
+    http.route("/api/v1/admin/backends", [
+      { ...backend("b1", ["u1"]), restricted: false, open_to_members: true },
+    ])
+    renderApp(<BackendsTab />, { stub: http })
+    expect(await screen.findByText("All members")).toBeInTheDocument()
+    expect(screen.queryByText("1 user")).not.toBeInTheDocument()
+  })
+
+  it("reads Admins only for a restricted backend that lists nobody", async () => {
+    http.route("/api/v1/admin/backends", [
+      { ...backend("b1"), restricted: true, open_to_members: false },
+    ])
     renderApp(<BackendsTab />, { stub: http })
     expect(await screen.findByText("Admins only")).toBeInTheDocument()
     expect(screen.queryByText("All members")).not.toBeInTheDocument()

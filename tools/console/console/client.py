@@ -35,6 +35,7 @@ STUDY_VERDICT_RE = re.compile(
     r"^Study verdict:\s*(pass|fail|infra-error)\b", re.MULTILINE
 )
 _ALREADY_SET_UP = 409
+_INVALID_BODY = 422
 _CONFLICT = 409
 _NOT_FOUND = 404
 _PROJECTS_PAGE_LIMIT = 500
@@ -374,7 +375,8 @@ class AppClient:
             "password": self._config.app_password,
         }
         response = await self._client.post(route("auth_setup"), json=body)
-        if response.status_code == _ALREADY_SET_UP:
+        # Setup refuses an older account's short password with 422, never 409.
+        if response.status_code in (_ALREADY_SET_UP, _INVALID_BODY):
             login_response = await self._client.post(
                 route("auth_login"),
                 json={
@@ -382,6 +384,8 @@ class AppClient:
                     "password": self._config.app_password,
                 },
             )
+            if response.status_code == _INVALID_BODY and not login_response.is_success:
+                _raise_for_status(response)
             _raise_for_status(login_response)
         else:
             _raise_for_status(response)

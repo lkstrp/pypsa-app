@@ -33,6 +33,7 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.services.assistant.status import TURN_BACKSTOP_SLACK
 from pypsa_app.worker import reaper
 from tests.support.agent_monitors import add_session
+from tests.support.statements import database_clock_ahead
 from tests.support.users import add_project, add_user
 from tests.support.worker import IdleWorker
 
@@ -213,6 +214,15 @@ def test_a_queued_turn_no_worker_claimed_is_interrupted_past_the_backstop(
     engine_db.expire_all()
     assert engine_db.get(AgentMessage, message.id).status == MessageStatus.INTERRUPTED
     assert _job_done(engine_db, "turn", message.id)
+
+
+def test_the_turn_backstop_is_measured_on_the_app_clock(
+    engine_db: Session, tmp_path: Path
+) -> None:
+    with database_clock_ahead(timedelta(days=1)):
+        _turn(engine_db, tmp_path, lease_left=_LIVE_LEASE)
+
+        assert reaper.reap().turns == 0
 
 
 def test_a_queued_turn_inside_the_backstop_is_left_for_its_worker(

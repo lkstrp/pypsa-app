@@ -15,6 +15,8 @@ from microsandbox import (
     PullPolicy,
     RootDisk,
     SandboxAlreadyExistsError,
+    SandboxNotFoundError,
+    SandboxReplacedError,
     SandboxStatus,
     SecurityProfile,
 )
@@ -43,7 +45,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from runner._vm import VmSettings
-    from tests.support.fakes.sdk import FakeImage, FakeSandboxSDK
+    from tests.support.fakes.sdk import FakeImage, FakeSandbox, FakeSandboxSDK
 
 
 def test_kvm_unavailable_for_missing_device(tmp_path: Path) -> None:
@@ -118,50 +120,32 @@ def test_host_memory_mib_parses_mem_total_from_meminfo(
     assert host_memory_mib() == 64000
 
 
-class _Handle:
-    def __init__(self, name: str, status: Any) -> None:
-        self.name = name
-        self.status = status
+async def _seed_vm(sdk: FakeSandboxSDK, name: str, kind: str) -> FakeSandbox:
+    return await sdk.create(name, labels={LABEL_KIND: kind}, workdir="/w")
 
 
-class _Page:
-    def __init__(self, sandboxes: list[_Handle], next_cursor: str | None) -> None:
-        self.sandboxes = sandboxes
-        self.next_cursor = next_cursor
-
-
-class _ListSdk:
-    """`Sandbox.list_with` over a fixed table, one page per handle."""
-
-    def __init__(self, by_kind: dict[str, list[_Handle]]) -> None:
-        self.by_kind = by_kind
-
-    async def list_with(
-        self, *, cursor: str | None = None, labels: dict[str, str]
-    ) -> _Page:
-        handles = self.by_kind.get(labels[LABEL_KIND], [])
-        index = int(cursor or 0)
-        more = index + 1 < len(handles)
-        return _Page(handles[index : index + 1], str(index + 1) if more else None)
-
-
-def _live(name: str) -> _Handle:
-    return _Handle(name, SandboxStatus.RUNNING)
-
-
-async def test_live_vm_names_covers_both_kinds_and_skips_dead(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_live_vm_names_covers_both_kinds_and_every_page_and_skips_dead(
+    fake_sdk: FakeSandboxSDK,
 ) -> None:
-    stopped = _Handle("run-dead", SandboxStatus.STOPPED)
-    sdk = _ListSdk(
-        {
-            "run": [_live("run-a"), _live("run-b"), stopped],
-            "call": [_live("call-a")],
-        }
-    )
-    monkeypatch.setattr(host, "Sandbox", sdk)
+    fake_sdk.page_size = 1
+    for name in ("run-a", "run-b", "run-dead"):
+        await _seed_vm(fake_sdk, name, KIND_RUN)
+    await _seed_vm(fake_sdk, "call-a", KIND_CALL)
+    fake_sdk.set_status("run-dead", SandboxStatus.STOPPED)
 
     assert await host.live_vm_names() == {"run-a", "run-b", "call-a"}
+
+
+async def test_live_vm_names_skips_a_vanished_vm_and_counts_a_replaced_name(
+    fake_sdk: FakeSandboxSDK,
+) -> None:
+    """A replaced name belongs to a newer VM, so leaving it out would undercount the cap."""
+    gone = await _seed_vm(fake_sdk, "run-gone", KIND_RUN)
+    gone.status_error = SandboxNotFoundError("gone")
+    replaced = await _seed_vm(fake_sdk, "run-replaced", KIND_RUN)
+    replaced.status_error = SandboxReplacedError("replaced")
+
+    assert await host.live_vm_names() == {"run-replaced"}
 
 
 def _fake_live(monkeypatch: pytest.MonkeyPatch, live: set[str]) -> list[set[str]]:
@@ -553,7 +537,6 @@ async def test_create_a_run_vm_records_the_slot_and_the_create_kwargs(
         detached=True,
         labels=labels,
         max_duration=3600,
-        idle_timeout=120,
         shadow_root=shadow,
         busy=RunnerBusyError,
         wait=0,
@@ -566,7 +549,6 @@ async def test_create_a_run_vm_records_the_slot_and_the_create_kwargs(
     assert call["ephemeral"] is False
     assert call["labels"] == labels
     assert call["max_duration"] == 3600
-    assert call["idle_timeout"] == 120
     assert call["pull_policy"] == PullPolicy.IF_MISSING
     assert call["security"] == SecurityProfile.RESTRICTED
     assert call["user"] == f"{os.getuid()}:{os.getgid()}"
@@ -609,7 +591,6 @@ async def test_create_sizes_each_call_class_from_its_row(
     assert call["env"]["HOME"] == env_home
     assert call["ephemeral"] is True
     assert call["detached"] is False
-    assert call["idle_timeout"] is None
 
 
 async def test_create_at_a_full_cap_raises_busy_without_creating(
@@ -717,14 +698,58 @@ async def test_attached_walks_every_page_and_includes_stopped_handles(
     vms = await started.attached(KIND_RUN)
 
     assert [vm.name for vm in vms] == ["run-0", "run-1", "run-2"]
-    assert [vm.live for vm in vms] == [True, False, True]
+    assert [await vm.live() for vm in vms] == [True, False, True]
     assert all(vm.workdir == "/w" for vm in vms)
     assert fake_sdk.list_with_cursors == [None, "run-0", "run-1"]
     assert started.cap._reserved == {}
 
 
+async def test_attached_skips_a_vm_that_vanishes_before_its_config_is_read(
+    started: VmHost, fake_sdk: FakeSandboxSDK
+) -> None:
+    gone = await _seed_vm(fake_sdk, "run-gone", KIND_RUN)
+    gone.config_error = SandboxNotFoundError("gone")
+    await _seed_vm(fake_sdk, "run-kept", KIND_RUN)
+
+    assert [vm.name for vm in await started.attached(KIND_RUN)] == ["run-kept"]
+
+
 async def test_get_is_none_for_an_unknown_name(started: VmHost) -> None:
     assert await started.get("nope") is None
+
+
+async def test_get_is_none_for_a_vm_that_vanishes_before_its_config_is_read(
+    started: VmHost, fake_sdk: FakeSandboxSDK
+) -> None:
+    gone = await _seed_vm(fake_sdk, "run-gone", KIND_RUN)
+    gone.config_error = SandboxNotFoundError("gone")
+
+    assert await started.get("run-gone") is None
+
+
+@pytest.mark.parametrize(
+    ("asked", "passed"), [(90.5, 91), (90.0, 90), (None, None)], ids=str
+)
+async def test_create_rounds_a_fractional_lifetime_up(
+    started: VmHost,
+    fake_sdk: FakeSandboxSDK,
+    asked: float | None,
+    passed: int | None,
+) -> None:
+    await started.create(
+        "call-a",
+        "tool",
+        workdir="/work",
+        mounts={},
+        ephemeral=True,
+        detached=False,
+        labels={LABEL_KIND: KIND_CALL},
+        max_duration=asked,
+        busy=VmBusyError,
+        wait=0,
+    )
+
+    assert fake_sdk.create_calls[-1]["max_duration"] == passed
 
 
 async def test_start_refuses_a_failing_view_root_naming_it(

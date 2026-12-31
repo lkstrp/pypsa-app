@@ -1,4 +1,4 @@
-"""The stuck-run sweep: queue age against unserved jobs rows, max duration.
+"""The stuck-run sweep fails over-long runs and lets queued ones wait.
 
 Runs over ``engine_db`` so both databases are exercised. The tick that calls the sweep
 is covered by ``test_tick.py``, and the lifespan wiring tests at the end share this
@@ -27,18 +27,19 @@ from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.models import (
     ComputeBackendRow,
-    Instance,
     Job,
     Run,
     RunStatus,
+    utcnow,
 )
 from pypsa_app.backend.services.runs import reconcile
 from pypsa_app.backend.services.runs.backend_sync import LOCAL_BACKEND_NAME
 from pypsa_app.backend.services.runs.exec_host import ExecHostMismatchError
-from pypsa_app.backend.services.runs.status import REASON_NO_WORKER, REASON_TIMED_OUT
+from pypsa_app.backend.services.runs.status import REASON_TIMED_OUT
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.jobs import assert_one_archive_log
 from tests.support.settings import settings_override
+from tests.support.statements import database_clock_ahead
 from tests.support.users import add_project, add_user
 from tests.support.worker import IdleWorker
 
@@ -51,8 +52,8 @@ if TYPE_CHECKING:
 
 @pytest.fixture
 def _caps(db_engine: object) -> None:
-    # The caps are server-only, the lifespan tests below build their own settings.
-    settings_override(mode="server", runs={"max_queue_age": 60, "max_duration": 60})
+    # Not autouse, the lifespan tests below build their own settings.
+    settings_override(mode="server", runs={"max_duration": 60})
 
 
 @pytest.fixture
@@ -86,7 +87,6 @@ def _run(
     started_age: int | None = None,
     claimed: bool = False,
     lapsed: bool = False,
-    job: bool = True,
 ) -> uuid.UUID:
     project = add_project(db, add_user(db))
     run = Run(
@@ -100,27 +100,12 @@ def _run(
     run.created_at = db_now(-timedelta(seconds=created_age))
     if started_age is not None:
         run.started_at = db_now(-timedelta(seconds=started_age))
-    if job:
-        row = queue.enqueue(db, "run", run.id, group_key=None)
-        if claimed:
-            row.claimed_by = uuid.uuid4()
-            row.lease_until = db_now(timedelta(seconds=-60 if lapsed else 60))
+    row = queue.enqueue(db, "run", run.id, group_key=None)
+    if claimed:
+        row.claimed_by = uuid.uuid4()
+        row.lease_until = db_now(timedelta(seconds=-60 if lapsed else 60))
     db.commit()
     return run.id
-
-
-def _worker(db: Session, *, kinds: str = ",run,") -> None:
-    db.add(
-        Instance(
-            id=uuid.uuid4(),
-            started_at=db_now(),
-            heartbeat_at=db_now(),
-            hostname="h",
-            pid=1,
-            kinds=kinds,
-        )
-    )
-    db.commit()
 
 
 def _failed(db: Session) -> set[uuid.UUID]:
@@ -143,60 +128,43 @@ def _status(db: Session, run_id: uuid.UUID) -> RunStatus:
     return db.get(Run, run_id).status
 
 
-# --- queue age ---------------------------------------------------------------
+@pytest.mark.usefixtures("_caps")
+async def test_run_duration_is_measured_on_the_app_clock(engine_db: Session) -> None:
+    running = _run(engine_db, status=RunStatus.RUNNING)
+    engine_db.get(Run, running).started_at = utcnow()
+    engine_db.commit()
+
+    with database_clock_ahead(timedelta(hours=1)):
+        assert await reconcile.sweep_stuck_runs() == 0
+
+
+# --- queued runs -------------------------------------------------------------
 
 
 @pytest.mark.usefixtures("_caps")
-async def test_the_queue_age_sweep_settles_only_orphaned_aged_runs(
+async def test_runs_queued_for_hours_without_a_live_worker_keep_waiting(
     engine_db: Session,
 ) -> None:
-    names: dict[uuid.UUID, str] = {}
-
-    def queued(name: str, **run_args: object) -> None:
-        run_args = {"created_age": 3600, **run_args}
-        names[_run(engine_db, status=RunStatus.QUEUED, **run_args)] = name
-
-    def failed() -> set[str]:
-        return {names[run_id] for run_id in _failed(engine_db)}
-
-    queued("within the cap", created_age=1)
-    queued("claimed", claimed=True)
-    queued("no open job", job=False)
-    queued("lapsed", claimed=True, lapsed=True)
-    assert await reconcile.sweep_stuck_runs() == 1
-    assert failed() == {"lapsed"}
-
-    _worker(engine_db, kinds=",task,")
-    queued("beside a tasks-only worker")
-    assert await reconcile.sweep_stuck_runs() == 1
-    assert failed() == {"lapsed", "beside a tasks-only worker"}
-
-    _worker(engine_db)
-    queued("unclaimed beside a run worker")
-    queued("claimed beside a run worker", claimed=True)
-    queued("lapsed beside a run worker", claimed=True, lapsed=True)
-    assert await reconcile.sweep_stuck_runs() == 0
-    assert failed() == {"lapsed", "beside a tasks-only worker"}
-
-
-@pytest.mark.usefixtures("_caps")
-async def test_a_launch_that_started_the_run_beats_the_queue_age_write(
-    engine_db: Session,
-    before_settle: Callable[[uuid.UUID, Callable[[], None]], None],
-) -> None:
-    run_id = _run(engine_db, status=RunStatus.QUEUED, created_age=3600)
-
-    def _start() -> None:
-        with new_session() as other:
-            other.get(Run, run_id).status = RunStatus.RUNNING
-            other.commit()
-
-    before_settle(run_id, _start)
+    hours = 6 * 3600
+    unclaimed = _run(engine_db, status=RunStatus.QUEUED, created_age=hours)
+    lapsed = _run(
+        engine_db,
+        status=RunStatus.QUEUED,
+        created_age=hours,
+        claimed=True,
+        lapsed=True,
+    )
 
     assert await reconcile.sweep_stuck_runs() == 0
+
     engine_db.expire_all()
-    row = engine_db.get(Run, run_id)
-    assert (row.status, row.status_reason) == (RunStatus.RUNNING, None)
+    for run_id in (unclaimed, lapsed):
+        row = engine_db.get(Run, run_id)
+        assert (row.status, row.status_reason) == (RunStatus.QUEUED, None)
+    open_jobs = engine_db.scalars(
+        select(Job.ref_id).where(Job.kind == "run", Job.done_at.is_(None))
+    )
+    assert set(open_jobs) == {unclaimed, lapsed}
 
 
 # --- max duration ------------------------------------------------------------
@@ -207,7 +175,6 @@ async def test_a_running_run_past_the_cap_fails_and_its_job_is_stopped(
     engine_db: Session,
 ) -> None:
     run_id = _run(engine_db, status=RunStatus.RUNNING, started_age=3600, claimed=True)
-    _worker(engine_db)
 
     assert await reconcile.sweep_stuck_runs() == 1
 
@@ -257,24 +224,21 @@ async def test_a_run_deleted_mid_sweep_is_skipped_and_the_others_still_settle(
 
 
 @pytest.mark.usefixtures("_caps")
-async def test_one_sweep_settles_aged_queued_and_over_long_running_runs_together(
+async def test_one_sweep_fails_every_over_long_run_and_leaves_an_old_queued_one(
     engine_db: Session,
 ) -> None:
-    queued = [_run(engine_db, status=RunStatus.QUEUED, created_age=3600) for _ in "ab"]
+    queued = _run(engine_db, status=RunStatus.QUEUED, created_age=3600)
     running = [
         _run(engine_db, status=RunStatus.RUNNING, started_age=3600) for _ in "ab"
     ]
 
-    assert await reconcile.sweep_stuck_runs() == 4
+    assert await reconcile.sweep_stuck_runs() == 2
 
-    assert _failed(engine_db) == {*queued, *running}
+    assert _failed(engine_db) == set(running)
     assert _stop_groups(engine_db) == sorted(f"run:{i}" for i in running)
-    engine_db.expire_all()
-    for run_id, reason in [(i, REASON_NO_WORKER) for i in queued] + [
-        (i, REASON_TIMED_OUT) for i in running
-    ]:
-        row = engine_db.get(Run, run_id)
-        assert (row.status, row.status_reason) == (RunStatus.FAILED, reason)
+    assert _status(engine_db, queued) == RunStatus.QUEUED
+    for run_id in running:
+        assert engine_db.get(Run, run_id).status_reason == REASON_TIMED_OUT
 
     assert await reconcile.sweep_stuck_runs() == 0
 

@@ -2,8 +2,10 @@
 
 A created `Vm` owns its `VmCap` slot and shadow scratch root, released by
 `destroy` (the slot also by `detach`). A `Vm` from `VmHost.get` or
-`VmHost.attached` holds neither and cannot exec, since the SDK's
-`SandboxHandle` has no exec, fs or detach.
+`VmHost.attached` holds neither and refuses exec, shell and detach.
+
+The SDK starts a stopped VM on any command, so a command checks for `RUNNING` and
+starts under a lock per VM name, which a stop, kill or destroy takes too.
 """
 
 from __future__ import annotations
@@ -11,17 +13,22 @@ from __future__ import annotations
 import asyncio
 import logging
 import shutil
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any
 
-from microsandbox import Sandbox, SandboxHandle, SandboxStatus
+from microsandbox import (
+    ExecTimeoutError,
+    SandboxNotFoundError,
+    SandboxNotRunningError,
+    SandboxStatus,
+)
 
 from runner._vm.mounts import STOP_TIMEOUT
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Awaitable, Callable
     from pathlib import Path
 
-    from microsandbox import ExecEvent, ExecHandle
+    from microsandbox import ExecEvent, ExecHandle, Sandbox
 
     from runner._vm.host import VmCap
 
@@ -59,61 +66,71 @@ class VmExec:
 
 
 class Vm:
-    """One microVM, over an SDK `Sandbox` (created) or `SandboxHandle` (looked up)."""
+    """One microVM, over the SDK `Sandbox` that was created or looked up."""
 
     def __init__(
         self,
-        name: str,
-        handle: Sandbox | SandboxHandle,
+        sandbox: Sandbox,
         *,
-        created: bool,
+        labels: dict[str, str],
+        workdir: str | None,
+        lock: asyncio.Lock,
+        created: bool = False,
         cap: VmCap | None = None,
         shadow_root: Path | None = None,
-        labels: dict[str, str] | None = None,
-        workdir: str | None = None,
     ) -> None:
-        self.name = name
+        self.name = sandbox.name
+        self.labels = labels
+        self.workdir = workdir
         self.shadow_root = shadow_root
         # The loop time the slot was reserved and the boot began, for metering.
         self.boot_started: float | None = None
-        self._handle = handle
+        self._sandbox = sandbox
+        self._lock = lock
         self._created = created
         self._cap = cap
         self._holds_slot = created and cap is not None
-        # A created `Sandbox` carries no status, so track it until this `Vm` stops it.
-        self._status: SandboxStatus | None = SandboxStatus.RUNNING if created else None
-        if created:
-            self.labels: dict[str, str] = dict(labels or {})
-            self.workdir: str | None = workdir
-        else:
-            config = cast("SandboxHandle", handle).config()
-            self.labels = dict(config.get("labels") or {})
-            raw_workdir = config.get("workdir")
-            self.workdir = None if raw_workdir is None else str(raw_workdir)
+        self._stopped = False
 
-    @property
-    def status(self) -> SandboxStatus:
-        """Return `RUNNING` for a created VM until its own stop, kill or destroy.
+    async def status(self) -> SandboxStatus:
+        """Return the SDK's live status.
 
-        After that, or for any other VM, it is the handle's.
+        It is `STOPPED` after this `Vm`'s own stop, kill or destroy, and for a VM
+        the SDK no longer knows.
         """
-        if self._status is not None:
-            return self._status
-        return cast("SandboxHandle", self._handle).status
+        if self._stopped:
+            return SandboxStatus.STOPPED
+        try:
+            return await self._sandbox.status()
+        except SandboxNotFoundError:
+            return SandboxStatus.STOPPED
 
-    @property
-    def live(self) -> bool:
+    async def live(self) -> bool:
         """Whether the VM is `STARTING` or `RUNNING`."""
-        return self.status in LIVE_STATUSES
+        return await self.status() in LIVE_STATUSES
 
-    def _sandbox(self) -> Sandbox:
+    def _require_created(self) -> None:
         if not self._created:
             msg = (
-                f"VM {self.name!r} was looked up, not created by this host: "
-                "the SDK's SandboxHandle has no exec, shell, fs or detach"
+                f"VM {self.name!r} was looked up, not created by this handle: "
+                "only the creator may exec, shell or detach"
             )
             raise TypeError(msg)
-        return cast("Sandbox", self._handle)
+
+    async def _start_command(
+        self,
+        start: Callable[..., Awaitable[ExecHandle]],
+        *args: Any,
+        **kwargs: Any,
+    ) -> ExecHandle:
+        """Call the SDK's `start`, `SandboxNotRunningError` unless the VM is running."""
+        self._require_created()
+        async with self._lock:
+            status = await self.status()
+            if status is not SandboxStatus.RUNNING:
+                msg = f"VM {self.name!r} is {status.value}, not running"
+                raise SandboxNotRunningError(msg)
+            return await start(*args, **kwargs)
 
     def _release_slot(self) -> None:
         if self._holds_slot and self._cap is not None:
@@ -129,7 +146,9 @@ class Vm:
         timeout: float,  # noqa: ASYNC109 asyncio, not trio/anyio
     ) -> VmExec:
         """Start `cmd` in the guest, `MicrosandboxError` propagating."""
-        handle = await self._sandbox().exec_stream(cmd, args, cwd=cwd, timeout=timeout)
+        handle = await self._start_command(
+            self._sandbox.exec_stream, cmd, args, cwd=cwd, timeout=timeout
+        )
         return VmExec(handle)
 
     async def shell(
@@ -139,34 +158,42 @@ class Vm:
         cwd: str,
         timeout: float,  # noqa: ASYNC109 asyncio, not trio/anyio
     ) -> None:
-        """Run `script` in the guest shell to completion."""
-        await self._sandbox().shell(script, cwd=cwd, timeout=timeout)
+        """Run `script` in the guest shell to completion.
 
-    async def write_text(self, path: str, text: str) -> None:
-        """Write `text` to `path` through the guest filesystem."""
-        await self._sandbox().fs.write(path, text.encode())
-
-    async def mkdir(self, path: str) -> None:
-        """Create the guest directory `path`."""
-        await self._sandbox().fs.mkdir(path)
+        Past `timeout` it raises `ExecTimeoutError`. Only its start holds the lock,
+        so a long script cannot delay a stop.
+        """
+        handle = await self._start_command(
+            self._sandbox.shell_stream, script, cwd=cwd, timeout=timeout
+        )
+        try:
+            # The SDK's stream timeout only runs once the guest confirms the start.
+            async with asyncio.timeout(timeout):
+                await handle.collect()
+        except TimeoutError as e:
+            msg = f"the script in VM {self.name!r} did not end within {timeout}s"
+            raise ExecTimeoutError(msg) from e
 
     async def detach(self) -> None:
         """Let the VM outlive this process.
 
         Its slot is released, since `live_vm_names` now counts it.
         """
-        await self._sandbox().detach()
+        self._require_created()
+        await self._sandbox.detach()
         self._release_slot()
 
     async def stop(self, timeout: float) -> None:  # noqa: ASYNC109 asyncio, not trio/anyio
         """Stop the VM gracefully, `StopTimeoutError` when it will not."""
-        await self._handle.stop(timeout=timeout)
-        self._status = SandboxStatus.STOPPED
+        async with self._lock:
+            await self._sandbox.stop(timeout=timeout)
+            self._stopped = True
 
     async def kill(self, timeout: float) -> None:  # noqa: ASYNC109 asyncio, not trio/anyio
         """Kill the VM."""
-        await self._handle.kill(timeout=timeout)
-        self._status = SandboxStatus.STOPPED
+        async with self._lock:
+            await self._sandbox.kill(timeout=timeout)
+            self._stopped = True
 
     async def destroy(self, *, force: bool) -> None:
         """Destroy the VM, then release its slot and remove its shadow root.
@@ -174,8 +201,9 @@ class Vm:
         Both happen even if the SDK call raised.
         """
         try:
-            await self._handle.destroy(force=force, timeout=STOP_TIMEOUT)
-            self._status = SandboxStatus.STOPPED
+            async with self._lock:
+                await self._sandbox.destroy(force=force, timeout=STOP_TIMEOUT)
+                self._stopped = True
         finally:
             self._release_slot()
             shadow_root, self.shadow_root = self.shadow_root, None

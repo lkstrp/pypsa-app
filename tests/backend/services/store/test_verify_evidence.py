@@ -16,13 +16,14 @@ from pypsa_app.backend.schemas.store import (
     SnapshotPublish,
     SnapshotPublished,
 )
-from pypsa_app.backend.services.store.snapshots import commit_proposal, current_files
+from pypsa_app.backend.services.store.snapshots import commit_proposal
 from pypsa_app.backend.services.store.verify_evidence import (
     proposal_evidence,
     workdir_evidence,
 )
 from pypsa_app.backend.workdir.paths import project_dir
 from runner.contentstore import DirectoryStore
+from tests.support.hubstore import current_files
 from tests.support.study import (
     local_git_repo,
     registered_project,

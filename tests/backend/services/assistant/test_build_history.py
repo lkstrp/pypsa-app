@@ -7,6 +7,11 @@ import pytest
 
 from pypsa_app.backend.models import AgentMessage
 from pypsa_app.backend.services.assistant.history import build_history
+from pypsa_app.backend.services.assistant.turn_types import (
+    RecordedEntry,
+    SummaryEntry,
+    TextEntry,
+)
 
 Rows = list[AgentMessage]
 
@@ -45,9 +50,7 @@ def test_skips_user_row_before_recorded_assistant_row(rows: Rows) -> None:
 
     history = build_history(rows)
 
-    assert history == [
-        {"kind": "recorded", "messages": [{"kind": "request", "parts": []}]}
-    ]
+    assert history == [RecordedEntry(messages=[{"kind": "request", "parts": []}])]
 
 
 @pytest.mark.parametrize("status", ["error", "streaming"])
@@ -60,7 +63,7 @@ def test_an_unfinished_assistant_row_is_dropped_and_the_user_text_before_it_kept
 
     history = build_history(rows)
 
-    assert history == [{"kind": "text", "role": "user", "content": "hi"}]
+    assert history == [TextEntry(role="user", content="hi")]
 
 
 def test_excludes_the_final_prompt_row(rows: Rows) -> None:
@@ -77,7 +80,7 @@ def test_event_row_becomes_user_text(rows: Rows) -> None:
 
     history = build_history(rows)
 
-    assert history == [{"kind": "text", "role": "user", "content": "run finished"}]
+    assert history == [TextEntry(role="user", content="run finished")]
 
 
 def test_complete_assistant_without_model_messages_becomes_text(rows: Rows) -> None:
@@ -88,8 +91,8 @@ def test_complete_assistant_without_model_messages_becomes_text(rows: Rows) -> N
     history = build_history(rows)
 
     assert history == [
-        {"kind": "text", "role": "user", "content": "hi"},
-        {"kind": "text", "role": "assistant", "content": "hello there"},
+        TextEntry(role="user", content="hi"),
+        TextEntry(role="assistant", content="hello there"),
     ]
 
 
@@ -118,10 +121,10 @@ def test_history_after_a_compaction_is_summary_then_its_turn_then_later_turns(
     add_text_message(rows, "user", "the new prompt")
 
     assert build_history(rows) == [
-        {"kind": "summary", "content": "gist"},
-        {"kind": "recorded", "messages": [{"blob": "two"}]},
-        {"kind": "text", "role": "user", "content": "three"},
-        {"kind": "text", "role": "assistant", "content": "three-reply"},
+        SummaryEntry(content="gist"),
+        RecordedEntry(messages=[{"blob": "two"}]),
+        TextEntry(role="user", content="three"),
+        TextEntry(role="assistant", content="three-reply"),
     ]
 
 
@@ -133,8 +136,8 @@ def test_a_second_compaction_supersedes_the_first(rows: Rows) -> None:
     add_text_message(rows, "user", "the new prompt")
 
     assert build_history(rows) == [
-        {"kind": "summary", "content": "new gist"},
-        {"kind": "recorded", "messages": [{"blob": "two"}]},
+        SummaryEntry(content="new gist"),
+        RecordedEntry(messages=[{"blob": "two"}]),
     ]
 
 
@@ -143,7 +146,7 @@ def test_an_errored_compacting_row_is_ignored(rows: Rows) -> None:
     _compacted(rows, prompt, "gist", "one", status="error")
     add_text_message(rows, "user", "the new prompt")
 
-    assert build_history(rows) == [{"kind": "text", "role": "user", "content": "one"}]
+    assert build_history(rows) == [TextEntry(role="user", content="one")]
 
 
 def test_a_compacting_turn_whose_prompt_is_the_final_prompt_is_ignored(
@@ -156,5 +159,5 @@ def test_a_compacting_turn_whose_prompt_is_the_final_prompt_is_ignored(
 
     history = build_history(rows)
 
-    assert history[0] == {"kind": "recorded", "messages": [{"blob": "one"}]}
-    assert all(entry["kind"] != "summary" for entry in history)
+    assert history[0] == RecordedEntry(messages=[{"blob": "one"}])
+    assert not any(isinstance(entry, SummaryEntry) for entry in history)

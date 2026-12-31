@@ -12,7 +12,13 @@ import uuid
 from typing import TYPE_CHECKING
 
 import pytest
-from microsandbox import ExecEventType, MicrosandboxError
+from microsandbox import (
+    ExecEventType,
+    MicrosandboxError,
+    SandboxNotFoundError,
+    SandboxNotRunningError,
+    SandboxStatus,
+)
 
 from runner._errors import VmBusyError
 from runner._vm.host import LABEL_KIND, VmCap, VmHost
@@ -60,22 +66,26 @@ async def host(
     return vm_host
 
 
-@pytest.fixture
-async def vm(host: VmHost) -> AsyncIterator[Vm]:
-    """A fresh `tool` VM labelled for this suite, destroyed at teardown."""
-    name = f"fidelity-{uuid.uuid4().hex[:12]}"
-    created = await host.create(
-        name,
+async def _boot(host: VmHost, *, detached: bool) -> Vm:
+    """A `tool` VM labelled for this suite, kept after its stop when `detached`."""
+    return await host.create(
+        f"fidelity-{uuid.uuid4().hex[:12]}",
         "tool",
         workdir=GUEST_DIR,
         mounts={},
-        ephemeral=True,
-        detached=False,
+        ephemeral=not detached,
+        detached=detached,
         labels={LABEL_KIND: KIND},
         max_duration=300,
         busy=VmBusyError,
         wait=5,
     )
+
+
+@pytest.fixture
+async def vm(host: VmHost) -> AsyncIterator[Vm]:
+    """A fresh ephemeral VM, destroyed at teardown."""
+    created = await _boot(host, detached=False)
     try:
         yield created
     finally:
@@ -83,19 +93,38 @@ async def vm(host: VmHost) -> AsyncIterator[Vm]:
             await created.destroy(force=True)
 
 
+@pytest.fixture
+async def detached_vm(host: VmHost) -> AsyncIterator[Vm]:
+    """A fresh detached VM the SDK still knows once stopped, destroyed at teardown."""
+    created = await _boot(host, detached=True)
+    try:
+        yield created
+    finally:
+        with contextlib.suppress(MicrosandboxError):
+            await created.destroy(force=True)
+
+
+async def _status_in_sdk(host: VmHost, name: str) -> SandboxStatus:
+    """The status through a fresh lookup, which no earlier `Vm` can have tracked."""
+    found = await host.get(name)
+    assert found is not None
+    return await found.status()
+
+
 async def _run(vm: Vm, cmd: str, args: list[str]) -> list[ExecEvent]:
     handle = await vm.exec_stream(cmd, args, cwd=GUEST_DIR, timeout=30)
     return [event async for event in handle]
 
 
-async def test_a_created_vm_is_listed_by_kind_with_its_labels_and_live(
+async def test_a_created_vm_is_listed_by_kind_with_its_labels_and_workdir_and_live(
     host: VmHost, vm: Vm
 ) -> None:
     attached = {listed.name: listed for listed in await host.attached(KIND)}
 
     assert vm.name in attached
     assert attached[vm.name].labels == {LABEL_KIND: KIND}
-    assert attached[vm.name].live is True
+    assert attached[vm.name].workdir == GUEST_DIR
+    assert await attached[vm.name].live() is True
 
 
 async def test_exec_stream_yields_stdout_stderr_then_the_exit_code(vm: Vm) -> None:
@@ -124,13 +153,16 @@ async def test_shell_returns_for_a_command_that_succeeds(vm: Vm) -> None:
     await vm.shell("exit 0", cwd=GUEST_DIR, timeout=30)
 
 
-async def test_mkdir_then_write_text_is_read_back_by_cat(vm: Vm) -> None:
+async def test_a_file_the_guest_shell_writes_is_read_back_by_cat(vm: Vm) -> None:
     directory = f"{GUEST_DIR}/{vm.name}"
     path = f"{directory}/note.txt"
 
-    await vm.mkdir(directory)
-    await vm.write_text(path, "hello fidelity\n")
+    script = f"mkdir {directory}; echo hello fidelity > {path}"
+    written = await _run(vm, "/bin/sh", ["-c", script])
     events = await _run(vm, "cat", [path])
+
+    assert written[-1].event_type == ExecEventType.EXITED
+    assert written[-1].code == 0
 
     stdout = b"".join(
         e.data for e in events if e.event_type == ExecEventType.STDOUT and e.data
@@ -146,7 +178,7 @@ async def test_stop_leaves_get_reporting_a_dead_or_absent_vm(
     await vm.stop(timeout=STOP_TIMEOUT)
 
     found = await host.get(vm.name)
-    assert found is None or found.live is False
+    assert found is None or await found.live() is False
 
 
 async def test_kill_leaves_get_reporting_a_dead_or_absent_vm(
@@ -155,10 +187,48 @@ async def test_kill_leaves_get_reporting_a_dead_or_absent_vm(
     await vm.kill(timeout=STOP_TIMEOUT)
 
     found = await host.get(vm.name)
-    assert found is None or found.live is False
+    assert found is None or await found.live() is False
 
 
 async def test_destroy_force_removes_the_vm(host: VmHost, vm: Vm) -> None:
     await vm.destroy(force=True)
 
     assert await host.get(vm.name) is None
+
+
+async def test_a_looked_up_stopped_vm_refuses_a_command_and_stays_stopped(
+    host: VmHost, detached_vm: Vm
+) -> None:
+    await detached_vm.stop(timeout=STOP_TIMEOUT)
+    found = await host.get(detached_vm.name)
+    assert found is not None
+
+    with pytest.raises(TypeError, match="looked up"):
+        await found.exec_stream("true", [], cwd=GUEST_DIR, timeout=30)
+    with pytest.raises(TypeError, match="looked up"):
+        await found.shell("true", cwd=GUEST_DIR, timeout=30)
+
+    assert await _status_in_sdk(host, detached_vm.name) == SandboxStatus.STOPPED
+
+
+async def test_a_created_vm_stopped_through_another_handle_refuses_a_command(
+    host: VmHost, detached_vm: Vm
+) -> None:
+    other = await host.get(detached_vm.name)
+    assert other is not None
+    await other.stop(timeout=STOP_TIMEOUT)
+
+    with pytest.raises(SandboxNotRunningError):
+        await detached_vm.exec_stream("true", [], cwd=GUEST_DIR, timeout=30)
+    with pytest.raises(SandboxNotRunningError):
+        await detached_vm.shell("true", cwd=GUEST_DIR, timeout=30)
+
+    assert await _status_in_sdk(host, detached_vm.name) == SandboxStatus.STOPPED
+
+
+async def test_the_sdk_refuses_a_command_on_a_stopped_ephemeral_vm(vm: Vm) -> None:
+    await vm.stop(timeout=STOP_TIMEOUT)
+
+    # Past `Vm`, whose own check refuses first.
+    with pytest.raises(SandboxNotFoundError):
+        await vm._sandbox.exec_stream("true", [], cwd=GUEST_DIR, timeout=30)
