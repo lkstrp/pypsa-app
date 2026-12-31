@@ -1,61 +1,17 @@
 """The exec-call meter, one ledger row per tool call or dry run on the exec host."""
 
-import asyncio
 import logging
 from decimal import Decimal
 
-from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import Meter
 from pypsa_app.backend.services.metering import prices
-from pypsa_app.backend.services.metering.ledger import record_usage
-from pypsa_app.backend.services.metering.llm import (
-    UsageContext,
+from pypsa_app.backend.services.metering.entries import (
     current_usage_context,
+    write_entry,
 )
 from runner.calls import ExecResult
 
 logger = logging.getLogger(__name__)
-
-
-def _write(
-    ctx: UsageContext,
-    job_class: str,
-    quantity: Decimal,
-    call_id: str,
-    *,
-    estimated: bool,
-) -> None:
-    with new_session() as db:
-        record_usage(
-            db,
-            user_id=ctx.user_id,
-            project_id=ctx.project_id,
-            meter=Meter.EXEC,
-            resource=job_class,
-            unit="core_second",
-            quantity=quantity,
-            unit_price=prices.exec_unit_price(),
-            source_kind="exec_call",
-            source_id=call_id,
-            detail={"estimated": True} if estimated else None,
-        )
-        db.commit()
-
-
-async def _write_logged(
-    ctx: UsageContext,
-    job_class: str,
-    quantity: Decimal,
-    call_id: str,
-    *,
-    estimated: bool,
-) -> None:
-    try:
-        await asyncio.to_thread(
-            _write, ctx, job_class, quantity, call_id, estimated=estimated
-        )
-    except Exception:
-        logger.exception("Failed to write exec call usage", extra={"call_id": call_id})
 
 
 async def record_exec_call(
@@ -87,7 +43,14 @@ async def record_exec_call(
             "Exec call without a result, VM time estimated",
             extra={"call_id": call_id},
         )
-    # Shielded, so a second cancel of the turn cannot drop the row.
-    await asyncio.shield(
-        _write_logged(ctx, job_class, quantity, call_id, estimated=estimated)
+    await write_entry(
+        ctx,
+        meter=Meter.EXEC,
+        resource=job_class,
+        unit="core_second",
+        quantity=quantity,
+        unit_price=prices.exec_unit_price(),
+        source_kind="exec_call",
+        source_id=call_id,
+        detail={"estimated": True} if estimated else None,
     )

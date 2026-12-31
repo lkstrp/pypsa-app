@@ -34,7 +34,7 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     TurnSignal,
 )
 from pypsa_app.backend.services.assistant.turn_types import ProjectDirInfo
-from pypsa_app.backend.services.metering import grant
+from pypsa_app.backend.services.metering.wallets import grant
 from pypsa_app.backend.services.projects.history import commit_pending
 from pypsa_app.backend.services.projects.workdir import upload_workdir_file
 from pypsa_app.backend.workdir import history

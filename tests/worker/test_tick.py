@@ -32,7 +32,7 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.services.assistant import monitors as monitors_module
 from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
-from pypsa_app.backend.services.metering import update_wallet
+from pypsa_app.backend.services.metering.wallets import update_wallet
 from pypsa_app.backend.services.runs.backend_sync import LOCAL_BACKEND_NAME
 from pypsa_app.backend.settings import settings
 from pypsa_app.worker import tick

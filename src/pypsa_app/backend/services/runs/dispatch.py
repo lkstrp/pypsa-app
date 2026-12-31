@@ -34,7 +34,8 @@ from pypsa_app.backend.models import (
     RunStatus,
 )
 from pypsa_app.backend.services.access.policy import require
-from pypsa_app.backend.services.metering import admit, meter_spec
+from pypsa_app.backend.services.metering.compute import meter_spec
+from pypsa_app.backend.services.metering.wallets import admit
 from pypsa_app.backend.services.projects.history import commit_pending, commit_run
 from pypsa_app.backend.services.projects.publish import (
     REQUEST_LOCK_WAIT,

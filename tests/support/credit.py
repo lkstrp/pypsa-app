@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import LedgerEntry, LedgerKind
-from pypsa_app.backend.services.metering import grant, update_wallet
+from pypsa_app.backend.services.metering.wallets import grant, update_wallet
 
 CREDIT = 10_000
 CALL_COST = 1_240_000

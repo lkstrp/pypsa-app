@@ -13,14 +13,14 @@ from pypsa_app.backend.models import (
     Meter,
     Project,
 )
-from pypsa_app.backend.services.metering import (
+from pypsa_app.backend.services.metering import prices
+from pypsa_app.backend.services.metering.queries import (
     DAY,
     balances,
     first_usage_month,
     message_costs,
     month_bounds,
     month_usage,
-    prices,
 )
 from tests.support.settings import settings_override
 from tests.support.users import add_user

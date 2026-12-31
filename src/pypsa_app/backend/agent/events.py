@@ -47,7 +47,7 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     tip_tree,
     workdir_tree,
 )
-from pypsa_app.backend.services.metering import check_credit
+from pypsa_app.backend.services.metering.wallets import check_credit
 
 if TYPE_CHECKING:
     from pypsa_app.backend.agent.deps import TurnDeps

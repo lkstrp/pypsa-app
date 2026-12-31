@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Run, RunStatus
-from pypsa_app.backend.services.metering import overdraft
+from pypsa_app.backend.services.metering.wallets import overdraft
 from pypsa_app.backend.services.runs.control import settle_and_stop
 from pypsa_app.backend.services.runs.status import REASON_BUDGET, TERMINAL_STATUSES
 

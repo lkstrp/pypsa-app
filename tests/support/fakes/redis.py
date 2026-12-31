@@ -1,5 +1,5 @@
-"""In-memory stand-in for the redis-py subset `SessionStore` and the OIDC flow
-store call, so neither needs a Redis server."""
+"""In-memory stand-in for the redis-py subset `SessionStore` uses, so it needs
+no Redis server."""
 
 from __future__ import annotations
 
@@ -36,12 +36,6 @@ class FakeRedis:
 
     def get(self, key: str) -> str | None:
         return self._kv.get(key)
-
-    def getdel(self, key: str) -> str | None:
-        value = self._kv.get(key)
-        if value is not None:
-            self._drop(key)
-        return value
 
     def delete(self, *keys: str) -> int:
         return sum(self._drop(key) for key in keys)

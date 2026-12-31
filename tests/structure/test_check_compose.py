@@ -239,7 +239,7 @@ def test_an_unexpected_service_is_reported(tmp_path: Path) -> None:
 
 def test_the_test_only_services_pass(tmp_path: Path) -> None:
     render = _compliant()
-    for name in ("dex", "fakellm", "slurm"):
+    for name in ("fakellm", "slurm"):
         render["services"][name] = {}
 
     result = _run(tmp_path, render)

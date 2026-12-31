@@ -17,7 +17,6 @@ from pypsa_app.backend.api.cookies import (
 )
 from pypsa_app.backend.api.deps import get_current_user_optional, get_db
 from pypsa_app.backend.api.ratelimit import password_attempts, rate_limit_login
-from pypsa_app.backend.errors import ForbiddenError
 from pypsa_app.backend.models import User
 from pypsa_app.backend.schemas.auth import (
     LoginRequest,
@@ -32,22 +31,10 @@ from pypsa_app.backend.schemas.auth import (
 )
 from pypsa_app.backend.schemas.common import MessageResponse
 from pypsa_app.backend.services.accounts import auth as auth_service
-from pypsa_app.backend.services.accounts.auth import password_login_enabled
 from pypsa_app.backend.services.accounts.password_attempts import PasswordAttempts
 from pypsa_app.backend.services.accounts.users import user_response
 
 router = APIRouter()
-
-
-def _require_password_login() -> None:
-    """403 the password routes when the instance is OIDC-only and unoverridden.
-
-    Logout and /me stay reachable either way, only the routes that create or
-    verify a password go through this.
-    """
-    if not password_login_enabled():
-        msg = "Password login is disabled"
-        raise ForbiddenError(msg)
 
 
 def _sign_in(response: Response, user: User) -> None:
@@ -68,9 +55,8 @@ def setup(
     """Create the first admin while no login-capable user exists. 409 afterwards.
 
     The password-less system row from local mode does not count, so a reused
-    database still reaches setup. A federated admin does count.
+    database still reaches setup.
     """
-    _require_password_login()
     user = auth_service.setup(db, body)
     _sign_in(response, user)
     return user_response(user)
@@ -87,7 +73,6 @@ def register(
     db: Annotated[Session, Depends(get_db)],
 ) -> RegisterResponse:
     """Register an account, or email a verification link if required."""
-    _require_password_login()
     result = auth_service.register(db, body)
 
     response.status_code = result.status_code
@@ -100,7 +85,6 @@ def verify(
     db: Annotated[Session, Depends(get_db)],
 ) -> VerifyResponse:
     """Confirm a pending signup. Opens no session, the user signs in afterwards."""
-    _require_password_login()
     auth_service.require_registration_enabled()
     result = auth_service.confirm_signup(db, body.token, body.password)
 
@@ -117,7 +101,6 @@ def resend_verification(
     db: Annotated[Session, Depends(get_db)],
 ) -> MessageResponse:
     """Send a new link for a waiting signup, answering alike whether one exists."""
-    _require_password_login()
     auth_service.require_registration_enabled()
     result = auth_service.resend_verification(db, body.email)
     return result.response
@@ -134,7 +117,6 @@ def login(
 
     401 on bad creds, 403 for a pending user, 429 after too many wrong passwords.
     """
-    _require_password_login()
     user = auth_service.login(db, body, attempts)
     _sign_in(response, user)
     return user_response(user)
@@ -170,7 +152,6 @@ def change_password(
 
     403 on a wrong current password, 429 after too many of them.
     """
-    _require_password_login()
     signed_in = auth_service.require_active(user)
 
     auth_service.change_password(

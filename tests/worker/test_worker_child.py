@@ -605,9 +605,7 @@ def test_a_running_run_without_an_exec_host_is_left_for_a_retry(
 def _metered_fake() -> FakeComputeBackend:
     return FakeComputeBackend(
         [JobStatusResponse(job_id="x", state="exited", exit_code=0)],
-        usage_samples=[
-            [UsageSample(job_id="j", unit="core_second", quantity=10, watermark=10)]
-        ],
+        usage_samples=[[UsageSample(job_id="j", unit="core_second", quantity=10)]],
     )
 
 
