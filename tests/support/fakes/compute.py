@@ -153,10 +153,6 @@ class FakeComputeBackend:
         self._current = current
         return current
 
-    @property
-    def image_digest(self) -> None:
-        return None
-
     async def start(self) -> None:
         pass
 

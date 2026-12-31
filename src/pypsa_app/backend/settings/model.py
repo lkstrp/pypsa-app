@@ -420,6 +420,11 @@ class Settings(BaseSettings):
         return not self.is_local
 
     @property
+    def api_docs_enabled(self) -> bool:
+        """`/docs` and `/redoc` load CDN scripts, so only local mode serves them."""
+        return self.is_local
+
+    @property
     def run_tokens_enabled(self) -> bool:
         """Run bearer tokens exist exactly when the bucket does."""
         return self.store_bucket_enabled
@@ -452,6 +457,16 @@ class Settings(BaseSettings):
             if bind and bind not in WILDCARD_HOSTS and bind_origin not in origins:
                 origins.append(bind_origin)
         return origins
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        """The entries of `app.cors_origins`."""
+        return [o.strip() for o in self.app.cors_origins.split(",") if o.strip()]
+
+    @property
+    def trusted_origins(self) -> frozenset[str]:
+        """Origins whose pages may change data."""
+        return frozenset(self.app_origins + self.cors_origin_list)
 
     @property
     def file_host_keyring(self) -> list[FileHostKey]:

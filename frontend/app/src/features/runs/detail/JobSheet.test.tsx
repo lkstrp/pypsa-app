@@ -141,6 +141,12 @@ describe("JobSheet", () => {
     expect(screen.getByRole("button", { name: /copy/i })).toBeInTheDocument()
   })
 
+  it.each(["../../x", "logs/../x", "/abs/x.log"])("shows no log link for %s", (log_path) => {
+    mount({ tab: "log", job: { ...job, log_path } })
+    expect(screen.getByRole("button", { name: "Copy" })).toBeInTheDocument()
+    expect(screen.queryByText("Open job log")).not.toBeInTheDocument()
+  })
+
   it("shows the shell command on the Command tab", () => {
     mount({
       tab: "command",

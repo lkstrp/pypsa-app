@@ -2,6 +2,7 @@ import type { BadgeVariant } from "@/components/ui/badge-variants"
 import type { RuleAggregate, RunJob } from "@/lib/api/types"
 import { formatEventValue, parseServerDate } from "@/lib/format"
 import { fileHref } from "@/lib/api/project-files"
+import { hasDotSegment } from "@/lib/url-path"
 
 export interface TimelineRow {
   depth: number
@@ -430,8 +431,9 @@ export function totalCpuSeconds(rules: RuleAggregate[]): number | null {
   return values.reduce((sum, v) => sum + v, 0)
 }
 
-/** A job's console log, as text from the version the run produced. */
-export function jobLogHref(projectId: string, runId: string, logPath: string): string {
+/** A job's console log at the run's version, null if the workflow-written path leaves the workdir. */
+export function jobLogHref(projectId: string, runId: string, logPath: string): string | null {
+  if (!logPath || logPath.startsWith("/") || hasDotSegment(logPath)) return null
   return fileHref(projectId, logPath, { at: `run:${runId}`, as: "text" })
 }
 

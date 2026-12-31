@@ -7576,8 +7576,6 @@ export interface components {
              * @default []
              */
             held: string[];
-            /** Message Id */
-            message_id?: string | null;
             /** Origin Url */
             origin_url?: string | null;
             /** Pinned Ref */
@@ -7640,8 +7638,6 @@ export interface components {
             files: components["schemas"]["SnapshotFile"][];
             /** Git Sha */
             git_sha: string | null;
-            /** Message Id */
-            message_id: string | null;
             /** Origin Url */
             origin_url: string | null;
             /** Pinned Ref */

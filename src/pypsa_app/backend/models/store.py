@@ -18,9 +18,9 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy.sql import false, func
+from sqlalchemy.sql import false
 
-from pypsa_app.backend.models.base import Base, str_enum, utcnow
+from pypsa_app.backend.models.base import Base, Created, RowId, str_enum, utcnow
 
 
 class StoreTier(enum.StrEnum):
@@ -64,7 +64,7 @@ class StoreSnapshot(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    id: Mapped[RowId]
     project_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
     )
@@ -82,8 +82,6 @@ class StoreSnapshot(Base):
     run_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("runs.id", ondelete="SET NULL")
     )
-    # The chat message that caused the snapshot, no FK as messages come and go.
-    message_id: Mapped[uuid.UUID | None] = mapped_column()
     cause: Mapped[SnapshotCause] = mapped_column(
         str_enum(SnapshotCause), nullable=False
     )
@@ -93,9 +91,7 @@ class StoreSnapshot(Base):
     )
     # Paths where this version's proposal overwrote a different hub change.
     conflicts: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
-    created_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
-    )
+    created_at: Mapped[Created]
 
 
 class StoreSnapshotEntry(Base):
@@ -109,7 +105,7 @@ class StoreSnapshotEntry(Base):
         UniqueConstraint("snapshot_id", "path", name="uq_store_snapshot_entries_path"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    id: Mapped[RowId]
     snapshot_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("store_snapshots.id", ondelete="CASCADE"), nullable=False
     )
@@ -128,7 +124,7 @@ class StorePublishRequest(Base):
 
     __tablename__ = "store_publish_requests"
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    id: Mapped[RowId]
     project_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
     )
@@ -138,10 +134,7 @@ class StorePublishRequest(Base):
     run_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("runs.id", ondelete="SET NULL")
     )
-    message_id: Mapped[uuid.UUID | None] = mapped_column()
-    created_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
-    )
+    created_at: Mapped[Created]
 
 
 class StorePointer(Base):
@@ -168,7 +161,7 @@ class StorePointer(Base):
         Index("ix_store_pointers_hash", "hash"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    id: Mapped[RowId]
     tier: Mapped[StoreTier] = mapped_column(str_enum(StoreTier), nullable=False)
     namespace: Mapped[StoreNamespace] = mapped_column(
         str_enum(StoreNamespace),
@@ -195,9 +188,7 @@ class StorePointer(Base):
     )
     # Last lookup of a cache row, touched at most hourly. Null on snapshot rows.
     last_used_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)
-    created_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
-    )
+    created_at: Mapped[Created]
 
 
 class StoreName(Base):
@@ -208,7 +199,7 @@ class StoreName(Base):
         UniqueConstraint("tier", "name", name="uq_store_names_tier_name"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    id: Mapped[RowId]
     tier: Mapped[StoreTier] = mapped_column(str_enum(StoreTier), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
 
@@ -223,14 +214,12 @@ class StorePendingUpload(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    id: Mapped[RowId]
     digest: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     run_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("runs.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    created_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
-    )
+    created_at: Mapped[Created]
 
 
 class StoreGcCandidate(Base):
@@ -239,9 +228,7 @@ class StoreGcCandidate(Base):
     __tablename__ = "store_gc_candidates"
 
     digest: Mapped[str] = mapped_column(String(64), primary_key=True)
-    first_unreachable_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
-    )
+    first_unreachable_at: Mapped[datetime] = mapped_column(TIMESTAMP, default=utcnow)
 
 
 class StoreGcState(Base):

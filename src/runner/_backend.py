@@ -517,12 +517,6 @@ class ShellBackend:
         """Delegate to the transport's own teardown (a no-op for `ProcessTransport`)."""
         await self._transport.stop()
 
-    @property
-    def image_digest(self) -> str | None:
-        """The transport's guest image digest, `None` without a microVM transport."""
-        report = self._transport.vm_health()
-        return report.image_digest if report else None
-
     async def health(self) -> HealthResponse:
         """Return this backend's transport reachability plus its configured runtime."""
         detail = await self._transport.probe()

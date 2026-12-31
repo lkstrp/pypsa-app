@@ -661,4 +661,11 @@ describe("jobLogHref", () => {
       "/api/v1/projects/p1/files/logs/a%20b.log?at=run%3Ar1&as=text",
     )
   })
+
+  it.each(["", "/abs/x.log", "../../x", "logs/../x", "./logs/a.log"])(
+    "gives no link for %j",
+    (path) => {
+      expect(jobLogHref("p1", "r1", path)).toBeNull()
+    },
+  )
 })

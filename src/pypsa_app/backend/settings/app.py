@@ -207,6 +207,7 @@ class AppSettings(BaseModel):
         default="",
         description=(
             "Comma-separated list of other origins a browser may call the API from. "
+            "Listed origins may also change data, which `*` does not grant. "
             "Empty allows no other origin."
         ),
         json_schema_extra={

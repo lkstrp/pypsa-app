@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from pypsa_app.backend import spa
 from pypsa_app.backend.main import create_app
-from tests.support.app import LOCAL_BASE_URL
+from tests.support.app import LOCAL_BASE_URL, build_authenticated
 from tests.support.settings import settings_override
 from tests.support.worker import IdleWorker
 
@@ -48,6 +48,8 @@ def test_missing_build_explains_itself(spa_client) -> None:
         assert response.status_code == 503, path
         assert response.headers["content-type"].startswith("text/html"), path
         assert BUILD_COMMAND in response.text, path
+        # Served in both modes, so it links no page that one of them lacks.
+        assert 'href="/docs"' not in response.text, path
 
     # Service and API routes are unaffected by the missing build.
     assert client.get("/docs").status_code == 200
@@ -55,6 +57,28 @@ def test_missing_build_explains_itself(spa_client) -> None:
     version = client.get("/api/v1/version/")
     assert version.status_code == 200
     assert "version" in version.json()
+
+
+@pytest.mark.parametrize("path", ["/docs", "/docs/oauth2-redirect", "/redoc"])
+def test_server_mode_serves_no_docs_pages(path: str) -> None:
+    client = TestClient(build_authenticated())
+
+    response = client.get(path)
+
+    assert response.status_code == 404
+
+
+def test_server_mode_serves_the_openapi_spec() -> None:
+    client = TestClient(build_authenticated())
+
+    assert client.get("/api/v1/openapi.json").status_code == 200
+
+
+@pytest.mark.parametrize("path", ["/docs", "/redoc"])
+def test_local_mode_serves_the_docs_pages(spa_client, path: str) -> None:
+    client, _ = spa_client
+
+    assert client.get(path).status_code == 200
 
 
 def test_missing_build_warns_at_startup(
