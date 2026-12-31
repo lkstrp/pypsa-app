@@ -32,7 +32,9 @@ async def run_once(
     *,
     now: datetime | None = None,
 ) -> None:
-    """Delete what is older than the stored `retention_days`; null keeps everything.
+    """Delete what is older than `retention_days`, 90 days by default.
+
+    A saved null keeps everything.
 
     Spans go from the span store. A session left without spans loses its record,
     which holds content from them; the others are marked stale. Each expired

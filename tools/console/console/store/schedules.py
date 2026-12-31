@@ -90,8 +90,8 @@ class Schedule(ScheduleIn):
 class Settings(BaseModel):
     k: int | None = Field(default=None, ge=1)
     threshold: float | None = Field(default=None, ge=0, le=1)
-    # Days the sweep keeps spans and eval sessions and projects; None keeps all.
-    retention_days: int | None = Field(default=None, ge=1)
+    # Days until the sweep deletes, where None is a saved choice to keep everything.
+    retention_days: int | None = Field(default=90, ge=1)
     idle_hours: int = Field(default=24, ge=1)
     prices: dict[str, ModelPrice | None] = Field(default_factory=dict)
 
@@ -230,10 +230,12 @@ class ScheduleStore:
         pairs = {
             "k": json.dumps(value.k),
             "threshold": json.dumps(value.threshold),
-            "retention_days": json.dumps(value.retention_days),
             "idle_hours": json.dumps(value.idle_hours),
             "prices": _PRICES.dump_json(prices).decode(),
         }
+        # The default must not replace a saved None, or the sweep deletes for good.
+        if "retention_days" in value.model_fields_set:
+            pairs["retention_days"] = json.dumps(value.retention_days)
         with self._lock, self._conn:
             self._conn.executemany(
                 "INSERT INTO settings (key, value) VALUES (?, ?) "

@@ -153,7 +153,18 @@ alone, so a real user's session shows with its hashed owner while its messages s
 Without admin rights the console can only act on the account's own sessions.
 
 **Retention and the deletion sweep.** A sweep runs at startup and every `CONSOLE_SWEEP_INTERVAL_S`
-and reads the retention days from the Settings page each pass (empty keeps everything). After the retention days set in Settings, the sweep deletes spans and, when the app account has admin rights, the eval sessions and projects on the app (without them it logs a warning and deletes nothing there); batch, trial and outcome rows are never swept.
+and reads the retention days from the Settings page each pass. A console without a saved setting
+deletes after 90 days. An empty field saved on the Settings page keeps everything. A save stores the
+whole form, so an empty field counts as chosen even when somebody only edited prices. A
+`PUT /api/settings` that omits `retention_days` leaves the stored choice alone.
+
+The sweep deletes for good:
+
+- spans, and the session records that hold text from them;
+- the expired eval sessions and projects on the app, when the app account has admin rights (without
+  them it logs a warning and deletes nothing there). A failed deletion is tried again on the next pass.
+
+Batch, trial and outcome rows and feedback reports are never swept.
 
 **App-side settings.** On the app instance set `PYPSA_APP_INFRA_TELEMETRY_LEVEL` (`off` by default; `metadata` or
 `content`), `PYPSA_APP_INFRA_TELEMETRY_SALT` (required for either, a distinct secret per instance),
@@ -176,7 +187,8 @@ level sends is in `docs/assistant.md`.
 
 The harness never touches the target's filesystem or database: HTTP only, cookie login in
 server mode, a bearer token in local mode. Sessions and projects it creates are kept until the
-sweep deletes them after the retention days, which needs an app account with admin rights.
+sweep deletes them after the retention days (90 by default), which needs an app account with admin
+rights.
 
 ## CLI
 
