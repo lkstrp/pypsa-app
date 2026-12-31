@@ -53,11 +53,6 @@ _SERVER = Settings(
         "exec_host_url": "http://exec-host:8000",
         "exec_host_secret": "dummy-spec-dump-secret",
     },
-    auth={
-        "oidc_issuer_url": "https://idp.example.invalid",
-        "oidc_client_id": "dummy-spec-dump",
-        "oidc_client_secret": "dummy-spec-dump",
-    },
 )
 _LOCAL = Settings(mode="local")
 

@@ -204,7 +204,7 @@ down:
 logs:
 	@tail -f .compose.log
 
-# A second stack beside a running one: set COMPOSE_PROJECT_NAME, APP_PORT and DEX_PORT.
+# A second stack beside a running one: set COMPOSE_PROJECT_NAME and APP_PORT.
 test-stack-up: $(GUEST_IMAGE_DEP) $(STACK_DEP)
 	mkdir -p data/projects data-exec/guest-image data-exec/runner
 	scripts/build_fixture_template.sh

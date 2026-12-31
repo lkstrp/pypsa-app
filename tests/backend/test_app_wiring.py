@@ -137,7 +137,7 @@ COMMON = {"/", "/health", f"{NETWORKS}/detail", f"{NETWORKS}/map", f"{NETWORKS}/
 
 def _groups(mounted: set[str]) -> set[str]:
     """The optional route groups of `mounted`."""
-    prefixes = ("auth", "auth/oidc", "admin", "runs", "store")
+    prefixes = ("auth", "admin", "runs", "store")
     return {
         prefix
         for prefix in prefixes
@@ -158,7 +158,7 @@ def test_a_local_app_serves_one_user_on_their_own_files() -> None:
     )
 
 
-def test_a_server_app_mounts_oidc_once_it_is_configured(
+def test_a_server_app_serves_the_server_routes(
     tmp_path: Path,
 ) -> None:
     plain = paths(build_authenticated(app={"data_dir": str(tmp_path)}))
@@ -168,15 +168,17 @@ def test_a_server_app_mounts_oidc_once_it_is_configured(
     # Runs are off here, and their routes are still there to say so.
     assert _groups(plain) == {"auth", "admin", "runs", "store"}
 
-    full = build_authenticated(
-        auth={
-            "oidc_issuer_url": "https://idp.example.com",
-            "oidc_client_id": "client",
-            "oidc_client_secret": "secret",
-        },
+
+@pytest.mark.parametrize("route", ["login", "callback"])
+def test_a_server_app_answers_404_on_the_single_sign_on_routes(route: str) -> None:
+    """Sent as requests, since a path missing from the schema can still be served."""
+    res = TestClient(build_authenticated()).get(
+        f"{API_V1_PREFIX}/auth/oidc/{route}",
+        headers={"Accept": "application/json"},
+        follow_redirects=False,
     )
 
-    assert _groups(paths(full)) == {"auth", "auth/oidc", "admin", "runs", "store"}
+    assert res.status_code == 404
 
 
 def test_local_health_reports_memory_cache() -> None:

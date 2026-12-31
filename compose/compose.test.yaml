@@ -20,12 +20,6 @@ services:
       PYPSA_APP_AUTH_REGISTRATION_ENABLED: "true"
       # The stack has no SMTP server, and verification needs one to boot.
       PYPSA_APP_AUTH_REGISTRATION_VERIFY_EMAIL: "false"
-      # Points the app at the dex fixture below. oidc_only stays off (unset),
-      # so the password-based suites keep passing alongside it.
-      PYPSA_APP_AUTH_OIDC_ISSUER_URL: http://dex:5556/dex
-      PYPSA_APP_AUTH_OIDC_CLIENT_ID: pypsa-app
-      PYPSA_APP_AUTH_OIDC_CLIENT_SECRET: integration-test-oidc-secret
-      PYPSA_APP_AUTH_OIDC_PROVIDER_NAME: Dex
       # The worker makes the turn's model calls, the api reads the same settings.
       PYPSA_APP_AGENT_LLM_BASE_URL: http://fakellm:8080/v1
       PYPSA_APP_AGENT_LLM_API_KEY: fake
@@ -39,8 +33,6 @@ services:
     - ../data/fixture-knowledge:/fixtures/knowledge:ro
     - ../data/fixture-templates:/fixtures/templates:ro
     depends_on:
-      dex:
-        condition: service_healthy
       fakellm:
         condition: service_healthy
 
@@ -67,23 +59,6 @@ services:
       VM_TOOL_MEMORY_MIB: "1024"
       VM_DRYRUN_MEMORY_MIB: "2048"
       EXEC_HOST_MAX_VMS: "4"
-
-  # A real IdP for the OIDC integration suite (tests/integration/test_oidc.py),
-  # exercising actual discovery/authorization/token endpoints instead of a
-  # stub. Published on the host port since the suite drives the flow like a
-  # browser, from outside the compose network.
-  dex:
-    image: dexidp/dex:v2.41.1@sha256:bc7cfce7c17f52864e2bb2a4dc1d2f86a41e3019f6d42e81d92a301fad0c8a1d
-    restart: unless-stopped
-    volumes:
-    - ../tests/integration/fixtures/dex/config.yaml:/etc/dex/config.docker.yaml:ro
-    ports:
-    - "127.0.0.1:${DEX_PORT:-5556}:5556"
-    healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:5556/dex/.well-known/openid-configuration"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
 
   # Scripted OpenAI-compatible fake model, stdlib-only so it runs on the dev image.
   fakellm:

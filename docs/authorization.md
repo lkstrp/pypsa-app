@@ -37,9 +37,8 @@ A username is trimmed of surrounding whitespace and may not contain whitespace,
 control characters or `@`. It keeps the case it was typed in, but uniqueness ignores
 case: with `Alice` registered, `alice`, `ALICE` and `alice ` are all the same name.
 Setup, registration and admin user creation refuse a name already taken in any case
-with 409, and a blank or invalid name with 422. SSO sign-ins suffix a derived name
-that collides in any case. Login accepts the username in any case and with
-surrounding whitespace. The database enforces the rule with a unique index on
+with 409, and a blank or invalid name with 422. Login accepts the username in
+any case and with surrounding whitespace. The database enforces the rule with a unique index on
 `lower(username)`. SQLite's `lower()` folds ASCII only, so on SQLite non-ASCII case
 variants count as different names.
 
@@ -90,7 +89,7 @@ attributing a network to "whoever uploaded it" would need its own column and its
 lifecycle, which this phase deliberately doesn't add.
 
 No account gets a project for free: creating a user (setup, self-registration,
-admin-created users, OIDC JIT provisioning, the local-mode system user) leaves it with
+admin-created users, the local-mode system user) leaves it with
 zero projects, same as any other action that doesn't itself create one.
 
 ## The assistant's Access

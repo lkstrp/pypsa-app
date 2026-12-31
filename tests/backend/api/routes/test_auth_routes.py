@@ -30,7 +30,6 @@ from pypsa_app.backend.errors import ConflictError
 from pypsa_app.backend.filehost.listener import configured_origin
 from pypsa_app.backend.models import User, UserRole, UserStatus
 from pypsa_app.backend.schemas.auth import SetupRequest
-from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.accounts import auth as auth_service
 from pypsa_app.backend.settings import SESSION_COOKIE_NAME
 from tests.support.mail import FakeSmtp
@@ -38,14 +37,7 @@ from tests.support.schema import install_schema
 from tests.support.settings import merged, settings_override
 from tests.support.users import GOOD_PASSWORD, seed_user
 
-# oidc_only needs a complete OIDC configuration to parse.
-_OIDC = {
-    "auth": {
-        "oidc_issuer_url": "https://idp.example.com",
-        "oidc_client_id": "client",
-        "oidc_client_secret": "secret",
-    }
-}
+_LOGIN = {"identifier": "alice", "password": GOOD_PASSWORD}
 
 
 @pytest.fixture
@@ -182,54 +174,20 @@ def test_setup_ignores_the_passwordless_system_user(
     assert res.json()["role"] == "admin"
 
 
-def test_setup_conflicts_once_a_federated_admin_exists(
+def test_setup_conflicts_once_a_user_with_a_password_exists(
     build_app: Callable[..., FastAPI],
 ) -> None:
-    """An admin who signs in through the identity provider closes setup."""
+    """Any password closes setup, a member's included."""
     app = build_app()
-    seed_user(
-        username="oidc-admin",
-        role=UserRole.ADMIN,
-        identity=("https://idp.example.com", "a"),
-    )
+    seed_user(username="member", password=GOOD_PASSWORD)
 
     with TestClient(app) as client:
         version = client.get("/version/")
         assert version.json()["auth"]["setup_required"] is False
 
-        res = client.post(
-            "/auth/setup",
-            json={
-                "username": "intruder",
-                "email": "intruder@example.com",
-                "password": GOOD_PASSWORD,
-            },
-        )
+        res = client.post("/auth/setup", json=_SETUP_BODY)
 
     assert res.status_code == 409
-
-
-def test_setup_stays_open_with_only_pending_federated_members(
-    build_app: Callable[..., FastAPI],
-) -> None:
-    """Pending OIDC members need a first admin to approve them."""
-    app = build_app()
-    seed_user(
-        username="oidc-member",
-        status=UserStatus.PENDING,
-        identity=("https://idp.example.com", "m"),
-    )
-
-    res = TestClient(app).post(
-        "/auth/setup",
-        json={
-            "username": "root",
-            "email": "root@example.com",
-            "password": GOOD_PASSWORD,
-        },
-    )
-
-    assert res.status_code == 201
 
 
 def test_concurrent_setups_create_one_admin(db: Session) -> None:
@@ -691,6 +649,44 @@ def test_get_logout_is_405(build_app: Callable[..., FastAPI]) -> None:
     assert res.status_code == 405
 
 
+def test_logout_ends_the_session_and_clears_the_cookie(
+    build_app: Callable[..., FastAPI], fake_session_store
+) -> None:
+    app = build_app()
+    seed_user(username="alice", email="alice@example.com", password=GOOD_PASSWORD)
+
+    with TestClient(app) as client:
+        assert client.post("/auth/login", json=_LOGIN).status_code == 200
+        session_id = client.cookies[SESSION_COOKIE_NAME]
+
+        assert client.post("/auth/logout").status_code == 204
+        assert fake_session_store.get_user_id(session_id) is None
+        assert SESSION_COOKIE_NAME not in client.cookies
+        assert client.get("/auth/me").status_code == 401
+
+
+def test_an_https_deployment_ignores_the_unprefixed_session_cookie(
+    build_app: Callable[..., FastAPI], fake_session_store
+) -> None:
+    """A sibling subdomain can plant `pypsa_session`, but no `__Host-` cookie."""
+    base_url = "https://testserver"
+    app = build_app(app={"base_url": base_url})
+    victim = seed_user(username="victim", email="victim@example.com")
+    attacker = seed_user(username="attacker", email="attacker@example.com")
+    own = fake_session_store.create_session(victim)
+    planted = fake_session_store.create_session(attacker)
+    client = TestClient(app, base_url=base_url)
+
+    alone = client.get("/auth/me", headers={"Cookie": f"pypsa_session={planted}"})
+    both = client.get(
+        "/auth/me",
+        headers={"Cookie": f"__Host-pypsa_session={own}; pypsa_session={planted}"},
+    )
+
+    assert alone.status_code == 401
+    assert both.json()["username"] == "victim"
+
+
 # --- me ---------------------------------------------------------------------
 
 
@@ -997,17 +993,7 @@ def test_version_auth_disabled_is_all_false(
         "registration_approval": False,
         "registration_verify_email": False,
         "setup_required": False,
-        "password_login_enabled": True,
-        "oidc_enabled": False,
-        "oidc_provider_name": None,
     }
-
-
-_CLOSED_REGISTRATION = {
-    "registration_enabled": False,
-    "registration_approval": True,
-    "registration_verify_email": True,
-}
 
 
 @pytest.mark.parametrize(
@@ -1037,18 +1023,8 @@ _CLOSED_REGISTRATION = {
                 "setup_required": False,
             },
         ),
-        (
-            {**_OIDC["auth"], "oidc_provider_name": "Acme SSO"},
-            False,
-            {
-                **_CLOSED_REGISTRATION,
-                "setup_required": True,
-                "oidc_enabled": True,
-                "oidc_provider_name": "Acme SSO",
-            },
-        ),
     ],
-    ids=["open", "verified-without-approval", "oidc"],
+    ids=["open", "verified-without-approval"],
 )
 def test_version_reports_the_auth_settings(
     build_app: Callable[..., FastAPI], auth: dict, expected: dict, *, seeded: bool
@@ -1059,134 +1035,4 @@ def test_version_reports_the_auth_settings(
 
     res = TestClient(app).get("/version/")
 
-    assert res.json()["auth"] == {
-        "enabled": True,
-        "password_login_enabled": True,
-        "oidc_enabled": False,
-        "oidc_provider_name": None,
-        **expected,
-    }
-
-
-@pytest.fixture
-def oidc_app(build_app: Callable[..., FastAPI]) -> FastAPI:
-    """An app with a complete OIDC config, `oidc_only` off and open registration."""
-    return build_app(
-        **merged(
-            _OIDC,
-            {
-                "auth": {
-                    "registration_enabled": True,
-                    "registration_verify_email": False,
-                }
-            },
-        )
-    )
-
-
-_LOGIN = {"identifier": "alice", "password": GOOD_PASSWORD}
-_PASSWORD_CHANGE = {
-    "current_password": GOOD_PASSWORD,
-    "new_password": "brand-new-secret",
-}
-_REFUSED = "Password login is disabled"
-
-
-@pytest.mark.parametrize(
-    ("how", "method", "route", "body", "signed_in", "status", "fragment"),
-    [
-        ("setting", "POST", "/auth/login", _LOGIN, True, 403, _REFUSED),
-        ("written", "POST", "/auth/login", _LOGIN, True, 403, _REFUSED),
-        ("setting", "POST", "/auth/setup", _SETUP_BODY, True, 403, _REFUSED),
-        (
-            "setting",
-            "POST",
-            "/auth/register",
-            {"username": "newbie", "email": "n@example.com", "password": GOOD_PASSWORD},
-            True,
-            403,
-            _REFUSED,
-        ),
-        ("setting", "PUT", "/auth/password", _PASSWORD_CHANGE, True, 403, _REFUSED),
-        # No users and no sign-in, so first-admin setup is not offered either.
-        (
-            "setting",
-            "GET",
-            "/version/",
-            None,
-            False,
-            200,
-            '"setup_required":false',
-        ),
-    ],
-    ids=[
-        "login",
-        "login-written-setting",
-        "setup",
-        "register",
-        "password-change",
-        "version-setup-not-required",
-    ],
-)
-def test_oidc_only_refuses_password_routes(
-    oidc_app: FastAPI,
-    how: str,
-    method: str,
-    route: str,
-    body: dict | None,
-    *,
-    signed_in: bool,
-    status: int,
-    fragment: str,
-) -> None:
-    """Each route is refused under `oidc_only`, however it was switched on."""
-    with TestClient(oidc_app) as client:
-        if signed_in:
-            seed_user(
-                username="alice", email="alice@example.com", password=GOOD_PASSWORD
-            )
-            assert client.post("/auth/login", json=_LOGIN).status_code == 200
-        if how == "written":
-            with new_session() as db:
-                runtime_settings.write(db, {"auth.oidc_only": True}, actor="test")
-        else:
-            settings_override(auth={"oidc_only": True})
-
-        res = client.request(method, route, json=body)
-
-    assert res.status_code == status
-    assert fragment in res.text
-
-
-def test_oidc_only_turned_off_restores_the_password_routes(
-    oidc_app: FastAPI,
-) -> None:
-    client = TestClient(oidc_app)
-    with new_session() as db:
-        runtime_settings.write(db, {"auth.oidc_only": True}, actor="test")
-    assert client.get("/version/").json()["auth"]["password_login_enabled"] is False
-
-    with new_session() as db:
-        runtime_settings.write(db, {"auth.oidc_only": False}, actor="test")
-    res = client.post("/auth/setup", json=_SETUP_BODY)
-
-    assert client.get("/version/").json()["auth"]["password_login_enabled"] is True
-    assert res.status_code == 201
-
-
-def test_logout_and_me_untouched_under_oidc_only(
-    oidc_app: FastAPI, fake_session_store
-) -> None:
-    """Logout and /me stay reachable though password login is off."""
-    seed_user(username="alice", email="alice@example.com", password=GOOD_PASSWORD)
-
-    with TestClient(oidc_app) as client:
-        assert client.post("/auth/login", json=_LOGIN).status_code == 200
-        settings_override(auth={"oidc_only": True})
-
-        assert client.get("/auth/me").status_code == 200
-        session_id = client.cookies[SESSION_COOKIE_NAME]
-        assert client.post("/auth/logout").status_code == 204
-        assert fake_session_store.get_user_id(session_id) is None
-        assert SESSION_COOKIE_NAME not in client.cookies
-        assert client.get("/auth/me").status_code == 401
+    assert res.json()["auth"] == {"enabled": True, **expected}

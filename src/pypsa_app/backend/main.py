@@ -31,7 +31,6 @@ from pypsa_app.backend.api.routes import (
     admin,
     agent,
     auth,
-    auth_oidc,
     boards,
     charts,
     feedback,
@@ -110,12 +109,6 @@ def _include_routers(app: FastAPI, settings: Settings) -> None:
     )
     if settings.auth_enabled:
         api.include_router(auth.router, prefix=f"{API_V1_PREFIX}/auth", tags=["auth"])
-        if settings.oidc_enabled:
-            api.include_router(
-                auth_oidc.router,
-                prefix=f"{API_V1_PREFIX}/auth/oidc",
-                tags=["auth"],
-            )
         # Local mode has no admin surface, the synthetic system user is the
         # only account and it is already an admin.
         api.include_router(

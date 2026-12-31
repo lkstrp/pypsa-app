@@ -72,9 +72,11 @@ describe("useSubmit", () => {
     await waitFor(() => expect(result.current.pending).toBe(false))
   })
 
-  it("starts from initialError and clearError drops it", () => {
-    const { result } = setup({ initialError: "Sign-in failed." })
-    expect(result.current.error).toBe("Sign-in failed.")
+  it("drops the error on clearError", async () => {
+    http.route(PATH, { detail: "Username taken" }, 409)
+    const { result } = setup()
+    await act(() => result.current.submit(VARS))
+    expect(result.current.error).toBe("Username taken")
     act(() => result.current.clearError())
     expect(result.current.error).toBeNull()
   })

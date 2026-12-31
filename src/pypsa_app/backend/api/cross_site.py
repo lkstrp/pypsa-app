@@ -1,9 +1,8 @@
-"""Writes and SSO starts are refused when another site sends them."""
+"""Writes are refused when another site sends them."""
 
 import logging
 from urllib.parse import urlsplit
 
-from fastapi import Request
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -70,9 +69,3 @@ def _names_host(origin: str, host: str) -> bool:
     except ValueError:
         return False
     return bool(netloc) and netloc.lower() == host.lower()
-
-
-def require_navigation(request: Request) -> None:
-    """Refuse a GET that a page sends as an image or a fetch instead of opening it."""
-    if request.headers.get("sec-fetch-dest", "document") != "document":
-        raise ForbiddenError(_REFUSAL)

@@ -1593,25 +1593,6 @@
       "title": "Enabled",
       "type": "boolean"
      },
-     "oidc_enabled": {
-      "title": "Oidc Enabled",
-      "type": "boolean"
-     },
-     "oidc_provider_name": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Oidc Provider Name"
-     },
-     "password_login_enabled": {
-      "title": "Password Login Enabled",
-      "type": "boolean"
-     },
      "registration_approval": {
       "title": "Registration Approval",
       "type": "boolean"
@@ -1634,10 +1615,7 @@
      "registration_enabled",
      "registration_approval",
      "registration_verify_email",
-     "setup_required",
-     "password_login_enabled",
-     "oidc_enabled",
-     "oidc_provider_name"
+     "setup_required"
     ],
     "title": "AuthCapabilities",
     "type": "object"
@@ -18607,134 +18585,6 @@
     ]
    }
   },
-  "/api/v1/auth/oidc/callback": {
-   "get": {
-    "description": "Finish a login, exchanging the code, resolving the user, opening a session.",
-    "operationId": "callback_api_v1_auth_oidc_callback_get",
-    "parameters": [
-     {
-      "in": "query",
-      "name": "code",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Code"
-      }
-     },
-     {
-      "in": "query",
-      "name": "state",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "State"
-      }
-     },
-     {
-      "in": "query",
-      "name": "error",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Error"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {}
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Callback",
-    "tags": [
-     "auth"
-    ]
-   }
-  },
-  "/api/v1/auth/oidc/login": {
-   "get": {
-    "description": "Start a login, redirecting to the IdP with the flow's state in a cookie.",
-    "operationId": "login_api_v1_auth_oidc_login_get",
-    "parameters": [
-     {
-      "in": "query",
-      "name": "next",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Next"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {}
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Login",
-    "tags": [
-     "auth"
-    ]
-   }
-  },
   "/api/v1/auth/password": {
    "put": {
     "description": "Change the signed-in user's password.\n\n403 on a wrong current password, 429 after too many of them.",
@@ -18814,7 +18664,7 @@
   },
   "/api/v1/auth/setup": {
    "post": {
-    "description": "Create the first admin while no login-capable user exists. 409 afterwards.\n\nThe password-less system row from local mode does not count, so a reused\ndatabase still reaches setup. A federated admin does count.",
+    "description": "Create the first admin while no login-capable user exists. 409 afterwards.\n\nThe password-less system row from local mode does not count, so a reused\ndatabase still reaches setup.",
     "operationId": "setup_api_v1_auth_setup_post",
     "requestBody": {
      "content": {

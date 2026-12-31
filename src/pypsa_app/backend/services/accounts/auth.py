@@ -21,7 +21,6 @@ from pypsa_app.backend.errors import (
 )
 from pypsa_app.backend.models import (
     EmailTemplate,
-    FederatedIdentity,
     PendingSignup,
     User,
     UserRole,
@@ -165,22 +164,12 @@ _SETUP_DONE = "Setup has already been completed"
 
 
 def login_capable_user_exists(db: Session) -> bool:
-    """Whether a user with a password, or an admin linked to an OIDC identity, exists.
+    """Whether a user with a password exists.
 
-    The implicit system user seeded by local mode has neither and must not count,
-    or a database that once ran local mode would suppress the first-run setup page
-    forever. Federated members do not count either, since a first admin is still
-    needed to approve them.
+    Local mode's password-less system user must not count and suppress first-run setup.
     """
-    federated_admin = (User.role == UserRole.ADMIN) & User.id.in_(
-        select(FederatedIdentity.user_id)
-    )
     return (
-        db.scalar(
-            select(User.id)
-            .where(or_(User.password_hash.is_not(None), federated_admin))
-            .limit(1)
-        )
+        db.scalar(select(User.id).where(User.password_hash.is_not(None)).limit(1))
         is not None
     )
 
@@ -188,10 +177,9 @@ def login_capable_user_exists(db: Session) -> bool:
 def setup(db: Session, body: SetupRequest) -> User:
     """Create the first admin while no login-capable user exists. 409 afterwards.
 
-    The password-less system row from local mode does not count, so a reused
-    database still reaches setup. A federated admin does count. A closed setup is
-    answered read-only, without the write lock. Otherwise setup ends any read
-    transaction on ``db`` itself, which expires whatever the session had loaded.
+    A closed setup is answered read-only, without the write lock. Otherwise setup
+    ends any read transaction on ``db`` itself, which expires whatever the session
+    had loaded.
     """
     if login_capable_user_exists(db):
         raise ConflictError(_SETUP_DONE)
@@ -470,8 +458,3 @@ def change_password(
         )
     except session_module.STORE_TRANSIENT_ERRORS:
         logger.exception("Could not revoke other sessions after password change")
-
-
-def password_login_enabled() -> bool:
-    """Whether password login is offered, on unless `oidc_only` is set."""
-    return not settings.auth.oidc_only
