@@ -79,9 +79,7 @@ def _created(cpus: int | None) -> JobStatusResponse:
 
 
 def _sample(seconds: float, job_id: str = "j1") -> UsageSample:
-    return UsageSample(
-        job_id=job_id, unit="core_second", quantity=seconds, watermark=seconds
-    )
+    return UsageSample(job_id=job_id, unit="core_second", quantity=seconds)
 
 
 def _rows(db: Session) -> list[LedgerEntry]:
@@ -119,10 +117,11 @@ async def test_samples_become_priced_rows_for_the_dispatcher(db: Session) -> Non
     await _execute(run)
 
     rows = _rows(db)
-    billed = {part: Decimal(0) for part in ("j1", "cached")}
-    for row in rows:
-        billed[row.source_part] += row.quantity
-    assert billed == {"j1": Decimal(40), "cached": Decimal(12)}
+    assert len(rows) == 2
+    assert {row.source_part: row.quantity for row in rows} == {
+        "j1": Decimal(40),
+        "cached": Decimal(12),
+    }
     for row in rows:
         assert row.user_id == run.user_id
         assert row.project_id == run.project_id
@@ -265,7 +264,7 @@ def _on_sample(fake: FakeComputeBackend, number: int, act: Callable[[], None]) -
     fake.on_usage = hook
 
 
-async def test_a_price_stored_mid_run_applies_to_the_later_samples(
+async def test_a_price_stored_mid_run_applies_only_to_jobs_first_seen_later(
     db: Session,
 ) -> None:
     drop_from_base("billing.backend_core_hour_rates")
@@ -276,7 +275,11 @@ async def test_a_price_stored_mid_run_applies_to_the_later_samples(
     fake = install_fake_backend(
         FakeComputeBackend(
             [RUNNING, RUNNING, RUNNING, EXITED],
-            usage_samples=[[_sample(10)], [_sample(25)], [_sample(45)]],
+            usage_samples=[
+                [_sample(10)],
+                [_sample(25)],
+                [_sample(45), _sample(20, "j2")],
+            ],
         )
     )
     # The second tick has read its price by then, so the third is the first to differ.
@@ -288,11 +291,12 @@ async def test_a_price_stored_mid_run_applies_to_the_later_samples(
 
     await _execute(run)
 
-    prices = {row.quantity: row.unit_price for row in _rows(db)}
-    assert prices == {
-        Decimal(10): Decimal(1000),
-        Decimal(15): Decimal(1000),
-        Decimal(20): Decimal(2000),
+    entries = {
+        row.source_part: (row.quantity, row.unit_price, row.amount) for row in _rows(db)
+    }
+    assert entries == {
+        "j1": (Decimal(45), Decimal(1000), -45_000),
+        "j2": (Decimal(20), Decimal(2000), -40_000),
     }
 
 

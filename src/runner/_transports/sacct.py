@@ -30,7 +30,6 @@ def parse_sacct(text: str, workdir: str) -> list[UsageSample]:
                 job_id=job_id,
                 unit="core_second",
                 quantity=float(cpu_count * seconds),
-                watermark=float(seconds),
             )
         )
     return samples

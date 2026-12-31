@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: 0138
+Revision ID: 0139
 Revises:
-Create Date: 2026-12-31 03:01:06.110588
+Create Date: 2026-12-31 09:23:49.541887
 
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "0138"
+revision: str = "0139"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -448,7 +448,6 @@ def upgrade() -> None:
         sa.Column("source_kind", sa.String(length=32), nullable=True),
         sa.Column("source_id", sa.String(length=255), nullable=True),
         sa.Column("source_part", sa.String(length=255), nullable=True),
-        sa.Column("watermark", sa.Numeric(), nullable=True),
         sa.Column("detail", sa.JSON(), nullable=True),
         sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="SET NULL"),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="RESTRICT"),
@@ -462,11 +461,7 @@ def upgrade() -> None:
             batch_op.f("ix_ledger_user_id"), ["user_id"], unique=False
         )
         batch_op.create_index(
-            "uq_ledger_source_watermark",
-            ["source_kind", "source_id", "source_part", "watermark"],
-            unique=True,
-            sqlite_where=sa.text("watermark IS NOT NULL"),
-            postgresql_where=sa.text("watermark IS NOT NULL"),
+            "uq_ledger_source", ["source_kind", "source_id", "source_part"], unique=True
         )
 
     op.create_table(

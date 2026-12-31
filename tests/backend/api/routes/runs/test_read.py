@@ -3,7 +3,6 @@
 import json
 import uuid
 from datetime import UTC, datetime
-from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -32,7 +31,6 @@ from pypsa_app.backend.models import (
     User,
 )
 from pypsa_app.backend.services.assistant import monitors as monitors_module
-from pypsa_app.backend.services.metering.ledger import record_usage
 from pypsa_app.backend.services.runs.compute import resolve
 from pypsa_app.backend.services.runs.status import REASON_BUDGET
 from tests.backend.api.routes.runs.helpers import (
@@ -166,17 +164,21 @@ def test_run_cost_on_detail_and_list(app: FastAPI, db: Session) -> None:
     free = add_run(db, project)
     unpriced = add_run(db, project)
     _spend(db, run, 700)
-    record_usage(
-        db,
-        user_id=admin_user(db).id,
-        project_id=project.id,
-        meter=Meter.COMPUTE,
-        resource="slurm",
-        unit="core_second",
-        quantity=Decimal(100),
-        unit_price=Decimal(0),
-        source_kind="run",
-        source_id=str(unpriced.id),
+    db.add(
+        LedgerEntry(
+            user_id=admin_user(db).id,
+            project_id=project.id,
+            kind=LedgerKind.USAGE,
+            meter=Meter.COMPUTE,
+            resource="slurm",
+            unit="core_second",
+            quantity=100,
+            unit_price=0,
+            amount=0,
+            source_kind="run",
+            source_id=str(unpriced.id),
+            source_part="j1",
+        )
     )
     db.commit()
 

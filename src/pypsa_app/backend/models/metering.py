@@ -14,7 +14,6 @@ from sqlalchemy import (
     Index,
     Numeric,
     String,
-    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql import func
@@ -37,23 +36,21 @@ class Meter(enum.StrEnum):
 
 
 class LedgerEntry(Base):
-    """One signed money movement, append-only, usage negative and credits positive.
+    """One signed money movement, usage negative and credits positive.
 
-    Amounts are integer micro-units of the billing currency.
+    A run job has one entry, raised in place as its use grows. Every other row is
+    append-only. Amounts are integer micro-units of the billing currency.
     """
 
     __tablename__ = "ledger"
     __table_args__ = (
-        # Samples are cumulative per source, so one watermark is written once.
+        # Null parts are distinct, so an answer or a tool call may write several rows.
         Index(
-            "uq_ledger_source_watermark",
+            "uq_ledger_source",
             "source_kind",
             "source_id",
             "source_part",
-            "watermark",
             unique=True,
-            sqlite_where=text("watermark IS NOT NULL"),
-            postgresql_where=text("watermark IS NOT NULL"),
         ),
     )
 
@@ -87,5 +84,4 @@ class LedgerEntry(Base):
     source_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # The scheduler job id, "vm", or null.
     source_part: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    watermark: Mapped[Decimal | None] = mapped_column(Numeric, nullable=True)
     detail: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)

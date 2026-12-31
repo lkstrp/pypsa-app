@@ -55,8 +55,8 @@ async def _meter_tick(
 ) -> None:
     """Stamp the stop of a run seen exited, then meter once per usage interval.
 
-    Each metering first reloads the `live` settings, since a run can outlast a price
-    or billing change by days.
+    Each metering first reloads the `live` settings, since a run can outlast a
+    billing change by days. A changed price reaches only jobs first seen after it.
     """
     if exited:
         _stamp_stop(db, run, timing)

@@ -3,9 +3,10 @@
 import logging
 from decimal import Decimal
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.models import ComputeBackendRow, Meter, Run
+from pypsa_app.backend.models import ComputeBackendRow, Meter, Project, Run
 from pypsa_app.backend.services.metering import prices
 from pypsa_app.backend.services.metering.ledger import record_sample
 from pypsa_app.backend.services.runs.compute.kinds.base import MeterSpec, UsageSource
@@ -29,10 +30,10 @@ def meter_spec(backend: ComputeBackendRow | None) -> MeterSpec:
 
 
 def record_run_samples(db: Session, run: Run, samples: list[UsageSample]) -> int:
-    """Write the new part of each cumulative sample of `run`, the rows written.
+    """Raise the entry of each sampled job of `run`, the number written or raised.
 
     The backend's kind picks the meter and resource, the central price table the
-    price. The caller commits.
+    price of a job seen first. The caller commits.
     """
     # Read up front, a rolled back savepoint may expire `run` midway.
     run_id, user_id, project_id = run.id, run.user_id, run.project_id
@@ -42,9 +43,18 @@ def record_run_samples(db: Session, run: Run, samples: list[UsageSample]) -> int
         return 0
     spec = meter_spec(run.backend)
     price = prices.unit_price(spec.meter, spec.resource)
+    if samples and project_id is not None:
+        # A raise does not lock the project, so a project delete could wait for the
+        # raised entry while the insert of a new job waits for the project.
+        db.execute(
+            select(Project.id)
+            .where(Project.id == project_id)
+            .with_for_update(read=True, key_share=True)
+        )
     written = 0
-    for sample in samples:
-        entry = record_sample(
+    # In one order, so two writers of the run cannot each hold the job the other needs.
+    for sample in sorted(samples, key=lambda s: s.job_id):
+        written += record_sample(
             db,
             user_id=user_id,
             project_id=project_id,
@@ -56,7 +66,5 @@ def record_run_samples(db: Session, run: Run, samples: list[UsageSample]) -> int
             source_id=str(run_id),
             source_part=sample.job_id,
             quantity=Decimal(str(sample.quantity)),
-            watermark=Decimal(str(sample.watermark)),
         )
-        written += entry is not None
     return written

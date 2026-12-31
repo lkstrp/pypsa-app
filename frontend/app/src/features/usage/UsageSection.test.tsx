@@ -83,6 +83,8 @@ const WALLET: MeWalletResponse = {
   hard_limit: true,
 }
 
+const RUN_DAY = "Each job of a run counts in full on the day it started (UTC)."
+
 let http: FetchStub
 
 beforeEach(() => {
@@ -106,6 +108,7 @@ describe("UsageSection", () => {
     expect(line.textContent).toMatch(/hard limit/)
     expect(screen.getAllByText("12.34 EUR").length).toBeGreaterThan(0)
     expect(screen.getByTestId("usage-chart")).toBeInTheDocument()
+    expect(screen.getByText(RUN_DAY)).toBeInTheDocument()
     expect(screen.getByText("Compute", { selector: "td *, td" })).toBeInTheDocument()
     expect(screen.queryByText("gpt-5")).not.toBeInTheDocument()
     const toggle = screen.getByRole("button", {
@@ -146,6 +149,7 @@ describe("UsageSection", () => {
         "No prices are set on this instance, so usage shows raw quantities only.",
       ),
     ).toBeInTheDocument()
+    expect(screen.getByText(RUN_DAY)).toBeInTheDocument()
     expect(screen.queryByTestId("usage-chart")).not.toBeInTheDocument()
     expect(screen.queryByRole("columnheader", { name: "Amount" })).not.toBeInTheDocument()
     expect(screen.queryByText(/EUR/)).not.toBeInTheDocument()
@@ -158,6 +162,7 @@ describe("UsageSection", () => {
       { ...USAGE, total: 0, daily: [], meters: [], projects: [] },
     )
     expect(await screen.findByText("No usage in this month.")).toBeInTheDocument()
+    expect(screen.getByText(RUN_DAY)).toBeInTheDocument()
   })
 
   it("disables Next on the current month and requests the prior month on Previous", async () => {
