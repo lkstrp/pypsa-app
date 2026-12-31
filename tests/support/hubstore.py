@@ -9,7 +9,9 @@ import pytest
 from sqlalchemy import select
 
 from pypsa_app.backend.bucket import client as bucket_client
+from pypsa_app.backend.errors import NotFoundError
 from pypsa_app.backend.models import StorePendingUpload
+from pypsa_app.backend.services.store.snapshots import read_snapshot
 from tests.support import s3
 from tests.support.settings import settings_override
 
@@ -21,6 +23,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.bucket.client import Bucket
+    from pypsa_app.backend.schemas.store import SnapshotFile
 
 
 def hub_bucket(monkeypatch: pytest.MonkeyPatch) -> Iterator[Bucket]:
@@ -56,6 +59,15 @@ def put_part_into(bucket: Bucket) -> Callable[..., None]:
             bucket.put_bytes(f"objects/{digest}", f.read(length))
 
     return put_part
+
+
+def current_files(db: Session, project_id: uuid.UUID) -> dict[str, SnapshotFile]:
+    """Return the files of the current snapshot by path, empty before the first."""
+    try:
+        files = read_snapshot(db, project_id, None).files
+    except NotFoundError:
+        return {}
+    return {f.path: f for f in files}
 
 
 def pending(db: Session) -> set[tuple[str, uuid.UUID]]:

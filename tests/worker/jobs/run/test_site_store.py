@@ -23,7 +23,7 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.schemas.store import SnapshotFile, SnapshotPublish
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.runs.status import REASON_WORKDIR_UNAVAILABLE
-from pypsa_app.backend.services.store.snapshots import current_files, publish_snapshot
+from pypsa_app.backend.services.store.snapshots import publish_snapshot
 from pypsa_app.backend.services.store.tier import durable_tier
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import project_dir
@@ -32,7 +32,7 @@ from pypsa_app.worker.jobs.archive_log import entry as archive_entry
 from runner._models import JobStatusResponse
 from tests.support import s3
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
-from tests.support.hubstore import hub_bucket
+from tests.support.hubstore import current_files, hub_bucket
 from tests.support.settings import settings_override
 from tests.support.study import study_of
 from tests.support.workdir import put_file

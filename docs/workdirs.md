@@ -287,9 +287,10 @@ recreated, git-tracked files, everything under `.snakemake/` and `.pypsa-app/` a
 `.snakemake_timestamp` files are copied, since Snakemake rewrites metadata in place and git must
 see regular files, and every other file is a link into the tier. A registered directory gets
 neither `.git` nor links from the snapshot. A rebuild that was cut off is finished before anything
-is committed, and keeps the files edited since. Downloaded
-blobs are stamped 2000-01-01T00:00:00Z. A run on a rebuilt workdir finds its outputs and ends
-up to date with zero jobs computed (`RunResponse.work`).
+is committed, and keeps the files edited since. Every blob downloaded from the bucket into the
+tier is stamped 2000-01-01T00:00:00Z, whichever reader fetched it, so Snakemake never takes a
+fetched input for a changed one. A run on a rebuilt workdir finds its outputs and ends up to date
+with zero jobs computed (`RunResponse.work`).
 
 **Backfill.** `pypsa-app manage publish-all` (server mode) publishes every provisioned project's
 existing workdir as a `backfill` snapshot, skipping registered projects and projects without a

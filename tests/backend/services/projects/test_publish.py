@@ -24,13 +24,12 @@ from pypsa_app.backend.schemas.store import SnapshotFile, SnapshotPublish
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.projects.workdir import upload_workdir_file
 from pypsa_app.backend.services.store import snapshots
-from pypsa_app.backend.services.store.snapshots import current_files
 from pypsa_app.backend.services.store.tier import durable_tier
 from pypsa_app.backend.workdir import history
 from pypsa_app.backend.workdir.paths import project_dir
 from runner.plugin.pypsa_app_snapshot import FileRow, Header
 from tests.support.git import git
-from tests.support.hubstore import hub_bucket
+from tests.support.hubstore import current_files, hub_bucket
 from tests.support.users import editor_access
 from tests.support.workdir import add_live_run, put_file
 from tests.worker.jobs.run.helpers import _backend, _queued_run
