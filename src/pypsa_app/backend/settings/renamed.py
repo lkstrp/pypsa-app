@@ -60,7 +60,6 @@ RENAMED_ENV: Mapping[str, str] = MappingProxyType(
         "WORKER_TURNS": "runs.worker_turns",
         "RUN_SYNC_INTERVAL": "runs.sync_interval",
         "PIXI_PATH": "runs.pixi_path",
-        "RUN_MAX_QUEUE_AGE": "runs.max_queue_age",
         "RUN_MAX_DURATION": "runs.max_duration",
         "STORE_BUCKET_ENDPOINT": "store.bucket_endpoint",
         "STORE_BUCKET_NAME": "store.bucket_name",

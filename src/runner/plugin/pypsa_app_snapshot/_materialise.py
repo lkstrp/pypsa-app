@@ -97,7 +97,7 @@ def _fetch_missing(
         progress(0, len(missing))
     with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
         futures = [
-            pool.submit(fetch_blob, store, tier, d, n) for d, n in missing.items()
+            pool.submit(store.fetch_to_tier, tier, d, n) for d, n in missing.items()
         ]
         for digest, future in zip(missing, futures, strict=True):
             try:
@@ -512,7 +512,7 @@ def ensure_bundle(store: SnapshotStore, tier: Path, digest: str) -> int:
     if tier_object(tier, digest).exists():
         touch_use(tier, digest)
         return 0
-    fetch_blob(store, tier, digest, None)
+    store.fetch_to_tier(tier, digest, None)
     return 1
 
 

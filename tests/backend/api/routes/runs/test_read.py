@@ -564,12 +564,12 @@ def test_a_filter_is_limited_in_nodes_and_values(
         assert res.json()["detail"] == sentence
 
 
-def test_a_backend_filter_resolves_its_names_in_one_query(
+def test_a_backend_filter_runs_no_separate_name_lookup(
     app: FastAPI, db: Session
 ) -> None:
     run = add_run(db, add_project(db, admin_user(db)))
-    names = ["local", _add_hpc_backend(db).name, _add_hpc_backend(db).name]
-    ast = {"type": "in", "field": "backend", "values": names * 3}
+    other = _add_hpc_backend(db)
+    ast = {"type": "in", "field": "backend", "values": ["local", other.name] * 3}
 
     with captured_statements() as statements:
         res = TestClient(app).get("/runs/", params={"filter_q": json.dumps(ast)})
@@ -581,20 +581,53 @@ def test_a_backend_filter_resolves_its_names_in_one_query(
         for sql, _ in statements.touching("compute_backends")
         if "WHERE compute_backends.name" in sql
     ]
-    assert len(lookups) == 1
+    assert lookups == []
 
 
-def test_an_unknown_backend_name_among_known_ones_is_422(
+def test_unknown_backend_names_among_known_ones_match_nothing(
     app: FastAPI, db: Session
 ) -> None:
-    add_run(db, add_project(db, admin_user(db)))
-    values = ["local", "zeta", "alpha"]
-    ast = {"type": "in", "field": "backend", "values": values}
+    project = add_project(db, admin_user(db))
+    run = add_run(db, project)
+    elsewhere = add_run(db, project)
+    elsewhere.backend_id = _add_hpc_backend(db).id
+    db.commit()
+    ast = {"type": "in", "field": "backend", "values": ["local", "zeta", "alpha"]}
 
     res = TestClient(app).get("/runs/", params={"filter_q": json.dumps(ast)})
 
-    assert res.status_code == 422
-    assert res.json()["detail"].endswith("Unknown backend: zeta")
+    assert res.status_code == 200
+    assert [r["id"] for r in res.json()["data"]] == [str(run.id)]
+
+
+@pytest.mark.parametrize("negated", [False, True], ids=["plain", "negated"])
+def test_a_hidden_backend_name_filters_like_an_unknown_one(
+    app: FastAPI, db: Session, *, negated: bool
+) -> None:
+    hidden = _add_hpc_backend(db)
+    hidden.restricted = True
+    db.commit()
+    member = add_user(db)
+    project = add_project(db, member)
+    own = add_run(db, project)
+    own.backend_id = _add_hpc_backend(db).id
+    foreign = add_run(db, add_project(db, add_user(db)))
+    foreign.backend_id = hidden.id
+    db.commit()
+    authenticate_as(app, member)
+    client = TestClient(app)
+
+    def answer(name: str) -> tuple[int, dict[str, Any]]:
+        ast: dict[str, Any] = {"type": "in", "field": "backend", "values": [name]}
+        if negated:
+            ast = {"type": "not", "child": ast}
+        res = client.get("/runs/", params={"filter_q": json.dumps(ast)})
+        return res.status_code, res.json()
+
+    status, body = answer(hidden.name)
+    assert status == 200
+    assert [r["id"] for r in body["data"]] == ([str(own.id)] if negated else [])
+    assert answer("no-such-backend") == (status, body)
 
 
 # ---------------------------------------------------------------------------

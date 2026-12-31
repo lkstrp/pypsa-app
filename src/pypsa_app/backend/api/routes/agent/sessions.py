@@ -21,6 +21,7 @@ from pypsa_app.backend.api.deps import (
     require_editable_session,
     resolve_body_project,
 )
+from pypsa_app.backend.api.ratelimit import rate_limit_expensive
 from pypsa_app.backend.api.sse import EventStreamResponse
 from pypsa_app.backend.models import AgentSession, User
 from pypsa_app.backend.schemas.agent import (
@@ -179,7 +180,11 @@ async def post_message(
     return started
 
 
-@router.post("/sessions/{session_id}/fork", status_code=201)
+@router.post(
+    "/sessions/{session_id}/fork",
+    status_code=201,
+    dependencies=[Depends(rate_limit_expensive)],
+)
 async def fork(
     body: AgentSessionForkCreate,
     db: Annotated[Session, Depends(get_db)],

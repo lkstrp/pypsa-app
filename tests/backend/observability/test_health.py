@@ -9,6 +9,7 @@ import asyncio
 import logging
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -174,6 +175,69 @@ async def test_check_health_raising_probe_logs_its_message_only(
     assert "kaput" in caplog.text
 
 
+# --- SharedHealth -------------------------------------------------------------
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """A hand-moved `time.monotonic`.
+
+    The event loop reads it too, so a test using this must not wait on a timer.
+    """
+    clock = SimpleNamespace(now=100.0)
+    monkeypatch.setattr(health_module.time, "monotonic", lambda: clock.now)
+    return clock
+
+
+async def test_concurrent_callers_share_one_probe_round() -> None:
+    shared = health_module.SharedHealth()
+    probes = [FakeProbe("database", delay=0.01), FakeProbe("cache", delay=0.01)]
+
+    reports = await asyncio.gather(
+        *(shared.report(lambda: _report(*probes)) for _ in range(20))
+    )
+
+    assert [probe.calls for probe in probes] == [1, 1]
+    assert all(report == reports[0] for report in reports)
+
+
+async def test_a_report_is_shared_for_the_ttl_after_it_completes(
+    clock: SimpleNamespace,
+) -> None:
+    shared = health_module.SharedHealth()
+    probe = FakeProbe("database")
+
+    async def slow_round() -> health_module.HealthReport:
+        report = await _report(probe)
+        clock.now += 10.0
+        return report
+
+    await shared.report(slow_round)
+    clock.now += 2.9
+    await shared.report(slow_round)
+    assert probe.calls == 1
+
+    clock.now += 0.1
+    await shared.report(slow_round)
+    assert probe.calls == 2
+
+
+async def test_a_cancelled_first_caller_does_not_fail_the_waiters() -> None:
+    shared = health_module.SharedHealth()
+    probe = FakeProbe("database", delay=0.01)
+    callers = [
+        asyncio.create_task(shared.report(lambda: _report(probe))) for _ in range(3)
+    ]
+    await probe.started.wait()
+
+    callers[0].cancel()
+    first, *reports = await asyncio.gather(*callers, return_exceptions=True)
+
+    assert isinstance(first, asyncio.CancelledError)
+    assert [report["status"] for report in reports] == ["healthy", "healthy"]
+    assert probe.calls == 2
+
+
 # --- /health ------------------------------------------------------------------
 
 
@@ -241,6 +305,33 @@ def test_health_names_a_dropped_setting_without_its_value() -> None:
         "detail": "app.default_model",
     }
     assert "stored-nope" not in response.text
+
+
+def test_health_route_serves_a_cached_unhealthy_report_as_503() -> None:
+    app = build()
+    probe = FakeProbe("database", unhealthy("down"))
+    app.state.health_probes = [probe]
+    client = TestClient(app, base_url=LOCAL_BASE_URL)
+
+    client.get("/health")
+    response = client.get("/health")
+
+    assert response.status_code == 503
+    assert response.json()["status"] == "unhealthy"
+    assert probe.calls == 1
+
+
+def test_two_apps_do_not_share_a_health_report() -> None:
+    first, second = build(), build()
+    first.state.health_probes = [FakeProbe("database", unhealthy("down"))]
+    second.state.health_probes = [FakeProbe("database")]
+
+    statuses = [
+        TestClient(app, base_url=LOCAL_BASE_URL).get("/health").status_code
+        for app in (first, second)
+    ]
+
+    assert statuses == [503, 200]
 
 
 # --- install_health_probes ------------------------------------------------------

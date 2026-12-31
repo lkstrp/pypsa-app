@@ -18,6 +18,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from pypsa_app.backend.bucket.client import BucketUnavailableError
 from pypsa_app.backend.errors import BlobCorruptError, UnavailableError
 from runner.contentstore import Busy, DirectoryStore, Fill
+from runner.plugin.pypsa_app_snapshot import OLD_MTIME_NS
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
@@ -113,7 +114,7 @@ class TieredStore:
                     digest,
                 )
                 return False
-            got = self.local.put(dest, move=True, expect=digest)
+            got = self._land(dest, digest)
         finally:
             with contextlib.suppress(FileNotFoundError):
                 dest.unlink()
@@ -122,6 +123,15 @@ class TieredStore:
             msg = f"Stored blob {digest} does not match its hash"
             raise BlobCorruptError(msg, digest)
         return True
+
+    def _land(self, tmp: Path, digest: str) -> str:
+        """Move a finished download into the tier and return the hash of its bytes.
+
+        It is dated `OLD_MTIME_NS` first, so Snakemake never takes a fetched input
+        for a changed one.
+        """
+        os.utime(tmp, ns=(OLD_MTIME_NS, OLD_MTIME_NS))
+        return self.local.put(tmp, move=True, expect=digest)
 
     def _materialize(self, digest: str) -> None:
         if self.local.has(digest):
@@ -279,7 +289,7 @@ class _FillThread:
                 return
             self._store._check_whole(self._digest, whole.hexdigest())  # noqa: SLF001
             self._out.close()
-            self._store.local.put(self._tmp, move=True, expect=self._digest)
+            self._store._land(self._tmp, self._digest)  # noqa: SLF001
             with self._cond:
                 self._safe = written
                 self._done = True

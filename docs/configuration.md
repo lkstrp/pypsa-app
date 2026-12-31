@@ -125,7 +125,6 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 | `PYPSA_APP_STORE_EXCLUDE_PATTERNS` | Workdir path patterns excluded from every snapshot and from what a Slurm run sends and fetches, as a JSON list of fnmatch patterns. A pattern also excludes everything under a matching directory, so `results` covers a whole directory. This is the one way to keep paths out of the store. The config and record the app writes into a run's folder are never excluded. | `[]` | both | restart |
 | `PYPSA_APP_RUNS_SYNC_INTERVAL` | Interval in seconds between background run-reconciliation cycles (the crash net that catches a run whose flow never got to report its own terminal status) | `10.0` | server | restart |
 | `PYPSA_APP_RUNS_PIXI_PATH` | Pixi executable the local compute backend and the assistant's snakemake dry run use in-process. A bare name is resolved via PATH; a full path bypasses PATH lookup. | `pixi` | both | live |
-| `PYPSA_APP_RUNS_MAX_QUEUE_AGE` | Maximum seconds a run may stay QUEUED before the reconcile loop fails the run with a 'no worker' reason | `1800` | server | live |
 | `PYPSA_APP_RUNS_MAX_DURATION` | Maximum seconds a run may stay RUNNING before it is stopped and failed: the run's own supervisor stops it locally, the reconcile loop fails it | `259200` | both | live |
 | `PYPSA_APP_RUNS_LOG_ARCHIVE_WINDOW` | Seconds after a run settles that the log archive job keeps retrying an unavailable backend console. Past it the job archives the log it holds locally as partial, or marks the log lost | `86400` | both | live |
 | `PYPSA_APP_RUNS_LOG_SEGMENT_SECONDS` | Seconds between live console segments uploaded to the bucket while a run is live, once any output is pending | `30` | both | live |
@@ -166,12 +165,15 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 
 ## Rate limiting
 
+Behind a reverse proxy, set `FORWARDED_ALLOW_IPS` too, or all visitors count as one address. See [Behind a reverse proxy](../README.md#behind-a-reverse-proxy).
+
 | Variable | Description | Default | Mode | Editable |
 |----------|-------------|---------|------|----------|
-| `PYPSA_APP_INFRA_RATELIMIT_ENABLED` | Enable per route rate limiting. | `true` | server | restart |
+| `PYPSA_APP_INFRA_RATELIMIT_ENABLED` | Enable per route rate limiting and the count of wrong passwords per account. | `true` | server | restart |
 | `PYPSA_APP_INFRA_RATELIMIT_DEFAULT` | Default per key rate limit applied to all routes | `120/minute` | server | restart |
 | `PYPSA_APP_INFRA_RATELIMIT_LOGIN` | Rate limit for the auth routes (setup, register, login). | `5/minute;20/hour` | server | restart |
-| `PYPSA_APP_INFRA_RATELIMIT_EXPENSIVE` | Rate limit for the app's expensive synchronous routes (network export, statistics and chart renders). | `60/minute;600/hour` | server | restart |
+| `PYPSA_APP_INFRA_RATELIMIT_EXPENSIVE` | Rate limit for the app's expensive synchronous routes (network export, statistics and chart renders, map reads, board figures, folder zips, forks and store publishes). | `60/minute;600/hour` | server | restart |
+| `PYPSA_APP_INFRA_RATELIMIT_FEEDBACK` | Rate limit for feedback reports relayed to the console. | `10/hour` | server | restart |
 | `PYPSA_APP_INFRA_TRUST_CLOUDFLARE_IP` | Trust the CF-Connecting-IP header as the client IP for rate limiting. Only enable when the app sits behind a Cloudflare tunnel. | `false` | server | live |
 
 ## Email

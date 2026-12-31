@@ -529,8 +529,8 @@ def _billed_run(
     run.user_id = add_user(db).id
     if open_job != "run":
         queue.mark_done(db, "run", run.id)
-    if open_job == "meter":
-        queue.enqueue(db, "meter", run.id, group_key=f"run:{run.id}")
+    if open_job in ("meter", "stop"):
+        queue.enqueue(db, open_job, run.id, group_key=f"run:{run.id}")
     db.commit()
     return run
 
@@ -622,6 +622,49 @@ async def test_deleting_a_finished_run_without_an_open_job_asks_for_no_sample(
     await control.delete_run(db, editor_access(run.project), run)
 
     assert fake.events == ["delete"]
+
+
+async def test_a_closed_run_is_deleted_when_the_backend_delete_fails(
+    db: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    install_fake_backend(FakeComputeBackend(delete_error=RuntimeError("cluster down")))
+    run = _billed_run(db, status=RunStatus.COMPLETED, open_job=None)
+    run_id = run.id
+
+    await control.delete_run(db, editor_access(run.project), run)
+
+    assert db.get(Run, run_id) is None
+    (warning,) = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert str(run_id) in warning.getMessage()
+    assert _open_stops(run_id) == []
+
+
+@pytest.mark.parametrize(
+    ("open_job", "delivery"),
+    [
+        ("stop", RunDelivery.NONE),
+        ("meter", RunDelivery.NONE),
+        (None, RunDelivery.PENDING),
+    ],
+    ids=["stop", "meter", "delivery"],
+)
+async def test_a_finished_run_that_is_not_closed_survives_a_failing_backend_delete(
+    db: Session, open_job: str | None, delivery: RunDelivery
+) -> None:
+    install_fake_backend(
+        FakeComputeBackend(
+            usage_samples=[usage_answer(30)], delete_error=RuntimeError("cluster down")
+        )
+    )
+    run = _billed_run(db, status=RunStatus.COMPLETED, open_job=open_job)
+    run.delivery = delivery
+    db.commit()
+    run_id = run.id
+
+    with pytest.raises(UnavailableError, match="could not remove the run's job"):
+        await control.delete_run(db, editor_access(run.project), run)
+
+    assert _load(run_id).status == RunStatus.COMPLETED
 
 
 async def test_a_run_removed_by_an_overlapping_delete_counts_as_removed(

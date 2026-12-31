@@ -12,7 +12,6 @@ import fcntl
 import json
 import logging
 import os
-import shutil
 import time
 import uuid
 from dataclasses import dataclass, replace
@@ -25,7 +24,6 @@ from pypsa_app.backend.bucket import bucket
 from pypsa_app.backend.bucket.client import BUCKET_ERRORS
 from pypsa_app.backend.database import get_engine, new_session
 from pypsa_app.backend.errors import (
-    BlobCorruptError,
     BlobGoneError,
     NotFoundError,
     TooManyRequestsError,
@@ -78,9 +76,7 @@ from runner.plugin.pypsa_app_snapshot import (
     Published,
     PublishResult,
     Snapshot,
-    StoreError,
     Upload,
-    fetch_blob,
     fetch_lazy,
     load_state,
     materialise,
@@ -268,12 +264,20 @@ class HubStore:
             ],
         )
 
-    def fetch(self, digest: str, dest: Path) -> None:
-        with content_store().open(digest) as src, dest.open("wb") as out:
-            shutil.copyfileobj(src, out)
+    def fetch_to_tier(
+        self,
+        tier: Path,  # noqa: ARG002 `content_store` has the same root
+        digest: str,
+        size: int | None,  # noqa: ARG002 the hash check covers it
+    ) -> None:
+        """Pull the blob from the bucket, raising FileNotFoundError when it lacks it."""
+        content_store().open(digest).close()
 
 
-def fetch_into_tier(digest: str, size: int | None) -> Path:
+def fetch_into_tier(
+    digest: str,
+    size: int | None,  # noqa: ARG001 the hash check covers it
+) -> Path:
     """Download a blob into the hub's tier.
 
     The source is the bucket, else the Katalog. Without a bucket it is the Katalog
@@ -285,17 +289,13 @@ def fetch_into_tier(digest: str, size: int | None) -> Path:
         msg = "This file is no longer in the store"
         raise BlobGoneError(msg)
     tier = Path(tier_root(str(store_dir())))
-    store = HubStore(new_session, durable_tier(), uuid.UUID(int=0))
     try:
-        fetch_blob(store, tier, digest, size)
+        content_store().open(digest).close()
     except FileNotFoundError as e:
         if katalog_blobs.names(digest):
             return katalog_blobs.fetch(digest)
         msg = f"Blob {digest} is not in the store"
         raise NotFoundError(msg) from e
-    except StoreError as e:
-        msg = f"Blob {digest} does not match its hash"
-        raise BlobCorruptError(msg, digest) from e
     except BUCKET_ERRORS as e:
         msg = f"The store did not deliver the blob {digest}"
         raise UnavailableError(msg) from e

@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BeforeValidator
 
 from pypsa_app.backend.api.deps import get_active_user
+from pypsa_app.backend.api.ratelimit import rate_limit_feedback
 from pypsa_app.backend.models import User
 from pypsa_app.backend.schemas.feedback import FeedbackReport
 from pypsa_app.backend.services.feedback_relay import drop_server_snapshot, relay
@@ -17,7 +18,7 @@ from pypsa_app.backend.services.feedback_relay import drop_server_snapshot, rela
 router = APIRouter()
 
 
-@router.post("/feedback")
+@router.post("/feedback", dependencies=[Depends(rate_limit_feedback)])
 def submit(
     body: Annotated[FeedbackReport, BeforeValidator(drop_server_snapshot)],
     user: Annotated[User, Depends(get_active_user)],

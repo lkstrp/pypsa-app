@@ -45,7 +45,7 @@ export function RunsTab() {
     {
       name: "backend",
       title: "Backend",
-      options: (backends ?? []).map((b) => ({ value: b.id, label: b.name })),
+      options: (backends ?? []).map((b) => ({ value: b.name, label: b.name })),
     },
   ]
 

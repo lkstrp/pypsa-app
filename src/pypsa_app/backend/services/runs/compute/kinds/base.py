@@ -46,7 +46,7 @@ class Caps:
     file_configured: bool = False
     # Is the default backend when the request names none and no file entry is.
     implicit_default: bool = False
-    # A backend without a user list stays open to members under open sign-up.
+    # An unrestricted backend stays open to unlisted members under open sign-up.
     open_to_signups: bool = False
 
 

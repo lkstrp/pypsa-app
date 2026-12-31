@@ -5,11 +5,8 @@ operator and every refusal path gets pinned down here, including the LIKE
 escaping whose replace ordering silently changes match semantics if touched.
 """
 
-from typing import Any
-
 import pytest
-from sqlalchemy import ColumnElement, select
-from sqlalchemy.orm import Session
+from sqlalchemy import ColumnElement
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.listing.ast import (
@@ -21,14 +18,12 @@ from pypsa_app.backend.listing.ast import (
 )
 from pypsa_app.backend.listing.sqla import (
     FieldSpec,
-    apply_filter_to_query,
     each,
     enum_coercer,
-    name_to_id,
     resolve_filter_ast,
     to_sqla,
 )
-from pypsa_app.backend.models import User, UserRole, UserStatus
+from pypsa_app.backend.models import User, UserRole
 
 FIELD_MAP = {
     "username": FieldSpec(User.username, each(str)),
@@ -181,41 +176,3 @@ def test_resolve_malformed_json_is_a_422(filter_q: str) -> None:
         resolve_filter_ast(filter_q)
 
     assert raised.value.status_code == 422
-
-
-@pytest.fixture
-def db(engine_db: Session) -> Session:
-    engine_db.add(
-        User(username="alice", role=UserRole.MEMBER, status=UserStatus.ACTIVE)
-    )
-    engine_db.commit()
-    return engine_db
-
-
-def test_name_to_id_resolves_and_the_query_selects_the_row(db: Session) -> None:
-    coerce = name_to_id(db, User, "username", "user")
-    field_map = {"owner": FieldSpec(User.id, coerce)}
-
-    query = apply_filter_to_query(
-        select(User),
-        '{"type": "in", "field": "owner", "values": ["alice"]}',
-        field_map,
-    )
-
-    assert [u.username for u in db.scalars(query)] == ["alice"]
-
-
-def test_name_to_id_unknown_name_is_a_422(db: Session) -> None:
-    field_map: dict[str, Any] = {
-        "owner": FieldSpec(User.id, name_to_id(db, User, "username", "user"))
-    }
-
-    with pytest.raises(UnprocessableError) as raised:
-        apply_filter_to_query(
-            select(User),
-            '{"type": "in", "field": "owner", "values": ["nobody"]}',
-            field_map,
-        )
-
-    assert raised.value.status_code == 422
-    assert "Unknown user: nobody" in raised.value.detail

@@ -6,6 +6,7 @@ import importlib.util
 import re
 import subprocess
 import tomllib
+from typing import Any
 
 import pytest
 import yaml
@@ -52,13 +53,27 @@ def test_network_reader_package_is_neither_locked_nor_installed(package: str) ->
     assert importlib.util.find_spec(package) is None
 
 
-def test_dependabot_updates_every_uv_lock() -> None:
+def _dependabot_uv_entry() -> dict[str, Any]:
     config = yaml.safe_load(
         (REPO_ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
     )
     [entry] = [u for u in config["updates"] if u["package-ecosystem"] == "uv"]
+    return entry
 
-    assert sorted(entry.get("directories", [])) == UV_DIRS
+
+def test_dependabot_updates_every_uv_lock() -> None:
+    assert sorted(_dependabot_uv_entry().get("directories", [])) == UV_DIRS
+
+
+def test_dependabot_still_opens_microsandbox_security_updates() -> None:
+    """A `versions` ignore blocks security updates too, `update-types` does not."""
+    ignores = _dependabot_uv_entry().get("ignore", [])
+    [ignore] = [i for i in ignores if i["dependency-name"] == "microsandbox"]
+
+    assert ignore == {
+        "dependency-name": "microsandbox",
+        "update-types": ["version-update:semver-minor", "version-update:semver-major"],
+    }
 
 
 @pytest.mark.parametrize("directory", UV_DIRS)

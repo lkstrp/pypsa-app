@@ -124,13 +124,16 @@ async def test_shell_returns_for_a_command_that_succeeds(vm: Vm) -> None:
     await vm.shell("exit 0", cwd=GUEST_DIR, timeout=30)
 
 
-async def test_mkdir_then_write_text_is_read_back_by_cat(vm: Vm) -> None:
+async def test_a_file_the_guest_shell_writes_is_read_back_by_cat(vm: Vm) -> None:
     directory = f"{GUEST_DIR}/{vm.name}"
     path = f"{directory}/note.txt"
 
-    await vm.mkdir(directory)
-    await vm.write_text(path, "hello fidelity\n")
+    script = f"mkdir {directory}; echo hello fidelity > {path}"
+    written = await _run(vm, "/bin/sh", ["-c", script])
     events = await _run(vm, "cat", [path])
+
+    assert written[-1].event_type == ExecEventType.EXITED
+    assert written[-1].code == 0
 
     stdout = b"".join(
         e.data for e in events if e.event_type == ExecEventType.STDOUT and e.data

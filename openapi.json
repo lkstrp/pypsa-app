@@ -1713,8 +1713,12 @@
     "type": "object"
    },
    "BackendAllowlistUpdate": {
-    "description": "Body replacing a backend's whole allowlist.",
+    "description": "Body replacing a backend's restriction and its whole allowlist.",
     "properties": {
+     "restricted": {
+      "title": "Restricted",
+      "type": "boolean"
+     },
      "user_ids": {
       "items": {
        "format": "uuid",
@@ -1726,9 +1730,42 @@
      }
     },
     "required": [
+     "restricted",
      "user_ids"
     ],
     "title": "BackendAllowlistUpdate",
+    "type": "object"
+   },
+   "BackendAllowlistUser": {
+    "description": "A user listed on a backend.",
+    "properties": {
+     "email": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Email"
+     },
+     "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+     },
+     "username": {
+      "title": "Username",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "username",
+     "email"
+    ],
+    "title": "BackendAllowlistUser",
     "type": "object"
    },
    "BackendPublicResponse": {
@@ -1759,12 +1796,11 @@
    "BackendResponse": {
     "description": "Full backend info for admin endpoints.",
     "properties": {
-     "allowlist_user_ids": {
+     "allowlist_users": {
       "items": {
-       "format": "uuid",
-       "type": "string"
+       "$ref": "#/components/schemas/BackendAllowlistUser"
       },
-      "title": "Allowlist User Ids",
+      "title": "Allowlist Users",
       "type": "array"
      },
      "created_at": {
@@ -1789,6 +1825,14 @@
       "title": "Open To Members",
       "type": "boolean"
      },
+     "restricted": {
+      "title": "Restricted",
+      "type": "boolean"
+     },
+     "signup_closed": {
+      "title": "Signup Closed",
+      "type": "boolean"
+     },
      "updated_at": {
       "anyOf": [
        {
@@ -1807,8 +1851,10 @@
      "name",
      "is_active",
      "created_at",
-     "allowlist_user_ids",
-     "open_to_members"
+     "restricted",
+     "signup_closed",
+     "open_to_members",
+     "allowlist_users"
     ],
     "title": "BackendResponse",
     "type": "object"
@@ -16629,7 +16675,7 @@
   },
   "/api/v1/admin/backends/{backend_id}/allowlist": {
    "put": {
-    "description": "Replace a backend's whole allowlist atomically.",
+    "description": "Replace a backend's restriction and its whole allowlist atomically.",
     "operationId": "set_backend_allowlist_api_v1_admin_backends__backend_id__allowlist_put",
     "parameters": [
      {
@@ -18496,7 +18542,7 @@
   },
   "/api/v1/auth/login": {
    "post": {
-    "description": "Sign in by username or email. 401 on bad creds, 403 for a pending user.",
+    "description": "Sign in by username or email.\n\n401 on bad creds, 403 for a pending user, 429 after too many wrong passwords.",
     "operationId": "login_api_v1_auth_login_post",
     "requestBody": {
      "content": {
@@ -18703,7 +18749,7 @@
   },
   "/api/v1/auth/password": {
    "put": {
-    "description": "Change the signed-in user's password. 403 on a wrong current password.",
+    "description": "Change the signed-in user's password.\n\n403 on a wrong current password, 429 after too many of them.",
     "operationId": "change_password_api_v1_auth_password_put",
     "requestBody": {
      "content": {
@@ -22505,7 +22551,7 @@
   },
   "/api/v1/runs/{run_id}": {
    "delete": {
-    "description": "Delete a run: settle it CANCELLED if still active, then remove the row.\n\nA 503 leaves the row in place when the run's final usage could not be recorded or\nthe backend could not remove the job, so the delete can be retried.",
+    "description": "Delete a run: settle it CANCELLED if still active, then remove the row.\n\nA 503 leaves the row in place when the run's final usage could not be recorded, or\nwhen the backend could not remove the job of a run that is not closed, so the delete\ncan be retried.",
     "operationId": "delete_run_api_v1_runs__run_id__delete",
     "parameters": [
      {

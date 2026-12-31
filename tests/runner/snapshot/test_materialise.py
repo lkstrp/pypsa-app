@@ -291,9 +291,9 @@ class CountingStore:
         self.inner = inner
         self.fetches: list[str] = []
 
-    def fetch(self, digest: str, dest: Path) -> None:
+    def fetch_to_tier(self, tier: Path, digest: str, size: int | None) -> None:
         self.fetches.append(digest)
-        self.inner.fetch(digest, dest)
+        self.inner.fetch_to_tier(tier, digest, size)
 
 
 def _first(published: Path, tmp_path: Path, store: HttpStore):

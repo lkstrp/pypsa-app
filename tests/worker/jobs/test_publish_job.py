@@ -33,12 +33,12 @@ from pypsa_app.backend.services.runs.dispatch import (
     _insert_run,
     resolve_run_target,
 )
-from pypsa_app.backend.services.store.snapshots import current_files, read_snapshot
+from pypsa_app.backend.services.store.snapshots import read_snapshot
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs import publish as job
 from runner._models import JobStatusResponse
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
-from tests.support.hubstore import hub_bucket
+from tests.support.hubstore import current_files, hub_bucket
 from tests.support.users import editor_access
 from tests.support.workdir import put_file
 from tests.worker.jobs.run.helpers import _backend, _execute, _queued_run

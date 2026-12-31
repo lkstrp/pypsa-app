@@ -290,7 +290,7 @@ def test_build_turn_input_networks_lists_ready_records_keyed_by_path(
 def _add_backend_row(
     db: Session, name: str, type_: str = "slurm-ssh"
 ) -> ComputeBackendRow:
-    backend = ComputeBackendRow(name=name, type=type_, is_active=True)
+    backend = ComputeBackendRow(name=name, type=type_, is_active=True, restricted=False)
     db.add(backend)
     db.commit()
     return backend
@@ -318,6 +318,7 @@ def test_build_turn_input_backends_omit_one_allowlisted_to_someone_else(
     other = add_user(db)
     _add_backend_row(db, "local", "local")
     restricted = _add_backend_row(db, "zecm")
+    restricted.restricted = True
     restricted.allowlist_users.append(other)
     db.commit()
 

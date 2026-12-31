@@ -553,7 +553,6 @@ async def test_create_a_run_vm_records_the_slot_and_the_create_kwargs(
         detached=True,
         labels=labels,
         max_duration=3600,
-        idle_timeout=120,
         shadow_root=shadow,
         busy=RunnerBusyError,
         wait=0,
@@ -566,7 +565,6 @@ async def test_create_a_run_vm_records_the_slot_and_the_create_kwargs(
     assert call["ephemeral"] is False
     assert call["labels"] == labels
     assert call["max_duration"] == 3600
-    assert call["idle_timeout"] == 120
     assert call["pull_policy"] == PullPolicy.IF_MISSING
     assert call["security"] == SecurityProfile.RESTRICTED
     assert call["user"] == f"{os.getuid()}:{os.getgid()}"
@@ -609,7 +607,6 @@ async def test_create_sizes_each_call_class_from_its_row(
     assert call["env"]["HOME"] == env_home
     assert call["ephemeral"] is True
     assert call["detached"] is False
-    assert call["idle_timeout"] is None
 
 
 async def test_create_at_a_full_cap_raises_busy_without_creating(

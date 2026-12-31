@@ -192,7 +192,11 @@ class BlobReader(Protocol):
     def fetch(self, digest: str, dest: Path) -> None: ...
 
 
-class SnapshotStore(BlobReader, Protocol):
+class SnapshotStore(Protocol):
+    def fetch_to_tier(self, tier: Path, digest: str, size: int | None) -> None:
+        """Land the blob in the tier, verified whole and stamped `OLD_MTIME_NS`."""
+        ...
+
     def request_upload(
         self,
         hash: str,  # noqa: A002
@@ -336,7 +340,8 @@ def base_url(host: str) -> str:
 
 
 RETRIES = 3
-# A completion waits out the joins of the project's other uploads.
+# Outlasts other uploads' joins on a completion, and a spent rate limit on a
+# completion, parts request or publish.
 COMPLETE_RETRIES = 20
 MAX_RETRY_AFTER = 30.0
 
@@ -451,6 +456,7 @@ class HttpStore:
             "POST",
             f"{self.base}/uploads/parts",
             {"hash": hash, "size": size, "parts": parts},
+            retries=COMPLETE_RETRIES,
         )
         urls = self._json(payload).get("urls")
         if (
@@ -504,6 +510,7 @@ class HttpStore:
             f"{self.base}/projects/{self.project_id}/snapshots",
             body,
             (HTTPStatus.OK,),
+            retries=COMPLETE_RETRIES,
         )
         resp = self._json(payload)
         try:
@@ -527,6 +534,12 @@ class HttpStore:
         if status == HTTPStatus.NOT_FOUND:
             return None
         return parse_snapshot(self._json(payload))
+
+    def fetch_to_tier(self, tier: Path, digest: str, size: int | None) -> None:
+        # Imported here, as `_materialise` and its `_walk` import this module.
+        from ._materialise import fetch_blob  # noqa: PLC0415
+
+        fetch_blob(self, tier, digest, size)
 
     def fetch(self, digest: str, dest: Path) -> None:
         """Download the blob `digest` to `dest`, sending no credential."""

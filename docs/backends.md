@@ -21,7 +21,10 @@ At boot, every parsed entry is upserted into the `compute_backends` table by `na
 a name that already has a row updates its type and flips `is_active` back on, a new
 name inserts an active row, and a row whose name is no longer present in the file is
 deactivated (`is_active = False`), never deleted -- a run that still points at it keeps a
-display name instead of losing its backend reference. Local mode always prepends a reserved
+display name instead of losing its backend reference. In server mode a new name starts closed to
+members, and an admin opens it or lists users under Admin, Backends. A renamed entry counts as a new
+name, so it starts closed too: the old row keeps its access settings, which do not carry over, and boot
+logs a warning when it retires a row that is restricted or lists users. Local mode always prepends a reserved
 sentinel row, the in-process `local` backend, ahead of the file's own entries; server mode
 prepends the same sentinel whenever `PYPSA_APP_RUNS_EXEC_RUNTIME` is not `disabled` and
 `PYPSA_APP_RUNS_LOCAL_ENABLED` is on, so the `exec-host`

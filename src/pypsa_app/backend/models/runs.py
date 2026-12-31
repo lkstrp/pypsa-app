@@ -58,8 +58,9 @@ backend_allowlist = Table(
 class ComputeBackendRow(Base):
     """A registered compute backend (`local` or `slurm-ssh`).
 
-    With no ``allowlist_users`` rows, who may use it is decided by
-    ``services/runs/backends.get_user_backends``.
+    A ``restricted`` one is for admins and its ``allowlist_users`` alone, so an empty
+    list means nobody else. ``services/runs/backends.get_user_backends`` decides who
+    may use it.
     """
 
     __tablename__ = "compute_backends"
@@ -71,14 +72,12 @@ class ComputeBackendRow(Base):
     is_active: Mapped[bool] = mapped_column(default=True)
     # The backends file's `default: true`, the one a nameless run lands on.
     is_default: Mapped[bool] = mapped_column(default=False)
+    # Closed unless whoever creates or edits the row opens it.
+    restricted: Mapped[bool] = mapped_column(default=True)
     created_at: Mapped[Created | None]
     updated_at: Mapped[Updated | None]
 
     allowlist_users: Mapped[list["User"]] = relationship(secondary=backend_allowlist)
-
-    @property
-    def allowlist_user_ids(self) -> list[uuid.UUID]:
-        return [u.id for u in self.allowlist_users]
 
 
 class RunStatus(enum.StrEnum):

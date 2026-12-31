@@ -18,8 +18,9 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import ForbiddenError, UnavailableError
-from pypsa_app.backend.models import ComputeBackendRow, Run, RunStatus
+from pypsa_app.backend.models import ComputeBackendRow, Run, RunStatus, User
 from pypsa_app.backend.services import runtime_settings
+from pypsa_app.backend.services.accounts.users import set_backend_allowlist
 from pypsa_app.backend.services.runs.backend_sync import (
     LOCAL_BACKEND_NAME,
     fail_orphaned_runs,
@@ -41,7 +42,7 @@ from pypsa_app.backend.services.runs.compute.resolve import (
 from pypsa_app.backend.services.runs.status import REASON_LOCAL_BACKEND_OFF
 from pypsa_app.backend.settings import settings
 from tests.support.settings import settings_override
-from tests.support.users import add_project, add_user
+from tests.support.users import add_project, add_user, admin_user
 
 
 @pytest.fixture
@@ -163,6 +164,88 @@ def test_sync_backends_second_sync_of_local_spec_reuses_the_row(db: Session) -> 
     assert first[0].id == second[0].id
     rows = db.scalars(select(ComputeBackendRow)).all()
     assert len(rows) == 1
+
+
+def _visible_to_a_member(db: Session) -> list[str]:
+    return [row.name for row in get_user_backends(add_user(db), db)]
+
+
+def _set_access(db: Session, name: str, *users: User, restricted: bool) -> None:
+    row = db.scalars(
+        select(ComputeBackendRow).where(ComputeBackendRow.name == name)
+    ).one()
+    set_backend_allowlist(
+        db,
+        row,
+        restricted=restricted,
+        user_ids=[user.id for user in users],
+        actor=admin_user(db),
+    )
+
+
+def test_a_new_file_entry_is_closed_in_server_mode_until_an_admin_opens_it(
+    db: Session,
+) -> None:
+    settings_override(mode="server")
+    specs = [LocalBackendSpec(), slurm_spec("cluster")]
+
+    sync_backends(db, specs)
+    assert _visible_to_a_member(db) == [LOCAL_BACKEND_NAME]
+
+    _set_access(db, "cluster", restricted=False)
+    assert _visible_to_a_member(db) == ["cluster", LOCAL_BACKEND_NAME]
+
+    sync_backends(db, specs)
+    assert _visible_to_a_member(db) == ["cluster", LOCAL_BACKEND_NAME]
+
+
+def test_a_closed_local_backend_stays_closed_over_a_sync(db: Session) -> None:
+    settings_override(mode="server")
+    sync_backends(db, [LocalBackendSpec()])
+    _set_access(db, LOCAL_BACKEND_NAME, restricted=True)
+
+    sync_backends(db, [LocalBackendSpec()])
+
+    assert _visible_to_a_member(db) == []
+
+
+def test_a_new_file_entry_is_open_in_local_mode(db: Session) -> None:
+    sync_backends(db, [slurm_spec("cluster")])
+
+    assert _visible_to_a_member(db) == ["cluster"]
+
+
+def test_a_renamed_entry_starts_closed_and_the_old_row_keeps_its_list(
+    db: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    settings_override(mode="server")
+    listed = add_user(db)
+    sync_backends(db, [slurm_spec("old")])
+    _set_access(db, "old", listed, restricted=True)
+
+    # The second pass is a later boot, which must not warn again.
+    for _ in range(2):
+        sync_backends(db, [slurm_spec("new")])
+
+    assert get_user_backends(listed, db) == []
+    [warning] = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert "old" in warning.getMessage()
+
+    sync_backends(db, [slurm_spec("old")])
+    assert [row.name for row in get_user_backends(listed, db)] == ["old"]
+    assert _visible_to_a_member(db) == []
+
+
+def test_retiring_a_restricted_row_that_lists_nobody_warns(
+    db: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    settings_override(mode="server")
+    sync_backends(db, [slurm_spec("old")])
+
+    sync_backends(db, [slurm_spec("new")])
+
+    [warning] = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert "old" in warning.getMessage()
 
 
 # --- compute_backend_for ---------------------------------------------------------
@@ -388,6 +471,8 @@ def test_a_run_on_local_is_refused_and_the_default_is_the_file_backend_with_loca
     load_configured_backends(db)
     _server_with_local(enabled=False)
     load_configured_backends(db)
+
+    _set_access(db, "cluster", restricted=False)
 
     available = get_user_backends(add_user(db), db)
 

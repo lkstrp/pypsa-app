@@ -26,7 +26,13 @@ from tests.backend.services.charts.inputs import write_project_grid
 from tests.backend.services.map.helpers import solved_dispatch
 from tests.support.door import add_pypsa_eur_run
 from tests.support.maps import map_layer_json
-from tests.support.networks import add_record_network, dispatch_network, solved
+from tests.support.networks import (
+    add_project_record,
+    add_record_network,
+    dispatch_network,
+    solved,
+)
+from tests.support.ratelimit import limit_expensive_to_one
 from tests.support.record_copies import recorded_copy
 from tests.support.settings import settings_override
 from tests.support.users import (
@@ -358,3 +364,16 @@ def test_sources_list_networks_and_workdir_files(
         {"path": "data/wind.nc", "name": "wind.nc"},
         {"path": "runs/out/solar.nc", "name": "solar.nc"},
     ]
+
+
+@pytest.mark.parametrize("route", ["map", "map/sources"])
+def test_a_second_map_read_past_the_expensive_limit_is_429(
+    app: FastAPI, db: Session, route: str
+) -> None:
+    record = add_project_record(db, admin_user(db), solved(dispatch_network()))
+    client = TestClient(app)
+    limit_expensive_to_one(app)
+
+    codes = [record.get(client, route).status_code for _ in range(2)]
+
+    assert codes == [200, 429]

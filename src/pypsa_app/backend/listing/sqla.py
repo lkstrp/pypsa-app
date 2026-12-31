@@ -5,10 +5,10 @@ from __future__ import annotations
 import enum
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
-from sqlalchemy import and_, false, func, not_, or_, select, true
+from sqlalchemy import and_, false, func, not_, or_, true
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.listing.ast import (
@@ -25,15 +25,14 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from sqlalchemy import ColumnElement, Select
-    from sqlalchemy.orm import InstrumentedAttribute, Session
+    from sqlalchemy.orm import InstrumentedAttribute
 
 
 @dataclass(frozen=True)
 class FieldSpec:
     """Maps a filter field name to its SQL column and string-to-type coercer.
 
-    The coercer takes all values of one node at once, so it can resolve them in
-    one query.
+    The coercer takes all values of one node at once.
 
     A column, or any expression over one, so a facet can stand for something
     the schema computes rather than stores.
@@ -47,12 +46,6 @@ FieldMap = dict[str, FieldSpec]
 
 _MAX_NODES = 50
 _MAX_VALUES = 100
-
-
-class _HasId(Protocol):
-    """A model with an `id` column, the shape name_to_id resolves to."""
-
-    id: Any
 
 
 def each(coerce_one: Callable[[str], Any]) -> Callable[[Sequence[str]], list[Any]]:
@@ -85,24 +78,6 @@ def project_coercer(s: str) -> uuid.UUID:
     project, so there is no unassigned literal to special-case.
     """
     return uuid.UUID(s)
-
-
-def name_to_id[M: _HasId](
-    db: Session, model: type[M], name_attr: str, label: str
-) -> Callable[[Sequence[str]], list[Any]]:
-    """Return a coercer that resolves `model.<name_attr>` values to their `id`."""
-
-    def coerce(values: Sequence[str]) -> list[Any]:
-        name = getattr(model, name_attr)
-        rows = db.execute(select(name, model.id).where(name.in_(values)))
-        ids = dict(rows.tuples().all())
-        for value in values:
-            if value not in ids:
-                msg = f"Unknown {label}: {value}"
-                raise ValueError(msg)
-        return [ids[v] for v in values]
-
-    return coerce
 
 
 def _in_to_sqla(ast: InNode, field_map: FieldMap) -> ColumnElement[bool]:

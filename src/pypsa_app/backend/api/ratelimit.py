@@ -1,7 +1,8 @@
 """Per route rate limiting, dependency-injected on top of the limits library.
 
 Keyed by `user:<id>` for authenticated users, `run:<id>` for run-token callers,
-otherwise by client IP.
+otherwise by client IP, an IPv6 one by its /64 network. The login tier always
+counts by client IP, so a session brings no new tries.
 Counters live in the storage of `app.state.rate_limiter` (Redis in server mode),
 and an app without that attribute is not rate limited at all. Storage failure is
 a 503 on the request, fail closed rather than open.
@@ -10,6 +11,7 @@ a 503 on the request, fail closed rather than open.
 import logging
 import time
 from dataclasses import dataclass
+from ipaddress import IPv6Address, IPv6Network, ip_address
 from math import ceil
 from uuid import UUID
 
@@ -17,12 +19,19 @@ import anyio.from_thread
 from fastapi import Depends, Request
 from limits import RateLimitItem, parse_many
 from limits.aio.storage import RedisStorage, Storage
-from limits.aio.strategies import SlidingWindowCounterRateLimiter
+from limits.aio.strategies import (
+    MovingWindowRateLimiter,
+    SlidingWindowCounterRateLimiter,
+)
 from limits.errors import StorageError
 
 from pypsa_app.backend.api.deps import get_current_user_optional
 from pypsa_app.backend.errors import TooManyRequestsError, UnavailableError
 from pypsa_app.backend.models import User
+from pypsa_app.backend.services.accounts.password_attempts import (
+    RATE_LIMIT_UNAVAILABLE,
+    PasswordAttempts,
+)
 from pypsa_app.backend.settings import InfraSettings, settings
 
 logger = logging.getLogger(__name__)
@@ -38,6 +47,23 @@ def get_client_ip(request: Request) -> str:
     return "unknown"
 
 
+def _ip_bucket(client_ip: str) -> str:
+    """Return the network an address counts by, text that is no address unchanged.
+
+    One IPv6 connection usually holds a whole /64, so its addresses share a count.
+    """
+    try:
+        address = ip_address(client_ip)
+    except ValueError:
+        return client_ip
+    if not isinstance(address, IPv6Address):
+        return str(address)
+    if address.ipv4_mapped is not None:
+        return str(address.ipv4_mapped)
+    # Through int, which drops a zone suffix.
+    return str(IPv6Network((int(address), 64), strict=False))
+
+
 def rate_limit_key(
     request: Request, user: User | None, run_id: UUID | str | None = None
 ) -> str:
@@ -45,7 +71,7 @@ def rate_limit_key(
         return f"user:{user.id}"
     if run_id is not None:
         return f"run:{run_id}"
-    return f"ip:{get_client_ip(request)}"
+    return f"ip:{_ip_bucket(get_client_ip(request))}"
 
 
 @dataclass(frozen=True)
@@ -54,9 +80,11 @@ class RateLimiter:
 
     storage: Storage
     strategy: SlidingWindowCounterRateLimiter
+    wrong_passwords: MovingWindowRateLimiter
     default: list[RateLimitItem]
     login: list[RateLimitItem]
     expensive: list[RateLimitItem]
+    feedback: list[RateLimitItem]
 
 
 def build_rate_limiter(
@@ -72,9 +100,11 @@ def build_rate_limiter(
     return RateLimiter(
         storage=storage,
         strategy=SlidingWindowCounterRateLimiter(storage),
+        wrong_passwords=MovingWindowRateLimiter(storage),
         default=parse_many(settings.ratelimit_default),
         login=parse_many(settings.ratelimit_login),
         expensive=parse_many(settings.ratelimit_expensive),
+        feedback=parse_many(settings.ratelimit_feedback),
     )
 
 
@@ -83,6 +113,7 @@ async def _enforce(
     user: User | None,
     tier: str,
     run_id: UUID | str | None = None,
+    detail: str | None = None,
 ) -> None:
     """Count this request against every window of the tier, 429 when one is spent.
 
@@ -110,11 +141,10 @@ async def _enforce(
                     "limit": str(item),
                 },
             )
-            raise TooManyRequestsError(retry_after)
+            raise TooManyRequestsError(retry_after, detail)
     except StorageError:
         logger.exception("Rate limit storage error")
-        msg = "Rate limiting temporarily unavailable. Please try again."
-        raise UnavailableError(msg) from None
+        raise UnavailableError(RATE_LIMIT_UNAVAILABLE) from None
 
 
 async def rate_limit_default(
@@ -123,10 +153,8 @@ async def rate_limit_default(
     await _enforce(request, user, "default")
 
 
-async def rate_limit_login(
-    request: Request, user: User | None = Depends(get_current_user_optional)
-) -> None:
-    await _enforce(request, user, "login")
+async def rate_limit_login(request: Request) -> None:
+    await _enforce(request, None, "login")
 
 
 async def rate_limit_expensive(
@@ -135,8 +163,21 @@ async def rate_limit_expensive(
     await _enforce(request, user, "expensive")
 
 
+async def rate_limit_feedback(
+    request: Request, user: User | None = Depends(get_current_user_optional)
+) -> None:
+    # The feedback client appends the wait, as it does for the console's own 429.
+    await _enforce(request, user, "feedback", detail="Too many feedback reports.")
+
+
 def enforce_expensive(
     request: Request, user: User | None, run_id: UUID | str | None = None
 ) -> None:
     """Count one request against the expensive tier from a sync route body."""
     anyio.from_thread.run(_enforce, request, user, "expensive", run_id)
+
+
+def password_attempts(request: Request) -> PasswordAttempts:
+    """Return the wrong-password count, which only checks when limiting is off."""
+    limiter: RateLimiter | None = getattr(request.app.state, "rate_limiter", None)
+    return PasswordAttempts(None if limiter is None else limiter.wrong_passwords)
