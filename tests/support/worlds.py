@@ -34,8 +34,8 @@ from pypsa_app.backend.api.nul_text import refuse_nul_text
 from pypsa_app.backend.auth import session as session_module
 from pypsa_app.backend.database import build_engine, new_session
 from pypsa_app.backend.models import Project, User, UserRole, UserStatus
-from pypsa_app.backend.schemas.turn import ProjectDirInfo
 from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
+from pypsa_app.backend.services.assistant.turn_types import ProjectDirInfo
 from pypsa_app.backend.services.projects import template_publish as tpl
 from pypsa_app.backend.services.projects.project import create_project
 from pypsa_app.backend.services.projects.template import is_unfilled
@@ -431,7 +431,7 @@ def unfilled_deps(unfilled_env: tuple[Session, User, Project]) -> TurnDeps:
         db,
         user=user,
         project_row=project,
-        exec=local_exec(EXEC_CONFIG.model_copy(), envs=FakeEnvs()),
+        exec=local_exec(EXEC_CONFIG, envs=FakeEnvs()),
         project=info,
     )
 
@@ -498,6 +498,6 @@ def deps(engine_db: Session, project: ProjectDirInfo, project_row: Project) -> T
         engine_db,
         user=user,
         project_row=project_row,
-        exec=local_exec(EXEC_CONFIG.model_copy(), envs=FakeEnvs()),
+        exec=local_exec(EXEC_CONFIG, envs=FakeEnvs()),
         project=project,
     )

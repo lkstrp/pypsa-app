@@ -12,9 +12,9 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from pypsa_app.backend.schemas.turn import RecordedEntry
 from pypsa_app.backend.services.assistant import turn_actions
 from pypsa_app.backend.services.assistant.turn_sink import Failed, History, TextDelta
+from pypsa_app.backend.services.assistant.turn_types import RecordedEntry
 from tests.backend.agent.loop.helpers import _created, _exec_request
 from tests.support.agent import call_delta, collect_events, of
 from tests.support.agent_llm import patch_build_model

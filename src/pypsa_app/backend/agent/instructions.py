@@ -8,8 +8,8 @@ from pydantic_ai import RunContext
 from contextgraph.nodes import handle_fields
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.tree import TREE
-from pypsa_app.backend.schemas.turn import BackendInfo
 from pypsa_app.backend.services.assistant.graph import chat_graph
+from pypsa_app.backend.services.assistant.turn_types import BackendInfo
 
 
 def _backends_notice(backends: list[BackendInfo]) -> str:

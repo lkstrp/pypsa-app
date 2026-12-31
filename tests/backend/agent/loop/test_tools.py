@@ -28,9 +28,6 @@ from pypsa_app.backend.schemas.documents import (
     VersionInfo,
 )
 from pypsa_app.backend.schemas.project import WorkflowStatusResponse
-from pypsa_app.backend.schemas.turn import (
-    ProjectDirInfo,
-)
 from pypsa_app.backend.services.assistant import document_actions, turn_actions
 from pypsa_app.backend.services.assistant.results import (
     AgentBundleSubmitResponse,
@@ -40,6 +37,9 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     MonitorsChanged,
     NewPart,
     ToolResult,
+)
+from pypsa_app.backend.services.assistant.turn_types import (
+    ProjectDirInfo,
 )
 from pypsa_app.backend.services.documents.service import DocumentConflictError
 from tests.backend.agent.loop.helpers import (

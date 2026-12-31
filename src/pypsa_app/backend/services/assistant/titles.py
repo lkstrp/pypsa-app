@@ -18,8 +18,8 @@ from pypsa_app.backend.models import (
     TitleSource,
     utcnow,
 )
-from pypsa_app.backend.schemas.turn import TitlePlan
 from pypsa_app.backend.services.access.resolve import holds_role
+from pypsa_app.backend.services.assistant.turn_types import TitlePlan
 from pypsa_app.backend.services.assistant.versions import active_messages
 from pypsa_app.backend.services.projects.project import apply_generated_project_name
 

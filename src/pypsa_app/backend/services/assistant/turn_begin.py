@@ -33,6 +33,7 @@ from pypsa_app.backend.services.assistant.graph import fail_stale_branches
 from pypsa_app.backend.services.assistant.status import settle_message
 from pypsa_app.backend.services.assistant.turn_input import TurnInput, build_turn_input
 from pypsa_app.backend.services.assistant.turn_sink import interrupt_turn
+from pypsa_app.backend.services.assistant.turn_types import ProjectNetworkInfo
 from pypsa_app.backend.services.metering import admit
 from pypsa_app.backend.services.networks.scan import ready_networks
 
@@ -108,7 +109,7 @@ def begin_turn(message_id: uuid.UUID) -> TurnInput | TurnRefused | None:
         # write lock.
         with new_session() as scan_db:
             networks = [
-                {"path": e.path, "name": e.name}
+                ProjectNetworkInfo(path=e.path, name=e.name)
                 for e in ready_networks(scan_db, session.project)
             ]
         moved = cast(

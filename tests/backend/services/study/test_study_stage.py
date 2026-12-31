@@ -23,8 +23,8 @@ from pypsa_app.backend.models import (
     UserRole,
     utcnow,
 )
-from pypsa_app.backend.schemas.exec import ExecConfig
 from pypsa_app.backend.services import runtime_settings
+from pypsa_app.backend.services.assistant.turn_types import ExecConfig
 from pypsa_app.backend.services.study.edit import check_study
 from pypsa_app.backend.services.study.stage import study_stage
 from pypsa_app.backend.workdir.paths import project_dir

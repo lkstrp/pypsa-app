@@ -26,11 +26,11 @@ from pypsa_app.backend.models import (
     ProjectRole,
     RunStatus,
 )
-from pypsa_app.backend.schemas.turn import (
-    ProjectDirInfo,
-)
 from pypsa_app.backend.services.assistant import files as agent_files
 from pypsa_app.backend.services.assistant import turn_actions
+from pypsa_app.backend.services.assistant.turn_types import (
+    ProjectDirInfo,
+)
 from pypsa_app.backend.services.metering.llm import UsageContext, usage_context
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.runs.compute.local import build_local_exec
@@ -352,7 +352,7 @@ async def test_file_round_trip_and_parent_dirs(deps: TurnDeps) -> None:
 
 
 async def test_read_file_caps_content(deps: TurnDeps) -> None:
-    deps.exec.config.output_cap = 10
+    deps.exec = replace(deps.exec, config=replace(deps.exec.config, output_cap=10))
     await exec_tools.write_file(run_context(deps), "big.txt", "y" * 100)
 
     content = await exec_tools.read_file(run_context(deps), "big.txt")
@@ -719,8 +719,9 @@ async def test_run_config_refuses_listed_flag_before_dispatch(
 async def test_dry_run_uses_dryrun_timeout_and_job_class(
     deps: TurnDeps, rec: RecordingExecutor
 ) -> None:
-    deps.exec.config.timeout = 42
-    deps.exec.config.dryrun_timeout = 99
+    deps.exec = replace(
+        deps.exec, config=replace(deps.exec.config, timeout=42, dryrun_timeout=99)
+    )
     rec.pixi = "/opt/pixi/bin/pixi"
 
     await exec_tools.dry_run(run_context(deps))

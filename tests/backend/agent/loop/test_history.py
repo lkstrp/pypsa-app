@@ -7,10 +7,6 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.models import AgentMessage, AgentSession
-from pypsa_app.backend.schemas.turn import (
-    RecordedEntry,
-    TextEntry,
-)
 from pypsa_app.backend.services.assistant.history import build_history
 from pypsa_app.backend.services.assistant.turn_sink import (
     Failed,
@@ -18,6 +14,10 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     NewPart,
     TextDelta,
     ToolResult,
+)
+from pypsa_app.backend.services.assistant.turn_types import (
+    RecordedEntry,
+    TextEntry,
 )
 from tests.backend.agent.loop.helpers import _exec_request, _request, _stub_networks
 from tests.support.agent import chat_prose, collect_events, of, tool_calls
@@ -156,7 +156,7 @@ def test_to_history_maps_a_summary_to_one_user_request() -> None:
     from pydantic_ai.messages import ModelRequest
 
     from pypsa_app.backend.agent.loop import to_history
-    from pypsa_app.backend.schemas.turn import SummaryEntry
+    from pypsa_app.backend.services.assistant.turn_types import SummaryEntry
 
     [message] = to_history([SummaryEntry(content="we chose the 2030 case")])
 
@@ -193,16 +193,15 @@ def _answered_session(text: str) -> AgentSession:
 def test_history_renders_unanswered_and_own_words_lines() -> None:
     history = build_history(_answered_session("about ten years").messages)
     assert history == [
-        {
-            "kind": "text",
-            "role": "user",
-            "content": (
+        TextEntry(
+            role="user",
+            content=(
                 "Answer to the solver question: highs\n"
                 "The horizon question: unanswered\n"
                 "The region question: unanswered\n"
                 "In the user's own words: about ten years"
             ),
-        }
+        )
     ]
 
 

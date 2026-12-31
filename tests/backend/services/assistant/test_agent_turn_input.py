@@ -6,6 +6,7 @@ and knowledge fields.
 
 import sys
 import uuid
+from dataclasses import asdict
 from pathlib import Path
 
 import pypsa
@@ -31,6 +32,7 @@ from pypsa_app.backend.services.assistant.turn_input import (
     TurnInput,
     build_turn_input,
 )
+from pypsa_app.backend.services.assistant.turn_types import ModelConfig
 from pypsa_app.backend.services.study.topics import topic_ids
 from pypsa_app.backend.settings import API_V1_PREFIX
 from pypsa_app.backend.workdir.paths import no_source_detail, project_dir
@@ -130,7 +132,7 @@ def test_build_turn_input_exec_present_when_enabled(db: Session) -> None:
     )
     _ready_model(db)
     request = _build(db, seed_turn(db))
-    assert request.exec.model_dump() == {
+    assert asdict(request.exec) == {
         "python": "/usr/bin/python3",
         "timeout": 120,
         "output_cap": 32768,
@@ -155,7 +157,7 @@ def test_build_turn_input_project_maps_fields(db: Session) -> None:
     session = db.get(AgentSession, message.session_id)
     _land_checkout(db, session.project)
     turn = _build(db, message)
-    assert turn.project.model_dump() == {
+    assert asdict(turn.project) == {
         "project_id": str(session.project_id),
         "folder_kind": "checkout",
         "inside_repository": False,
@@ -282,7 +284,7 @@ def test_build_turn_input_networks_lists_ready_records_keyed_by_path(
 
     request = _build(db, seed_turn(db, project=project))
 
-    assert [n.model_dump() for n in request.project.networks] == [
+    assert [asdict(n) for n in request.project.networks] == [
         {"path": path, "name": "Present"}
     ]
 
@@ -304,7 +306,7 @@ def test_build_turn_input_backends_flag_the_local_sentinel_default(db: Session) 
 
     request = _build(db, seed_turn(db, user=admin))
 
-    assert [b.model_dump() for b in request.backends] == [
+    assert [asdict(b) for b in request.backends] == [
         {"name": "local", "type": "local", "default": True},
         {"name": "zecm", "type": "slurm-ssh", "default": False},
     ]
@@ -438,7 +440,7 @@ def test_build_turn_input_without_the_registry_has_no_policy(
 def test_build_turn_input_monitors_default_is_empty(db: Session) -> None:
     _ready_model(db)
     request = _build(db, seed_turn(db))
-    assert request.monitors.model_dump() == {"armed": [], "notes": []}
+    assert asdict(request.monitors) == {"armed": [], "notes": []}
 
 
 def test_build_turn_input_monitors_carry_the_armed_ones(db: Session) -> None:
@@ -496,3 +498,9 @@ def test_build_turn_input_has_no_own_words_on_a_plain_prompt(db: Session) -> Non
     turn = _build(db, seed_turn(db, prompt="hi"))
     assert turn.prompt_kind == "user"
     assert turn.own_words == ""
+
+
+def test_the_model_config_repr_hides_the_api_key() -> None:
+    config = ModelConfig(model="model-a", api_key="sk-hidden", base_url="http://llm")
+
+    assert "sk-hidden" not in repr(config)

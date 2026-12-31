@@ -7,11 +7,11 @@ import pytest
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from pypsa_app.backend.agent.knowledge_tools import card_index
-from pypsa_app.backend.schemas.turn import (
+from pypsa_app.backend.services.assistant.turn_input import TurnInput
+from pypsa_app.backend.services.assistant.turn_types import (
     ArmedMonitor,
     MonitorContext,
 )
-from pypsa_app.backend.services.assistant.turn_input import TurnInput
 from tests.backend.agent.loop.helpers import (
     ToolDef,
     _exec_request,

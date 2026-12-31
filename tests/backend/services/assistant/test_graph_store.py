@@ -135,7 +135,7 @@ def test_history_ignores_rows_of_another_step(db: Session) -> None:
     _row(db, session, "s1", parts=text, created_at=base + timedelta(seconds=2))
     rows = MessageThreads(db).rows(str(session.id), "s1")
     history = build_history(rows)
-    assert [entry["content"] for entry in history] == ["x"]
+    assert [entry.content for entry in history] == ["x"]
 
 
 def test_a_started_document_is_one_chat_step(db: Session) -> None:

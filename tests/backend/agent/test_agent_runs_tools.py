@@ -16,13 +16,13 @@ from pypsa_app.backend.errors import (
 )
 from pypsa_app.backend.models import AgentMessage, MessageStatus, Project, Run
 from pypsa_app.backend.schemas.agent import MonitorResponse
-from pypsa_app.backend.schemas.turn import ArmedMonitor, MonitorContext
 from pypsa_app.backend.services.assistant import turn_actions
 from pypsa_app.backend.services.assistant.results import (
     AgentRunCancelResponse,
     AgentRunCreatedResponse,
     AgentRunStatusResponse,
 )
+from pypsa_app.backend.services.assistant.turn_types import ArmedMonitor, MonitorContext
 from tests.support.agent import EXEC_TOOLS, bare_deps, run_context, tool_names
 from tests.support.agent_monitors import add_run
 from tests.support.agent_services import (
