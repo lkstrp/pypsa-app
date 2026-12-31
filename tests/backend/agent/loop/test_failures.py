@@ -1,5 +1,8 @@
 """The loop's SSE events: provider errors, rate limits, monitor halts and budgets."""
 
+import json
+from uuid import uuid4
+
 import pytest
 from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
@@ -20,6 +23,7 @@ from tests.backend.agent.loop.helpers import (
 )
 from tests.support.agent import collect_events, make_turn, of, tool_calls
 from tests.support.agent_llm import patch_build_model
+from tests.support.fakes.fakellm_endpoint import FakeEndpoint
 from tests.support.settings import settings_override
 
 _DETAIL = (
@@ -113,6 +117,30 @@ async def test_unreachable_endpoint_becomes_error_event() -> None:
     events = await collect_events(request)
     assert isinstance(events[-1], Failed)
     assert events[-1].failure.message == GENERIC_FAILURE
+
+
+@pytest.mark.parametrize("in_stream", [False, True], ids=["refused", "in-stream"])
+async def test_a_provider_that_echoes_the_key_reaches_neither_reply_nor_log(
+    fakellm_endpoint: FakeEndpoint, caplog: pytest.LogCaptureFixture, *, in_stream: bool
+) -> None:
+    key = uuid4().hex
+    said = f"Bad key {key}"
+    if in_stream:
+        fakellm_endpoint.stream_error = said
+    else:
+        fakellm_endpoint.probe_status = 401
+        fakellm_endpoint.probes["llama3"] = json.dumps({"error": {"message": said}})
+    config = ModelConfig(model="llama3", api_key=key, base_url=fakellm_endpoint.url)
+
+    events = await collect_events(make_turn(model=config))
+
+    [failed] = of(events, Failed)
+    assert key not in failed.failure.message
+    if not in_stream:
+        assert failed.failure.message == "Bad key ***"
+    assert "Turn failed" in caplog.text
+    assert "Bad key ***" in caplog.text
+    assert key not in caplog.text
 
 
 @pytest.mark.usefixtures("rows")

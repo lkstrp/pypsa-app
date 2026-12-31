@@ -18,6 +18,7 @@ from pypsa_app.backend.api.deps import (
     RecordDir,
     ScratchDir,
     get_db,
+    release_db,
     require_project,
 )
 from pypsa_app.backend.api.ratelimit import rate_limit_expensive
@@ -73,7 +74,7 @@ async def upload_network(
     db: Annotated[Session, Depends(get_db)],
     file: UploadFile,
 ) -> NetworkEntry:
-    """Accept a network file (`.nc`, `.h5`, `.xlsx`) and stage it for conversion."""
+    """Accept a network file (`.nc`) and stage it for conversion."""
     return await run_in_threadpool(
         stage_upload_file,
         db,
@@ -197,11 +198,14 @@ def get_network_map_values(
 
 
 @router.get(
-    "/{project_id}/networks/export",  # noqa: FAST003
+    "/{project_id}/networks/export",
     dependencies=[Depends(rate_limit_expensive)],
 )
 def export_network(
-    record: RecordDir, path: NetworkPath, scratch_dir: ScratchDir
+    record: RecordDir,
+    path: NetworkPath,
+    db: Annotated[Session, Depends(get_db)],
+    scratch_dir: ScratchDir,
 ) -> FileResponse:
     """Build the network on demand and hand it back as netCDF.
 
@@ -210,6 +214,7 @@ def export_network(
     request and unlinked once the response has streamed; nothing netcdf is
     stored.
     """
+    release_db(db)
     return export_response(record, path, scratch_dir=scratch_dir)
 
 

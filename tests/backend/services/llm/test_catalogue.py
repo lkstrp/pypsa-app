@@ -1,6 +1,8 @@
 """The catalogue's bootstrap refusal row and the base URL reset."""
 
+import json
 from datetime import datetime
+from uuid import uuid4
 
 import pytest
 from sqlalchemy.orm import Session
@@ -9,6 +11,9 @@ from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import AgentCatalogueState, AgentModel
 from pypsa_app.backend.schemas.settings import AgentBootstrapRefusal
 from pypsa_app.backend.services.llm import catalogue
+from pypsa_app.backend.services.llm.probe import PROBE_MESSAGE_LIMIT, Connection
+from tests.support.fakes.fakellm import MODEL_ID
+from tests.support.fakes.fakellm_endpoint import FakeEndpoint
 from tests.support.settings import settings_override
 
 
@@ -35,6 +40,20 @@ def test_a_stored_refusal_round_trips_through_the_state_row(db: Session) -> None
     db.refresh(row)
     assert row.bootstrap_refusal_message is None
     assert row.bootstrap_refusal_checked_at is None
+
+
+def test_the_stored_bootstrap_refusal_lacks_the_key(
+    db: Session, fakellm_endpoint: FakeEndpoint
+) -> None:
+    key = uuid4().hex
+    lead = "x" * (PROBE_MESSAGE_LIMIT - 10)
+    fakellm_endpoint.probes[MODEL_ID] = json.dumps({"error": {"message": lead + key}})
+
+    catalogue.sync(db, Connection(fakellm_endpoint.url, key))
+
+    refusal = catalogue._stored_refusal(db)
+    assert refusal is not None
+    assert refusal.message == lead + "***"
 
 
 def test_reset_for_base_url_wipes_models_and_the_refusal_on_a_change(

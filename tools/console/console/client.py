@@ -406,7 +406,7 @@ class AppClient:
                 logger.info("app answered 401 on %s, logging in again", name)
                 await self._login_locked()
 
-    async def _request(  # noqa: PLR0913 - one seam for every request shape
+    async def _request(
         self,
         name: str,
         *,
@@ -416,17 +416,16 @@ class AppClient:
         upload: tuple[str, Path] | None = None,
         headers: dict[str, str] | None = None,
         stream: bool = False,
-        auth: bool = True,
     ) -> httpx.Response:
         """Send the request of route `name`, logged in.
 
         Logs in before the first request and, on a 401, logs in again and
         resends once; the second answer is returned whatever its status. With
-        `auth` false (the public version probe) or auth off, no login happens.
+        auth off, no login happens.
         """
         method = ROUTES[name][0]
         url = route(name, **(path_params or {}))
-        guarded = auth and self._config.auth_enabled
+        guarded = self._config.auth_enabled
 
         async def attempt() -> httpx.Response:
             kwargs: dict[str, Any] = {
@@ -725,7 +724,7 @@ class AppClient:
         return body
 
     async def upload_network(self, project_id: UUID, path: Path) -> dict[str, Any]:
-        """Upload a network file (.nc/.h5/.xlsx) into the project.
+        """Upload a network file (.nc) into the project.
 
         Returns the 202 `NetworkEntry`, still `converting`, to pass to
         `wait_network`.
@@ -833,7 +832,11 @@ class AppClient:
         return body
 
     async def version(self) -> dict[str, Any]:
-        response = await self._request("version", auth=False)
+        if self._config.auth_enabled:
+            # `/version` hides the catalogue from an expired session without a
+            # 401, so this guarded request logs in first.
+            _raise_for_status(await self._request("auth_me"))
+        response = await self._request("version")
         _raise_for_status(response)
         body: dict[str, Any] = response.json()
         return body

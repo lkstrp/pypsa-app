@@ -6,18 +6,21 @@ probes swapped. Each concrete probe is tested beside its subject.
 """
 
 import asyncio
+import logging
 import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
 import pypsa_app.backend.settings as settings_module
 from pypsa_app.backend import boot
 from pypsa_app.backend.boot import WorkerProbe
 from pypsa_app.backend.cache import CacheProbe
-from pypsa_app.backend.database import DatabaseProbe, new_session
+from pypsa_app.backend.database import DatabaseProbe, new_session, session_factory
 from pypsa_app.backend.jobs import liveness
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.models import Instance
@@ -155,11 +158,20 @@ async def test_check_health_probe_over_budget_is_unhealthy(
     assert "no answer within" in report["checks"]["slow"]["detail"]
 
 
-async def test_check_health_raising_probe_is_unhealthy_with_its_message() -> None:
+async def test_check_health_raising_probe_logs_its_message_only(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     report = await _report(FakeProbe("boom", error=RuntimeError("kaput")))
 
-    assert report["checks"]["boom"] == {"status": "unhealthy", "detail": "kaput"}
+    assert report["checks"]["boom"] == {
+        "status": "unhealthy",
+        "detail": "check failed",
+    }
     assert report["status"] == "degraded"
+    [record] = [r for r in caplog.records if r.name == health_module.__name__]
+    assert record.levelno == logging.WARNING
+    assert "boom" in record.getMessage()
+    assert "kaput" in caplog.text
 
 
 # --- /health ------------------------------------------------------------------
@@ -189,6 +201,28 @@ def test_health_route_answers_503_on_unhealthy_database_200_degraded_otherwise(
     assert body["status"] == status
     if database is not None:
         assert body["checks"]["database"]["status"] == "unhealthy"
+
+
+def test_health_logs_a_database_error_and_answers_without_it(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def refuse() -> None:
+        msg = "distinctive-connect-failure"
+        raise RuntimeError(msg)
+
+    app = build()
+    app.state.health_probes = [DatabaseProbe()]
+    session_factory.install(sessionmaker(create_engine("sqlite://", creator=refuse)))
+
+    response = TestClient(app, base_url=LOCAL_BASE_URL).get("/health")
+
+    assert response.status_code == 503
+    assert response.json()["checks"]["database"] == {
+        "status": "unhealthy",
+        "detail": "database unreachable",
+    }
+    assert "distinctive-connect-failure" not in response.text
+    assert "distinctive-connect-failure" in caplog.text
 
 
 def test_health_names_a_dropped_setting_without_its_value() -> None:
@@ -366,9 +400,7 @@ async def test_local_worker_probe_reports_a_crashed_loop() -> None:
 
     check = await WorkerProbe(local_task=lambda: task, kinds=("task",)).check()
 
-    assert check["status"] == "unhealthy"
-    assert "loop broke" in check["detail"]
-    assert "RuntimeError" in check["detail"]
+    assert check == {"status": "unhealthy", "detail": "worker loop crashed"}
 
 
 async def test_server_worker_probe_needs_a_live_worker_per_kind(engine_db) -> None:

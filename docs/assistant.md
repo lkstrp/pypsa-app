@@ -197,6 +197,12 @@ The model connection and agent limits below apply in both modes, described in
 [configuration.md](configuration.md). The model connection is a stored setting, written from the admin page's Models tab (server mode), the settings page (local mode) or `pypsa-app manage settings set`. A variable set in the environment pins its field, and the write is refused. In server mode the catalogue is synced at boot, and the Models tab lists it and tests the connection. Local defaults for the limits are looser: 60 tool
 calls (`PYPSA_APP_AGENT_TOOL_CALL_BUDGET`), 600 s per exec call, 1800 s per turn and 256 KiB of output.
 
+A secret is not taken as an argument. Pipe it, or leave the value out on a terminal to be prompted:
+
+```bash
+printf %s "$KEY" | pypsa-app manage settings set agent.llm_api_key
+```
+
 - `PYPSA_APP_AGENT_LLM_API_KEY` and `PYPSA_APP_AGENT_LLM_BASE_URL` for the model provider.
 - `PYPSA_APP_AGENT_TURN_TIMEOUT` for the limit on one turn, and `PYPSA_APP_AGENT_TOOL_CALL_BUDGET` for its tool calls.
 - `PYPSA_APP_AGENT_EXEC_TIMEOUT`, `PYPSA_APP_AGENT_EXEC_OUTPUT_CAP`, `PYPSA_APP_AGENT_EXEC_PYTHON` and `PYPSA_APP_AGENT_DRYRUN_TIMEOUT` for execution calls.

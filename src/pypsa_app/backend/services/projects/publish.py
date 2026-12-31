@@ -368,7 +368,7 @@ def publish_project(
             cause = requests[-1].cause.value if requests else SnapshotCause.WRITE.value
 
     if workdir.is_dir():
-        with workdir_lock(project_id):
+        with workdir_lock(project_id, wait=None):
             result = _publish_and_mark(
                 project_id,
                 workdir,
@@ -513,13 +513,23 @@ _WORKDIR_NAMESPACE = 0x70797073  # "pyps"
 _HISTORY_NAMESPACE = 0x70796869  # "pyhi"
 
 
-def workdir_lock(project_id: uuid.UUID) -> AbstractContextManager[None]:
+# How long a request waits for the workdir lock, in seconds.
+REQUEST_LOCK_WAIT = 10.0
+_FIRST_PAUSE = 0.05
+_LONGEST_PAUSE = 1.0
+
+
+def workdir_lock(
+    project_id: uuid.UUID, *, wait: float | None
+) -> AbstractContextManager[None]:
     """Serialise the publishes, fills and rebuilds of one project across processes.
 
     A publish holds it through its uploads and a rebuild through its downloads, so
-    what must not wait for the network takes `history_lock` alone.
+    what must not wait for the network takes `history_lock` alone. Raises
+    `UnavailableError` when it is still held after `wait` seconds, None waits
+    without a limit.
     """
-    return _project_lock(project_id, _WORKDIR_NAMESPACE, f"{project_id}.lock")
+    return _project_lock(project_id, _WORKDIR_NAMESPACE, f"{project_id}.lock", wait)
 
 
 def history_lock(project_id: uuid.UUID) -> AbstractContextManager[None]:
@@ -527,37 +537,75 @@ def history_lock(project_id: uuid.UUID) -> AbstractContextManager[None]:
 
     Taken inside `workdir_lock` by a caller that needs both.
     """
-    return _project_lock(project_id, _HISTORY_NAMESPACE, f"{project_id}.history.lock")
+    return _project_lock(
+        project_id, _HISTORY_NAMESPACE, f"{project_id}.history.lock", None
+    )
 
 
 @contextlib.contextmanager
 def _project_lock(
-    project_id: uuid.UUID, namespace: int, file_name: str
+    project_id: uuid.UUID, namespace: int, file_name: str, wait: float | None
 ) -> Generator[None]:
+    """Poll for the lock, so a waiter holds no database connection between tries."""
+    deadline = None if wait is None else time.monotonic() + wait
+    pause = _FIRST_PAUSE
+    while True:
+        with _try_project_lock(project_id, namespace, file_name) as held:
+            if held:
+                yield
+                return
+        if deadline is not None:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                msg = (
+                    "The project's files are being prepared or published, "
+                    "try again shortly"
+                )
+                raise UnavailableError(msg)
+            pause = min(pause, left)
+        time.sleep(pause)
+        pause = min(pause * 2, _LONGEST_PAUSE)
+
+
+@contextlib.contextmanager
+def _try_project_lock(
+    project_id: uuid.UUID, namespace: int, file_name: str
+) -> Generator[bool]:
+    """Try the lock once, yielding whether this call holds it."""
     engine = get_engine()
     if engine.dialect.name != "postgresql":
         lock_dir = workdir_locks_dir()
         lock_dir.mkdir(parents=True, exist_ok=True)
         with (lock_dir / file_name).open("a") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX)
             try:
-                yield
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                held = False
+            else:
+                held = True
+            try:
+                yield held
             finally:
-                fcntl.flock(handle, fcntl.LOCK_UN)
+                if held:
+                    fcntl.flock(handle, fcntl.LOCK_UN)
         return
     key = int.from_bytes(project_id.bytes[:4], "big", signed=True)
     params = {"ns": namespace, "key": key}
     with engine.connect() as conn:
-        conn.execute(text("SELECT pg_advisory_lock(:ns, :key)"), params)
+        taken = conn.execute(text("SELECT pg_try_advisory_lock(:ns, :key)"), params)
+        held = bool(taken.scalar_one())
         try:
-            yield
+            # The lock outlives the transaction, which must not stay open for the body.
+            conn.commit()
+            yield held
         finally:
             # A failed unlock must not hide the body's error, a dead connection drops
             # the lock anyway.
-            with contextlib.suppress(Exception):
-                conn.rollback()
-                conn.execute(text("SELECT pg_advisory_unlock(:ns, :key)"), params)
-                conn.commit()
+            if held:
+                with contextlib.suppress(Exception):
+                    conn.rollback()
+                    conn.execute(text("SELECT pg_advisory_unlock(:ns, :key)"), params)
+                    conn.commit()
 
 
 def _marker_version(workdir: Path) -> int | None:
@@ -608,6 +656,7 @@ def ensure_current(
     progress: Callable[[int, int], None] | None = None,
     own_run: uuid.UUID | None = None,
     eager: bool = False,
+    wait: float | None = None,
 ) -> Materialised | None:
     """Bring the workdir to the project's current snapshot when it is cold or stale.
 
@@ -615,10 +664,11 @@ def ensure_current(
 
     Linked rows of `store.lazy_min_bytes` or more stay dangling links unless `eager`,
     which also fills them when the workdir is already current. That fill only
-    writes the hub's tier and never touches the tree.
+    writes the hub's tier and never touches the tree. `wait` limits the wait for the
+    workdir lock, as in `workdir_lock`.
     """
     done, _held = sync_to_snapshot(
-        project_id, progress=progress, own_run=own_run, eager=eager
+        project_id, progress=progress, own_run=own_run, eager=eager, wait=wait
     )
     return done
 
@@ -630,6 +680,7 @@ def sync_to_snapshot(
     own_run: uuid.UUID | None = None,
     eager: bool = False,
     started_only: bool = False,
+    wait: float | None = None,
 ) -> tuple[Materialised | None, bool]:
     """Run `ensure_current`, also reporting whether the sync was held.
 
@@ -649,7 +700,7 @@ def sync_to_snapshot(
         and not (eager and _has_dangling(workdir))
     ):
         return None, False
-    with workdir_lock(project_id):
+    with workdir_lock(project_id, wait=wait):
         done, held = _materialise_locked(
             project_id,
             durable_tier(),

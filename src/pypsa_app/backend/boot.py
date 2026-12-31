@@ -20,7 +20,6 @@ from pypsa_app.backend.database import DatabaseProbe, get_engine, new_session
 from pypsa_app.backend.filehost.listener import start_file_host
 from pypsa_app.backend.infrastructure import (
     check_server_infrastructure,
-    redis_address,
     warn_dropped_feedback_bearer_fallback,
     warn_unsafe_process,
 )
@@ -62,6 +61,7 @@ from pypsa_app.backend.settings import (
     env_var,
     settings,
 )
+from pypsa_app.redaction import redact_url
 from pypsa_app.worker.site_sweep import mark_hub_dirs
 from pypsa_app.worker.tick import ReconcileProbe
 
@@ -262,8 +262,8 @@ class WorkerProbe:
             if task is None:
                 return unhealthy("worker loop not started")
             if task.done():
-                if not task.cancelled() and (exc := task.exception()) is not None:
-                    return unhealthy(f"worker loop crashed: {exc!r}")
+                if not task.cancelled() and task.exception() is not None:
+                    return unhealthy("worker loop crashed")
                 return unhealthy("worker loop stopped")
             return healthy("in-process")
         missing = await asyncio.to_thread(self._missing_kind, self._kinds)
@@ -369,7 +369,7 @@ def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
         logger.info(
             "Starting PyPSA Web App API %s against %s",
             __version__,
-            settings.infra.database_url,
+            redact_url(settings.infra.database_url),
         )
 
         if not spa.SPA_INDEX.exists():
@@ -396,7 +396,7 @@ def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
         ):
             msg = (
                 "Rate limit storage unreachable at "
-                f"{redis_address(settings.infra.redis_url or '')}"
+                f"{redact_url(settings.infra.redis_url or '')}"
             )
             raise RuntimeError(msg)
 

@@ -19,6 +19,7 @@ import duckdb
 import pandas as pd
 import pypsa
 import pypsa.examples
+import pytest
 from sqlalchemy import select, update
 
 from pypsa_app.backend.database import db_now, new_session
@@ -539,6 +540,16 @@ def write_nc(path: Path, name: str = "tiny") -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     tiny(name).export_to_netcdf(path)
     return path
+
+
+def skip_unless_case_sensitive(folder: Path) -> None:
+    """Skip a test that needs two names differing only in case in one folder."""
+    probe = folder / "case-probe"
+    probe.touch()
+    folded = (folder / "CASE-PROBE").exists()
+    probe.unlink()
+    if folded:
+        pytest.skip("needs a case-sensitive filesystem")
 
 
 def staged(project: Project, filename: str, *, url: str | None = None) -> str:

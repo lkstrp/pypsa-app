@@ -302,5 +302,5 @@ async def test_health_probe_without_pixi_is_unhealthy(tmp_path: Path) -> None:
 
     assert await ExecHostHealthProbe().check() == {
         "status": "unhealthy",
-        "detail": f"pixi not found (PYPSA_APP_RUNS_PIXI_PATH={missing})",
+        "detail": "pixi not found (PYPSA_APP_RUNS_PIXI_PATH)",
     }

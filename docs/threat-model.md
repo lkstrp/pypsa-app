@@ -201,6 +201,9 @@ text and JSON forms of a run's log (`text/plain`, never rendered) stay on the ap
 `nosniff`. `networks/export` (an attachment) also stays until #1332. So does
 `history/bundle`, an attachment with `nosniff` that is built per request and never stored.
 
+The worker reads networks with PyPSA's netCDF importer only, because the HDF5 reader can run code
+stored in the file. `.h5` and `.xlsx` networks are not converted.
+
 CSV files in a project are data and download byte for byte, with no guard against spreadsheet
 formulas: whoever can choose a name in a project can also upload a CSV. The formula guard sits at
 the app's own chart export.

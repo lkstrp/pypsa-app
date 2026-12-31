@@ -239,15 +239,10 @@ def _materialize(
     ]
 
 
-def _fill_and_refresh(db: Session, project: Project, paths: list[str]) -> None:
-    if ensure_source_for_paths(db, project, paths):
-        db.refresh(project)
-
-
 async def fill_for_paths(db: Session, project: Project, paths: list[str]) -> None:
     """Fill an unfilled project when the template holds one of the current `paths`."""
     if is_unfilled(project):
-        await asyncio.to_thread(_fill_and_refresh, db, project, paths)
+        await asyncio.to_thread(ensure_source_for_paths, db, project, paths)
 
 
 async def materialize(

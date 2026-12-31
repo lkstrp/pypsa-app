@@ -83,7 +83,7 @@ def _classify(error: Exception, action: str) -> CallError:
     if isinstance(error, ValidationError):
         return CallRefusal(HTTPStatus.UNPROCESSABLE_ENTITY, str(error))
     logger.error("Agent call failed", extra={"action": action}, exc_info=error)
-    return CallFailure(f"{action} failed: {error}")
+    return CallFailure(f"{action} failed: internal error")
 
 
 def _call_sync[T](

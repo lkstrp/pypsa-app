@@ -10173,7 +10173,7 @@
     "type": "object"
    },
    "ProjectOpenFileRequest": {
-    "description": "Open the network file at ``path`` as a new project.\n\nSynchronous, the file must be an existing `.nc`, `.h5` or `.xlsx`.",
+    "description": "Open the network file at ``path`` as a new project.\n\nSynchronous, the file must be an existing `.nc`.",
     "properties": {
      "path": {
       "maxLength": 4096,
@@ -21991,7 +21991,7 @@
   },
   "/api/v1/projects/{project_id}/networks/upload": {
    "post": {
-    "description": "Accept a network file (`.nc`, `.h5`, `.xlsx`) and stage it for conversion.",
+    "description": "Accept a network file (`.nc`) and stage it for conversion.",
     "operationId": "upload_network_api_v1_projects__project_id__networks_upload_post",
     "parameters": [
      {

@@ -71,6 +71,7 @@ SECRETS = {
     "infra.telemetry_salt",
     "infra.feedback_sink_token",
     "infra.redis_url",
+    "infra.database_url",
 }
 
 

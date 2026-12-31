@@ -133,7 +133,7 @@ class WorkflowStatusResponse(BaseModel):
 class ProjectOpenFileRequest(BaseModel):
     """Open the network file at ``path`` as a new project.
 
-    Synchronous, the file must be an existing `.nc`, `.h5` or `.xlsx`.
+    Synchronous, the file must be an existing `.nc`.
     """
 
     path: str = Field(min_length=1, max_length=LOCAL_PATH_MAX)

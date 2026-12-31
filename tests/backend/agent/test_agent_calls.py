@@ -89,10 +89,16 @@ async def test_an_unexpected_exception_is_a_failure(
 ) -> None:
     deps = deps_for(engine_db)
 
-    with caplog.at_level(logging.ERROR), pytest.raises(CallFailure, match="boom"):
-        await calls.call(deps, _raising(RuntimeError("boom")), action="probe")
+    broken = RuntimeError("INSERT-PARAMS-4be1")
 
+    with caplog.at_level(logging.ERROR), pytest.raises(CallFailure) as failed:
+        await calls.call(deps, _raising(broken), action="probe")
+
+    assert str(failed.value) == "probe failed: internal error"
+    out = await calls.result(deps, calls.call(deps, _raising(broken), action="probe"))
+    assert out == {"error": "probe failed: internal error"}
     assert "Agent call failed" in caplog.text
+    assert "INSERT-PARAMS-4be1" in caplog.text
 
 
 def _invalid(_db: Session, _access: Access) -> _Body:

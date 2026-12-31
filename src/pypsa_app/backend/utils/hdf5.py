@@ -22,7 +22,6 @@ def _dataset_reason(dataset: h5d.DatasetID) -> str | None:
         return "keeps data in another file (a virtual dataset)"
     if plist.get_external_count() > 0:
         return "keeps data in another file (external storage)"
-    # PyTables reads the target, which may be a dataset no link leads to.
     if dataset.get_type().detect_class(h5t.REFERENCE):
         return "stores object references"
     return None
@@ -61,8 +60,7 @@ def require_self_contained(path: Path, name: str) -> None:
                         raise ValueError(msg)  # noqa: TRY301  # reworded below
                 reason = None
         except Exception as exc:
-            kind = "HDF5" if path.suffix.lower() == ".h5" else "NetCDF"
-            msg = f"{name} could not be read as a {kind} file"
+            msg = f"{name} could not be read as a NetCDF file"
             raise UnprocessableError(msg) from exc
     if reason is not None:
         msg = f"{name} {reason}, which is not allowed"

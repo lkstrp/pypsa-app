@@ -16,7 +16,6 @@ from pypsa_app.backend.observability.correlation import (
     REQUEST_ID_HEADER,
     request_id_var,
 )
-from pypsa_app.backend.observability.tracking import capture_exception
 from recordstats import RecordStatsError
 
 logger = logging.getLogger(__name__)
@@ -78,7 +77,6 @@ def install_exception_handlers(app: FastAPI) -> None:
             request.url.path,
             exc_info=exc,
         )
-        capture_exception(exc)
         # RequestIdMiddleware sits outermost, above Starlette's own
         # ServerErrorMiddleware, which builds this response after that
         # middleware's frame has already unwound. The var survives that

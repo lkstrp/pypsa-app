@@ -15,6 +15,6 @@ it. You may
 `cancel_run` only a run this session dispatched; then fix the config and
 redispatch in the same turn only when the user already asked for that;
 after a failed run, still wait for confirmation. The app converts every
-network file a run produces (.nc, .h5 or .xlsx) into a record next to it, so
+`.nc` network a run produces into a record next to it, so
 a solved network needs no import step: `list_networks` shows it by its
 project-relative path once its state is ready.

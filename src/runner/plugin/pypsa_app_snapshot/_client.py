@@ -267,6 +267,21 @@ class _PartReader(io.BufferedIOBase):
         return data
 
 
+def _public(url: str) -> str:
+    """Drop the query of `url`, which holds a presigned signature."""
+    return url.partition("?")[0]
+
+
+def _failure(method: str, url: str, e: Exception) -> tuple[str, Exception | None]:
+    """Give the error text and cause for a request that got no answer.
+
+    An `HTTPException` may quote the URL with its query, so only its type is kept.
+    """
+    if isinstance(e, http.client.HTTPException):
+        return f"{method} {_public(url)}: {type(e).__name__}", None
+    return f"{method} {_public(url)}: {e}", e
+
+
 def put_part(url: str, path: Path, offset: int, length: int, digest: str) -> None:
     """PUT `length` bytes of `path` from `offset` to a presigned URL.
 
@@ -286,11 +301,11 @@ def put_part(url: str, path: Path, offset: int, length: int, digest: str) -> Non
             with urllib.request.urlopen(request, timeout=TIMEOUT):  # noqa: S310
                 pass
         except urllib.error.HTTPError as e:
-            msg = f"PUT {url}: unexpected status {e.code}"
+            msg = f"PUT {_public(url)}: unexpected status {e.code}"
             raise StoreError(msg) from e
         except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
-            msg = f"PUT {url}: {e}"
-            raise StoreError(msg) from e
+            msg, cause = _failure("PUT", url, e)
+            raise StoreError(msg) from cause
 
 
 def part_hashes(path: Path, part_size: int) -> list[tuple[str, int]]:
@@ -371,8 +386,8 @@ class HttpStore:
             except urllib.error.HTTPError as e:
                 status, payload, hdrs = e.code, e.read(), e.headers
             except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
-                msg = f"{method} {url}: {e}"
-                raise StoreError(msg) from e
+                msg, cause = _failure(method, url, e)
+                raise StoreError(msg) from cause
             if (
                 status != HTTPStatus.TOO_MANY_REQUESTS
                 or status in expected
@@ -381,7 +396,7 @@ class HttpStore:
                 break
             time.sleep(_retry_after(hdrs))
         if status not in expected:
-            msg = f"{method} {url}: unexpected status {status}"
+            msg = f"{method} {_public(url)}: unexpected status {status}"
             raise StoreError(msg)
         return status, payload
 
@@ -533,5 +548,5 @@ class HttpStore:
                 raise BlobMissing(msg) from e
             raise StoreError(msg) from e
         except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
-            msg = f"GET objects/{digest}: {e}"
-            raise StoreError(msg) from e
+            msg, cause = _failure("GET", f"objects/{digest}", e)
+            raise StoreError(msg) from cause

@@ -19,13 +19,16 @@ class _Body(httpx.AsyncByteStream):
         queue: "asyncio.Queue[bytes | BaseException | None]",
         task: "asyncio.Task[None]",
         disconnected: asyncio.Event,
+        demand: asyncio.Semaphore,
     ) -> None:
         self._queue = queue
         self._task = task
         self._disconnected = disconnected
+        self._demand = demand
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
         while True:
+            self._demand.release()
             item = await self._queue.get()
             if item is None:
                 return
@@ -35,6 +38,7 @@ class _Body(httpx.AsyncByteStream):
 
     async def aclose(self) -> None:
         self._disconnected.set()
+        self._demand.release()
         if not self._task.done():
             current = asyncio.current_task()
             cancelling = current.cancelling() if current is not None else 0
@@ -53,10 +57,15 @@ class _Body(httpx.AsyncByteStream):
 
 
 class StreamingASGITransport(httpx.AsyncBaseTransport):
-    """Runs `app` as a task per request and streams its body chunk by chunk."""
+    """Runs `app` as a task per request and streams its body chunk by chunk.
 
-    def __init__(self, app: FastAPI) -> None:
+    A `paced` app waits in each send until the client reads that chunk, as behind a
+    full socket. Otherwise it may finish while the client has read nothing.
+    """
+
+    def __init__(self, app: FastAPI, *, paced: bool = False) -> None:
         self._app = app
+        self._paced = paced
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         body = await request.aread()
@@ -79,6 +88,7 @@ class StreamingASGITransport(httpx.AsyncBaseTransport):
             asyncio.get_running_loop().create_future()
         )
         disconnected = asyncio.Event()
+        demand = asyncio.Semaphore(0)
         sent_body = False
 
         async def receive() -> dict[str, Any]:
@@ -95,6 +105,8 @@ class StreamingASGITransport(httpx.AsyncBaseTransport):
             elif message["type"] == "http.response.body":
                 if message.get("body"):
                     queue.put_nowait(message["body"])
+                    if self._paced and not disconnected.is_set():
+                        await demand.acquire()
 
         async def run() -> None:
             try:
@@ -124,5 +136,5 @@ class StreamingASGITransport(httpx.AsyncBaseTransport):
                 await task
             raise
         return httpx.Response(
-            status, headers=headers, stream=_Body(queue, task, disconnected)
+            status, headers=headers, stream=_Body(queue, task, disconnected, demand)
         )

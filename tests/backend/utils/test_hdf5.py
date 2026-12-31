@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING
 
 import h5py
 import pytest
-import tables
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.utils.hdf5 import require_self_contained
@@ -43,14 +42,12 @@ def test_link_behind_a_user_block_is_refused(tmp_path: Path, marker: Path) -> No
 
 
 def test_object_references_are_refused(tmp_path: Path) -> None:
-    """PyTables reads the target of one, which need not be linked in the file."""
+    """The target of one need not be linked in the file."""
     path = tmp_path / "refs.h5"
     with h5py.File(path, "w") as f:
         f["target"] = [1, 2]
         refs = f.create_dataset("refs", shape=(1,), dtype=h5py.ref_dtype)
         refs[0] = f["target"].ref
-    with tables.open_file(str(path)) as store:
-        assert store.root.refs.read()[0][0].tolist() == [1, 2]
     with pytest.raises(UnprocessableError, match="object references"):
         require_self_contained(path, "refs.h5")
 
