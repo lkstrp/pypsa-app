@@ -3,17 +3,17 @@
 import logging
 import secrets
 import uuid
+from datetime import timedelta
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.database import db_now, new_session
+from pypsa_app.backend.database import new_session
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import EMAIL_ATTEMPTS_CAP
 from pypsa_app.backend.models import (
     Email,
     EmailTemplate,
-    Job,
     PendingSignup,
     User,
     UserRole,
@@ -38,6 +38,11 @@ from pypsa_app.backend.settings import settings
 
 logger = logging.getLogger(__name__)
 
+# Mails with a link or a sign-up notice that one address gets within the window.
+ADDRESS_MAIL_LIMIT = 3
+ADDRESS_MAIL_WINDOW = timedelta(hours=1)
+_ADDRESS_MAILS = (EmailTemplate.VERIFICATION, EmailTemplate.SIGNUP_ATTEMPT)
+
 
 def queue_email(
     db: Session,
@@ -59,38 +64,46 @@ def queue_email(
     return row
 
 
-def queue_verification(db: Session, pending_id: uuid.UUID) -> None:
-    """Wake the signup's verification mail waiting out a backoff, else queue one.
-
-    Each attempt mints a new token, so a second row would kill whichever link
-    went out first, possibly hours later. A mail mid-send gets a new row behind it.
-    The caller commits.
-    """
-    waiting = db.scalar(
-        select(Email.id)
-        .join(Job, Job.ref_id == Email.id)
+def address_mail_allowed(db: Session, address: str) -> bool:
+    """Whether another sign-up mail may go to ``address``, locked by the caller."""
+    since = utcnow() - ADDRESS_MAIL_WINDOW
+    counted = db.scalar(
+        select(func.count())
+        .select_from(Email)
         .where(
-            Email.template == EmailTemplate.VERIFICATION,
-            Email.ref_id == pending_id,
-            Job.kind == "email",
-            Job.done_at.is_(None),
-            or_(Job.lease_until.is_(None), Job.lease_until <= db_now()),
+            Email.recipient == address,
+            Email.template.in_(_ADDRESS_MAILS),
+            # Unsent mails count at any age, or they pile up during an SMTP outage.
+            or_(
+                Email.created_at > since,
+                Email.sent_at > since,
+                and_(Email.sent_at.is_(None), Email.failed_at.is_(None)),
+            ),
         )
-        .limit(1)
     )
-    if waiting is None:
-        queue_email(db, EmailTemplate.VERIFICATION, ref_id=pending_id)
-        return
-    queue.enqueue(db, "email", waiting, group_key=None, wake=True)
+    return (counted or 0) < ADDRESS_MAIL_LIMIT
+
+
+def wake_address_mails(db: Session, address: str) -> None:
+    """Retry the unsent sign-up mails of ``address`` now. The caller commits."""
+    unsent = select(Email.id).where(
+        Email.recipient == address,
+        Email.template.in_(_ADDRESS_MAILS),
+        Email.sent_at.is_(None),
+        Email.failed_at.is_(None),
+    )
+    queue.wake_waiting(db, "email", unsent)
 
 
 def admin_addresses(db: Session) -> list[str]:
-    """Return the email address of every admin that has one."""
+    """Return the email address of every active admin that has one."""
     return [
         e
         for e in db.scalars(
             select(User.email).where(
-                User.role == UserRole.ADMIN, User.email.is_not(None)
+                User.role == UserRole.ADMIN,
+                User.status == UserStatus.ACTIVE,
+                User.email.is_not(None),
             )
         )
         if e is not None
@@ -131,7 +144,7 @@ def _verification(db: Session, ref_id: uuid.UUID | None) -> _Prepared:
     pending.token_hash = digest(token)
     pending.expires_at = utcnow() + VERIFICATION_TTL
     db.commit()
-    mail = render_verification(pending.username, verification_link(token))
+    mail = render_verification(verification_link(token))
     return [pending.email], mail
 
 
@@ -142,7 +155,7 @@ def _about_user(db: Session, row: Email) -> _Prepared:
     if row.template is EmailTemplate.ACCOUNT_APPROVED:
         if not user.email:
             return "user has no email"
-        return [user.email], render_account_approved(user.username)
+        return [user.email], render_account_approved()
     return _admin_notice(db, user, row.recipient)
 
 
@@ -152,7 +165,7 @@ def _admin_notice(db: Session, user: User, to: str | None) -> _Prepared:
     if to is None:
         return "no recipient"
     if to not in admin_addresses(db):
-        return "recipient no longer an admin"
+        return "recipient no longer an active admin"
     return [to], render_new_user_pending(user.username)
 
 

@@ -130,10 +130,11 @@ describe("LoginPage", () => {
     expect(screen.getByRole("link", { name: /sign up/i })).toBeInTheDocument()
   })
 
-  it("offers no register link when it is closed", async () => {
+  it("says nothing about an account when sign-up is off", async () => {
     await setup({ registration_enabled: false })
+    expect(screen.queryByText(/have an account/)).not.toBeInTheDocument()
     expect(screen.queryByRole("link", { name: /sign up/i })).not.toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Sign up" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Sign up" })).not.toBeInTheDocument()
   })
 
   it("`/login?error=oidc_failed` shows no error", async () => {

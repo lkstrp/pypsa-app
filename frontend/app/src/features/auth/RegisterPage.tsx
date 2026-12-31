@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react"
 import { Link, Navigate } from "react-router"
+import { Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -7,7 +8,6 @@ import { PasswordField } from "@/components/password-input"
 import { isValidPassword } from "@/components/password-rule"
 import { useSubmit } from "@/components/use-submit"
 import { AuthLayout } from "./AuthLayout"
-import { ResendForm } from "./ResendForm"
 import { USERNAME_RULE, hasForbiddenUsernameChar } from "./username-rule"
 import { useRegister } from "@/lib/api/queries"
 import { useDocumentTitle } from "@/lib/document-title"
@@ -22,11 +22,15 @@ export default function RegisterPage() {
   const [username, setUsername] = useState("")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
-  const [resent, setResent] = useState<string | null>(null)
+  const [sentAgain, setSentAgain] = useState(false)
   const [done, setDone] = useState<"verify_email" | "pending" | "active" | null>(null)
   const register = useRegister()
   const { submit, pending, error } = useSubmit(register, {
-    onSuccess: (data) => setDone(data.outcome),
+    onSuccess: (data) => {
+      // `done` is still the earlier answer here, so only a resend sets this.
+      setSentAgain(done === "verify_email")
+      setDone(data.outcome)
+    },
   })
 
   useDocumentTitle("Register")
@@ -43,22 +47,34 @@ export default function RegisterPage() {
   const usernameInvalid = hasForbiddenUsernameChar(username)
   const valid = username.trim() && !usernameInvalid && email.trim() && isValidPassword(password)
 
+  const send = () => void submit({ username, email, password })
+
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
     if (!valid) return
-    void submit({ username, email, password })
+    send()
   }
 
   if (done === "verify_email") {
     return (
       <AuthLayout
         title="Check your inbox"
-        description={resent ?? `We sent a link to ${email}. It expires in 24 hours`}
+        description={
+          sentAgain
+            ? `We sent another link to ${email}. One address gets at most three mails in an hour.`
+            : `We sent a link to ${email}. It expires in 24 hours.`
+        }
       >
-        {!resent && <ResendForm initialEmail={email} onSent={setResent} />}
-        <Button variant="outline" size="lg" className="w-full" render={<Link to="/login" />}>
-          Sign in
-        </Button>
+        <div className="flex flex-col gap-3">
+          {error && <FieldError>{error}</FieldError>}
+          <Button size="lg" className="w-full" disabled={pending} onClick={send}>
+            {pending && <Loader2 className="size-4 animate-spin" />}
+            Send again
+          </Button>
+          <Button variant="outline" size="lg" className="w-full" render={<Link to="/login" />}>
+            Sign in
+          </Button>
+        </div>
       </AuthLayout>
     )
   }

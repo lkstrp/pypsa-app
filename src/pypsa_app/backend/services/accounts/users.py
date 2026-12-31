@@ -121,6 +121,7 @@ def create_user(db: Session, body: UserCreate, *, actor: User) -> User:
     user = User(
         username=body.username,
         email=body.email,
+        email_confirmed=body.email is not None,
         role=body.role,
         status=UserStatus.ACTIVE,
         avatar_url=body.avatar_url,

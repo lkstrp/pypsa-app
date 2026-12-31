@@ -111,6 +111,16 @@ def test_create_user_refuses_a_taken_name_or_email(db: Session) -> None:
     assert refused == expected
 
 
+def test_create_user_without_an_address_leaves_it_unconfirmed(db: Session) -> None:
+    user = users_service.create_user(
+        db,
+        UserCreate(username="nomail", password=GOOD_PASSWORD),
+        actor=admin_user(db),
+    )
+
+    assert user.email_confirmed is False
+
+
 def test_create_user_succeeds_as_an_active_member_with_zero_projects(
     db: Session,
 ) -> None:
@@ -124,6 +134,7 @@ def test_create_user_succeeds_as_an_active_member_with_zero_projects(
 
     assert user.role == UserRole.MEMBER
     assert user.status == UserStatus.ACTIVE
+    assert user.email_confirmed is True
     assert verify_password(GOOD_PASSWORD, user.password_hash)
     owned = db.scalar(
         select(Project)

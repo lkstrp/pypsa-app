@@ -7,7 +7,6 @@ import { api, unwrap, unwrapVoid } from "../client"
 import type {
   LoginRequest,
   RegisterRequest,
-  ResendVerificationRequest,
   SetupRequest,
   UserResponse,
   VerifyRequest,
@@ -87,19 +86,11 @@ export function useRegister() {
   })
 }
 
-/** Confirm the email address with the token from the link; no session opens. */
+/** Finish a sign-up with the token from the link, signing in an active account. */
 export function useVerifySignup() {
   return useMutation({
     mutationFn: async (body: VerifyRequest) =>
       unwrap(await api.POST("/api/v1/auth/verify", { body })),
-  })
-}
-
-/** Ask for a fresh verification link; the answer is the same whether or not a sign-up waits. */
-export function useResendVerification() {
-  return useMutation({
-    mutationFn: async (body: ResendVerificationRequest) =>
-      unwrap(await api.POST("/api/v1/auth/verify/resend", { body })),
   })
 }
 

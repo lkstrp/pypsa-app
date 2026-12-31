@@ -9,7 +9,7 @@ export function AuthLayout({
   children,
 }: {
   title: string
-  description: string
+  description?: string
   children: ReactNode
 }) {
   return (
@@ -24,8 +24,10 @@ export function AuthLayout({
         <div className="flex flex-1 items-center justify-center">
           <div className="flex w-full max-w-xs flex-col">
             <div className="mb-6 flex flex-col items-center gap-2 text-center">
-              <h1 className="text-2xl font-bold tracking-normal">{title}</h1>
-              <p className="text-sm text-balance text-muted-foreground">{description}</p>
+              <h1 className="text-2xl font-bold tracking-normal text-balance">{title}</h1>
+              {description && (
+                <p className="text-sm text-balance text-muted-foreground">{description}</p>
+              )}
             </div>
             <AuthForm>{children}</AuthForm>
           </div>

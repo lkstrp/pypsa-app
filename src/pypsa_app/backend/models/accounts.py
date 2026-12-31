@@ -47,6 +47,8 @@ class User(Base):
     # User profile
     username: Mapped[str] = mapped_column(String(255))
     email: Mapped[str | None] = mapped_column(String(255), unique=True, index=True)
+    # True once the address is proven or an admin vouched for it.
+    email_confirmed: Mapped[bool] = mapped_column(default=False)
     avatar_url: Mapped[str | None] = mapped_column(String(512))
 
     # Argon2id hash, null for the system user.
@@ -112,14 +114,17 @@ class SignIn(Base):
 
 
 class PendingSignup(Base):
-    """A self-service signup awaiting email confirmation."""
+    """A self-service signup awaiting email confirmation.
+
+    An address can have several, each with its own name, password and link.
+    """
 
     __tablename__ = "pending_signups"
 
     id: Mapped[RowId]
     # Not unique: the first signup to confirm wins the name.
     username: Mapped[str] = mapped_column(String(255))
-    email: Mapped[str] = mapped_column(String(255), unique=True)
+    email: Mapped[str] = mapped_column(String(255), index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     # sha256 hex of the emailed token. Null until the email job mints one.
     token_hash: Mapped[str | None] = mapped_column(String(64), unique=True)

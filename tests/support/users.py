@@ -36,6 +36,7 @@ def add_user(
     status: UserStatus = UserStatus.ACTIVE,
     email: str | None = None,
     password: str | None = None,
+    email_confirmed: bool = False,
 ) -> User:
     """A committed user with a unique username, active by default.
 
@@ -46,6 +47,7 @@ def add_user(
         role=role,
         status=status,
         email=email,
+        email_confirmed=email_confirmed,
         password_hash=hash_password(password) if password is not None else None,
     )
     db.add(user)
@@ -79,6 +81,7 @@ def seed_user(
     status: UserStatus = UserStatus.ACTIVE,
     email: str | None = None,
     password: str | None = None,
+    email_confirmed: bool = False,
 ) -> uuid.UUID:
     """``add_user`` in its own session, for tests that hold none; returns the id."""
     with new_session() as session:
@@ -89,6 +92,7 @@ def seed_user(
             status=status,
             email=email,
             password=password,
+            email_confirmed=email_confirmed,
         ).id
 
 

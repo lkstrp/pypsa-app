@@ -979,13 +979,13 @@ test.describe("signed-out auth pages", () => {
     await ensureUser(request)
     const verifyUrl = /\/api\/v1\/auth\/verify$/
     await page.goto("/verify?token=design-token")
-    await expect(page.getByRole("button", { name: "Confirm email" })).toBeVisible()
+    await expect(page.getByRole("button", { name: "Finish sign-up" })).toBeVisible()
     await captureAll(page, "auth-verify")
 
-    await page.route(verifyUrl, (route) => route.fulfill({ json: { status: "active" } }))
+    await page.route(verifyUrl, (route) => route.fulfill({ json: { status: "pending" } }))
     await page.getByLabel("Password", { exact: true }).fill(SIGNUP_PASSWORD)
-    await page.getByRole("button", { name: "Confirm email" }).click()
-    await expect(page.getByRole("heading", { name: "Email confirmed" })).toBeVisible()
+    await page.getByRole("button", { name: "Finish sign-up" }).click()
+    await expect(page.getByRole("heading", { name: "Your account is waiting" })).toBeVisible()
     await captureAll(page, "auth-verify-done")
     await page.unroute(verifyUrl)
 
@@ -1000,8 +1000,10 @@ test.describe("signed-out auth pages", () => {
     )
     await page.goto("/verify?token=design-token")
     await page.getByLabel("Password", { exact: true }).fill(SIGNUP_PASSWORD)
-    await page.getByRole("button", { name: "Confirm email" }).click()
-    await expect(page.getByRole("heading", { name: "Link invalid or expired" })).toBeVisible()
+    await page.getByRole("button", { name: "Finish sign-up" }).click()
+    await expect(
+      page.getByRole("heading", { name: "This link is not valid any more" }),
+    ).toBeVisible()
     await captureAll(page, "auth-verify-expired")
   })
 

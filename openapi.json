@@ -11061,22 +11061,6 @@
     "title": "ReportDocumentSave",
     "type": "object"
    },
-   "ResendVerificationRequest": {
-    "description": "Body for asking for a fresh verification link.",
-    "properties": {
-     "email": {
-      "format": "email",
-      "maxLength": 254,
-      "title": "Email",
-      "type": "string"
-     }
-    },
-    "required": [
-     "email"
-    ],
-    "title": "ResendVerificationRequest",
-    "type": "object"
-   },
    "ResolvedChart": {
     "description": "A chart as an address shows it.\n\n`address` is what the pointer cites and `place` the board figure or report\nchart that was asked for. A chart without a document, such as an unadjusted\nrecipe slot, has no `document_id` and no versions.",
     "properties": {
@@ -18706,7 +18690,7 @@
   },
   "/api/v1/auth/verify": {
    "post": {
-    "description": "Confirm a pending signup. Opens no session, the user signs in afterwards.",
+    "description": "Confirm a pending signup and sign in, unless the account awaits approval.",
     "operationId": "verify_api_v1_auth_verify_post",
     "requestBody": {
      "content": {
@@ -18741,48 +18725,6 @@
      }
     },
     "summary": "Verify",
-    "tags": [
-     "auth"
-    ]
-   }
-  },
-  "/api/v1/auth/verify/resend": {
-   "post": {
-    "description": "Send a new link for a waiting signup, answering alike whether one exists.",
-    "operationId": "resend_verification_api_v1_auth_verify_resend_post",
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/ResendVerificationRequest"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "202": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/MessageResponse"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Resend Verification",
     "tags": [
      "auth"
     ]

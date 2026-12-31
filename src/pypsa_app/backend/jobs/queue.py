@@ -116,6 +116,27 @@ def enqueue(
     return job
 
 
+def wake_waiting(db: Session, kind: JobKind, ref_ids: Select[tuple[uuid.UUID]]) -> None:
+    """Make the open jobs of ``ref_ids`` that wait out a delay due now.
+
+    Their attempts start over, so repeated wakes never use up the retries. Leased jobs
+    stay as they are and no job is added. The caller commits.
+    """
+    db.execute(
+        update(Job)
+        .where(
+            Job.kind == kind,
+            Job.ref_id.in_(ref_ids),
+            Job.done_at.is_(None),
+            Job.run_after > db_now(),
+            or_(Job.lease_until.is_(None), Job.lease_until <= db_now()),
+        )
+        .values(run_after=db_now(), attempts=0)
+        .execution_options(synchronize_session=False)
+    )
+    db.info.setdefault(PENDING_KEY, set()).add(kind)
+
+
 def renew(
     db: Session, job_id: uuid.UUID, claimed_by: uuid.UUID, lease: timedelta
 ) -> bool | None:
