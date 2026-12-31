@@ -685,7 +685,9 @@ export interface paths {
         put?: never;
         /**
          * Login
-         * @description Sign in by username or email. 401 on bad creds, 403 for a pending user.
+         * @description Sign in by username or email.
+         *
+         *     401 on bad creds, 403 for a pending user, 429 after too many wrong passwords.
          */
         post: operations["login_api_v1_auth_login_post"];
         delete?: never;
@@ -784,7 +786,9 @@ export interface paths {
         get?: never;
         /**
          * Change Password
-         * @description Change the signed-in user's password. 403 on a wrong current password.
+         * @description Change the signed-in user's password.
+         *
+         *     403 on a wrong current password, 429 after too many of them.
          */
         put: operations["change_password_api_v1_auth_password_put"];
         post?: never;

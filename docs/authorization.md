@@ -43,6 +43,18 @@ surrounding whitespace. The database enforces the rule with a unique index on
 `lower(username)`. SQLite's `lower()` folds ASCII only, so on SQLite non-ASCII case
 variants count as different names.
 
+### Wrong passwords
+
+After 10 wrong passwords within 10 minutes for one typed username or email, further
+sign-ins with it are refused with 429, also with the right password. The answer names the
+waiting time and is the same for a name nobody has. A right password neither counts nor
+resets the count. A username and its email address count separately. This comes on top of
+the limit per internet address.
+
+Sessions stay signed in while a name is refused. The form for a new password counts wrong
+tries of the current one separately, so an attack on the login does not block it.
+`PYPSA_APP_INFRA_RATELIMIT_ENABLED` turns both counts off together with the other limits.
+
 ## Project roles and the action matrix
 
 A project role is one of three, ranked `viewer < editor < owner`:

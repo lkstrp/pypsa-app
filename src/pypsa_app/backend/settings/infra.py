@@ -190,7 +190,10 @@ class InfraSettings(BaseModel):
 
     ratelimit_enabled: bool = Field(
         default=True,
-        description="Enable per route rate limiting.",
+        description=(
+            "Enable per route rate limiting and the count of wrong passwords "
+            "per account."
+        ),
         json_schema_extra={
             "restricts": True,
             "scope": "server",

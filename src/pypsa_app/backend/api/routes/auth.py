@@ -16,7 +16,7 @@ from pypsa_app.backend.api.cookies import (
     request_session_id,
 )
 from pypsa_app.backend.api.deps import get_current_user_optional, get_db
-from pypsa_app.backend.api.ratelimit import rate_limit_login
+from pypsa_app.backend.api.ratelimit import password_attempts, rate_limit_login
 from pypsa_app.backend.errors import ForbiddenError
 from pypsa_app.backend.models import User
 from pypsa_app.backend.schemas.auth import (
@@ -33,6 +33,7 @@ from pypsa_app.backend.schemas.auth import (
 from pypsa_app.backend.schemas.common import MessageResponse
 from pypsa_app.backend.services.accounts import auth as auth_service
 from pypsa_app.backend.services.accounts.auth import password_login_enabled
+from pypsa_app.backend.services.accounts.password_attempts import PasswordAttempts
 from pypsa_app.backend.services.accounts.users import user_response
 
 router = APIRouter()
@@ -127,10 +128,14 @@ def login(
     body: LoginRequest,
     response: Response,
     db: Annotated[Session, Depends(get_db)],
+    attempts: Annotated[PasswordAttempts, Depends(password_attempts)],
 ) -> UserResponse:
-    """Sign in by username or email. 401 on bad creds, 403 for a pending user."""
+    """Sign in by username or email.
+
+    401 on bad creds, 403 for a pending user, 429 after too many wrong passwords.
+    """
     _require_password_login()
-    user = auth_service.login(db, body)
+    user = auth_service.login(db, body, attempts)
     _sign_in(response, user)
     return user_response(user)
 
@@ -159,8 +164,12 @@ def change_password(
     body: PasswordChangeRequest,
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User | None, Depends(get_current_user_optional)],
+    attempts: Annotated[PasswordAttempts, Depends(password_attempts)],
 ) -> Response:
-    """Change the signed-in user's password. 403 on a wrong current password."""
+    """Change the signed-in user's password.
+
+    403 on a wrong current password, 429 after too many of them.
+    """
     _require_password_login()
     signed_in = auth_service.require_active(user)
 
@@ -170,6 +179,7 @@ def change_password(
         body.current_password,
         body.new_password,
         keep_session_id=request_session_id(request),
+        attempts=attempts,
     )
 
     return Response(status_code=204)

@@ -18567,7 +18567,7 @@
   },
   "/api/v1/auth/login": {
    "post": {
-    "description": "Sign in by username or email. 401 on bad creds, 403 for a pending user.",
+    "description": "Sign in by username or email.\n\n401 on bad creds, 403 for a pending user, 429 after too many wrong passwords.",
     "operationId": "login_api_v1_auth_login_post",
     "requestBody": {
      "content": {
@@ -18774,7 +18774,7 @@
   },
   "/api/v1/auth/password": {
    "put": {
-    "description": "Change the signed-in user's password. 403 on a wrong current password.",
+    "description": "Change the signed-in user's password.\n\n403 on a wrong current password, 429 after too many of them.",
     "operationId": "change_password_api_v1_auth_password_put",
     "requestBody": {
      "content": {
