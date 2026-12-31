@@ -144,7 +144,6 @@ class SnapshotPublish(BaseModel):
     # Tracked symlinks, path to target.
     tracked_links: dict[PathText, LinkTarget] = Field({}, max_length=MAX_SNAPSHOT_FILES)
     run_id: uuid.UUID | None = None
-    message_id: uuid.UUID | None = None
     cause: SnapshotCauseName
     files: list[SnapshotFile] = Field(max_length=MAX_SNAPSHOT_FILES)
     entries: list[SnapshotEntry] = Field([], max_length=MAX_SNAPSHOT_FILES)
@@ -183,7 +182,6 @@ class SnapshotResponse(BaseModel):
     tracked_links: dict[str, str]
     base_version: int
     run_id: uuid.UUID | None
-    message_id: uuid.UUID | None
     cause: SnapshotCauseName
     created_at: datetime
     files: list[SnapshotFile]

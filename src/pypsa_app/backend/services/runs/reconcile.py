@@ -25,7 +25,7 @@ from pypsa_app.backend.database import (
     try_advisory_xact_lock,
 )
 from pypsa_app.backend.jobs.liveness import live_worker_exists
-from pypsa_app.backend.models import Job, Run, RunStatus
+from pypsa_app.backend.models import Job, Run, RunStatus, utcnow
 from pypsa_app.backend.services.runs.control import settle_and_stop
 from pypsa_app.backend.services.runs.status import (
     REASON_NO_WORKER,
@@ -39,7 +39,7 @@ def _sweep_stuck(db: Session) -> int:
     """Fail queue-aged and over-long rows in one transaction, returning how many."""
     settled = 0
     if not live_worker_exists(db, "run"):
-        queue_cutoff = db_now(-timedelta(seconds=settings.runs.max_queue_age))
+        queue_cutoff = utcnow() - timedelta(seconds=settings.runs.max_queue_age)
         unserved = exists().where(
             Job.kind == "run",
             Job.ref_id == Run.id,
@@ -62,7 +62,7 @@ def _sweep_stuck(db: Session) -> int:
                 reason=REASON_NO_WORKER,
                 only_from=RunStatus.QUEUED,
             )
-    duration_cutoff = db_now(-timedelta(seconds=settings.runs.max_duration))
+    duration_cutoff = utcnow() - timedelta(seconds=settings.runs.max_duration)
     over_long = db.scalars(
         select(Run.id).where(
             Run.status == RunStatus.RUNNING,

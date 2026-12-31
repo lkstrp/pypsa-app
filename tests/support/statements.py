@@ -1,14 +1,16 @@
-"""Capture of the SQL the engine runs."""
+"""Capture and rewriting of the SQL the engine runs."""
 
 import asyncio
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import event
+from sqlalchemy import event, select
 
-from pypsa_app.backend.database import get_engine
+from pypsa_app.backend.database import db_now, get_engine, new_session
+from pypsa_app.backend.models import utcnow
 
 
 @dataclass(frozen=True)
@@ -61,3 +63,25 @@ def captured_statements() -> Iterator[Statements]:
         yield captured
     finally:
         event.remove(engine, "before_cursor_execute", _capture)
+
+
+@contextmanager
+def database_clock_ahead(ahead: timedelta) -> Iterator[None]:
+    """Run the block with ``db_now`` reading ``ahead`` of the app clock."""
+    seconds = f"{ahead.total_seconds():+f} seconds"
+
+    def _shift(conn, cursor, statement, parameters, context, executemany):
+        shifted = statement.replace(
+            "timezone('UTC', now())", f"timezone('UTC', now() + interval '{seconds}')"
+        ).replace("%f', 'now', ", f"%f', 'now', '{seconds}', ")
+        return shifted, parameters
+
+    engine = get_engine()
+    event.listen(engine, "before_cursor_execute", _shift, retval=True)
+    try:
+        # Fails here when `db_now` compiles to SQL the rewrite no longer matches.
+        with new_session() as db:
+            assert db.scalars(select(db_now())).one() - utcnow() > ahead / 2
+        yield
+    finally:
+        event.remove(engine, "before_cursor_execute", _shift)

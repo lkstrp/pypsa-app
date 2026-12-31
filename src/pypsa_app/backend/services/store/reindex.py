@@ -141,7 +141,6 @@ def _insert_snapshot(
         tracked_links=doc.tracked_links,
         base_version=doc.base_version,
         run_id=run_id,
-        message_id=doc.message_id,
         cause=cause,
         created_at=doc.created_at,
     )

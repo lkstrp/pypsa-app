@@ -333,9 +333,6 @@ def _publish_index(
         "tracked_links": snapshot.tracked_links,
         "base_version": snapshot.base_version,
         "run_id": None if snapshot.run_id is None else str(snapshot.run_id),
-        "message_id": (
-            None if snapshot.message_id is None else str(snapshot.message_id)
-        ),
         "cause": snapshot.cause.value,
         "created_at": snapshot.created_at.isoformat(),
     }
@@ -529,7 +526,6 @@ def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths
         git_sha=git.git_sha,
         tracked_links=git.tracked_links,
         run_id=body.run_id,
-        message_id=body.message_id,
         cause=SnapshotCause(body.cause),
         conflicts=conflicts or [],
     )
@@ -1136,7 +1132,6 @@ def read_snapshot(
         tracked_links=snapshot.tracked_links,
         base_version=snapshot.base_version,
         run_id=snapshot.run_id,
-        message_id=snapshot.message_id,
         cause=snapshot.cause.value,
         created_at=snapshot.created_at,
         files=_rows(db, snapshot),

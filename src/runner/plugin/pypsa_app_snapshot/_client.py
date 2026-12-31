@@ -156,7 +156,6 @@ class Header:
     git_sha: str | None = None
     tracked_links: dict[str, str] = field(default_factory=dict)
     run_id: str | None = None
-    message_id: str | None = None
     cause: str = "write"
     # Set by the hub only, never sent in a publish.
     base_bundle_hash: str | None = None
@@ -237,7 +236,6 @@ def parse_snapshot(resp: dict[str, Any]) -> Snapshot:
             git_sha=_git_sha(resp["git_sha"]),
             tracked_links=_tracked_links(resp["tracked_links"]),
             run_id=resp.get("run_id"),
-            message_id=resp.get("message_id"),
             cause=resp["cause"],
             base_bundle_hash=resp.get("base_bundle_hash"),
         )

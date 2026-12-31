@@ -121,7 +121,6 @@ def _body(version: int, files: list[dict[str, object]], **kw: object) -> dict:
         "origin_url": None,
         "pinned_ref": None,
         "run_id": None,
-        "message_id": None,
         "cause": "upload",
         "files": files,
         **kw,

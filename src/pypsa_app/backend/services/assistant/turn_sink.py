@@ -289,7 +289,7 @@ def _request_turn_publish(db: Session, row: AgentMessage) -> None:
         return
     try:
         with db.begin_nested():
-            request_publish(db, session.project_id, cause="turn", message_id=row.id)
+            request_publish(db, session.project_id, cause="turn")
     except Exception:
         logger.warning(
             "Failed to request a publish for the agent turn",

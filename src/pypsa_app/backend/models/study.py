@@ -7,7 +7,7 @@ from typing import Any
 from sqlalchemy import JSON, TIMESTAMP, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column
 
-from pypsa_app.backend.models.base import Base, str_enum, utcnow
+from pypsa_app.backend.models.base import Base, Created, RowId, Updated, str_enum
 from pypsa_app.backend.models.runs import RunJobCauseClass
 
 
@@ -19,7 +19,7 @@ class Study(Base):
 
     __tablename__ = "studies"
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    id: Mapped[RowId]
     project_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"), index=True
     )
@@ -34,10 +34,8 @@ class Study(Base):
     # reviewed.
     review: Mapped[Any | None] = mapped_column(JSON, default=None)
     review_bundle_hash: Mapped[str | None] = mapped_column(String(64), default=None)
-    created_at: Mapped[datetime] = mapped_column(TIMESTAMP, default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP, default=utcnow, onupdate=utcnow
-    )
+    created_at: Mapped[Created]
+    updated_at: Mapped[Updated]
     closed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP, default=None)
     # A registered folder's `HEAD` as the study opened, so that committing an edit
     # keeps it an edit of the study.

@@ -26,9 +26,9 @@ from sqlalchemy.orm import (
     mapped_column,
     relationship,
 )
-from sqlalchemy.sql import exists, func, true
+from sqlalchemy.sql import exists, true
 
-from pypsa_app.backend.models.base import Base, str_enum, utcnow
+from pypsa_app.backend.models.base import Base, Created, RowId, Updated, str_enum
 from pypsa_app.backend.models.infra import Job
 
 if TYPE_CHECKING:
@@ -64,20 +64,15 @@ class ComputeBackendRow(Base):
 
     __tablename__ = "compute_backends"
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    id: Mapped[RowId]
     name: Mapped[str] = mapped_column(String(255), unique=True)
     # Dispatch kind, a name registered in the backend-kind registry.
     type: Mapped[str] = mapped_column(String(32))
     is_active: Mapped[bool] = mapped_column(default=True)
     # The backends file's `default: true`, the one a nameless run lands on.
     is_default: Mapped[bool] = mapped_column(default=False)
-    created_at: Mapped[datetime | None] = mapped_column(
-        TIMESTAMP, server_default=func.now()
-    )
-    # Stamped in Python, so a batched UPDATE of several rows needs no server now().
-    updated_at: Mapped[datetime | None] = mapped_column(
-        TIMESTAMP, server_default=func.now(), onupdate=utcnow
-    )
+    created_at: Mapped[Created | None]
+    updated_at: Mapped[Updated | None]
 
     allowlist_users: Mapped[list["User"]] = relationship(secondary=backend_allowlist)
 
@@ -182,7 +177,7 @@ class RunJob(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    id: Mapped[RowId]
     run_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("runs.id", ondelete="CASCADE"),
         index=True,
@@ -236,7 +231,7 @@ class RunLogSegment(Base):
         UniqueConstraint("run_id", "seq", name="uq_run_log_segments_run_seq"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    id: Mapped[RowId]
     run_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("runs.id", ondelete="CASCADE"),
         index=True,
@@ -246,7 +241,7 @@ class RunLogSegment(Base):
     length: Mapped[int] = mapped_column(BigInteger)
     digest: Mapped[str] = mapped_column(String(64), index=True)
     cursor: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(TIMESTAMP, default=utcnow)
+    created_at: Mapped[Created]
 
 
 class RunInput(Base):
@@ -257,7 +252,7 @@ class RunInput(Base):
         UniqueConstraint("run_id", "path", name="uq_run_inputs_run_path"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    id: Mapped[RowId]
     run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"))
     path: Mapped[str] = mapped_column(Text)
     size: Mapped[int | None] = mapped_column(BigInteger)
@@ -305,9 +300,7 @@ class Run(Base):
     study_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("studies.id", ondelete="SET NULL"), index=True
     )
-    created_at: Mapped[datetime | None] = mapped_column(
-        TIMESTAMP, server_default=func.now()
-    )
+    created_at: Mapped[Created | None]
 
     # Job creation inputs (set once at creation, never synced)
     workflow: Mapped[str] = mapped_column(Text)
