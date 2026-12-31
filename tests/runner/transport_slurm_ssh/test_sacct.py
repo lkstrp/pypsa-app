@@ -27,7 +27,6 @@ def _sample(job_id: str, cpus: int, seconds: int) -> UsageSample:
         job_id=job_id,
         unit="core_second",
         quantity=float(cpus * seconds),
-        watermark=float(seconds),
     )
 
 
@@ -58,7 +57,7 @@ def test_a_running_job_grows_between_calls() -> None:
     early = parse_sacct(f"101|4|60|{WORKDIR}\n", WORKDIR)
     later = parse_sacct(f"101|4|90|{WORKDIR}\n", WORKDIR)
 
-    assert early[0].watermark < later[0].watermark
+    assert early[0].quantity < later[0].quantity
     assert later == [_sample("101", 4, 90)]
 
 

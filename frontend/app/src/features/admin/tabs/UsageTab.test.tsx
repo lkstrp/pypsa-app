@@ -79,6 +79,9 @@ describe("UsageTab", () => {
     expect(screen.getByText("4.00 EUR")).toBeInTheDocument()
     expect(screen.getByTestId("usage-chart")).toBeInTheDocument()
     expect(screen.getByText("1.50 EUR · 5.2M tokens")).toBeInTheDocument()
+    expect(
+      screen.getByText("Each job of a run counts in full on the day it started (UTC)."),
+    ).toBeInTheDocument()
   })
 
   it("orders users by spend per meter column, tones a debt and badges no credit as none", async () => {

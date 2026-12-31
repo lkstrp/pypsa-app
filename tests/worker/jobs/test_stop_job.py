@@ -50,9 +50,7 @@ if TYPE_CHECKING:
 
 
 def _sample(seconds: float) -> UsageSample:
-    return UsageSample(
-        job_id="vm", unit="core_second", quantity=seconds, watermark=seconds
-    )
+    return UsageSample(job_id="vm", unit="core_second", quantity=seconds)
 
 
 def _handed_over(db: Session) -> Run:
@@ -179,7 +177,7 @@ def test_a_failed_final_sample_keeps_the_job_open(db: Session) -> None:
 def test_a_stop_retry_that_overdraws_a_wallet_cancels_the_users_runs(
     db: Session,
 ) -> None:
-    from pypsa_app.backend.services.metering import update_wallet
+    from pypsa_app.backend.services.metering.wallets import update_wallet
 
     settings_override(
         mode="server",

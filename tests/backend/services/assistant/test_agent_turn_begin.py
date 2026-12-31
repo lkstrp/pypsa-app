@@ -23,7 +23,7 @@ from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.accounts.auth import register
 from pypsa_app.backend.services.assistant.turn_begin import TurnRefused, begin_turn
 from pypsa_app.backend.services.assistant.turn_input import TurnInput
-from pypsa_app.backend.services.metering import update_wallet
+from pypsa_app.backend.services.metering.wallets import update_wallet
 from pypsa_app.backend.services.networks.verdicts import read_verdicts
 from pypsa_app.backend.workdir.paths import project_dir
 from tests.support.agent import seed_turn

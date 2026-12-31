@@ -11,7 +11,14 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
-from pydantic_ai.messages import ModelMessage, RetryPromptPart, ToolReturnPart
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    RetryPromptPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
+from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from sqlalchemy import event, select
 
@@ -84,11 +91,7 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     place,
     workdir_tree,
 )
-from pypsa_app.backend.services.metering.llm import (
-    MeteringTransport,
-    UsageContext,
-    usage_context,
-)
+from pypsa_app.backend.services.metering.entries import UsageContext, usage_context
 from pypsa_app.backend.services.projects.history import commit_pending
 from pypsa_app.backend.services.projects.publish import (
     history_lock,
@@ -98,6 +101,7 @@ from tests.support.agent import deps_for, handover_line, session_frames
 from tests.support.agent_llm import patch_build_model
 from tests.support.agent_monitors import add_run, add_session, arm_run, make_ready
 from tests.support.git import clone_seeded, commits_on_top, git
+from tests.support.metering import completion, metered_model
 from tests.support.settings import settings_override
 from tests.support.turns import add_reply, own_paths
 from tests.support.users import add_project, add_user
@@ -147,19 +151,12 @@ def _ref(name: str = "Report") -> DocumentRefPart:
 
 
 async def _metered_request(turn: _Turn) -> None:
-    """One model request through the metering hook, as the turn's loop makes it."""
+    """One request through the metered model, as the turn's loop makes it."""
     usage = {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7}
-    body = {"model": "m", "usage": usage}
-
-    def handler(_: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=body)
-
-    transport = MeteringTransport(httpx.MockTransport(handler))
-    ctx = UsageContext(turn.user.id, turn.project.id, turn.id)
-    url = "http://llm.test/v1/chat/completions"
-    async with httpx.AsyncClient(transport=transport) as client:
-        with usage_context(ctx):
-            await client.post(url, json={"model": "m"})
+    model = metered_model(lambda _: httpx.Response(200, json=completion(usage=usage)))
+    messages: list[ModelMessage] = [ModelRequest(parts=[UserPromptPart("hi")])]
+    with usage_context(UsageContext(turn.user.id, turn.project.id, turn.id)):
+        await model.request(messages, None, ModelRequestParameters())
 
 
 class _Turn:

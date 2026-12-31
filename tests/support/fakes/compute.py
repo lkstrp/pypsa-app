@@ -53,11 +53,7 @@ _DEFAULT_HEALTH = HealthResponse(status="ok", transport=True, runtime="unsafe-pr
 
 def usage_answer(seconds: float) -> list[UsageSample]:
     """One `usage()` answer, a single job's cumulative core-seconds."""
-    return [
-        UsageSample(
-            job_id="j1", unit="core_second", quantity=seconds, watermark=seconds
-        )
-    ]
+    return [UsageSample(job_id="j1", unit="core_second", quantity=seconds)]
 
 
 class FakeComputeBackend:

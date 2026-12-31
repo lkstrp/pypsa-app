@@ -47,7 +47,7 @@ from pypsa_app.backend.services.access.audit import audit_backend_event
 from pypsa_app.backend.services.access.policy import is_admin
 from pypsa_app.backend.services.accounts.email_outbox import queue_email
 from pypsa_app.backend.services.documents import service as documents
-from pypsa_app.backend.services.metering import balances, no_limit_users
+from pypsa_app.backend.services.metering.queries import balances, no_limit_users
 from pypsa_app.backend.services.runs.backends import backend_response
 from pypsa_app.backend.settings import current
 

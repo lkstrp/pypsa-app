@@ -25,7 +25,7 @@ from pypsa_app.backend.schemas.common import FilteredListParams, MessageResponse
 from pypsa_app.backend.schemas.wallets import WalletGrant, WalletResponse, WalletUpdate
 from pypsa_app.backend.services.accounts import users as users_service
 from pypsa_app.backend.services.accounts.users import user_response
-from pypsa_app.backend.services.metering import (
+from pypsa_app.backend.services.metering.wallets import (
     grant_credit,
     patch_wallet,
     wallet_response,
