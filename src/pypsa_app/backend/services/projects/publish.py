@@ -195,9 +195,6 @@ class HubStore:
                 git_sha=header.git_sha,
                 tracked_links=header.tracked_links,
                 run_id=None if header.run_id is None else uuid.UUID(header.run_id),
-                message_id=None
-                if header.message_id is None
-                else uuid.UUID(header.message_id),
                 cause=_CAUSES[header.cause],
                 files=[
                     SnapshotFile(
@@ -254,7 +251,6 @@ class HubStore:
                 git_sha=got.git_sha,
                 tracked_links=got.tracked_links,
                 run_id=None if got.run_id is None else str(got.run_id),
-                message_id=None if got.message_id is None else str(got.message_id),
                 cause=got.cause,
                 base_bundle_hash=got.base_bundle_hash,
             ),
@@ -315,7 +311,6 @@ def request_publish(
     *,
     cause: str,
     run_id: uuid.UUID | None = None,
-    message_id: uuid.UUID | None = None,
 ) -> None:
     """Ask for the project to be snapshotted.
 
@@ -330,7 +325,6 @@ def request_publish(
             project_id=project_id,
             cause=SnapshotCause(cause),
             run_id=run_id,
-            message_id=message_id,
         )
     )
     if run_id is not None:
@@ -375,7 +369,6 @@ def publish_project(
                 Producer(
                     cause=cause,
                     run_id=None if run_id is None else str(run_id),
-                    message_id=_newest_message_id(requests),
                 ),
                 held,
                 history_ref=history_ref,
@@ -386,9 +379,7 @@ def publish_project(
                 result = _publish_and_mark(
                     project_id,
                     workdir,
-                    Producer(
-                        cause=cause, run_id=None, message_id=_newest_message_id(later)
-                    ),
+                    Producer(cause=cause, run_id=None),
                     held,
                     history_ref=history_ref,
                 )
@@ -397,11 +388,6 @@ def publish_project(
 
     spend_requests(requests)
     return result
-
-
-def _newest_message_id(requests: Sequence[StorePublishRequest]) -> str | None:
-    """Return the message id of the newest request that has one."""
-    return next((str(r.message_id) for r in reversed(requests) if r.message_id), None)
 
 
 def _publish_and_mark(

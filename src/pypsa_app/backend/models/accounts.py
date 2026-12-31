@@ -2,7 +2,7 @@
 
 import enum
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime
 
 from sqlalchemy import (
     TIMESTAMP,
@@ -18,7 +18,7 @@ from sqlalchemy.orm import (
 )
 from sqlalchemy.sql import func
 
-from pypsa_app.backend.models.base import Base, str_enum
+from pypsa_app.backend.models.base import Base, Created, RowId, str_enum, utcnow
 
 
 class UserRole(enum.StrEnum):
@@ -43,7 +43,7 @@ class User(Base):
     __tablename__ = "users"
 
     # Primary key
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    id: Mapped[RowId]
 
     # User profile
     username: Mapped[str] = mapped_column(String(255))
@@ -54,9 +54,7 @@ class User(Base):
     password_hash: Mapped[str | None] = mapped_column(String(255))
 
     # Timestamps
-    created_at: Mapped[datetime | None] = mapped_column(
-        TIMESTAMP, server_default=func.now()
-    )
+    created_at: Mapped[Created | None]
     last_login: Mapped[datetime | None] = mapped_column(TIMESTAMP)
 
     # Role gates instance administration (admin or member)
@@ -83,7 +81,7 @@ class User(Base):
 
     def update_last_login(self) -> None:
         """Update last login timestamp to current time."""
-        self.last_login = datetime.now(UTC)
+        self.last_login = utcnow()
 
 
 def email_matches(email: str) -> ColumnElement[bool]:
@@ -112,16 +110,14 @@ class FederatedIdentity(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    id: Mapped[RowId]
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"),
         index=True,
     )
     issuer: Mapped[str] = mapped_column(String(512))
     subject: Mapped[str] = mapped_column(String(255))
-    created_at: Mapped[datetime | None] = mapped_column(
-        TIMESTAMP, server_default=func.now()
-    )
+    created_at: Mapped[Created | None]
     last_login: Mapped[datetime | None] = mapped_column(TIMESTAMP)
 
 
@@ -130,14 +126,12 @@ class PendingSignup(Base):
 
     __tablename__ = "pending_signups"
 
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    id: Mapped[RowId]
     # Not unique: the first signup to confirm wins the name.
     username: Mapped[str] = mapped_column(String(255))
     email: Mapped[str] = mapped_column(String(255), unique=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     # sha256 hex of the emailed token. Null until the email job mints one.
     token_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
-    created_at: Mapped[datetime | None] = mapped_column(
-        TIMESTAMP, server_default=func.now()
-    )
+    created_at: Mapped[Created | None]
     expires_at: Mapped[datetime] = mapped_column(TIMESTAMP, index=True)

@@ -559,7 +559,7 @@ async def test_the_settled_frame_is_last_and_carries_the_change_card(
     assert last.message.parts_seq == (await _ids(log, turn))[0][0]
 
 
-async def test_a_turn_end_requests_a_publish_with_its_message_id(
+async def test_a_turn_end_requests_a_publish(
     turn: _Turn,
     sink: TurnSink,
     engine_db: Session,
@@ -571,11 +571,7 @@ async def test_a_turn_end_requests_a_publish_with_its_message_id(
 
     engine_db.expire_all()
     [request] = engine_db.scalars(select(StorePublishRequest)).all()
-    assert (request.project_id, request.cause, request.message_id) == (
-        turn.project.id,
-        "turn",
-        turn.id,
-    )
+    assert (request.project_id, request.cause) == (turn.project.id, "turn")
 
 
 async def test_a_title_proposal_writes_the_name_and_publishes_session_then_project(
@@ -1402,9 +1398,9 @@ async def test_a_turn_end_waits_for_a_publish_without_holding_it_up(
         with history_lock(turn.project.id):
             held.set()
             assert proceed.wait(10)
-            # A publish writes rows that point at the message, under the lock.
+            # A publish writes its rows under the lock.
             with new_session() as db:
-                request_publish(db, turn.project.id, cause="turn", message_id=turn.id)
+                request_publish(db, turn.project.id, cause="turn")
                 db.commit()
 
     publishing = asyncio.create_task(asyncio.to_thread(publisher))

@@ -995,11 +995,7 @@ def test_undo_restores_the_changed_files_requests_a_publish_and_leaves_a_user_ed
     assert (wd / "notes.md").read_text() == "user edit\n"
     chat.db.expire_all()
     [request] = chat.db.scalars(select(StorePublishRequest)).all()
-    assert (request.project_id, request.cause, request.message_id) == (
-        chat.project.id,
-        "write",
-        row.id,
-    )
+    assert (request.project_id, request.cause) == (chat.project.id, "write")
 
 
 @pytest.mark.parametrize("missing", ["config.yaml", ".git"])

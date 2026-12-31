@@ -19,11 +19,10 @@ if TYPE_CHECKING:
 
 from pypsa_app.backend.database import (
     SweepLock,
-    db_now,
     new_session,
     try_advisory_xact_lock,
 )
-from pypsa_app.backend.models import Run, RunStatus
+from pypsa_app.backend.models import Run, RunStatus, utcnow
 from pypsa_app.backend.services.runs.control import settle_and_stop
 from pypsa_app.backend.services.runs.status import REASON_TIMED_OUT
 from pypsa_app.backend.settings import settings
@@ -32,7 +31,7 @@ from pypsa_app.backend.settings import settings
 def _sweep_stuck(db: Session) -> int:
     """Fail over-long RUNNING rows in one transaction, returning how many."""
     settled = 0
-    duration_cutoff = db_now(-timedelta(seconds=settings.runs.max_duration))
+    duration_cutoff = utcnow() - timedelta(seconds=settings.runs.max_duration)
     over_long = db.scalars(
         select(Run.id).where(
             Run.status == RunStatus.RUNNING,

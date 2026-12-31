@@ -16,7 +16,7 @@ Snapshot index, ``projects/<project_id>/snapshots/<version:010d>.json``::
      "tracked_links": {"<relpath>": "<relative to the link's directory>"},
      "base_version": <int>,
      "run_id": "<uuid>" | null,
-     "message_id": "<uuid>" | null, "cause": "run|turn|upload|write|backfill",
+     "cause": "run|turn|upload|write|backfill",
      "created_at": "<iso8601>",
      "files": [{"path": "<relpath>", "hash": "<sha256>", "size": <int>,
                 "mtime_ns": <int> | null, "mode": <int> | null,
@@ -133,7 +133,6 @@ class SnapshotDoc:
     tracked_links: dict[str, str]
     base_version: int
     run_id: uuid.UUID | None
-    message_id: uuid.UUID | None
     cause: str
     created_at: datetime
     files: list[IndexFile]
@@ -260,7 +259,6 @@ def parse_snapshot_index(data: bytes) -> SnapshotDoc:
             tracked_links=_links(doc["tracked_links"]),
             base_version=int(doc["base_version"]),
             run_id=_opt_uuid(doc.get("run_id")),
-            message_id=_opt_uuid(doc.get("message_id")),
             cause=str(doc["cause"]),
             created_at=_utc_naive(doc["created_at"]),
             files=_files(doc["files"], seen, snapshot=True),
