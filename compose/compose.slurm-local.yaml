@@ -36,6 +36,5 @@ services:
   redis: !reset null
   garage: !reset null
   garage-init: !reset null
-  dex: !reset null
   fakellm: !reset null
   exec-host: !reset null

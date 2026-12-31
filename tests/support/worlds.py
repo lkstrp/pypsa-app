@@ -47,7 +47,6 @@ from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.fakes.envs import FakeEnvs
 from tests.support.fakes.fakellm import _Handler, reset_gates
 from tests.support.fakes.fakellm_endpoint import FakeEndpoint
-from tests.support.fakes.redis import FakeRedis
 from tests.support.fakes.session_store import FakeSessionStore
 from tests.support.git import mark_checkout
 from tests.support.mail import smtp
@@ -129,17 +128,9 @@ def redis_url() -> str:
 
 
 @pytest.fixture
-def redis_client(request: pytest.FixtureRequest) -> Iterator[redis.Redis | FakeRedis]:
-    """A real client on the worker's database with `FLUSHDB` around each test.
-
-    A fresh `FakeRedis` when the real leg is off.
-    """
-    if not backends.current().redis_url:
-        yield FakeRedis()
-        return
-    client = redis.Redis.from_url(
-        request.getfixturevalue("redis_url"), decode_responses=True
-    )
+def redis_client(redis_url: str) -> Iterator[redis.Redis]:
+    """A real client on the worker's database with `FLUSHDB` around each test."""
+    client = redis.Redis.from_url(redis_url, decode_responses=True)
     try:
         client.flushdb()
         yield client
@@ -308,12 +299,9 @@ def app(engine_db: Session, routers: tuple[tuple[APIRouter, str], ...]) -> FastA
 
 
 @pytest.fixture
-def fake_session_store(redis_client: redis.Redis | FakeRedis) -> FakeSessionStore:
-    """Install a fresh fake as the process's session store.
-
-    Its `redis_client` is the `redis_client` fixture.
-    """
-    store = FakeSessionStore(redis_client=redis_client)
+def fake_session_store() -> FakeSessionStore:
+    """Install a fresh fake as the process's session store."""
+    store = FakeSessionStore()
     session_module.store.install(store)
     return store
 

@@ -1,4 +1,4 @@
-"""The session and state cookie helpers, on a bare Response."""
+"""The session cookie helpers, on a bare Response."""
 
 import uuid
 
@@ -47,20 +47,18 @@ def test_clear_session_cookie_keeps_attributes() -> None:
 
 
 def _set_and_delete_headers() -> list[str]:
-    """The Set-Cookie of each attach and clear helper, session before state."""
+    """The Set-Cookie of each attach and clear helper."""
     return [
         res.headers["set-cookie"]
         for res in (
             cookies.attach_session_cookie(Response(), uuid.uuid4()),
             cookies.clear_session_cookie(Response()),
-            cookies.attach_state_cookie(Response(), "state"),
-            cookies.clear_state_cookie(Response()),
         )
     ]
 
 
 @pytest.mark.usefixtures("fake_session_store")
-def test_an_https_deployment_prefixes_both_cookies_with_host() -> None:
+def test_an_https_deployment_prefixes_the_session_cookie_with_host() -> None:
     """A browser takes a `__Host-` cookie, or its deletion, only Secure, on Path=/."""
     settings_override(app={"base_url": "https://app.example.com"})
 
@@ -69,8 +67,6 @@ def test_an_https_deployment_prefixes_both_cookies_with_host() -> None:
     assert [header.split("=", 1)[0] for header in headers] == [
         "__Host-pypsa_session",
         "__Host-pypsa_session",
-        "__Host-pypsa_oidc_state",
-        "__Host-pypsa_oidc_state",
     ]
     for header in headers:
         attributes = header.lower().split("; ")[1:]
@@ -79,7 +75,7 @@ def test_an_https_deployment_prefixes_both_cookies_with_host() -> None:
 
 
 @pytest.mark.usefixtures("fake_session_store")
-def test_a_localhost_deployment_keeps_the_plain_cookie_names() -> None:
+def test_a_localhost_deployment_keeps_the_plain_cookie_name() -> None:
     settings_override(app={"base_url": "http://localhost:8000"})
 
     headers = _set_and_delete_headers()
@@ -87,7 +83,5 @@ def test_a_localhost_deployment_keeps_the_plain_cookie_names() -> None:
     assert [header.split("=", 1)[0] for header in headers] == [
         "pypsa_session",
         "pypsa_session",
-        "pypsa_oidc_state",
-        "pypsa_oidc_state",
     ]
     assert not any("secure" in header.lower() for header in headers)

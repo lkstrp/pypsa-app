@@ -69,11 +69,6 @@ def build_both_modes(root: Path) -> dict[str, FastAPI]:
         "    remote_root: /scratch/pypsa-app\n"
     )
     server = build_authenticated(
-        auth={
-            "oidc_issuer_url": "https://idp.example.com",
-            "oidc_client_id": "client",
-            "oidc_client_secret": "secret",
-        },
         runs={"backends_file": str(backends)},
     )
     local = create_app(

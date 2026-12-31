@@ -397,14 +397,6 @@ class Settings(BaseSettings):
         return (token.get_secret_value() or None) if token is not None else None
 
     @property
-    def oidc_enabled(self) -> bool:
-        """OIDC needs an issuer, client id and secret."""
-        auth = self.auth
-        return bool(
-            auth.oidc_issuer_url and auth.oidc_client_id and auth.oidc_client_secret
-        )
-
-    @property
     def runs_enabled(self) -> bool:
         """Whether runs are on, decided once at construction (`decide_runs_enabled`)."""
         return self._runs_enabled
@@ -710,28 +702,6 @@ class Settings(BaseSettings):
         if missing:
             msg = f"Server mode requires the bucket, missing: {', '.join(missing)}"
             raise SettingsConflict(msg, *parts)
-        return self
-
-    @model_validator(mode="after")
-    def validate_oidc_matrix(self) -> Self:
-        auth = self.auth
-        oidc_parts = (
-            auth.oidc_issuer_url,
-            auth.oidc_client_id,
-            auth.oidc_client_secret,
-        )
-        oidc_fields = (
-            "auth.oidc_issuer_url",
-            "auth.oidc_client_id",
-            "auth.oidc_client_secret",
-        )
-        names = ", ".join(env_var(n) for n in oidc_fields)
-        if any(oidc_parts) and not all(oidc_parts):
-            msg = f"{names} must all be set together"
-            raise SettingsConflict(msg, *oidc_fields)
-        if auth.oidc_only and not self.oidc_enabled:
-            msg = f"{env_var('auth.oidc_only')} requires {names} to be set"
-            raise SettingsConflict(msg, "auth.oidc_only", *oidc_fields)
         return self
 
     @model_validator(mode="after")

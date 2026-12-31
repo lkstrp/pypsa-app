@@ -11,7 +11,6 @@ from pypsa_app.backend.api.deps import get_current_user_optional
 from pypsa_app.backend.auth.password import hash_password
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import (
-    FederatedIdentity,
     LedgerEntry,
     LedgerKind,
     Project,
@@ -39,11 +38,10 @@ def add_user(
     status: UserStatus = UserStatus.ACTIVE,
     email: str | None = None,
     password: str | None = None,
-    identity: tuple[str, str] | None = None,
 ) -> User:
     """A committed user with a unique username, active by default.
 
-    ``password`` is hashed when given. ``identity`` is an ``(issuer, subject)`` pair.
+    ``password`` is hashed when given.
     """
     user = User(
         username=username or f"u-{uuid.uuid4().hex[:8]}",
@@ -53,10 +51,6 @@ def add_user(
         password_hash=hash_password(password) if password is not None else None,
     )
     db.add(user)
-    if identity is not None:
-        db.flush()
-        issuer, subject = identity
-        db.add(FederatedIdentity(user_id=user.id, issuer=issuer, subject=subject))
     db.commit()
     db.refresh(user)
     return user
@@ -109,7 +103,6 @@ def seed_user(
     status: UserStatus = UserStatus.ACTIVE,
     email: str | None = None,
     password: str | None = None,
-    identity: tuple[str, str] | None = None,
 ) -> uuid.UUID:
     """``add_user`` in its own session, for tests that hold none; returns the id."""
     with new_session() as session:
@@ -120,7 +113,6 @@ def seed_user(
             status=status,
             email=email,
             password=password,
-            identity=identity,
         ).id
 
 

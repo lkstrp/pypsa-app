@@ -49,12 +49,6 @@ export interface AuthState {
   setupRequired: boolean
   /** Self-service registration is open, so the login page offers a way to it. */
   registrationEnabled: boolean
-  /** Password sign-in is offered. False on an SSO-only deployment. */
-  passwordLoginEnabled: boolean
-  /** SSO sign-in is offered. */
-  oidcEnabled: boolean
-  /** Login button label for SSO, e.g. "Sign in with Okta". Null when OIDC is off. */
-  oidcProviderName: string | null
   /** The administration surface is meaningful — there are other accounts to manage. */
   canAdminister: boolean
   /** May change the assistant's models: derived from `modelManagement`. */
@@ -79,9 +73,6 @@ export const AuthContext = createContext<AuthState>({
   agent: "unconfigured",
   setupRequired: false,
   registrationEnabled: false,
-  passwordLoginEnabled: true,
-  oidcEnabled: false,
-  oidcProviderName: null,
   canAdminister: false,
   canConfigureModels: false,
   sharing: { instanceVisible: false, memberLookup: false },
