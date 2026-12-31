@@ -6,7 +6,7 @@ import { Route, Routes, useLocation, useNavigate, type NavigateFunction } from "
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { useAuth } from "@/lib/stores/auth"
 import { settingsPath, type SettingsSectionId } from "@/lib/settings-sections"
-import { renderApp, stubFetch, VERSION, type FetchStub } from "@/test/query-harness"
+import { apiRequests, renderApp, stubFetch, VERSION, type FetchStub } from "@/test/query-harness"
 import {
   groupSections,
   SETTINGS_GROUPS,
@@ -272,23 +272,29 @@ describe("SettingsPage account section", () => {
     await setup(SERVER_AUTH)
     const page = await open()
     await userEvent.click(within(page).getByRole("tab", { name: "Account" }))
-    await userEvent.type(within(page).getByLabelText("New password"), "new-password-1")
+    await userEvent.type(within(page).getByLabelText("New password"), "a few plain words")
     const confirm = within(page).getByLabelText("Confirm new password")
     await userEvent.type(confirm, "abc")
     expect(within(page).getByText("Passwords do not match.")).toBeInTheDocument()
     expect(confirm).toHaveAttribute("aria-invalid", "true")
-    expect(confirm.closest("[data-slot=field]")).not.toHaveTextContent("At least 8 characters.")
+    expect(confirm.closest("[data-slot=field]")).not.toHaveTextContent(
+      "At least 15 characters. A few words work well.",
+    )
   })
 
   it("confirms a password change inline, staying on the page, and clears it on the next edit", async () => {
     await setup(SERVER_AUTH)
     http.route("/api/v1/auth/password", () => new Response(null, { status: 204 }))
     const page = await open("account")
-    await userEvent.type(within(page).getByLabelText("Current password"), "old-password")
-    await userEvent.type(within(page).getByLabelText("New password"), "new-password-1")
-    await userEvent.type(within(page).getByLabelText("Confirm new password"), "new-password-1")
+    await userEvent.type(within(page).getByLabelText("Current password"), "12345678")
+    await userEvent.type(within(page).getByLabelText("New password"), "a few plain words")
+    await userEvent.type(within(page).getByLabelText("Confirm new password"), "a few plain words")
     await userEvent.click(within(page).getByRole("button", { name: "Change password" }))
 
+    expect(apiRequests(http).find((r) => r.path === "/api/v1/auth/password")?.body).toEqual({
+      current_password: "12345678",
+      new_password: "a few plain words",
+    })
     expect(await within(page).findByRole("status")).toHaveTextContent("Password changed.")
     expect(location()).toBe("/settings/account")
     await userEvent.type(within(page).getByLabelText("Current password"), "x")
