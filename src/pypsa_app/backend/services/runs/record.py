@@ -508,6 +508,10 @@ def _workdir_relative(paths: Sequence[str] | None) -> list[str]:
     return [p for p in map(_normalize, paths or []) if _in_workdir(p)]
 
 
+def _log_path_in_workdir(path: str | None) -> str | None:
+    return next(iter(_workdir_relative([path] if path else None)), None)
+
+
 def jobs_response(db: Session, run: Run) -> RunJobsResponse:
     """Return the `GET /runs/{run_id}/jobs` payload: rows, per-rule aggregates, DAG."""
     jobs = job_rows(db, run.id)
@@ -519,6 +523,7 @@ def jobs_response(db: Session, run: Run) -> RunJobsResponse:
                     "upstream": sorted({j for j, _ in edges[job.snakemake_job_id]}),
                     "inputs": _workdir_relative(job.inputs),
                     "outputs": _workdir_relative(job.outputs),
+                    "log_path": _log_path_in_workdir(job.log_path),
                     "upstream_edges": [
                         JobEdge(job=j, path=p)
                         for j, p in edges[job.snakemake_job_id]
