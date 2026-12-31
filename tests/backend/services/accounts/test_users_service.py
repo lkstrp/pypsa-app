@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.auth.password import verify_password
+from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import ConflictError, NotFoundError, UnprocessableError
 from pypsa_app.backend.models import (
     AgentMessage,
@@ -37,6 +38,7 @@ from tests.support.agent_monitors import add_session
 from tests.support.documents import compare_body
 from tests.support.mail import outbox
 from tests.support.settings import settings_override
+from tests.support.sign_ins import is_signed_in, sign_in
 from tests.support.users import (
     GOOD_PASSWORD,
     add_alice,
@@ -227,36 +229,47 @@ def test_approving_a_user_queues_a_notice_only_when_it_can_be_sent(
 # --- reset_password -------------------------------------------------------------
 
 
-def test_reset_password_changes_hash_and_revokes_sessions(
-    db: Session, fake_session_store
-) -> None:
+def _failing_commit() -> None:
+    raise OSError("commit failed")
+
+
+def test_reset_password_changes_the_hash_and_ends_every_sign_in(db: Session) -> None:
     admin = admin_user(db)
     user = add_alice(db)
-    old_hash = user.password_hash
-    session_id = fake_session_store.create_session(user.id)
+    secrets = [sign_in(user.id), sign_in(user.id)]
 
     users_service.reset_password(db, user, "brand-new-secret", actor=admin)
 
-    assert user.password_hash != old_hash
     assert verify_password("brand-new-secret", user.password_hash)
-    assert fake_session_store.get_user_id(session_id) is None
+    assert not any(is_signed_in(secret) for secret in secrets)
 
 
-def test_reset_password_commits_despite_a_transient_store_error(
-    db: Session, fake_session_store, monkeypatch: pytest.MonkeyPatch
+def test_reset_password_changes_nothing_when_the_commit_fails(
+    db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     admin = admin_user(db)
     user = add_alice(db)
+    secret = sign_in(user.id)
 
-    def _raise(*args: object, **kwargs: object) -> int:
-        raise OSError
+    with monkeypatch.context() as patched:
+        patched.setattr(db, "commit", _failing_commit)
+        with pytest.raises(OSError, match="commit failed"):
+            users_service.reset_password(db, user, "brand-new-secret", actor=admin)
+    db.rollback()
 
-    monkeypatch.setattr(fake_session_store, "delete_user_sessions", _raise)
+    assert verify_password(GOOD_PASSWORD, user.password_hash)
+    assert is_signed_in(secret)
 
-    users_service.reset_password(db, user, "brand-new-secret", actor=admin)
 
-    db.refresh(user)
-    assert verify_password("brand-new-secret", user.password_hash)
+def test_reset_password_of_a_user_deleted_meanwhile_is_404(db: Session) -> None:
+    admin = admin_user(db)
+    user = add_alice(db)
+    with new_session() as other:
+        other.delete(other.get_one(User, user.id))
+        other.commit()
+
+    with pytest.raises(NotFoundError, match="User not found"):
+        users_service.reset_password(db, user, "brand-new-secret", actor=admin)
 
 
 # --- disable_user / enable_user ----------------------------------------------
@@ -290,17 +303,34 @@ def test_disable_user_self_raises_422(db: Session) -> None:
     assert exc_info.value.detail == "Cannot disable your own account"
 
 
-def test_disable_user_sets_disabled_and_revokes_sessions(
-    db: Session, fake_session_store
-) -> None:
+def test_disable_user_ends_every_sign_in_for_good(db: Session) -> None:
     admin = admin_user(db)
     user = add_alice(db)
-    session_id = fake_session_store.create_session(user.id)
+    secret = sign_in(user.id)
 
     disabled = users_service.disable_user(db, user, actor=admin)
 
     assert disabled.status == UserStatus.DISABLED
-    assert fake_session_store.get_user_id(session_id) is None
+    assert not is_signed_in(secret)
+    users_service.enable_user(db, user, actor=admin)
+    assert not is_signed_in(secret)
+
+
+def test_disable_user_changes_nothing_when_the_commit_fails(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admin = admin_user(db)
+    user = add_alice(db)
+    secret = sign_in(user.id)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(db, "commit", _failing_commit)
+        with pytest.raises(OSError, match="commit failed"):
+            users_service.disable_user(db, user, actor=admin)
+    db.rollback()
+
+    assert user.status == UserStatus.ACTIVE
+    assert is_signed_in(secret)
 
 
 def test_enable_user_on_non_disabled_raises_422(db: Session) -> None:

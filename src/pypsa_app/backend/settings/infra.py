@@ -163,8 +163,8 @@ class InfraSettings(BaseModel):
     redis_url: str | None = Field(
         default=None,
         description=(
-            "Redis connection URL for sessions, caching and rate limits. Server mode "
-            "requires one with a password, `redis://:<password>@<host>:6379/0`."
+            "Redis connection URL for caching, live streams and rate limits. Server "
+            "mode requires one with a password, `redis://:<password>@<host>:6379/0`."
         ),
         json_schema_extra={
             "secret": True,

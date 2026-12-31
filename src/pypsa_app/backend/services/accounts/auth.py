@@ -8,8 +8,13 @@ from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.auth import session as session_module
 from pypsa_app.backend.auth.password import hash_password, verify_password
+from pypsa_app.backend.auth.sign_ins import (
+    end_sign_in,
+    end_user_sign_ins,
+    lock_user,
+    open_sign_in,
+)
 from pypsa_app.backend.database import SweepLock, advisory_xact_lock, begin_write
 from pypsa_app.backend.errors import (
     ConflictError,
@@ -111,6 +116,14 @@ class SignupPasswordMismatchError(UnprocessableError):
 
 
 @dataclass(frozen=True)
+class SignedIn:
+    """A user and the secret of the sign-in just opened for them."""
+
+    user: User
+    secret: str
+
+
+@dataclass(frozen=True)
 class Registration:
     """A newly created user."""
 
@@ -160,6 +173,7 @@ class ResendOutcome:
 # costs the same argon2 work as a wrong password and cannot be timed apart.
 _DUMMY_HASH = hash_password("timing-equalizer")
 _INVALID_CREDENTIALS = "Invalid credentials"
+_WRONG_CURRENT = "Current password is incorrect"
 _SETUP_DONE = "Setup has already been completed"
 
 
@@ -174,8 +188,17 @@ def login_capable_user_exists(db: Session) -> bool:
     )
 
 
-def setup(db: Session, body: SetupRequest) -> User:
-    """Create the first admin while no login-capable user exists. 409 afterwards.
+def _sign_in_written_user(db: Session, user: User) -> str:
+    """Open a sign-in for a user whose row this transaction has just flushed."""
+    secret = open_sign_in(db, user.id, user.password_hash or "")
+    if secret is None:
+        msg = "the user written by this transaction was refused a sign-in"
+        raise RuntimeError(msg)
+    return secret
+
+
+def setup(db: Session, body: SetupRequest) -> SignedIn:
+    """Create the first admin and sign it in. 409 once a login-capable user exists.
 
     A closed setup is answered read-only, without the write lock. Otherwise setup
     ends any read transaction on ``db`` itself, which expires whatever the session
@@ -202,12 +225,15 @@ def setup(db: Session, body: SetupRequest) -> User:
     )
     db.add(user)
     try:
+        db.flush()
+        secret = _sign_in_written_user(db, user)
         db.commit()
     except IntegrityError as e:
         db.rollback()
         raise ConflictError(_SETUP_DONE) from e
     db.refresh(user)
-    return user
+    logger.info("User signed in", extra={"user_id": str(user.id)})
+    return SignedIn(user, secret)
 
 
 def _delete_expired_signups(db: Session) -> None:
@@ -375,7 +401,7 @@ def resend_verification(db: Session, email: str) -> ResendOutcome:
     return ResendOutcome()
 
 
-def login(db: Session, body: LoginRequest, attempts: PasswordAttempts) -> User:
+def login(db: Session, body: LoginRequest, attempts: PasswordAttempts) -> SignedIn:
     """Sign in by username or email.
 
     401 on bad creds, 403 for pending/disabled, 429 after too many wrong passwords.
@@ -390,21 +416,22 @@ def login(db: Session, body: LoginRequest, attempts: PasswordAttempts) -> User:
         # Still verify against a dummy hash, so timing and count match a real miss.
         attempts.verify(subject, body.password, _DUMMY_HASH)
         raise UnauthenticatedError(_INVALID_CREDENTIALS)
-    if not attempts.verify(subject, body.password, user.password_hash):
+    checked_hash = user.password_hash
+    if not attempts.verify(subject, body.password, checked_hash):
         raise UnauthenticatedError(_INVALID_CREDENTIALS)
 
     # Credentials are correct past this point, so account status is disclosed
     # only to whoever actually holds its password.
     require_active(user)
 
-    record_login(db, user)
-    return user
-
-
-def record_login(db: Session, user: User) -> None:
-    """Stamp the user's last login and commit it."""
+    secret = open_sign_in(db, user.id, checked_hash)
+    if secret is None:
+        # A reset or a disabling overtook the check above.
+        raise UnauthenticatedError(_INVALID_CREDENTIALS)
     user.update_last_login()
     db.commit()
+    logger.info("User signed in", extra={"user_id": str(user.id)})
+    return SignedIn(user, secret)
 
 
 def require_active(user: User | None) -> User:
@@ -422,10 +449,11 @@ def require_active(user: User | None) -> User:
     return user
 
 
-def sign_out(session_id: str | None) -> None:
-    """Delete the session from the store. No-op when there is none."""
-    if session_id:
-        session_module.get_session_store().delete_session(session_id)
+def sign_out(db: Session, secret: str | None) -> None:
+    """End the secret's sign-in. No-op when there is none."""
+    if secret:
+        end_sign_in(db, secret)
+        db.commit()
 
 
 def change_password(
@@ -434,27 +462,34 @@ def change_password(
     current_password: str,
     new_password: str,
     *,
-    keep_session_id: str | None,
     attempts: PasswordAttempts,
-) -> None:
-    """Change the user's password, then revoke the user's other sessions.
+) -> str:
+    """Change the user's password, end all their sign-ins and open a new one.
 
-    403 on a wrong current password, 429 after too many of them.
+    Returns the new sign-in's secret. 403 on a wrong current password, 429 after
+    too many of them.
     """
-    if user.password_hash is None or not attempts.verify(
-        account(user.id), current_password, user.password_hash
+    checked_hash = user.password_hash
+    if checked_hash is None or not attempts.verify(
+        account(user.id), current_password, checked_hash
     ):
-        msg = "Current password is incorrect"
-        raise ForbiddenError(msg)
+        raise ForbiddenError(_WRONG_CURRENT)
 
-    user.password_hash = hash_password(new_password)
+    new_hash = hash_password(new_password)
+    locked = lock_user(db, user.id)
+    if (
+        locked is None
+        or locked.status != UserStatus.ACTIVE
+        or locked.password_hash != checked_hash
+    ):
+        # A reset or a disabling overtook the check above.
+        raise ForbiddenError(_WRONG_CURRENT)
+    locked.password_hash = new_hash
+    # Opening the sign-in re-reads the row, which would drop an unflushed hash.
+    db.flush()
+    # Built before the commit, which expires the row.
+    changed = {"user_id": str(locked.id), "ended": end_user_sign_ins(db, locked.id)}
+    secret = _sign_in_written_user(db, locked)
     db.commit()
-
-    # Log every other session for this user out, but keep the one that just
-    # changed the password. A store outage must not undo the committed change.
-    try:
-        session_module.get_session_store().delete_user_sessions(
-            user.id, except_session_id=keep_session_id
-        )
-    except session_module.STORE_TRANSIENT_ERRORS:
-        logger.exception("Could not revoke other sessions after password change")
+    logger.info("Password changed", extra=changed)
+    return secret

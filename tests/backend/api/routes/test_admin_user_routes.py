@@ -9,6 +9,7 @@ from datetime import datetime
 from decimal import Decimal
 
 import pytest
+import redis
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
@@ -30,6 +31,7 @@ from pypsa_app.backend.settings import current
 from tests.support.settings import settings_override
 from tests.support.users import (
     GOOD_PASSWORD,
+    add_admin,
     add_project,
     add_user,
     admin_user,
@@ -43,7 +45,7 @@ def routers() -> tuple[tuple[APIRouter, str], ...]:
 
 
 @pytest.fixture
-def auth_app(app: FastAPI, fake_session_store) -> FastAPI:
+def auth_app(app: FastAPI) -> FastAPI:
     """Admin router plus the real auth router, so password changes can be
     proven by an actual login rather than by peeking at the stored hash.
     """
@@ -171,7 +173,6 @@ def test_admin_user_routes_refuse_an_invalid_body(app: FastAPI, db: Session) -> 
     assert accepted == []
 
 
-@pytest.mark.usefixtures("fake_session_store")
 def test_admin_sets_any_password_of_15_characters(app: FastAPI, db: Session) -> None:
     client = TestClient(app)
     password = "x" * 15
@@ -270,6 +271,47 @@ class TestLoginFlows:
 
         assert old.status_code == 401
         assert new.status_code == 200
+
+    def test_only_the_password_decides_who_stays_signed_in(
+        self, app: FastAPI, db: Session, redis_client: redis.Redis, redis_url: str
+    ) -> None:
+        """A password change, a cache clear and a reset, each over real cookies."""
+        settings_override(infra={"redis_url": redis_url})
+        app.dependency_overrides.clear()
+        app.include_router(auth_router, prefix="/api/v1/auth")
+        add_admin(db, "root")
+        add_user(db, username="alice", password=GOOD_PASSWORD)
+        a, b, stolen, admin = (TestClient(app) for _ in range(4))
+
+        def _login(client: TestClient, name: str) -> None:
+            body = {"identifier": name, "password": GOOD_PASSWORD}
+            assert client.post("/api/v1/auth/login", json=body).status_code == 200
+
+        def _me(client: TestClient) -> int:
+            return client.get("/api/v1/auth/me").status_code
+
+        for client, name in ((a, "alice"), (b, "alice"), (admin, "root")):
+            _login(client, name)
+        stolen.cookies.update(a.cookies)
+        assert [_me(c) for c in (a, b, stolen)] == [200, 200, 200]
+
+        changed = a.put(
+            "/api/v1/auth/password",
+            json={"current_password": GOOD_PASSWORD, "new_password": "brand-new-one-1"},
+        )
+        assert changed.status_code == 204
+        assert [_me(c) for c in (a, b, stolen)] == [200, 401, 401]
+
+        redis_client.set("cached", "1")
+        assert admin.delete("/admin/cache/redis").json()["deleted_keys"] == 1
+        assert [_me(c) for c in (a, admin)] == [200, 200]
+
+        alice = a.get("/api/v1/auth/me").json()["id"]
+        reset = admin.post(
+            f"/admin/users/{alice}/reset-password", json={"password": GOOD_PASSWORD}
+        )
+        assert reset.status_code == 204
+        assert [_me(c) for c in (a, admin)] == [401, 200]
 
     def test_a_disabled_user_cannot_sign_in_until_enabled(
         self, auth_app: FastAPI

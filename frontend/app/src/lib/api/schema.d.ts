@@ -707,7 +707,7 @@ export interface paths {
         put?: never;
         /**
          * Logout
-         * @description Delete the session and clear the cookie. 204 either way.
+         * @description End the sign-in and clear the cookie. 204 either way.
          */
         post: operations["logout_api_v1_auth_logout_post"];
         delete?: never;
@@ -746,9 +746,10 @@ export interface paths {
         get?: never;
         /**
          * Change Password
-         * @description Change the signed-in user's password.
+         * @description Change the signed-in user's password and end every other sign-in.
          *
-         *     403 on a wrong current password, 429 after too many of them.
+         *     The caller's browser gets a new cookie, its old one stops working. 403 on a
+         *     wrong current password, 429 after too many of them.
          */
         put: operations["change_password_api_v1_auth_password_put"];
         post?: never;

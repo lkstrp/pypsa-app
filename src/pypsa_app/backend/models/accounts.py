@@ -1,11 +1,13 @@
 """Users, their roles and the account records around them."""
 
 import enum
+import uuid
 from datetime import datetime
 
 from sqlalchemy import (
     TIMESTAMP,
     ColumnElement,
+    ForeignKey,
     Index,
     String,
 )
@@ -92,6 +94,21 @@ def username_matches(name: str) -> ColumnElement[bool]:
     SQLite's `lower()` folds ASCII only, so non-ASCII case variants differ there.
     """
     return func.lower(User.username) == func.lower(name)
+
+
+class SignIn(Base):
+    """One signed-in browser. Its cookie holds the secret, the row only the hash."""
+
+    __tablename__ = "sign_ins"
+
+    # sha256 hex of the cookie's secret.
+    secret_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    # Both from the database clock, `db_now`.
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP)
+    last_used_at: Mapped[datetime] = mapped_column(TIMESTAMP)
 
 
 class PendingSignup(Base):

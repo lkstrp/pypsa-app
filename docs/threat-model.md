@@ -26,9 +26,13 @@ confines the record paths, and the mount table checks all three on the finished 
 
 The exec host's network holds only the api and worker besides it. Postgres and Redis sit on
 an internal `data` network that only the api and worker join, so code that escapes a VM onto the exec
-host reaches neither. Redis holds the login sessions and requires a password (`REDIS_PASSWORD`),
-which the exec host is not given. `make check-compose` enforces the credentials, both networks and
+host reaches neither. Redis holds the rate limits, live streams and caches and requires a
+password (`REDIS_PASSWORD`), which the exec host is not given. `make check-compose` enforces the credentials, both networks and
 the password on the compose stacks.
+
+Sign-ins are rows in PostgreSQL. A row holds the SHA-256 hash of the cookie's secret, never the
+secret, so a copy of the database holds no usable sign-in. Restarting Redis or clearing the cache
+signs nobody out.
 
 `unsafe-process` is the documented fallback: tool calls run as plain subprocesses
 with no boundary: users and the assistant can read and change every project's files.

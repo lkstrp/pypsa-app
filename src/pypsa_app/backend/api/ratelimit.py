@@ -133,7 +133,7 @@ async def _enforce(
 
     The tier name is an extra counter identifier, so two tiers configured with
     an identical limit string never share a bucket. Storage failure is a 503,
-    fail closed like the session store on a Redis outage.
+    fail closed on a Redis outage.
     """
     limiter: RateLimiter | None = getattr(request.app.state, "rate_limiter", None)
     if limiter is None:

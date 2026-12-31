@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: 0143
+Revision ID: 0144
 Revises:
-Create Date: 2026-12-31 15:47:35.754472
+Create Date: 2026-12-31 16:44:52.063010
 
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "0143"
+revision: str = "0144"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -427,6 +427,20 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("project_id", "user_id"),
     )
+    op.create_table(
+        "sign_ins",
+        sa.Column("secret_hash", sa.String(length=64), nullable=False),
+        sa.Column("user_id", sa.Uuid(), nullable=False),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=False),
+        sa.Column("last_used_at", sa.TIMESTAMP(), nullable=False),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("secret_hash"),
+    )
+    with op.batch_alter_table("sign_ins", schema=None) as batch_op:
+        batch_op.create_index(
+            batch_op.f("ix_sign_ins_user_id"), ["user_id"], unique=False
+        )
+
     op.create_table(
         "wallets",
         sa.Column("id", sa.Uuid(), nullable=False),

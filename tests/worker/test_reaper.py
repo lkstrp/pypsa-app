@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 
 import pypsa_app.backend.settings as settings_module
+from pypsa_app.backend.auth.sign_ins import open_sign_in
 from pypsa_app.backend.database import (
     SweepLock,
     db_now,
@@ -29,12 +30,13 @@ from pypsa_app.backend.models import (
     Job,
     MessageStatus,
     Project,
+    SignIn,
 )
 from pypsa_app.backend.services.assistant.status import TURN_BACKSTOP_SLACK
 from pypsa_app.worker import reaper
 from tests.support.agent_monitors import add_session
 from tests.support.statements import database_clock_ahead
-from tests.support.users import add_project, add_user
+from tests.support.users import GOOD_PASSWORD, add_project, add_user
 from tests.support.worker import IdleWorker
 
 if TYPE_CHECKING:
@@ -267,6 +269,30 @@ def test_deletes_stale_instances_and_keeps_live_ones_and_its_own(
     assert engine_db.get(Instance, stale) is None
     assert engine_db.get(Instance, live) is not None
     assert engine_db.get(Instance, me) is not None
+
+
+def test_deletes_sign_ins_past_either_limit_and_keeps_the_rest(
+    engine_db: Session,
+) -> None:
+    user = add_user(engine_db, password=GOOD_PASSWORD)
+    ages = {"unused": (8, 8), "old": (30, 0), "live": (29, 6)}
+    hashes: dict[str, str] = {}
+    for name, (created, used) in ages.items():
+        assert open_sign_in(engine_db, user.id, user.password_hash)
+        row = engine_db.scalars(
+            select(SignIn).where(SignIn.secret_hash.not_in(hashes.values()))
+        ).one()
+        hashes[name] = row.secret_hash
+        row.created_at = db_now(-timedelta(days=created))
+        row.last_used_at = db_now(-timedelta(days=used))
+        engine_db.flush()
+    engine_db.commit()
+
+    result = reaper.reap()
+
+    assert result.sign_ins == result.total == 2
+    engine_db.expire_all()
+    assert engine_db.scalars(select(SignIn.secret_hash)).all() == [hashes["live"]]
 
 
 class TestBootInLocalMode:

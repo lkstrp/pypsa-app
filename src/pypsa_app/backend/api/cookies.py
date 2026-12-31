@@ -1,11 +1,9 @@
 """The session cookie, the HTTP face of identity."""
 
 from urllib.parse import urlparse
-from uuid import UUID
 
 from fastapi import Request, Response
 
-from pypsa_app.backend.auth.session import get_session_store
 from pypsa_app.backend.settings import SESSION_COOKIE_NAME, settings
 
 
@@ -27,17 +25,16 @@ def session_cookie_name() -> str:
     return SESSION_COOKIE_NAME
 
 
-def request_session_id(request: Request) -> str | None:
-    """Return the session id the request's cookie carries, if any."""
+def request_sign_in_secret(request: Request) -> str | None:
+    """Return the sign-in secret the request's cookie carries, if any."""
     return request.cookies.get(session_cookie_name())
 
 
-def attach_session_cookie[R: Response](response: R, user_id: UUID) -> R:
-    """Set the session cookie, with no Max-Age so the Redis TTL is the sole expiry."""
-    session_id = get_session_store().create_session(user_id)
+def attach_session_cookie[R: Response](response: R, secret: str) -> R:
+    """Set the session cookie, with no Max-Age so the sign-in row is the sole expiry."""
     response.set_cookie(
         key=session_cookie_name(),
-        value=session_id,
+        value=secret,
         httponly=True,
         secure=cookie_secure(settings.app.base_url),
         samesite="lax",

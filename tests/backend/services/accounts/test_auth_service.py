@@ -5,14 +5,18 @@ session (no routers). The HTTP behavior these functions drive is covered
 end-to-end by tests/backend/api/routes/test_auth_routes.py.
 """
 
+import logging
 import uuid
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.auth.password import verify_password
+from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import (
     ConflictError,
     ErrorCode,
@@ -28,6 +32,7 @@ from pypsa_app.backend.models import (
     Project,
     ProjectMember,
     ProjectRole,
+    SignIn,
     User,
     UserRole,
     UserStatus,
@@ -36,12 +41,71 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.schemas.auth import LoginRequest, RegisterRequest, SetupRequest
 from pypsa_app.backend.services.accounts import auth as auth_service
+from pypsa_app.backend.services.accounts import users as users_service
 from pypsa_app.backend.services.accounts.password_attempts import PasswordAttempts
 from tests.support.mail import FakeSmtp, outbox
 from tests.support.settings import settings_override
-from tests.support.users import GOOD_PASSWORD, add_admin, add_user
+from tests.support.sign_ins import is_signed_in, sign_in
+from tests.support.users import GOOD_PASSWORD, add_admin, add_alice, add_user
+from tests.support.waiting import wait_for
 
 _UNCOUNTED = PasswordAttempts(None)
+_ALICE = LoginRequest(identifier="alice", password=GOOD_PASSWORD)
+_RESET_PASSWORD = "set-by-the-admin"
+
+
+class _Overtaken(PasswordAttempts):
+    """Runs ``act`` between the password check and whatever follows it."""
+
+    def __init__(self, act: Callable[[], None]) -> None:
+        super().__init__(None)
+        self._act = act
+
+    def verify(self, subject: str, password: str, password_hash: str) -> bool:
+        matches = super().verify(subject, password, password_hash)
+        self._act()
+        return matches
+
+
+def _admin_resets(user: User) -> Callable[[], None]:
+    """An admin's reset of ``user`` in a session of its own."""
+    user_id = user.id
+
+    def _act() -> None:
+        with new_session() as other:
+            users_service.reset_password(
+                other,
+                other.get_one(User, user_id),
+                _RESET_PASSWORD,
+                actor=other.scalar(select(User).where(User.username == "system")),
+            )
+
+    return _act
+
+
+def _admin_disables(user: User) -> Callable[[], None]:
+    """An admin's disabling of ``user`` in a session of its own."""
+    user_id = user.id
+
+    def _act() -> None:
+        with new_session() as other:
+            users_service.disable_user(
+                other,
+                other.get_one(User, user_id),
+                actor=other.scalar(select(User).where(User.username == "system")),
+            )
+
+    return _act
+
+
+def _sign_in_count(db: Session) -> int:
+    return db.scalar(select(func.count()).select_from(SignIn))
+
+
+def _logged(caplog: pytest.LogCaptureFixture) -> logging.LogRecord:
+    """The one record the auth service logged."""
+    (record,) = [r for r in caplog.records if r.name == auth_service.__name__]
+    return record
 
 
 def _owned_project(db: Session, user: User) -> Project | None:
@@ -60,11 +124,13 @@ def _owned_project(db: Session, user: User) -> Project | None:
 
 
 def test_setup_creates_an_admin_with_a_hash_and_no_project(db: Session) -> None:
-    user = auth_service.setup(
+    signed_in = auth_service.setup(
         db,
         SetupRequest(username="root", email="root@example.com", password=GOOD_PASSWORD),
     )
 
+    user = signed_in.user
+    assert is_signed_in(signed_in.secret)
     assert user.role == UserRole.ADMIN
     assert user.status == UserStatus.ACTIVE
     assert user.password_hash is not None
@@ -573,6 +639,71 @@ def test_login_inactive_account_is_403_only_with_the_correct_password(
     assert wrong_exc.value.status_code == 401
 
 
+def test_login_opens_a_sign_in_and_stamps_the_last_login(db: Session) -> None:
+    alice = add_alice(db)
+
+    signed_in = auth_service.login(db, _ALICE, _UNCOUNTED)
+
+    assert signed_in.user.id == alice.id
+    assert is_signed_in(signed_in.secret)
+    db.refresh(alice)
+    assert alice.last_login is not None
+
+
+@pytest.mark.parametrize("overtake", [_admin_resets, _admin_disables])
+def test_a_login_overtaken_after_its_check_gets_no_sign_in(
+    db: Session, overtake: Callable[[User], Callable[[], None]]
+) -> None:
+    alice = add_alice(db)
+
+    with pytest.raises(UnauthenticatedError, match="Invalid credentials"):
+        auth_service.login(db, _ALICE, _Overtaken(overtake(alice)))
+
+    db.rollback()
+    assert _sign_in_count(db) == 0
+
+
+def test_a_login_waits_for_a_running_reset_and_gets_no_sign_in(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if db.get_bind().dialect.name != "postgresql":
+        pytest.skip("SQLite has no row locks")
+    alice = add_alice(db)
+    admin = db.scalar(select(User).where(User.username == "system"))
+    commit = db.commit
+
+    def _login() -> None:
+        with new_session() as other:
+            auth_service.login(other, _ALICE, _UNCOUNTED)
+
+    def _blocked() -> bool | None:
+        with new_session() as other:
+            waiting = other.scalar(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                )
+            )
+        return waiting == 1 or None
+
+    with ThreadPoolExecutor(1) as pool:
+        logins = []
+
+        def _commit_once_a_login_waits() -> None:
+            logins.append(pool.submit(_login))
+            wait_for(_blocked, timeout=30, interval=0.01, message="login never waited")
+            assert not logins[0].done()
+            commit()
+
+        monkeypatch.setattr(db, "commit", _commit_once_a_login_waits)
+        users_service.reset_password(db, alice, _RESET_PASSWORD, actor=admin)
+
+        with pytest.raises(UnauthenticatedError, match="Invalid credentials"):
+            logins[0].result(timeout=30)
+
+    assert _sign_in_count(db) == 0
+
+
 # --- change_password ---------------------------------------------------------
 
 
@@ -590,7 +721,6 @@ def test_change_password_wrong_current_raises_403_and_keeps_hash(
             user,
             "wrong",
             "brand-new-secret",
-            keep_session_id=None,
             attempts=_UNCOUNTED,
         )
 
@@ -598,67 +728,108 @@ def test_change_password_wrong_current_raises_403_and_keeps_hash(
     assert user.password_hash == old_hash
 
 
-def test_change_password_revokes_every_session_except_kept(
-    db: Session, fake_session_store
-) -> None:
-    user = add_user(
-        db, username="alice", email="alice@example.com", password=GOOD_PASSWORD
+def test_change_password_ends_every_sign_in_and_opens_a_new_one(db: Session) -> None:
+    alice = add_alice(db)
+    old = [sign_in(alice.id), sign_in(alice.id)]
+
+    secret = auth_service.change_password(
+        db, alice, GOOD_PASSWORD, "brand-new-secret", attempts=_UNCOUNTED
     )
-    other_session = fake_session_store.create_session(user.id)
-    kept_session = fake_session_store.create_session(user.id)
+
+    assert not any(is_signed_in(s) for s in old)
+    assert is_signed_in(secret)
+    db.refresh(alice)
+    assert verify_password("brand-new-secret", alice.password_hash)
+
+
+def test_setup_and_login_log_who_signed_in(
+    db: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger=auth_service.__name__)
+    root = SetupRequest(
+        username="root", email="root@example.com", password=GOOD_PASSWORD
+    )
+    user_id = str(auth_service.setup(db, root).user.id)
+    record = _logged(caplog)
+    assert (record.message, record.user_id) == ("User signed in", user_id)
+
+    caplog.clear()
+    auth_service.login(
+        db, LoginRequest(identifier="root", password=GOOD_PASSWORD), _UNCOUNTED
+    )
+    record = _logged(caplog)
+    assert (record.message, record.user_id) == ("User signed in", user_id)
+
+
+def test_change_password_logs_whose_sign_ins_ended(
+    db: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    alice = add_alice(db)
+    user_id = str(alice.id)
+    sign_in(alice.id)
+    sign_in(alice.id)
+    caplog.set_level(logging.INFO, logger=auth_service.__name__)
 
     auth_service.change_password(
-        db,
-        user,
-        GOOD_PASSWORD,
-        "brand-new-secret",
-        keep_session_id=kept_session,
-        attempts=_UNCOUNTED,
+        db, alice, GOOD_PASSWORD, "brand-new-secret", attempts=_UNCOUNTED
     )
 
-    assert fake_session_store.get_user_id(other_session) is None
-    assert fake_session_store.get_user_id(kept_session) == user.id
+    record = _logged(caplog)
+    assert record.message == "Password changed"
+    assert (record.user_id, record.ended) == (user_id, 2)
 
 
-def test_change_password_commits_despite_a_transient_store_error(
-    db: Session, fake_session_store, monkeypatch: pytest.MonkeyPatch
+def test_change_password_changes_nothing_when_the_commit_fails(
+    db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    user = add_user(
-        db, username="alice", email="alice@example.com", password=GOOD_PASSWORD
-    )
+    alice = add_alice(db)
+    secret = sign_in(alice.id)
 
-    def _raise(*args: object, **kwargs: object) -> int:
-        raise OSError
+    def _fail() -> None:
+        raise OSError("commit failed")
 
-    monkeypatch.setattr(fake_session_store, "delete_user_sessions", _raise)
+    with monkeypatch.context() as patched:
+        patched.setattr(db, "commit", _fail)
+        with pytest.raises(OSError, match="commit failed"):
+            auth_service.change_password(
+                db, alice, GOOD_PASSWORD, "brand-new-secret", attempts=_UNCOUNTED
+            )
+    db.rollback()
 
-    auth_service.change_password(
-        db,
-        user,
-        GOOD_PASSWORD,
-        "brand-new-secret",
-        keep_session_id=None,
-        attempts=_UNCOUNTED,
-    )
+    assert verify_password(GOOD_PASSWORD, alice.password_hash)
+    assert is_signed_in(secret)
+    assert _sign_in_count(db) == 1
 
-    db.refresh(user)
-    assert verify_password("brand-new-secret", user.password_hash)
+
+def test_a_password_change_overtaken_by_a_reset_keeps_the_reset_password(
+    db: Session,
+) -> None:
+    alice = add_alice(db)
+
+    with pytest.raises(ForbiddenError, match="Current password is incorrect"):
+        auth_service.change_password(
+            db,
+            alice,
+            GOOD_PASSWORD,
+            "brand-new-secret",
+            attempts=_Overtaken(_admin_resets(alice)),
+        )
+
+    db.rollback()
+    assert verify_password(_RESET_PASSWORD, alice.password_hash)
+    assert _sign_in_count(db) == 0
 
 
 # --- sign_out -----------------------------------------------------------------
 
 
-def test_sign_out_with_no_session_is_a_noop(fake_session_store) -> None:
-    session_id = fake_session_store.create_session(uuid.uuid4())
+def test_sign_out_ends_the_given_sign_in_only(db: Session) -> None:
+    alice = add_alice(db)
+    mine, other = sign_in(alice.id), sign_in(alice.id)
 
-    auth_service.sign_out(None)
+    auth_service.sign_out(db, None)
+    assert is_signed_in(mine)
+    auth_service.sign_out(db, mine)
 
-    assert fake_session_store.get_user_id(session_id) is not None
-
-
-def test_sign_out_removes_the_session(fake_session_store) -> None:
-    session_id = fake_session_store.create_session(uuid.uuid4())
-
-    auth_service.sign_out(session_id)
-
-    assert fake_session_store.get_user_id(session_id) is None
+    assert not is_signed_in(mine)
+    assert is_signed_in(other)

@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.api.cookies import (
     attach_session_cookie,
     clear_session_cookie,
-    request_session_id,
+    request_sign_in_secret,
 )
 from pypsa_app.backend.api.deps import get_current_user_optional, get_db
 from pypsa_app.backend.api.ratelimit import password_attempts, rate_limit_login
@@ -37,11 +37,6 @@ from pypsa_app.backend.services.accounts.users import user_response
 router = APIRouter()
 
 
-def _sign_in(response: Response, user: User) -> None:
-    """Open a session for the user and set the cookie on the response."""
-    attach_session_cookie(response, user.id)
-
-
 @router.post(
     "/setup",
     status_code=201,
@@ -57,9 +52,9 @@ def setup(
     The password-less system row from local mode does not count, so a reused
     database still reaches setup.
     """
-    user = auth_service.setup(db, body)
-    _sign_in(response, user)
-    return user_response(user)
+    signed_in = auth_service.setup(db, body)
+    attach_session_cookie(response, signed_in.secret)
+    return user_response(signed_in.user)
 
 
 @router.post(
@@ -117,15 +112,15 @@ def login(
 
     401 on bad creds, 403 for a pending user, 429 after too many wrong passwords.
     """
-    user = auth_service.login(db, body, attempts)
-    _sign_in(response, user)
-    return user_response(user)
+    signed_in = auth_service.login(db, body, attempts)
+    attach_session_cookie(response, signed_in.secret)
+    return user_response(signed_in.user)
 
 
 @router.post("/logout", status_code=204)
-def logout(request: Request) -> Response:
-    """Delete the session and clear the cookie. 204 either way."""
-    auth_service.sign_out(request_session_id(request))
+def logout(request: Request, db: Annotated[Session, Depends(get_db)]) -> Response:
+    """End the sign-in and clear the cookie. 204 either way."""
+    auth_service.sign_out(db, request_sign_in_secret(request))
 
     response = Response(status_code=204)
     clear_session_cookie(response)
@@ -142,25 +137,24 @@ def me(
 
 @router.put("/password", status_code=204)
 def change_password(
-    request: Request,
     body: PasswordChangeRequest,
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User | None, Depends(get_current_user_optional)],
     attempts: Annotated[PasswordAttempts, Depends(password_attempts)],
 ) -> Response:
-    """Change the signed-in user's password.
+    """Change the signed-in user's password and end every other sign-in.
 
-    403 on a wrong current password, 429 after too many of them.
+    The caller's browser gets a new cookie, its old one stops working. 403 on a
+    wrong current password, 429 after too many of them.
     """
     signed_in = auth_service.require_active(user)
 
-    auth_service.change_password(
+    secret = auth_service.change_password(
         db,
         signed_in,
         body.current_password,
         body.new_password,
-        keep_session_id=request_session_id(request),
         attempts=attempts,
     )
 
-    return Response(status_code=204)
+    return attach_session_cookie(Response(status_code=204), secret)

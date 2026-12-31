@@ -1,8 +1,7 @@
 """The public auth API: setup, register, login, logout, me, password change.
 
 Exercised end-to-end through a TestClient so the session cookie set on one
-response actually authenticates the next request, using the in-memory
-fake_session_store standing in for Redis.
+response actually authenticates the next request.
 """
 
 import threading
@@ -35,16 +34,14 @@ from pypsa_app.backend.settings import SESSION_COOKIE_NAME
 from tests.support.mail import FakeSmtp
 from tests.support.schema import install_schema
 from tests.support.settings import merged, settings_override
+from tests.support.sign_ins import is_signed_in, sign_in
 from tests.support.users import GOOD_PASSWORD, seed_user
 
 _LOGIN = {"identifier": "alice", "password": GOOD_PASSWORD}
 
 
 @pytest.fixture
-def build_app(
-    tmp_path,
-    fake_session_store,
-) -> Callable[..., FastAPI]:
+def build_app(tmp_path) -> Callable[..., FastAPI]:
     """Build a FastAPI app on an isolated sqlite DB with the real auth flow.
 
     Unlike the `app` world it neither seeds a user nor overrides identity, so the
@@ -650,31 +647,35 @@ def test_get_logout_is_405(build_app: Callable[..., FastAPI]) -> None:
 
 
 def test_logout_ends_the_session_and_clears_the_cookie(
-    build_app: Callable[..., FastAPI], fake_session_store
+    build_app: Callable[..., FastAPI],
 ) -> None:
     app = build_app()
     seed_user(username="alice", email="alice@example.com", password=GOOD_PASSWORD)
 
     with TestClient(app) as client:
         assert client.post("/auth/login", json=_LOGIN).status_code == 200
-        session_id = client.cookies[SESSION_COOKIE_NAME]
+        secret = client.cookies[SESSION_COOKIE_NAME]
 
         assert client.post("/auth/logout").status_code == 204
-        assert fake_session_store.get_user_id(session_id) is None
+        assert not is_signed_in(secret)
         assert SESSION_COOKIE_NAME not in client.cookies
         assert client.get("/auth/me").status_code == 401
 
 
 def test_an_https_deployment_ignores_the_unprefixed_session_cookie(
-    build_app: Callable[..., FastAPI], fake_session_store
+    build_app: Callable[..., FastAPI],
 ) -> None:
     """A sibling subdomain can plant `pypsa_session`, but no `__Host-` cookie."""
     base_url = "https://testserver"
     app = build_app(app={"base_url": base_url})
-    victim = seed_user(username="victim", email="victim@example.com")
-    attacker = seed_user(username="attacker", email="attacker@example.com")
-    own = fake_session_store.create_session(victim)
-    planted = fake_session_store.create_session(attacker)
+    victim = seed_user(
+        username="victim", email="victim@example.com", password=GOOD_PASSWORD
+    )
+    attacker = seed_user(
+        username="attacker", email="attacker@example.com", password=GOOD_PASSWORD
+    )
+    own = sign_in(victim)
+    planted = sign_in(attacker)
     client = TestClient(app, base_url=base_url)
 
     alone = client.get("/auth/me", headers={"Cookie": f"pypsa_session={planted}"})
@@ -683,6 +684,7 @@ def test_an_https_deployment_ignores_the_unprefixed_session_cookie(
         headers={"Cookie": f"__Host-pypsa_session={own}; pypsa_session={planted}"},
     )
 
+    assert is_signed_in(planted)
     assert alone.status_code == 401
     assert both.json()["username"] == "victim"
 
@@ -744,33 +746,36 @@ def test_a_bearer_header_does_not_displace_the_session_cookie(
 # --- password change --------------------------------------------------------
 
 
-def test_password_change_keeps_this_session_and_ends_the_old_password(
+def test_password_change_renews_this_cookie_and_ends_every_other_sign_in(
     build_app: Callable[..., FastAPI],
-    fake_session_store,
 ) -> None:
-    """The caller's own session survives, every other session for them stops."""
+    """The caller goes on with a new cookie, a copy of the old one is dead."""
     app = build_app()
     user_id = seed_user(
         username="alice", email="alice@example.com", password=GOOD_PASSWORD
     )
-    other_session = fake_session_store.create_session(user_id)
+    other = sign_in(user_id)
     new_password = "brand-new-secret"
 
     with TestClient(app) as client:
         client.post("/auth/login", json=_LOGIN)
+        old_secret = client.cookies[SESSION_COOKIE_NAME]
         wrong = client.put(
             "/auth/password",
             json={"current_password": "wrong", "new_password": new_password},
         )
         assert wrong.status_code == 403
-        assert fake_session_store.get_user_id(other_session) == user_id
+        assert is_signed_in(other)
         changed = client.put(
             "/auth/password",
             json={"current_password": GOOD_PASSWORD, "new_password": new_password},
         )
         assert changed.status_code == 204
         assert client.get("/auth/me").status_code == 200
-        assert fake_session_store.get_user_id(other_session) is None
+        assert not is_signed_in(other)
+        assert client.cookies[SESSION_COOKIE_NAME] != old_secret
+        stolen = TestClient(app, cookies={SESSION_COOKIE_NAME: old_secret})
+        assert stolen.get("/auth/me").status_code == 401
 
         client.post("/auth/logout")
         old = client.post("/auth/login", json=_LOGIN)

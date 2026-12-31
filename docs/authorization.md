@@ -21,15 +21,23 @@ carries the `admin` role, it just cannot sign in:
 |--------|---------|------------|
 | `pending` | registered but not yet usable | self-registration, when `PYPSA_APP_AUTH_REGISTRATION_APPROVAL` is on |
 | `active` | can sign in and act | setup, admin-created users, self-registration with approval off, `POST /api/v1/admin/users/{user_id}/approve`, `POST /api/v1/admin/users/{user_id}/enable` |
-| `disabled` | blocked from signing in, sessions revoked | `POST /api/v1/admin/users/{user_id}/disable` (also serves as "reject" for a pending account) |
+| `disabled` | blocked from signing in, sign-ins ended | `POST /api/v1/admin/users/{user_id}/disable` (also serves as "reject" for a pending account) |
 
 Transitions: `pending -> active` (`POST /api/v1/admin/users/{user_id}/approve`, 400 unless currently pending) and
 `disabled -> active` (`POST /api/v1/admin/users/{user_id}/enable`, 400 unless currently disabled) both leave role
 untouched. `POST /api/v1/admin/users/{user_id}/disable` refuses to disable the last remaining admin or the caller's
-own account, and revokes every session for the target through the session store.
+own account, and ends every sign-in of the target in the same transaction.
 The gate every route sits behind 401s an
 anonymous caller and 403s a pending or disabled one before any project role is even
 considered.
+
+### Sign-ins
+
+A sign-in ends after `PYPSA_APP_AUTH_SESSION_TTL` without use (7 days by default) and 30 days
+after signing in in any case. Changing the password, an admin's reset and disabling the account
+end the user's sign-ins in the same transaction, so either both happen or neither. A password
+change ends the one that made it too and gives that browser a new one. A login that checked the
+old password while a reset ran is refused.
 
 ### Usernames
 
@@ -50,7 +58,7 @@ waiting time and is the same for a name nobody has. A right password neither cou
 resets the count. A username and its email address count separately. This comes on top of
 the limit per internet address.
 
-Sessions stay signed in while a name is refused. The form for a new password counts wrong
+Open sign-ins stay valid while a name is refused. The form for a new password counts wrong
 tries of the current one separately, so an attack on the login does not block it.
 `PYPSA_APP_INFRA_RATELIMIT_ENABLED` turns both counts off together with the other limits.
 
