@@ -38,6 +38,15 @@ describe("DeleteRunConfirm", () => {
     return { onOpenChange }
   }
 
+  it("says what goes and what stays", () => {
+    renderDelete()
+
+    expect(screen.getByRole("alertdialog")).toHaveTextContent(
+      "The record, log and comparison board of “pypsa-eur” are removed permanently. " +
+        "The files the run wrote into the project stay.",
+    )
+  })
+
   it("stays open until the delete lands", async () => {
     const { finish } = stallDelete()
     const { onOpenChange } = renderDelete()

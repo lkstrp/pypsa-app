@@ -6,7 +6,7 @@ import { renderAppHook, stubFetch, type FetchStub } from "@/test/query-harness"
 import { useSubmit } from "./use-submit"
 
 const PATH = "/api/v1/auth/register"
-const VARS = { username: "ada", email: "ada@example.org", password: "hunter22" }
+const VARS = { username: "ada", email: "ada@example.org", password: "a few plain words" }
 
 let http: FetchStub
 

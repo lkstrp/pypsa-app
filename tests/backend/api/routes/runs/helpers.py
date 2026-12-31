@@ -22,7 +22,7 @@ def backend(db: Session) -> ComputeBackendRow:
     existing = db.scalar(select(ComputeBackendRow))
     if existing:
         return existing
-    b = ComputeBackendRow(name="local", type="slurm-ssh")
+    b = ComputeBackendRow(name="local", type="slurm-ssh", restricted=False)
     db.add(b)
     db.commit()
     return b
@@ -53,6 +53,7 @@ def _add_hpc_backend(db: Session) -> ComputeBackendRow:
         name=f"hpc-{uuid.uuid4().hex[:6]}",
         type="slurm-ssh",
         is_active=True,
+        restricted=False,
     )
     db.add(b)
     db.commit()
@@ -74,7 +75,7 @@ def add_pinned_project(db: Session, owner: User, workflow_url: str) -> Project:
 
 
 def add_local_backend(app: FastAPI, db: Session) -> ComputeBackendRow:
-    b = ComputeBackendRow(name="local", type="local", is_active=True)
+    b = ComputeBackendRow(name="local", type="local", is_active=True, restricted=False)
     db.add(b)
     db.commit()
     return b

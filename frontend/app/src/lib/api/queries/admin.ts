@@ -53,8 +53,11 @@ export const adminRunsQuery = (params: RunListParams) =>
       ),
   })
 
-/** Every user, name-sorted: what pickers and the allowlist dialog read. */
-const USER_LOOKUP: UserListParams = {
+/**
+ * The first page of users, name-sorted, for the backend access dialog. An instance can
+ * have more than one page, so reach the others with `filter_q`.
+ */
+export const USER_LOOKUP: UserListParams = {
   limit: 200,
   sort_by: "username",
   sort_dir: "asc",
@@ -116,25 +119,27 @@ export function useAdminUsage(month: string | null, opts?: ReadOptions) {
   return useQuery({ ...adminUsageQuery(month), ...opts })
 }
 
-/** Replace a backend's whole allowlist atomically. */
+/** Replace a backend's restriction and its whole allowlist atomically. */
 export function useSetBackendAllowlist() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async ({
       backendId,
+      restricted,
       userIds,
     }: {
       backendId: string
+      restricted: boolean
       userIds: string[]
     }): Promise<BackendResponse> =>
       unwrap(
         await api.PUT("/api/v1/admin/backends/{backend_id}/allowlist", {
           params: { path: { backend_id: backendId } },
-          body: { user_ids: userIds },
+          body: { restricted, user_ids: userIds },
         }),
       ),
     onSuccess: () => {
-      toast.success("Allowlist updated")
+      toast.success("Backend access updated")
       qc.invalidateQueries({ queryKey: adminKeys.backends() })
     },
     onError: showApiError,

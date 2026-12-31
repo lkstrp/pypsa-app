@@ -43,7 +43,6 @@ EXPECTED_SERVER_ONLY = {
     "networks.max_upload_size_mb",
     "networks.import_timeout",
     "runs.sync_interval",
-    "runs.max_queue_age",
     "runs.exec_runtime",
     "runs.local_enabled",
     "runs.exec_host_url",
@@ -203,9 +202,8 @@ def test_local_mode_needs_no_redis_password() -> None:
     check_server_infrastructure(Settings())
 
 
-def test_run_lifecycle_caps_have_the_specified_defaults() -> None:
+def test_run_lifecycle_cap_has_the_specified_default() -> None:
     s = Settings()
-    assert s.runs.max_queue_age == 1800
     assert s.runs.max_duration == 259200
 
 

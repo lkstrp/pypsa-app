@@ -37,7 +37,6 @@ ARCHIVE_LOG_DELAY = timedelta(seconds=60)
 
 # Client-facing reasons for forced terminals, shown as-is so they carry no paths.
 REASON_BUDGET = "Budget exhausted: the wallet balance went below zero"
-REASON_NO_WORKER = "No worker picked up the run within the allowed queue time"
 REASON_TIMED_OUT = "The run exceeded the maximum allowed duration and was stopped"
 REASON_WORKER_LOST = "The worker executing the run stopped responding"
 REASON_PREPARATION_FAILED = "The workflow directory could not be prepared"
@@ -163,7 +162,6 @@ __all__ = [
     "REASON_GIT_UNREADABLE",
     "REASON_JOB_UNKNOWN",
     "REASON_NONZERO_EXIT",
-    "REASON_NO_WORKER",
     "REASON_PREPARATION_FAILED",
     "REASON_PROCESS_DIED",
     "REASON_SUBMIT_FAILED",

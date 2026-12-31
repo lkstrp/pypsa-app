@@ -27,7 +27,6 @@ from pypsa_app.backend.listing import (
     each,
     enum_coercer,
     list_meta,
-    name_to_id,
     project_coercer,
 )
 from pypsa_app.backend.models import (
@@ -232,14 +231,19 @@ def run_inputs_page(
     )
 
 
-def _build_run_field_map(db: Session) -> FieldMap:
+def _build_run_field_map() -> FieldMap:
+    # Compared inside the query, so a hidden name answers like an unknown one.
+    backend_name = (
+        select(ComputeBackendRow.name)
+        .where(ComputeBackendRow.id == Run.backend_id)
+        .correlate(Run)
+        .scalar_subquery()
+    )
     return {
         "status": FieldSpec(Run.status, each(enum_coercer(RunStatus))),
         "workflow": FieldSpec(Run.workflow, each(str)),
         "configfile": FieldSpec(Run.configfile, each(str)),
-        "backend": FieldSpec(
-            Run.backend_id, name_to_id(db, ComputeBackendRow, "name", "backend")
-        ),
+        "backend": FieldSpec(backend_name, each(str)),
         "project": FieldSpec(Run.project_id, each(project_coercer)),
     }
 
@@ -350,7 +354,7 @@ def _list_runs(
     query = apply_filter_to_query(
         query,
         filters.filter_q,
-        _build_run_field_map(db),
+        _build_run_field_map(),
         text_fields=(Run.workflow, Run.configfile),
     )
 

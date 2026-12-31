@@ -115,8 +115,29 @@ _ALICE = SimpleNamespace(id="user-uuid", username="alice")
         (None, None, None, "10.0.0.9", False, "ip:10.0.0.9"),
         (None, None, "1.2.3.4", "10.0.0.9", True, "ip:1.2.3.4"),
         (None, None, "1.2.3.4", "10.0.0.9", False, "ip:10.0.0.9"),
+        (None, None, None, "2001:db8::1", False, "ip:2001:db8::/64"),
+        (None, None, "2001:db8:0:1::9", "10.0.0.9", True, "ip:2001:db8:0:1::/64"),
+        (None, None, None, "::ffff:1.2.3.4", False, "ip:1.2.3.4"),
+        (None, None, None, "::ffff:1.2.3.5", False, "ip:1.2.3.5"),
+        (None, None, None, "fe80::1%eth0", False, "ip:fe80::/64"),
+        (None, None, None, "testclient", False, "ip:testclient"),
+        (None, None, None, None, False, "ip:unknown"),
     ],
-    ids=["user", "user-with-run", "run", "anon", "anon-trusted-cf", "anon-forged-cf"],
+    ids=[
+        "user",
+        "user-with-run",
+        "run",
+        "anon",
+        "anon-trusted-cf",
+        "anon-forged-cf",
+        "ipv6",
+        "ipv6-trusted-cf",
+        "ipv4-mapped",
+        "ipv4-mapped-other",
+        "ipv6-zone",
+        "no-address",
+        "no-client",
+    ],
 )
 def test_rate_limit_key(
     user: object | None,
@@ -223,6 +244,43 @@ def test_limits_per_user_isolation() -> None:
         code_b = client.post("/default").status_code
     assert codes_a == [200, 200, 429], codes_a
     assert code_b == 200
+
+
+def _client(app: FastAPI, address: str) -> TestClient:
+    return TestClient(app, client=(address, 50000))
+
+
+@pytest.mark.parametrize("path", ["/default", "/login"])
+def test_limits_ipv6_addresses_count_by_their_64_network(path: str) -> None:
+    app = _limits_app(
+        _limits_settings(
+            infra={"ratelimit_default": "2/minute", "ratelimit_login": "2/minute"}
+        ),
+        _Identity(),
+    )
+
+    same = [
+        _client(app, f"2001:db8:0:1::{host}").post(path).status_code
+        for host in ("1", "2", "ffff")
+    ]
+    other = _client(app, "2001:db8:0:2::1").post(path).status_code
+
+    assert same == [200, 200, 429]
+    assert other == 200
+
+
+def test_login_tier_counts_a_signed_in_caller_by_address() -> None:
+    """Signing in to another account brings no new tries."""
+    identity = _Identity()
+    app = _limits_app(_limits_settings(infra={"ratelimit_login": "2/minute"}), identity)
+
+    codes = []
+    with TestClient(app) as client:
+        for user in (None, "user-a", "user-b"):
+            identity.user = user and SimpleNamespace(id=user, username=user)
+            codes.append(client.post("/login").status_code)
+
+    assert codes == [200, 200, 429]
 
 
 def test_limits_multi_window_string_enforces_the_tighter_window() -> None:

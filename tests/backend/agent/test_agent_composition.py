@@ -1,5 +1,6 @@
 """Instructions composed from the context tree, and the per-family gates."""
 
+from dataclasses import replace
 from pathlib import Path
 from string import Template
 
@@ -32,15 +33,15 @@ from pypsa_app.backend.agent.knowledge_tools import card_index
 from pypsa_app.backend.agent.primary import FAMILIES
 from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.schemas.agent import StagePane, StageTab
-from pypsa_app.backend.schemas.turn import (
+from pypsa_app.backend.services.assistant.stage import TurnView
+from pypsa_app.backend.services.assistant.turn_input import TurnInput
+from pypsa_app.backend.services.assistant.turn_types import (
     ArmedMonitor,
     BackendInfo,
     ModelConfig,
     MonitorContext,
     ProjectDirInfo,
 )
-from pypsa_app.backend.services.assistant.stage import TurnView
-from pypsa_app.backend.services.assistant.turn_input import TurnInput
 from tests.support.agent import (
     EXEC_CONFIG,
     EXEC_TOOLS,
@@ -164,7 +165,7 @@ _FAMILY_FILES = {
 def _on_deps(family: str, project: ProjectDirInfo) -> TurnDeps:
     """Deps whose turn holds the family's gate open."""
     if family == "katalog":
-        project = project.model_copy(update={"model_id": "alpha"})
+        project = replace(project, model_id="alpha")
     return bare_deps(
         project=project,
         exec=local_exec() if family == "exec" else None,
@@ -557,7 +558,7 @@ def test_project_sentence_renders_the_unprofiled_paragraph(
 def test_project_sentence_omits_the_unprofiled_paragraph_when_profiled(
     project: ProjectDirInfo,
 ) -> None:
-    project = project.model_copy(update={"model_id": "pypsa-eur"})
+    project = replace(project, model_id="pypsa-eur")
 
     text = project_instructions(run_context(bare_deps(project=project)))
 
@@ -666,7 +667,7 @@ def test_study_specs_instructions_carry_the_specs_block(
     project: ProjectDirInfo,
 ) -> None:
     deps = _study_deps(project, "study_scope")
-    deps.project.specs_block = "SPECS-BLOCK"
+    deps.project = replace(deps.project, specs_block="SPECS-BLOCK")
 
     text = study_specs_tools.instructions(run_context(deps))
 
@@ -693,7 +694,7 @@ async def test_each_study_nodes_prose_names_only_tools_it_offers(
 ) -> None:
     """The callable set is whatever the node's tools show, never a list."""
     deps = _study_deps(project, node_id)
-    deps.project.model_id = "alpha"
+    deps.project = replace(deps.project, model_id="alpha")
     deps.knowledge = fixture_knowledge()
     deps.policy = fixture_policy()
     mentioned = backticked_tool_mentions(node_prose(node_id))
@@ -747,7 +748,7 @@ async def test_an_exec_off_turn_offers_the_exec_free_tools_only() -> None:
 
 
 async def test_a_filled_turn_has_no_clone_tool(project: ProjectDirInfo) -> None:
-    filled = project.model_copy(update={"source_state": "filled"})
+    filled = replace(project, source_state="filled")
 
     assert "clone_workflow" not in await tool_names(bare_deps(project=filled))
 
@@ -776,7 +777,7 @@ async def test_knowledge_tools_hide_without_a_handle_and_show_with_one() -> None
 async def test_katalog_tools_show_once_a_model_is_bound(
     project: ProjectDirInfo,
 ) -> None:
-    bound = project.model_copy(update={"model_id": "alpha"})
+    bound = replace(project, model_id="alpha")
 
     assert not await tool_names(bare_deps(project=project)) & KATALOG_TOOLS
     assert await tool_names(bare_deps(project=bound)) >= KATALOG_TOOLS

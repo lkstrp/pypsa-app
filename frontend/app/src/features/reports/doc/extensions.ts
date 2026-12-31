@@ -26,7 +26,7 @@ import type { ComponentType } from "react"
 import type { Extensions } from "@tiptap/core"
 import { Extension } from "@tiptap/core"
 import type { Mark } from "@tiptap/core"
-import { PluginKey } from "@tiptap/pm/state"
+import { Plugin, PluginKey } from "@tiptap/pm/state"
 import type { Transaction } from "@tiptap/pm/state"
 import { Markdown } from "@tiptap/markdown"
 import { Lexer, type marked } from "marked"
@@ -70,6 +70,26 @@ function writeLinkDestination(link: Mark): Mark {
   })
 }
 
+// Replaces the stock open-on-click handler, which calls `window.open` without `noopener`.
+function openLinkWithoutOpener(link: Mark): Mark {
+  return link.extend({
+    addProseMirrorPlugins() {
+      const openOnClick = new Plugin({
+        props: {
+          handleClick: (view, _pos, event) => {
+            if (event.button !== 0 || !view.editable) return false
+            const anchor = (event.target as Element).closest("a")
+            if (!anchor?.href || !view.dom.contains(anchor)) return false
+            window.open(anchor.href, "_blank", "noopener,noreferrer")
+            return true
+          },
+        },
+      })
+      return [...(this.parent?.() ?? []), openOnClick]
+    },
+  })
+}
+
 const underlineStart = inlineStart(/\+\+/)
 
 function boundUnderlineStart(underline: Mark): Mark {
@@ -85,7 +105,7 @@ const ReportStarterKit = StarterKit.extend({
       if (ext.type !== "mark") return ext
       const bounded = ext.name === "underline" ? boundUnderlineStart(ext as Mark) : (ext as Mark)
       const mark = keepMarkedOpaqueWhole(bounded)
-      return mark.name === "link" ? writeLinkDestination(mark) : mark
+      return mark.name === "link" ? openLinkWithoutOpener(writeLinkDestination(mark)) : mark
     })
   },
 })
@@ -176,6 +196,7 @@ export function reportExtensions(
       listItem: false,
       orderedList: false,
       heading: { levels: [1, 2, 3, 4, 5, 6] },
+      link: { openOnClick: false },
     }),
     ReportCodeBlock,
     ReportListItem,

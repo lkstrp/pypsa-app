@@ -1,5 +1,6 @@
 """Settings validation: auth, workers, execution, OIDC, telemetry and feedback."""
 
+import logging
 import os
 import subprocess
 import sys
@@ -9,6 +10,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from pypsa_app.backend import infrastructure
 from pypsa_app.backend.boot import check_server_infrastructure
 from pypsa_app.backend.settings import (
     FEEDBACK_SINK_LOCAL_DEFAULT,
@@ -48,7 +50,7 @@ def _server_env(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.parametrize(
     ("env", "value", "read", "expected"),
     [
-        ("RUNS_MAX_QUEUE_AGE", "123", lambda s: s.runs.max_queue_age, 123),
+        ("RUNS_MAX_DURATION", "123", lambda s: s.runs.max_duration, 123),
         (
             "STORE_BUCKET_ACCESS_KEY_ID",
             "AKIAEXAMPLE",
@@ -775,3 +777,46 @@ def test_a_conflict_names_its_fields_most_specific_first(
     conflict = error["ctx"]["error"]
     assert isinstance(conflict, SettingsConflict)
     assert conflict.fields == fields
+
+
+# --- FORWARDED_ALLOW_IPS ----------------------------------------------------
+
+
+def _forwarded_warnings(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    settings: Settings,
+    value: str | None,
+) -> list[str]:
+    monkeypatch.delenv("FORWARDED_ALLOW_IPS", raising=False)
+    if value is not None:
+        monkeypatch.setenv("FORWARDED_ALLOW_IPS", value)
+    with caplog.at_level(logging.WARNING, logger=infrastructure.__name__):
+        infrastructure.warn_forwarded_allow_ips(settings)
+    return [r.getMessage() for r in caplog.records]
+
+
+@pytest.mark.parametrize("value", ["*", "0.0.0.0/0", "10.0.0.1, ::/0"])
+def test_a_server_that_trusts_every_proxy_warns(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, value: str
+) -> None:
+    (message,) = _forwarded_warnings(
+        monkeypatch, caplog, Settings(**_auth_kwargs()), value
+    )
+    assert "FORWARDED_ALLOW_IPS" in message
+
+
+@pytest.mark.parametrize("value", [None, "", "10.0.0.1", "172.18.0.0/16", "proxy/0"])
+def test_a_server_that_names_its_proxy_stays_quiet(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    value: str | None,
+) -> None:
+    settings = Settings(**_auth_kwargs())
+    assert _forwarded_warnings(monkeypatch, caplog, settings, value) == []
+
+
+def test_local_mode_ignores_the_proxy_setting(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    assert _forwarded_warnings(monkeypatch, caplog, Settings(mode="local"), "*") == []

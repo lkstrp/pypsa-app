@@ -7,7 +7,7 @@ from pydantic_ai.models import Model
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.models import AgentModel
-from pypsa_app.backend.schemas.turn import ModelConfig
+from pypsa_app.backend.services.assistant.turn_types import ModelConfig
 
 
 def patch_build_model(

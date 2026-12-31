@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -9,7 +10,7 @@ from pydantic_ai import ModelRetry
 
 from pypsa_app.backend.agent import katalog_tools
 from pypsa_app.backend.models import ProjectRole, User
-from pypsa_app.backend.schemas.turn import ProjectDirInfo
+from pypsa_app.backend.services.assistant.turn_types import ProjectDirInfo
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import project_dir
 from tests.support.agent import deps_for, run_context
@@ -128,7 +129,7 @@ async def test_a_row_carries_sizes_versions_and_what_the_project_holds(
         "standing": "current",
         "reason": None,
     }
-    deps.project.model_id = "another-model"
+    deps.project = replace(deps.project, model_id="another-model")
     assert (await find(deps))["runs"] == []
 
 

@@ -17,7 +17,11 @@ from pypsa_app.backend.errors import (
     UnprocessableError,
 )
 from pypsa_app.backend.models import ComputeBackendRow, User, backend_allowlist
-from pypsa_app.backend.schemas.backend import BackendPublicResponse, BackendResponse
+from pypsa_app.backend.schemas.backend import (
+    BackendAllowlistUser,
+    BackendPublicResponse,
+    BackendResponse,
+)
 from pypsa_app.backend.services.access.policy import is_admin
 from pypsa_app.backend.services.runs.compute.kinds.registry import kind_for
 from pypsa_app.backend.settings import env_var, settings
@@ -32,19 +36,28 @@ if TYPE_CHECKING:
 def backend_response(row: ComputeBackendRow) -> BackendResponse:
     """Return a backend row as the admin API reports it."""
     public = BackendPublicResponse.model_validate(row)
+    signup_closed = not _open_without_list(row.type)
     return BackendResponse.model_validate(
         {
             **public.model_dump(),
             "created_at": row.created_at,
             "updated_at": row.updated_at,
-            "allowlist_user_ids": row.allowlist_user_ids,
-            "open_to_members": _open_without_list(row.type),
+            "restricted": row.restricted,
+            "signup_closed": signup_closed,
+            "open_to_members": not row.restricted and not signup_closed,
+            "allowlist_users": sorted(
+                (BackendAllowlistUser.model_validate(u) for u in row.allowlist_users),
+                key=lambda user: user.username,
+            ),
         }
     )
 
 
 def _open_without_list(kind_name: str) -> bool:
-    """Whether a backend of this kind with no user list is open to every member."""
+    """Whether an unrestricted backend of this kind is open to unlisted members.
+
+    Under open sign-up anyone can become a member, so only some kinds are.
+    """
     if not settings.open_signup:
         return True
     kind = kind_for(kind_name)
@@ -71,8 +84,8 @@ def user_backends(db: Session, user: User) -> list[BackendPublicResponse]:
 def get_user_backends(user: User, db: Session) -> Sequence[ComputeBackendRow]:
     """Return active backends available to the user.
 
-    An admin gets all of them, a member those that name them or are open without
-    a list (``_open_without_list``).
+    An admin gets all of them, a member those that list them and the unrestricted
+    ones that open sign-up does not close (``_open_without_list``).
     """
     if is_admin(user):
         return db.scalars(
@@ -81,11 +94,6 @@ def get_user_backends(user: User, db: Session) -> Sequence[ComputeBackendRow]:
             .order_by(ComputeBackendRow.name)
         ).all()
 
-    is_restricted = exists(
-        select(backend_allowlist.c.backend_id).where(
-            backend_allowlist.c.backend_id == ComputeBackendRow.id
-        )
-    )
     is_allowlisted_for_user = exists(
         select(backend_allowlist.c.backend_id).where(
             backend_allowlist.c.backend_id == ComputeBackendRow.id,
@@ -93,14 +101,14 @@ def get_user_backends(user: User, db: Session) -> Sequence[ComputeBackendRow]:
         )
     )
     rows = db.execute(
-        select(ComputeBackendRow, is_restricted, is_allowlisted_for_user)
+        select(ComputeBackendRow, is_allowlisted_for_user)
         .where(ComputeBackendRow.is_active.is_(True))
         .order_by(ComputeBackendRow.name)
     )
     return [
         row
-        for row, restricted, listed in rows
-        if listed or (not restricted and _open_without_list(row.type))
+        for row, listed in rows
+        if listed or (not row.restricted and _open_without_list(row.type))
     ]
 
 

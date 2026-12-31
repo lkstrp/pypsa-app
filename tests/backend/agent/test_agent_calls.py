@@ -15,9 +15,9 @@ from pypsa_app.backend.agent.calls import CallFailure, CallRefusal
 from pypsa_app.backend.errors import DomainError, ErrorCode, UnavailableError
 from pypsa_app.backend.models import ProjectRole, User, UserRole, UserStatus
 from pypsa_app.backend.schemas.project import WorkflowStatusResponse
-from pypsa_app.backend.schemas.turn import ProjectDirInfo
 from pypsa_app.backend.services.access.audit import AUDIT_LOGGER
 from pypsa_app.backend.services.assistant import turn_actions
+from pypsa_app.backend.services.assistant.turn_types import ProjectDirInfo
 from recordstats import ComponentNotFoundError
 from tests.support.agent import deps_for
 from tests.support.agent_monitors import add_session

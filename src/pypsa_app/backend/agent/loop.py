@@ -14,12 +14,12 @@ from pydantic_ai.messages import (
 
 from pypsa_app.backend.agent.deps import Exec, TurnDeps
 from pypsa_app.backend.agent.tree import TREE
-from pypsa_app.backend.schemas.turn import (
+from pypsa_app.backend.services.assistant.turn_input import TurnInput
+from pypsa_app.backend.services.assistant.turn_types import (
     HistoryEntry,
     RecordedEntry,
     TextEntry,
 )
-from pypsa_app.backend.services.assistant.turn_input import TurnInput
 from runner.calls import CallSurface
 
 RATE_LIMITED = "The assistant is temporarily rate-limited. Please try again later."

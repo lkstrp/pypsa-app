@@ -147,7 +147,6 @@ class TestWrite:
         ("name", "value"),
         [
             ("networks.max_upload_size_mb", 0),
-            ("runs.max_queue_age", 0),
             ("auth.smtp_port", 70000),
             ("infra.chart_cache_ttl", 0),
             ("agent.exec_timeout", -1),
@@ -173,7 +172,6 @@ class TestWrite:
         [
             ("auth.smtp_port", 465),
             ("auth.session_ttl", 3600),
-            ("runs.max_queue_age", 60),
             ("runs.max_duration", 60),
             ("infra.chart_cache_ttl", 1),
             ("networks.max_upload_size_mb", 1),

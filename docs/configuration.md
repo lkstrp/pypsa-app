@@ -24,7 +24,7 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 | `PYPSA_APP_APP_DEFAULT_MODEL` | Registry model id a new project is bound to when its creation names none. | `pypsa-eur` | both | live |
 | `PYPSA_APP_APP_KNOWLEDGE_DIR` | Registry root (holding `general/` and `models/`) to read the assistant's knowledge base from instead of the bundled one, e.g. from a checkout. Read in place, cards are re-read on every call. | - | both | live |
 | `PYPSA_APP_APP_TEMPLATES_DIR` | Directory holding one packed source tree per registry model at `<templates_dir>/<model_id>/`. In server mode the app publishes each as the model's template on start. The image packs its trees at `/app/workflows`, which `compose/compose.yaml` sets. | - | server | boot |
-| `PYPSA_APP_APP_CORS_ORIGINS` | Comma-separated list of other origins a browser may call the API from. Empty allows no other origin. | `` | server | restart |
+| `PYPSA_APP_APP_CORS_ORIGINS` | Comma-separated list of other origins a browser may call the API from. Listed origins may also change data, which `*` does not grant. Empty allows no other origin. | `` | server | restart |
 | `PYPSA_APP_STORE_APP_URL` | URL a run's store plugin reaches the app at, when it differs from PYPSA_APP_APP_BASE_URL, such as a loopback port forwarded to the api inside the deployment's network. Defaults to PYPSA_APP_APP_BASE_URL; the shipped compose file defaults it to the api's loopback port, which the slurm fixture forwards, so set it to an https URL a remote cluster reaches. | - | server | boot |
 | `PYPSA_APP_STORE_LOCAL_DIR` | Directory of the content-addressed store for run files fetched from compute backends. Defaults to a directory inside data_dir. | - | both | live |
 
@@ -125,7 +125,6 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 | `PYPSA_APP_STORE_EXCLUDE_PATTERNS` | Workdir path patterns excluded from every snapshot and from what a Slurm run sends and fetches, as a JSON list of fnmatch patterns. A pattern also excludes everything under a matching directory, so `results` covers a whole directory. This is the one way to keep paths out of the store. The config and record the app writes into a run's folder are never excluded. | `[]` | both | restart |
 | `PYPSA_APP_RUNS_SYNC_INTERVAL` | Interval in seconds between background run-reconciliation cycles (the crash net that catches a run whose flow never got to report its own terminal status) | `10.0` | server | restart |
 | `PYPSA_APP_RUNS_PIXI_PATH` | Pixi executable the local compute backend and the assistant's snakemake dry run use in-process. A bare name is resolved via PATH; a full path bypasses PATH lookup. | `pixi` | both | live |
-| `PYPSA_APP_RUNS_MAX_QUEUE_AGE` | Maximum seconds a run may stay QUEUED before the reconcile loop fails the run with a 'no worker' reason | `1800` | server | live |
 | `PYPSA_APP_RUNS_MAX_DURATION` | Maximum seconds a run may stay RUNNING before it is stopped and failed: the run's own supervisor stops it locally, the reconcile loop fails it | `259200` | both | live |
 | `PYPSA_APP_RUNS_LOG_ARCHIVE_WINDOW` | Seconds after a run settles that the log archive job keeps retrying an unavailable backend console. Past it the job archives the log it holds locally as partial, or marks the log lost | `86400` | both | live |
 | `PYPSA_APP_RUNS_LOG_SEGMENT_SECONDS` | Seconds between live console segments uploaded to the bucket while a run is live, once any output is pending | `30` | both | live |
@@ -166,9 +165,11 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 
 ## Rate limiting
 
+Behind a reverse proxy, set `FORWARDED_ALLOW_IPS` too, or all visitors count as one address. See [Behind a reverse proxy](../README.md#behind-a-reverse-proxy).
+
 | Variable | Description | Default | Mode | Editable |
 |----------|-------------|---------|------|----------|
-| `PYPSA_APP_INFRA_RATELIMIT_ENABLED` | Enable per route rate limiting. | `true` | server | restart |
+| `PYPSA_APP_INFRA_RATELIMIT_ENABLED` | Enable per route rate limiting and the count of wrong passwords per account. | `true` | server | restart |
 | `PYPSA_APP_INFRA_RATELIMIT_DEFAULT` | Default per key rate limit applied to all routes | `120/minute` | server | restart |
 | `PYPSA_APP_INFRA_RATELIMIT_LOGIN` | Rate limit for the auth routes (setup, register, login). | `5/minute;20/hour` | server | restart |
 | `PYPSA_APP_INFRA_RATELIMIT_EXPENSIVE` | Rate limit for the app's expensive synchronous routes (network export, statistics and chart renders, map reads, board figures, folder zips, forks and store publishes). | `60/minute;600/hour` | server | restart |

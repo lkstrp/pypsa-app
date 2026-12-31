@@ -155,7 +155,7 @@ async def test_unset_settings_answer_their_defaults_and_the_priced_models(
     h: Harness,
 ) -> None:
     got = (await h.http.get("/api/settings")).json()
-    assert (got["k"], got["threshold"], got["retention_days"]) == (None, None, None)
+    assert (got["k"], got["threshold"], got["retention_days"]) == (None, None, 90)
     assert got["idle_hours"] == 24
     assert got["last_aa"] is None
     assert got["prices"] == {"sim-m": None, "judge-m": None}
@@ -185,6 +185,19 @@ async def test_settings_round_trip(h: Harness) -> None:
     assert put.json()["retention_days"] == 30
     assert put.json()["idle_hours"] == 6
     assert put.json()["prices"] == {"sim-m": rate, "judge-m": rate}
+
+
+async def test_a_write_without_retention_keeps_the_saved_choice(h: Harness) -> None:
+    async def retention_after_put(body: dict[str, Any]) -> int | None:
+        put = await h.http.put("/api/settings", json=body)
+        assert put.status_code == 200
+        got = (await h.http.get("/api/settings")).json()
+        assert put.json()["retention_days"] == got["retention_days"]
+        return got["retention_days"]
+
+    assert await retention_after_put({"prices": {}}) == 90
+    assert await retention_after_put({"retention_days": None, "prices": {}}) is None
+    assert await retention_after_put({"prices": {}}) is None
 
 
 async def test_a_settings_write_marks_every_session_record_stale(h: Harness) -> None:

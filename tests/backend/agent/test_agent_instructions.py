@@ -12,7 +12,7 @@ from pypsa_app.backend.agent.instructions import received_instructions
 from pypsa_app.backend.agent.primary import FAMILIES
 from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.schemas.agent import StagePane
-from pypsa_app.backend.schemas.turn import (
+from pypsa_app.backend.services.assistant.turn_types import (
     ArmedMonitor,
     BackendInfo,
     MonitorContext,

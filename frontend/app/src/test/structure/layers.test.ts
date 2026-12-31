@@ -161,6 +161,7 @@ const ALLOWED_THROW_OPT_OUT = [
   "features/files/RunContext.tsx",
   "features/map/MapTab.tsx",
   "features/items/ItemTab.tsx",
+  "features/admin/BackendAllowlistDialog.tsx", // a failed search or refetch must not drop unsaved edits
   "features/map/LayersView.tsx", // a map that fails to load shows its error in the layer list
   "features/reports/at-items.ts",
   // The session bootstrap decides the app's mode, so it reads the error itself.

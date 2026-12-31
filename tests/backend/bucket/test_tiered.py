@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 NAME = "store"
 DATA = b"hello bucket"
 DIGEST = hashlib.sha256(DATA).hexdigest()
+YEAR_2000_NS = 946_684_800 * 10**9
 
 
 @pytest.fixture
@@ -101,16 +102,6 @@ def test_begin_refuses_a_blob_that_does_not_hash_to_its_key(
         tiered.begin(DIGEST)
     assert caught.value.body()["digest"] == DIGEST
     assert caught.value.status_code == 502
-    assert not local.has(DIGEST)
-    assert not list(local.tmp_dir().glob("*"))
-
-
-def test_open_refuses_a_blob_that_does_not_hash_to_its_key(
-    tiered: TieredStore, local: DirectoryStore, bucket: Bucket
-) -> None:
-    bucket._client.put_object(Bucket=NAME, Key=f"objects/{DIGEST}", Body=b"tampered")
-    with pytest.raises(BlobCorruptError):
-        tiered.open(DIGEST)
     assert not local.has(DIGEST)
     assert not list(local.tmp_dir().glob("*"))
 
@@ -414,3 +405,45 @@ def test_a_blob_of_exactly_the_free_space_is_pulled(
 
     wait_for_fill_threads()
     assert tiered.holds(digest)
+
+
+@PULLS
+@BLOBS
+def test_a_pulled_blob_is_dated_2000(
+    tiered: TieredStore,
+    bucket: Bucket,
+    pull,
+    chunked: bool,  # noqa: FBT001
+) -> None:
+    digest = publish_as(bucket, chunked=chunked)
+
+    pull(tiered, digest)
+
+    wait_for_fill_threads()
+    assert tiered.local_path(digest).stat().st_mtime_ns == YEAR_2000_NS
+
+
+def test_a_file_put_into_the_store_keeps_its_own_date(
+    tiered: TieredStore, tmp_path: Path
+) -> None:
+    src = tmp_path / "upload"
+    src.write_bytes(DATA)
+    os.utime(src, ns=(1_600_000_000 * 10**9,) * 2)
+
+    digest = tiered.put(src, move=True)
+
+    assert tiered.local_path(digest).stat().st_mtime_ns == 1_600_000_000 * 10**9
+
+
+@PULLS
+def test_a_blob_with_wrong_bytes_is_refused_and_leaves_nothing(
+    tiered: TieredStore, bucket: Bucket, pull
+) -> None:
+    bucket.put_bytes(f"objects/{DIGEST}", b"tampered")
+
+    with pytest.raises(BlobCorruptError):
+        pull(tiered, DIGEST)
+
+    wait_for_fill_threads()
+    assert not tiered.holds(DIGEST)
+    assert not list(tiered.tmp_dir().iterdir())

@@ -1277,19 +1277,9 @@ def snapshot_folder_exists(db: Session, snapshot_id: uuid.UUID, folder: str) -> 
     return any(db.execute(q.limit(1)).first() for q in (query, named, beneath))
 
 
-def current_files(db: Session, project_id: uuid.UUID) -> dict[str, SnapshotFile]:
-    """Return the files of the current snapshot by path, empty before the first."""
-    try:
-        files = read_snapshot(db, project_id, None).files
-    except NotFoundError:
-        return {}
-    return {f.path: f for f in files}
-
-
 __all__ = [
     "commit_proposal",
     "current_commit",
-    "current_files",
     "publish_snapshot",
     "read_snapshot",
     "run_snapshot",

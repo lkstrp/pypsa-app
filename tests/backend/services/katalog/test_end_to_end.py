@@ -11,7 +11,7 @@ import pytest
 
 from pypsa_app.backend.agent import katalog_tools
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.schemas.turn import ProjectDirInfo
+from pypsa_app.backend.services.assistant.turn_types import ProjectDirInfo
 from pypsa_app.backend.services.katalog import publish
 from pypsa_app.backend.services.networks import reconcile
 from pypsa_app.backend.services.networks.scan import list_networks

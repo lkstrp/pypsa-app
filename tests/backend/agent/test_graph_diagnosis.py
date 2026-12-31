@@ -20,7 +20,6 @@ from pypsa_app.backend.graph.diagnosis import DiagnosisReport
 from pypsa_app.backend.models import AgentMessage, AgentSession, MessageStatus, Project
 from pypsa_app.backend.schemas.boards import Board
 from pypsa_app.backend.schemas.run import RunJobFailure
-from pypsa_app.backend.schemas.turn import ProjectDirInfo
 from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.assistant import turn_actions
 from pypsa_app.backend.services.assistant.graph import chat_graph
@@ -35,6 +34,7 @@ from pypsa_app.backend.services.assistant.results import (
 from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
 from pypsa_app.backend.services.assistant.session_view import message_responses
 from pypsa_app.backend.services.assistant.turn_sink import TurnSink
+from pypsa_app.backend.services.assistant.turn_types import ProjectDirInfo
 from runner.calls._runtime import CallSurface
 from tests.support.agent import (
     EXEC_CONFIG,

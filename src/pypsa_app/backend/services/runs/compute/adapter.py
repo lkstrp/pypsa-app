@@ -195,10 +195,6 @@ class ComputeAdapter:
             raise ExecHostMissingError(msg)
         return cls(in_process_surface(local_runtime))
 
-    @property
-    def image_digest(self) -> str | None:
-        return self._shell.image_digest
-
     async def start(self) -> None:
         """Start the shell once, concurrent callers share the one start."""
         if self._started:

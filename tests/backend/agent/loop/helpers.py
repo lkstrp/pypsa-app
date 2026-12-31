@@ -8,15 +8,15 @@ from pydantic_ai.tools import ToolDefinition
 
 from pypsa_app.backend.agent import networks_tools
 from pypsa_app.backend.schemas.network import NetworkEntry, ProjectNetworkListResponse
-from pypsa_app.backend.schemas.turn import (
-    ModelConfig,
-    MonitorContext,
-    ProjectDirInfo,
-)
 from pypsa_app.backend.services.assistant.results import (
     AgentRunCreatedResponse,
 )
 from pypsa_app.backend.services.assistant.turn_input import TurnInput
+from pypsa_app.backend.services.assistant.turn_types import (
+    ModelConfig,
+    MonitorContext,
+    ProjectDirInfo,
+)
 from tests.support.agent import exec_turn, make_turn
 from tests.support.agent_services import stub_service
 

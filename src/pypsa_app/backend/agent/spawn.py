@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 
     from contextgraph import Fields, Graph, Node
     from pypsa_app.backend.observability.telemetry import StepWalk
-    from pypsa_app.backend.schemas.turn import ModelConfig
+    from pypsa_app.backend.services.assistant.turn_types import ModelConfig
 
 logger = logging.getLogger(__name__)
 

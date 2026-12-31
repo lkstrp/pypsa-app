@@ -24,6 +24,7 @@ from pypsa_app.backend.models import (
     RunStatus,
     User,
 )
+from pypsa_app.backend.services.accounts import users as users_service
 from pypsa_app.backend.services.metering import update_wallet
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import project_dir
@@ -53,12 +54,14 @@ from tests.support.users import (
 JSON = {"Accept": "application/json"}
 
 
-def add_allowlist_row(db: Session, backend: ComputeBackendRow, user: User) -> None:
-    backend.allowlist_users.append(user)
+def restrict(db: Session, backend: ComputeBackendRow, *users: User) -> None:
+    """Close ``backend`` to everyone but ``users`` and the admins."""
+    backend.restricted = True
+    backend.allowlist_users = list(users)
     db.commit()
 
 
-# --- backend allowlist: open by default, restricted once a row exists -----
+# --- backend access: the row's flag plus the listed users -----------------
 
 
 def test_member_sees_and_uses_an_unrestricted_backend(
@@ -83,7 +86,7 @@ def test_member_sees_and_uses_an_unrestricted_backend(
     assert res.json()["keep"] == []
 
 
-def test_allowlisting_another_user_restricts_the_backend(
+def test_a_restricted_backend_is_closed_to_an_unlisted_member(
     app: FastAPI, db: Session, tmp_path: Path
 ) -> None:
     """A second, unrestricted backend keeps ``available`` non-empty, so the
@@ -96,7 +99,7 @@ def test_allowlisting_another_user_restricts_the_backend(
     member = add_user(db)
     other = add_user(db)
     add_member(db, project, member, ProjectRole.EDITOR)
-    add_allowlist_row(db, backend, other)
+    restrict(db, backend, other)
     authenticate_as(app, member)
     client = TestClient(app)
 
@@ -121,7 +124,7 @@ def test_member_on_the_allowlist_sees_and_uses_the_backend(
     project = add_pinned_project(db, owner, str(tmp_path / "no-such-origin"))
     member = add_user(db)
     add_member(db, project, member, ProjectRole.EDITOR)
-    add_allowlist_row(db, backend, member)
+    restrict(db, backend, member)
     authenticate_as(app, member)
     client = TestClient(app)
 
@@ -141,7 +144,7 @@ def test_admin_uses_a_restricted_backend_without_being_allowlisted(
 ) -> None:
     backend = add_local_backend(app, db)
     other = add_user(db)
-    add_allowlist_row(db, backend, other)
+    restrict(db, backend, other)
     admin = admin_user(db)
     project = add_pinned_project(db, admin, str(tmp_path / "no-such-origin"))
     authenticate_as(app, admin)
@@ -156,6 +159,60 @@ def test_admin_uses_a_restricted_backend_without_being_allowlisted(
         json={"project_id": str(project.id), "backend_id": str(backend.id)},
     )
     assert res.status_code == 201, res.text
+
+
+def test_deleting_the_last_listed_user_keeps_the_backend_closed(
+    app: FastAPI, db: Session, tmp_path: Path
+) -> None:
+    local = add_local_backend(app, db)
+    slurm = _add_hpc_backend(db)
+    listed = add_user(db)
+    restrict(db, slurm, listed)
+    member = add_user(db)
+    project = add_pinned_project(db, member, str(tmp_path / "no-such-origin"))
+    add_member(db, project, member, ProjectRole.EDITOR)
+    users_service.delete_user(db, listed, actor=admin_user(db))
+    authenticate_as(app, member)
+    client = TestClient(app)
+
+    listing = client.get("/runs/backends")
+    assert [b["id"] for b in listing.json()] == [str(local.id)]
+
+    res = client.post(
+        "/runs/",
+        headers=JSON,
+        json={"project_id": str(project.id), "backend_id": str(slurm.id)},
+    )
+    assert res.status_code == 403
+    assert res.json()["detail"] == "You don't have access to the requested backend"
+
+
+def test_a_restricted_backend_with_an_empty_list_is_for_admins(
+    app: FastAPI, db: Session
+) -> None:
+    backend = add_local_backend(app, db)
+    restrict(db, backend)
+    client = TestClient(app)
+
+    authenticate_as(app, add_user(db))
+    assert client.get("/runs/backends").json() == []
+
+    authenticate_as(app, admin_user(db))
+    listing = client.get("/runs/backends")
+    assert [b["id"] for b in listing.json()] == [str(backend.id)]
+
+
+def test_an_unrestricted_backend_stays_open_beside_its_list(
+    app: FastAPI, db: Session
+) -> None:
+    backend = add_local_backend(app, db)
+    backend.allowlist_users.append(add_user(db))
+    db.commit()
+    authenticate_as(app, add_user(db))
+
+    listing = TestClient(app).get("/runs/backends")
+
+    assert [b["id"] for b in listing.json()] == [str(backend.id)]
 
 
 @pytest.mark.parametrize("open_signup", [True, False])
@@ -177,7 +234,7 @@ def test_open_signup_closes_a_slurm_backend_without_a_user_list(
     slurm = _add_hpc_backend(db)
     user = admin_user(db) if who == "admin" else add_user(db)
     if has_list:
-        add_allowlist_row(db, slurm, user if who == "listed" else add_user(db))
+        restrict(db, slurm, user if who == "listed" else add_user(db))
     authenticate_as(app, user)
 
     listing = TestClient(app).get("/runs/backends")
@@ -237,7 +294,7 @@ def test_inactive_backend_stays_hidden_regardless_of_allowlist(
     db.add(backend)
     db.commit()
     member = add_user(db)
-    add_allowlist_row(db, backend, member)
+    restrict(db, backend, member)
 
     authenticate_as(app, member)
     member_listing = TestClient(app).get("/runs/backends")
@@ -703,7 +760,7 @@ def test_a_launch_by_a_member_without_a_backend_says_to_ask_an_admin(
         runs={**EXEC_HOST_SETTINGS["runs"], "exec_runtime": "microvm"},
     )
     assert settings.runs_enabled is True
-    add_allowlist_row(db, _add_hpc_backend(db), add_user(db))
+    restrict(db, _add_hpc_backend(db), add_user(db))
 
     _, res = _launch(app, db, tmp_path, add_user(db))
 

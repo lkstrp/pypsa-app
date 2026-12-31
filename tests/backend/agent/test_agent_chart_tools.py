@@ -59,8 +59,8 @@ from pypsa_app.backend.schemas.tables import (
     TableColumn,
     TableRenderResponse,
 )
-from pypsa_app.backend.schemas.turn import ProjectDirInfo
 from pypsa_app.backend.services import pointers
+from pypsa_app.backend.services.assistant.turn_types import ProjectDirInfo
 from pypsa_app.backend.services.charts.definition import parse_definition, source_of
 from pypsa_app.backend.services.charts.encoding import MAX_SERIES
 from pypsa_app.backend.services.charts.limits import MAX_PANELS

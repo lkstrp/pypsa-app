@@ -26,6 +26,7 @@ from pypsa_app.backend.database import DatabaseProbe, get_engine, new_session
 from pypsa_app.backend.filehost.listener import start_file_host
 from pypsa_app.backend.infrastructure import (
     check_server_infrastructure,
+    warn_forwarded_allow_ips,
     warn_unsafe_process,
 )
 from pypsa_app.backend.jobs import liveness, nudge
@@ -367,6 +368,7 @@ def _check_environment() -> None:
     """Warn about risky settings and refuse a server without its stack."""
     warn_unsafe_process(settings)
     check_server_infrastructure(settings)
+    warn_forwarded_allow_ips(settings)
 
 
 def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:

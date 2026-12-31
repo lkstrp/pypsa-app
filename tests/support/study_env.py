@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 
 from pypsa_app.backend.models import AgentSession, Project, Study, User
-from pypsa_app.backend.schemas.turn import ProjectDirInfo
+from pypsa_app.backend.services.assistant.turn_types import ProjectDirInfo
 from tests.support.agent import deps_for
 from tests.support.knowledge import FIXTURE_TREE
 from tests.support.settings import EXEC_HOST_SETTINGS

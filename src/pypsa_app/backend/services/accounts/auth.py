@@ -43,6 +43,11 @@ from pypsa_app.backend.services.accounts.email_outbox import (
     queue_email,
     queue_verification,
 )
+from pypsa_app.backend.services.accounts.password_attempts import (
+    PasswordAttempts,
+    account,
+    typed_name,
+)
 from pypsa_app.backend.services.accounts.tokens import (
     VERIFICATION_TTL,
     digest,
@@ -382,18 +387,22 @@ def resend_verification(db: Session, email: str) -> ResendOutcome:
     return ResendOutcome()
 
 
-def login(db: Session, body: LoginRequest) -> User:
-    """Sign in by username or email. 401 on bad creds, 403 for pending/disabled."""
+def login(db: Session, body: LoginRequest, attempts: PasswordAttempts) -> User:
+    """Sign in by username or email.
+
+    401 on bad creds, 403 for pending/disabled, 429 after too many wrong passwords.
+    """
+    subject = typed_name(body.identifier)
     user = db.scalar(
         select(User).where(
             or_(username_matches(body.identifier), email_matches(body.identifier))
         )
     )
     if user is None or user.password_hash is None:
-        # Still verify against a dummy hash so the timing matches a real miss.
-        verify_password(body.password, _DUMMY_HASH)
+        # Still verify against a dummy hash, so timing and count match a real miss.
+        attempts.verify(subject, body.password, _DUMMY_HASH)
         raise UnauthenticatedError(_INVALID_CREDENTIALS)
-    if not verify_password(body.password, user.password_hash):
+    if not attempts.verify(subject, body.password, user.password_hash):
         raise UnauthenticatedError(_INVALID_CREDENTIALS)
 
     # Credentials are correct past this point, so account status is disclosed
@@ -438,10 +447,14 @@ def change_password(
     new_password: str,
     *,
     keep_session_id: str | None,
+    attempts: PasswordAttempts,
 ) -> None:
-    """Change the user's password, then revoke the user's other sessions."""
-    if user.password_hash is None or not verify_password(
-        current_password, user.password_hash
+    """Change the user's password, then revoke the user's other sessions.
+
+    403 on a wrong current password, 429 after too many of them.
+    """
+    if user.password_hash is None or not attempts.verify(
+        account(user.id), current_password, user.password_hash
     ):
         msg = "Current password is incorrect"
         raise ForbiddenError(msg)

@@ -22,12 +22,12 @@ from pypsa_app.backend.agent.spawn import NodeBuildError
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import User, UserStatus
 from pypsa_app.backend.schemas.agent import CallTarget, GraphNode
-from pypsa_app.backend.schemas.turn import RecordedEntry
 from pypsa_app.backend.services.assistant.turn_sink import (
     Failed,
     History,
     TextDelta,
 )
+from pypsa_app.backend.services.assistant.turn_types import RecordedEntry
 from tests.support.agent import of, tool_calls
 from tests.support.next_graph import PROBE, Probe, World
 

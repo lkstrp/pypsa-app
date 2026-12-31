@@ -60,10 +60,20 @@ COMPOSE_SETS: dict[str, str] = {
     "runs.exec_host_secret": "EXEC_HOST_SECRET",
 }
 
+# Category to a paragraph shown above its table in the docs.
+CATEGORY_NOTES: dict[str, str] = {
+    "Rate limiting": (
+        "Behind a reverse proxy, set `FORWARDED_ALLOW_IPS` too, or all visitors "
+        "count as one address. See "
+        "[Behind a reverse proxy](../README.md#behind-a-reverse-proxy)."
+    ),
+}
+
 DOCKER_VARS = """
 # Docker Compose
 # --------------
-# These variables are only used by Docker Compose, not by the Python application.
+# These variables are used by Docker Compose and the containers it starts, not by the
+# app's own settings.
 
 # PostgreSQL settings (used by the postgres container and to build the database URL)
 POSTGRES_DB=pypsa_app
@@ -76,6 +86,10 @@ REDIS_PASSWORD=
 
 # Port compose publishes the app on
 APP_PORT=8000
+
+# Address or network the api sees your reverse proxy come from, read by the web
+# server itself. Never `*`. See "Behind a reverse proxy" in README.md.
+# FORWARDED_ALLOW_IPS=
 """
 
 
@@ -159,10 +173,14 @@ def render_env_field(
 def render_doc_section(
     heading: str, rows: Sequence[tuple[str, str | None, FieldInfo, str, str]]
 ) -> list[str]:
-    """One `## heading` table: rows of (env name, name, field, mode, editable)."""
-    lines = [
-        f"## {heading}",
-        "",
+    """One `## heading` with its note and table.
+
+    The rows are (env name, name, field, mode, editable).
+    """
+    lines = [f"## {heading}", ""]
+    if heading in CATEGORY_NOTES:
+        lines += [CATEGORY_NOTES[heading], ""]
+    lines += [
         "| Variable | Description | Default | Mode | Editable |",
         "|----------|-------------|---------|------|----------|",
     ]

@@ -658,6 +658,26 @@ async def test_version_keeps_the_model_catalogue_after_an_expired_session() -> N
         assert (await client.version())["agent_models"] == fake.agent_models
 
 
+async def test_login_works_with_a_password_setup_refuses_as_too_short() -> None:
+    fake = FakeApp()
+    fake.require_auth = True
+    fake._setup = lambda: httpx.Response(422, json={"detail": "too short"})
+    async with AppClient(_auth_config(), transport=fake.transport) as client:
+        await client.list_projects()
+    assert _logins(fake) == 1
+
+
+async def test_a_refused_setup_is_the_error_when_the_login_fails_too() -> None:
+    fake = FakeApp()
+    fake.require_auth = True
+    fake._setup = lambda: httpx.Response(422, json={"detail": "too short"})
+    fake._login = lambda: httpx.Response(401, json={"detail": "Bad credentials"})
+    async with AppClient(_auth_config(), transport=fake.transport) as client:
+        with pytest.raises(AppError) as excinfo:
+            await client.list_projects()
+    assert excinfo.value.status == 422
+
+
 async def test_has_admin_raises_on_a_wrong_password_instead_of_reading_no_admin() -> (
     None
 ):

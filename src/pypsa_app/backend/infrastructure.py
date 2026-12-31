@@ -1,6 +1,8 @@
 """Server-mode infrastructure: the boot checks and the Redis clients."""
 
+import ipaddress
 import logging
+import os
 
 import redis
 import redis.asyncio as aioredis
@@ -86,3 +88,26 @@ def warn_unsafe_process(settings: Settings) -> None:
         "assistant can read and change every project's files",
         env_var("runs.exec_runtime"),
     )
+
+
+def warn_forwarded_allow_ips(settings: Settings) -> None:
+    """Warn when uvicorn takes the client address from anybody's header."""
+    if settings.is_local:
+        return
+    trusted = os.environ.get("FORWARDED_ALLOW_IPS", "")
+    if trusted != "*" and not any(
+        _is_whole_internet(entry.strip()) for entry in trusted.split(",")
+    ):
+        return
+    logger.warning(
+        "FORWARDED_ALLOW_IPS trusts every address, so visitors can make up their "
+        "own and get around the rate limits; set it to the address or network of "
+        "your proxy"
+    )
+
+
+def _is_whole_internet(entry: str) -> bool:
+    try:
+        return "/" in entry and ipaddress.ip_network(entry).prefixlen == 0
+    except ValueError:
+        return False

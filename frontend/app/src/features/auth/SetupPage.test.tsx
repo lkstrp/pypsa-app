@@ -49,13 +49,17 @@ describe("SetupPage", () => {
 
     await userEvent.type(screen.getByLabelText("Username"), "ada")
     await userEvent.type(screen.getByLabelText("Email"), "ada@example.org")
-    await userEvent.type(screen.getByLabelText("Password"), "hunter22")
+    await userEvent.type(screen.getByLabelText("Password"), "a few plain words")
     await userEvent.click(screen.getByRole("button", { name: "Create admin account" }))
 
     await waitFor(() => expect(assign).toHaveBeenCalledWith("/"))
     const req = apiRequests(http).find((r) => r.path === "/api/v1/auth/setup")
     expect(req?.method).toBe("POST")
-    expect(req?.body).toEqual({ username: "ada", email: "ada@example.org", password: "hunter22" })
+    expect(req?.body).toEqual({
+      username: "ada",
+      email: "ada@example.org",
+      password: "a few plain words",
+    })
     expect(screen.getByRole("button", { name: "Create admin account" })).toBeDisabled()
   })
 })

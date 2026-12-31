@@ -36,7 +36,7 @@ export function DeleteRunConfirm({
   return (
     <ConfirmDialog
       title="Delete run?"
-      description={`“${request.label}”, its record and its outputs are removed permanently.`}
+      description={`The record, log and comparison board of “${request.label}” are removed permanently. The files the run wrote into the project stay.`}
       confirmLabel="Delete run"
       cancelLabel="Keep run"
       action={() => remove.mutateAsync({ id: request.id, admin: request.admin })}

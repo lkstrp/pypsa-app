@@ -35,11 +35,20 @@ def sync_backends(db: Session, specs: Sequence[BackendSpec]) -> list[ComputeBack
     A row whose name is absent from ``specs`` flips inactive instead of being
     deleted, so a run that still points at it keeps a display name. The return
     includes inactive rows.
+
+    With accounts on, a new row from the backends file starts restricted. An
+    existing row keeps its flag and its list, so a renamed entry is a new, closed row.
     """
     remaining = {spec.name: spec for spec in specs}
     for backend in db.scalars(select(ComputeBackendRow)).all():
         spec = remaining.pop(backend.name, None)
         if spec is None:
+            if backend.is_active and (backend.restricted or backend.allowlist_users):
+                logger.warning(
+                    "Backend %s is no longer configured. Its access settings stay with "
+                    "that name and do not carry over to a new one",
+                    backend.name,
+                )
             backend.is_active = False
             continue
         backend.type = require_kind(spec.type).name
@@ -47,12 +56,14 @@ def sync_backends(db: Session, specs: Sequence[BackendSpec]) -> list[ComputeBack
         backend.is_default = getattr(spec, "default", False)
 
     for spec in remaining.values():
+        kind = require_kind(spec.type)
         db.add(
             ComputeBackendRow(
                 name=spec.name,
-                type=require_kind(spec.type).name,
+                type=kind.name,
                 is_active=True,
                 is_default=getattr(spec, "default", False),
+                restricted=settings.auth_enabled and kind.caps.file_configured,
             )
         )
 

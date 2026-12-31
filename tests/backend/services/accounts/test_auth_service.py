@@ -36,9 +36,12 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.schemas.auth import LoginRequest, RegisterRequest, SetupRequest
 from pypsa_app.backend.services.accounts import auth as auth_service
+from pypsa_app.backend.services.accounts.password_attempts import PasswordAttempts
 from tests.support.mail import FakeSmtp, outbox
 from tests.support.settings import settings_override
 from tests.support.users import GOOD_PASSWORD, add_admin, add_user
+
+_UNCOUNTED = PasswordAttempts(None)
 
 
 def _owned_project(db: Session, user: User) -> Project | None:
@@ -334,12 +337,12 @@ def test_confirm_needs_the_password_the_signup_chose(
     db: Session, smtp: FakeSmtp
 ) -> None:
     _verifying()
-    _signup(db, username="owner", password="owners-pass")
+    _signup(db, username="owner", password="the-owners-password")
     # A second submission for the same address replaces the credentials.
-    _signup(db, username="intruder", password="intruders-pass")
+    _signup(db, username="intruder", password="the-intruders-password")
 
     with pytest.raises(auth_service.SignupPasswordMismatchError):
-        auth_service.confirm_signup(db, smtp.deliver_token(), "owners-pass")
+        auth_service.confirm_signup(db, smtp.deliver_token(), "the-owners-password")
 
     assert db.scalar(select(User).where(email_matches("n@example.com"))) is None
     assert len(_pending_rows(db)) == 1
@@ -520,9 +523,13 @@ def test_login_unknown_and_wrong_password_are_identical(db: Session) -> None:
     add_user(db, username="alice", email="alice@example.com", password=GOOD_PASSWORD)
 
     with pytest.raises(UnauthenticatedError) as wrong_exc:
-        auth_service.login(db, LoginRequest(identifier="alice", password="nope"))
+        auth_service.login(
+            db, LoginRequest(identifier="alice", password="nope"), _UNCOUNTED
+        )
     with pytest.raises(UnauthenticatedError) as missing_exc:
-        auth_service.login(db, LoginRequest(identifier="ghost", password=GOOD_PASSWORD))
+        auth_service.login(
+            db, LoginRequest(identifier="ghost", password=GOOD_PASSWORD), _UNCOUNTED
+        )
 
     assert wrong_exc.value.status_code == missing_exc.value.status_code == 401
     assert wrong_exc.value.body() == missing_exc.value.body()
@@ -554,13 +561,15 @@ def test_login_inactive_account_is_403_only_with_the_correct_password(
 
     with pytest.raises(ForbiddenError) as exc_info:
         auth_service.login(
-            db, LoginRequest(identifier="waiter", password=GOOD_PASSWORD)
+            db, LoginRequest(identifier="waiter", password=GOOD_PASSWORD), _UNCOUNTED
         )
     assert exc_info.value.status_code == 403
     assert exc_info.value.body() == body
 
     with pytest.raises(UnauthenticatedError) as wrong_exc:
-        auth_service.login(db, LoginRequest(identifier="waiter", password="nope"))
+        auth_service.login(
+            db, LoginRequest(identifier="waiter", password="nope"), _UNCOUNTED
+        )
     assert wrong_exc.value.status_code == 401
 
 
@@ -577,7 +586,12 @@ def test_change_password_wrong_current_raises_403_and_keeps_hash(
 
     with pytest.raises(ForbiddenError) as exc_info:
         auth_service.change_password(
-            db, user, "wrong", "brand-new-secret", keep_session_id=None
+            db,
+            user,
+            "wrong",
+            "brand-new-secret",
+            keep_session_id=None,
+            attempts=_UNCOUNTED,
         )
 
     assert exc_info.value.status_code == 403
@@ -599,6 +613,7 @@ def test_change_password_revokes_every_session_except_kept(
         GOOD_PASSWORD,
         "brand-new-secret",
         keep_session_id=kept_session,
+        attempts=_UNCOUNTED,
     )
 
     assert fake_session_store.get_user_id(other_session) is None
@@ -618,7 +633,12 @@ def test_change_password_commits_despite_a_transient_store_error(
     monkeypatch.setattr(fake_session_store, "delete_user_sessions", _raise)
 
     auth_service.change_password(
-        db, user, GOOD_PASSWORD, "brand-new-secret", keep_session_id=None
+        db,
+        user,
+        GOOD_PASSWORD,
+        "brand-new-secret",
+        keep_session_id=None,
+        attempts=_UNCOUNTED,
     )
 
     db.refresh(user)

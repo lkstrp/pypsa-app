@@ -27,6 +27,7 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.services.assistant import titles
 from pypsa_app.backend.services.assistant.titles import apply_generated_title
 from pypsa_app.backend.services.assistant.turn_open import open_interactive_turn
+from pypsa_app.backend.services.assistant.turn_types import TextEntry
 from tests.support.agent import (
     open_interactive,
     seed_first_exchange_session,
@@ -151,11 +152,9 @@ def test_open_interactive_turn_titles_session_history_ends_with_user_message(
     spec_again = open_interactive(db, session, "and now?")
 
     assert session.name == "What is the peak load?", "only the first message titles"
-    assert spec_again.history[-1] == {
-        "kind": "text",
-        "role": "user",
-        "content": "  What is\n the peak   load?  ",
-    }
+    assert spec_again.history[-1] == TextEntry(
+        role="user", content="  What is\n the peak   load?  "
+    )
 
 
 def test_open_interactive_turn_without_a_usable_model_raises(db: Session) -> None:

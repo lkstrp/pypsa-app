@@ -25,7 +25,7 @@ describe("CreateUserDialog", () => {
 
     await userEvent.type(screen.getByLabelText("Username"), "maggie")
     await userEvent.type(screen.getByLabelText(/Email/), "maggie@example.org")
-    await userEvent.type(screen.getByLabelText("Password"), "s3cretpass")
+    await userEvent.type(screen.getByLabelText("Password"), "a few plain words")
     await userEvent.click(screen.getByRole("button", { name: "Admin" }))
     await userEvent.click(screen.getByRole("button", { name: "Create user" }))
 
@@ -34,7 +34,7 @@ describe("CreateUserDialog", () => {
     expect(posted()?.body).toEqual({
       username: "maggie",
       email: "maggie@example.org",
-      password: "s3cretpass",
+      password: "a few plain words",
       role: "admin",
     })
   })
@@ -57,21 +57,26 @@ describe("ResetPasswordDialog", () => {
     http.route("/api/v1/admin/users/u1/reset-password", null, 204)
     const { onOpenChange } = setup()
 
-    await userEvent.type(screen.getByLabelText("New password"), "s3cretpass")
+    await userEvent.type(screen.getByLabelText("New password"), "a few plain words")
     await userEvent.click(screen.getByRole("button", { name: "Reset password" }))
 
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
     expect(posted()?.path).toBe("/api/v1/admin/users/u1/reset-password")
-    expect(posted()?.body).toEqual({ password: "s3cretpass" })
+    expect(posted()?.body).toEqual({ password: "a few plain words" })
   })
 
-  it("turns the length hint into an error below 8 characters", async () => {
+  it("turns the length hint into an error below 15 characters", async () => {
     setup()
-    expect(screen.getByText("At least 8 characters.")).not.toHaveAttribute("role", "alert")
+    expect(screen.getByText("At least 15 characters. A few words work well.")).not.toHaveAttribute(
+      "role",
+      "alert",
+    )
 
-    await userEvent.type(screen.getByLabelText("New password"), "short")
+    await userEvent.type(screen.getByLabelText("New password"), "x".repeat(14))
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("At least 8 characters.")
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "At least 15 characters. A few words work well.",
+    )
     expect(screen.getByRole("button", { name: "Reset password" })).toBeDisabled()
   })
 })

@@ -320,7 +320,7 @@ async def test_a_queued_reply_makes_deliver_close_the_job_and_the_fold_carry_the
     opened = opened_turn(db, reply_id)
 
     db.refresh(monitor)
-    assert opened.monitors["notes"] == [outcomes_module.outcome_text(db, monitor)]
+    assert opened.monitors.notes == [outcomes_module.outcome_text(db, monitor)]
     assert monitor.delivered_message_id == rows[0].id
 
 
@@ -549,9 +549,9 @@ async def test_the_fold_leaves_armed_rows_armed_and_stamps_a_cleared_note(
 
     opened = open_interactive(db, session, "hi")
 
-    assert [m["id"] for m in opened.monitors["armed"]] == [str(armed.id)]
-    assert opened.monitors["notes"] == [outcomes_module.outcome_text(db, cleared)]
-    assert "cleared: CANCELLED" in opened.monitors["notes"][0]
+    assert [m.id for m in opened.monitors.armed] == [str(armed.id)]
+    assert opened.monitors.notes == [outcomes_module.outcome_text(db, cleared)]
+    assert "cleared: CANCELLED" in opened.monitors.notes[0]
     db.refresh(armed)
     db.refresh(cleared)
     assert armed.state == MonitorState.ARMED
@@ -560,8 +560,8 @@ async def test_the_fold_leaves_armed_rows_armed_and_stamps_a_cleared_note(
 
     complete_open_rows(db, session)
     again = open_interactive(db, session, "and now?")
-    assert again.monitors["notes"] == []
-    assert again.monitors["armed"] == opened.monitors["armed"]
+    assert again.monitors.notes == []
+    assert again.monitors.armed == opened.monitors.armed
 
 
 async def test_the_fold_says_deleted_for_a_run_that_is_gone(
@@ -584,8 +584,8 @@ async def test_the_fold_says_deleted_for_a_run_that_is_gone(
 
     opened = open_interactive(db, session, "hi")
 
-    assert "deleted" in opened.monitors["notes"][0]
-    assert "cancelled" not in opened.monitors["notes"][0]
+    assert "deleted" in opened.monitors.notes[0]
+    assert "cancelled" not in opened.monitors.notes[0]
 
 
 async def test_a_fired_row_folded_first_is_not_delivered_again(
@@ -600,7 +600,7 @@ async def test_a_fired_row_folded_first_is_not_delivered_again(
 
     opened = open_interactive(db, session, "hi")
 
-    assert len(opened.monitors["notes"]) == 1
+    assert len(opened.monitors.notes) == 1
     db.refresh(monitor)
     assert monitor.delivered_message_id is not None
     complete_open_rows(db, session)
@@ -622,7 +622,7 @@ async def test_the_fold_notes_an_early_wake_and_stamps_it(
 
     opened = open_interactive(db, session, "hi")
 
-    assert "a job failed" in opened.monitors["notes"][0]
+    assert "a job failed" in opened.monitors.notes[0]
     db.refresh(monitor)
     assert monitor.state == MonitorState.ARMED
     assert monitor.early_delivered_message_id is not None
@@ -642,8 +642,8 @@ def test_the_fold_does_not_commit_and_skips_a_row_stamped_first(
 
     context = resume_module.monitor_context(db, session, delivered_message_id=prompt_id)
 
-    assert len(context["notes"]) == 1
-    assert str(monitor_b.subject_id) in context["notes"][0]
+    assert len(context.notes) == 1
+    assert str(monitor_b.subject_id) in context.notes[0]
     db.rollback()
     db.refresh(monitor_b)
     assert monitor_b.delivered_message_id is None
@@ -743,7 +743,7 @@ async def test_a_bundle_monitor_settled_under_a_queued_prompt_is_folded(
     assert [m.role for m in session_rows(db, session)] == ["user", "assistant"]
     assert queue.open_job(db, "wake", session.id) is None
     opened = opened_turn(db, reply_id)
-    assert opened.monitors["notes"][0].startswith("Study verdict:")
+    assert opened.monitors.notes[0].startswith("Study verdict:")
     db.refresh(monitor)
     assert monitor.delivered_message_id is not None
 
