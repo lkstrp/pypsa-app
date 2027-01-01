@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from pypsa_app.backend.api.routes.auth import router as auth_router
 from pypsa_app.backend.bucket.client import BucketUnavailableError
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import UnavailableError
@@ -17,6 +18,8 @@ from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     ComputeBackendRow,
     Job,
+    LedgerEntry,
+    LedgerKind,
     Project,
     ProjectRole,
     Run,
@@ -25,7 +28,7 @@ from pypsa_app.backend.models import (
     User,
 )
 from pypsa_app.backend.services.accounts import users as users_service
-from pypsa_app.backend.services.metering import update_wallet
+from pypsa_app.backend.services.metering.wallets import update_wallet
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import project_dir
 from runner._models import JobStatusResponse
@@ -44,6 +47,7 @@ from tests.support.settings import (
     settings_override,
 )
 from tests.support.users import (
+    GOOD_PASSWORD,
     add_member,
     add_project,
     add_user,
@@ -786,7 +790,7 @@ def _gated_run(app: FastAPI, db: Session, tmp_path: Path, **settings: object):
     return user, res
 
 
-def test_a_hard_wallet_at_zero_is_refused_with_402(
+def test_a_wallet_at_zero_is_refused_with_402(
     app: FastAPI, db: Session, tmp_path: Path
 ) -> None:
     _, res = _gated_run(app, db, tmp_path, billing={"enabled": True})
@@ -797,13 +801,15 @@ def test_a_hard_wallet_at_zero_is_refused_with_402(
     assert db.scalar(select(Run.id)) is None
 
 
-def test_a_soft_wallet_at_zero_dispatches(
+def test_a_no_limit_wallet_far_below_zero_dispatches(
     app: FastAPI, db: Session, tmp_path: Path
 ) -> None:
     settings_override(mode="server", **EXEC_HOST_SETTINGS, billing={"enabled": True})
     add_local_backend(app, db)
     user = add_user(db)
-    update_wallet(db, user.id, {"hard_limit": False})
+    update_wallet(db, user.id, {"no_limit": True})
+    db.add(LedgerEntry(user_id=user.id, kind=LedgerKind.USAGE, amount=-(10**12)))
+    db.commit()
     project = add_pinned_project(db, user, str(tmp_path / "no-such-origin"))
     add_member(db, project, user, ProjectRole.EDITOR)
     authenticate_as(app, user)
@@ -811,3 +817,50 @@ def test_a_soft_wallet_at_zero_dispatches(
         "/runs/", headers=JSON, json={"project_id": str(project.id)}
     )
     assert res.status_code == 201, res.text
+
+
+def _first_run_after_sign_up(
+    app: FastAPI, db: Session, tmp_path: Path, default_credit: int | None
+):
+    """Register through the open sign-up, then start the new account's first run."""
+    override_sign_up(open_signup=True)
+    settings_override(
+        auth={"registration_verify_email": False},
+        billing={"enabled": True, "default_monthly_credit": default_credit},
+    )
+    add_local_backend(app, db)
+    app.include_router(auth_router, prefix="/auth")
+    client = TestClient(app)
+    registered = client.post(
+        "/auth/register",
+        json={
+            "username": "newcomer",
+            "email": "newcomer@example.com",
+            "password": GOOD_PASSWORD,
+        },
+    )
+    assert registered.status_code == 201, registered.text
+    user = db.scalars(select(User).where(User.username == "newcomer")).one()
+    project = add_pinned_project(db, user, str(tmp_path / "no-such-origin"))
+    add_member(db, project, user, ProjectRole.EDITOR)
+    authenticate_as(app, user)
+    return client.post("/runs/", headers=JSON, json={"project_id": str(project.id)})
+
+
+def test_a_new_account_without_a_default_credit_is_refused_its_first_run(
+    app: FastAPI, db: Session, tmp_path: Path, fake_session_store
+) -> None:
+    res = _first_run_after_sign_up(app, db, tmp_path, default_credit=None)
+
+    assert res.status_code == 402, res.text
+    assert db.scalar(select(Run.id)) is None
+
+
+def test_a_new_account_runs_on_the_default_credit_granted_once(
+    app: FastAPI, db: Session, tmp_path: Path, fake_session_store
+) -> None:
+    res = _first_run_after_sign_up(app, db, tmp_path, default_credit=5)
+
+    assert res.status_code == 201, res.text
+    topups = select(LedgerEntry.amount).where(LedgerEntry.kind == LedgerKind.TOPUP)
+    assert list(db.scalars(topups)) == [5_000_000]

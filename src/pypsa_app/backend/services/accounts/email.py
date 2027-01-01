@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import NamedTuple
 
 from jinja2 import Environment, FileSystemLoader
-from markupsafe import escape
 
 from pypsa_app.backend.__version__ import __version__
 from pypsa_app.backend.settings import settings
@@ -23,25 +22,7 @@ _jinja_env = Environment(
     loader=FileSystemLoader(str(_TEMPLATE_DIR)),
     autoescape=True,
 )
-
-
-def _render_html(
-    subject: str,
-    content: str,
-    app_url: str,
-    action_url: str | None = None,
-    action_label: str | None = None,
-) -> str:
-    """Render the base email template with the given context."""
-    template = _jinja_env.get_template("email.html.j2")
-    return template.render(
-        subject=subject,
-        content=content,
-        app_url=app_url,
-        version=_SHORT_VERSION,
-        action_url=action_url,
-        action_label=action_label,
-    )
+_LOGO_CID = "logo@pypsa-app"
 
 
 def _build_message(
@@ -50,13 +31,22 @@ def _build_message(
     body_html: str,
     body_text: str,
 ) -> EmailMessage:
-    """Build a multipart email message with text and HTML alternatives."""
+    """Build a message with a text and an HTML version, the logo inline."""
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = f"PyPSA App <{settings.auth.smtp_from_address}>"
     msg["To"] = to
     msg.set_content(body_text)
     msg.add_alternative(body_html, subtype="html")
+    _, html_part = msg.iter_parts()
+    html_part.add_related(
+        (_TEMPLATE_DIR / "logo.png").read_bytes(),
+        maintype="image",
+        subtype="png",
+        cid=f"<{_LOGO_CID}>",
+        filename="logo.png",
+        disposition="inline",
+    )
     return msg
 
 
@@ -98,20 +88,20 @@ class RenderedEmail(NamedTuple):
 
 
 def _render(
-    subject: str,
-    content: str,
-    body_text: str,
-    action_url: str | None = None,
-    action_label: str | None = None,
+    subject: str, paragraphs: list[str], action_label: str, action_url: str
 ) -> RenderedEmail:
-    html = _render_html(
+    """Render the HTML and the plain-text version of one mail."""
+    html = _jinja_env.get_template("email.html.j2").render(
         subject=subject,
-        content=content,
-        app_url=settings.public_base_url,
-        action_url=action_url,
+        paragraphs=paragraphs,
         action_label=action_label,
+        action_url=action_url,
+        app_url=settings.public_base_url,
+        version=_SHORT_VERSION,
+        logo_cid=_LOGO_CID,
     )
-    return RenderedEmail(subject, html, body_text)
+    text = "\n\n".join([*paragraphs, f"{action_label}:\n{action_url}\n"])
+    return RenderedEmail(subject, html, text)
 
 
 def send(to: str, mail: RenderedEmail) -> None:
@@ -137,87 +127,64 @@ def scrub_error(exc: BaseException) -> str:
 
 def render_account_approved(username: str) -> RenderedEmail:
     """Render the account-approved notification."""
-    safe_name = escape(username)
     return _render(
         subject="Your account has been approved",
-        content=(
-            f"<p>Hi {safe_name},</p>"
-            f"<p>Your PyPSA App account has been approved. "
-            f"You can now sign in and start using the application.</p>"
-        ),
-        body_text=(
-            f"Hi {username},\n\n"
-            f"Your PyPSA App account has been approved. "
-            f"You can now sign in and start using the application.\n\n"
-            f"Sign in at: {settings.public_base_url}\n\n"
-        ),
-        action_url=settings.public_base_url,
+        paragraphs=[
+            f"Hi {username},",
+            (
+                "Your PyPSA App account has been approved. "
+                "You can now sign in and start using the application."
+            ),
+        ],
         action_label="Sign in",
+        action_url=settings.public_base_url,
     )
 
 
 def render_new_user_pending(username: str) -> RenderedEmail:
     """Render the admin notice of a signup awaiting approval."""
-    safe_name = escape(username)
-    admin_url = f"{settings.public_base_url}/admin/users"
     return _render(
         subject="New user pending approval",
-        content=(
-            f"<p>A new user <strong>{safe_name}</strong> has signed up "
-            f"and is waiting for approval.</p>"
-            f"<p>Please review their account in the admin panel.</p>"
-        ),
-        body_text=(
-            f"A new user '{username}' has signed up and is "
-            f"waiting for approval.\n\n"
-            f"Review pending users at: {admin_url}\n\n"
-        ),
-        action_url=admin_url,
+        paragraphs=[
+            f"A new user {username} has signed up and is waiting for approval.",
+            "Please review their account in the admin panel.",
+        ],
         action_label="Review user",
+        action_url=f"{settings.public_base_url}/admin/users",
     )
 
 
 def render_verification(username: str, link: str) -> RenderedEmail:
     """Render the signup verification link."""
-    safe_name = escape(username)
     return _render(
         subject="Verify your email address",
-        content=(
-            f"<p>Hi {safe_name},</p>"
-            f"<p>Please confirm your email address to finish creating your "
-            f"PyPSA App account. The link is valid for 24 hours.</p>"
-            f"<p>If you did not sign up, you can ignore this email.</p>"
-        ),
-        body_text=(
-            f"Hi {username},\n\n"
-            f"Please confirm your email address to finish creating your "
-            f"PyPSA App account. The link is valid for 24 hours.\n\n"
-            f"Verify your email at: {link}\n\n"
-            f"If you did not sign up, you can ignore this email.\n\n"
-        ),
-        action_url=link,
+        paragraphs=[
+            f"Hi {username},",
+            (
+                "Please confirm your email address to finish creating your "
+                "PyPSA App account. The link is valid for 24 hours."
+            ),
+            "If you did not sign up, you can ignore this email.",
+        ],
         action_label="Verify email",
+        action_url=link,
     )
 
 
 def render_signup_attempt(email: str) -> RenderedEmail:
     """Render the notice that someone tried to sign up with an existing address."""
-    safe_email = escape(email)
-    login_url = f"{settings.public_base_url}/login"
     return _render(
         subject="Sign-up attempt for your account",
-        content=(
-            f"<p>Someone tried to sign up for PyPSA App with {safe_email}, "
-            f"but an account with this address already exists.</p>"
-            f"<p>If this was you, you can sign in instead. "
-            f"Otherwise, you can ignore this email.</p>"
-        ),
-        body_text=(
-            f"Someone tried to sign up for PyPSA App with {email}, "
-            f"but an account with this address already exists.\n\n"
-            f"If this was you, sign in at: {login_url}\n"
-            f"Otherwise, you can ignore this email.\n\n"
-        ),
-        action_url=login_url,
+        paragraphs=[
+            (
+                f"Someone tried to sign up for PyPSA App with {email}, "
+                "but an account with this address already exists."
+            ),
+            (
+                "If this was you, you can sign in instead. "
+                "Otherwise, you can ignore this email."
+            ),
+        ],
         action_label="Sign in",
+        action_url=f"{settings.public_base_url}/login",
     )

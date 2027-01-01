@@ -37,6 +37,8 @@ class BackendResponse(BackendPublicResponse):
     signup_closed: bool
     # Whether every member can use it right now.
     open_to_members: bool
+    # Whether a rate is entered for the name, null when the price is not per name.
+    priced: bool | None
     # Sorted by username.
     allowlist_users: list[BackendAllowlistUser]
 

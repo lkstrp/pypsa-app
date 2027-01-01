@@ -147,16 +147,14 @@ class ViewRootStatus(BaseModel):
 
 
 class UsageSample(BaseModel):
-    """A job's cumulative consumption so far, `watermark` growing with it.
+    """A job's cumulative consumption so far.
 
-    Samples are cumulative per `job_id`, so a consumer stores only the part above
-    the highest watermark it has seen.
+    Samples are cumulative per `job_id`, so a consumer keeps the highest total of each.
     """
 
-    job_id: str
+    job_id: str = Field(min_length=1)
     unit: Literal["core_second"]
     quantity: float = Field(ge=0)
-    watermark: float = Field(ge=0)
 
 
 class HealthResponse(BaseModel):

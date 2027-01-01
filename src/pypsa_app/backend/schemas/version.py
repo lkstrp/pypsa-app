@@ -18,12 +18,8 @@ class AuthCapabilities(BaseModel):
     registration_approval: bool
     # True when a self-registered account must confirm its email first.
     registration_verify_email: bool
-    # True only while auth is on and no user exists yet, i.e. first-run bootstrap.
+    # True only while auth is on and no user has a password, i.e. first-run bootstrap.
     setup_required: bool
-    password_login_enabled: bool
-    oidc_enabled: bool
-    # Login button label. None when OIDC is off.
-    oidc_provider_name: str | None
 
 
 class SharingCapabilities(BaseModel):

@@ -26,7 +26,6 @@ def test_local_mode_reports_version_mode_and_closed_capabilities(db: Session) ->
     assert response.runs_enabled is True
     assert response.auth_enabled is False
     assert response.auth.enabled is False
-    assert response.auth.password_login_enabled is True
     assert response.auth.setup_required is False
     assert response.sharing.instance_visible is False
     assert response.sharing.member_lookup is False

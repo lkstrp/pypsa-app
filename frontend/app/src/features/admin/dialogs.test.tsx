@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { queryClientOptions } from "@/lib/api/query-client"
 import { apiRequests, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
+import { useAdminUsage, useAdminUsers, useMeWallet } from "@/lib/api/queries"
 import { CreateUserDialog, ResetPasswordDialog, UserWalletDialog } from "./dialogs"
 
 let http: FetchStub
@@ -84,10 +85,9 @@ describe("ResetPasswordDialog", () => {
 describe("UserWalletDialog", () => {
   const wallet = {
     user_id: "u1",
-    holder_kind: "user",
     balance: 2_500_000,
     monthly_credit: 5_000_000,
-    hard_limit: true,
+    no_limit: false,
     currency: "EUR",
   }
   const url = "/api/v1/admin/users/u1/wallet"
@@ -107,13 +107,13 @@ describe("UserWalletDialog", () => {
     setup()
 
     expect(await screen.findByTestId("wallet-balance")).toHaveTextContent("2.50 EUR")
-    expect(screen.getAllByLabelText(/Amount/)[0]).toHaveValue("5")
+    expect(creditField()).toHaveValue("5")
   })
 
   it("saves a currency amount as micro-units and an empty one as none", async () => {
     http.route(url, wallet)
     setup()
-    const input = await screen.findAllByLabelText(/Amount/).then((l) => l[0])
+    const input = await screen.findByLabelText("Monthly credit (EUR)")
 
     await userEvent.clear(input)
     await userEvent.type(input, "7.5")
@@ -121,7 +121,7 @@ describe("UserWalletDialog", () => {
     await waitFor(() =>
       expect(sent("PATCH", url)?.body).toEqual({
         monthly_credit: 7_500_000,
-        hard_limit: true,
+        no_limit: false,
       }),
     )
 
@@ -134,35 +134,35 @@ describe("UserWalletDialog", () => {
           .at(-1)?.body,
       ).toEqual({
         monthly_credit: null,
-        hard_limit: true,
+        no_limit: false,
       }),
     )
   })
 
-  it("disables save until the credit or hard limit differs", async () => {
+  it("disables save until the credit or the switch differs", async () => {
     http.route(url, wallet)
     setup()
     const save = await screen.findByRole("button", { name: "Save limits" })
     expect(save).toBeDisabled()
 
-    await userEvent.click(screen.getByRole("switch", { name: "Hard limit" }))
+    await userEvent.click(screen.getByRole("switch", { name: "No limit" }))
     expect(save).toBeEnabled()
-    await userEvent.click(screen.getByRole("switch", { name: "Hard limit" }))
+    await userEvent.click(screen.getByRole("switch", { name: "No limit" }))
     expect(save).toBeDisabled()
   })
 
-  it("saves the hard limit with the credit only on save", async () => {
+  it("saves the switch with the credit only on save", async () => {
     http.route(url, wallet)
     setup()
 
-    await userEvent.click(await screen.findByRole("switch", { name: "Hard limit" }))
+    await userEvent.click(await screen.findByRole("switch", { name: "No limit" }))
     expect(sent("PATCH", url)).toBeUndefined()
     await userEvent.click(screen.getByRole("button", { name: "Save limits" }))
 
     await waitFor(() =>
       expect(sent("PATCH", url)?.body).toEqual({
         monthly_credit: 5_000_000,
-        hard_limit: false,
+        no_limit: true,
       }),
     )
   })
@@ -172,7 +172,7 @@ describe("UserWalletDialog", () => {
     http.route(`${url}/grants`, { ...wallet, balance: 5_500_000 })
     setup()
 
-    await userEvent.type(await screen.findAllByLabelText(/Amount/).then((l) => l[1]), "3")
+    await userEvent.type(await screen.findByLabelText("Amount (EUR)"), "3")
     await userEvent.type(screen.getByLabelText(/^Note/), "welcome")
     await userEvent.click(screen.getByRole("button", { name: "Grant credit" }))
 
@@ -183,7 +183,7 @@ describe("UserWalletDialog", () => {
       }),
     )
     expect(await screen.findByTestId("wallet-balance")).toHaveTextContent("5.50 EUR")
-    await waitFor(() => expect(screen.getAllByLabelText(/Amount/)[1]).toHaveValue(""))
+    await waitFor(() => expect(grantField()).toHaveValue(""))
     expect(screen.getByLabelText(/^Note/)).toHaveValue("")
     expect(screen.getByRole("button", { name: "Grant credit" })).toBeDisabled()
   })
@@ -192,7 +192,7 @@ describe("UserWalletDialog", () => {
     http.route(url, wallet)
     setup()
 
-    await userEvent.type(await screen.findAllByLabelText(/Amount/).then((l) => l[1]), "0x10")
+    await userEvent.type(await screen.findByLabelText("Amount (EUR)"), "0x10")
     const grant = screen.getByRole("button", { name: "Grant credit" })
     expect(grant).toBeDisabled()
     await userEvent.click(grant)
@@ -202,12 +202,125 @@ describe("UserWalletDialog", () => {
   it("keeps save disabled for an exponent credit", async () => {
     http.route(url, wallet)
     setup()
-    const input = await screen.findAllByLabelText(/Amount/).then((l) => l[0])
+    const input = await screen.findByLabelText("Monthly credit (EUR)")
 
     await userEvent.clear(input)
     await userEvent.type(input, "1e3")
-    await userEvent.click(screen.getByRole("switch", { name: "Hard limit" }))
     expect(screen.getByRole("button", { name: "Save limits" })).toBeDisabled()
+  })
+
+  const noLimit = () => screen.getByRole("switch", { name: "No limit" })
+
+  it("opens with the switch off, focused and above the monthly credit", async () => {
+    http.route(url, wallet)
+    setup()
+    const toggle = await screen.findByRole("switch", { name: "No limit" })
+
+    expect(toggle).not.toBeChecked()
+    await waitFor(() => expect(toggle).toHaveFocus())
+    expect(toggle.compareDocumentPosition(creditField())).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(screen.getByRole("heading", { name: "Limit" })).toBeInTheDocument()
+    expect(
+      screen.getByText("Answers and runs are never refused or stopped for lack of credit."),
+    ).toBeInTheDocument()
+  })
+
+  it("disables the credit with its value kept under no limit and sends both fields", async () => {
+    http.route(url, wallet)
+    setup()
+
+    await userEvent.click(await screen.findByRole("switch", { name: "No limit" }))
+    expect(creditField()).toBeDisabled()
+    expect(creditField()).toHaveValue("5")
+    await userEvent.click(saveButton())
+
+    await waitFor(() =>
+      expect(sent("PATCH", url)?.body).toEqual({ monthly_credit: 5_000_000, no_limit: true }),
+    )
+  })
+
+  it("leaves an invalid credit out of the request under no limit", async () => {
+    http.route(url, wallet)
+    setup()
+    await balanceShows("2.50 EUR")
+    await userEvent.clear(creditField())
+    await userEvent.type(creditField(), "1e3")
+
+    await userEvent.click(noLimit())
+    await userEvent.click(saveButton())
+
+    await waitFor(() => expect(sent("PATCH", url)?.body).toEqual({ no_limit: true }))
+    expect(creditField()).toHaveValue("1e3")
+  })
+
+  it("has nothing to save for an invalid credit when no limit is already on", async () => {
+    http.route(url, { ...wallet, no_limit: true })
+    setup()
+    await balanceShows("2.50 EUR")
+    await userEvent.click(noLimit())
+    await userEvent.clear(creditField())
+    await userEvent.type(creditField(), "1e3")
+    await userEvent.click(noLimit())
+
+    expect(saveButton()).toBeDisabled()
+  })
+
+  it("saves an emptied credit as none with a limit", async () => {
+    http.route(url, wallet)
+    setup()
+    await balanceShows("2.50 EUR")
+
+    await userEvent.clear(creditField())
+    await userEvent.click(saveButton())
+
+    await waitFor(() =>
+      expect(sent("PATCH", url)?.body).toEqual({ monthly_credit: null, no_limit: false }),
+    )
+  })
+
+  function Lists() {
+    useAdminUsers()
+    useAdminUsage(null)
+    useAdminUsage("2026-01")
+    useMeWallet()
+    return null
+  }
+
+  it.each([
+    ["save", () => userEvent.click(noLimit()).then(() => userEvent.click(saveButton()))],
+    [
+      "grant",
+      () =>
+        userEvent
+          .type(grantField(), "3")
+          .then(() => userEvent.click(screen.getByRole("button", { name: "Grant credit" }))),
+    ],
+  ])("refreshes the lists and the own wallet after a %s", async (_name, act) => {
+    http.route(url, wallet)
+    http.route(`${url}/grants`, wallet)
+    http.route("/api/v1/admin/users", { data: [], meta: {} }, 200)
+    http.route("/api/v1/admin/usage", {}, 200)
+    http.route("/api/v1/me/wallet", { currency: "EUR", gating: false })
+    renderApp(
+      <>
+        <Lists />
+        <UserWalletDialog
+          request={{ kind: "user-wallet", id: "u1", label: "maggie" }}
+          onOpenChange={vi.fn()}
+        />
+      </>,
+      { stub: http },
+    )
+    const reads = (path: string) =>
+      apiRequests(http).filter((r) => r.method === "GET" && r.path === path).length
+    await balanceShows("2.50 EUR")
+    await waitFor(() => expect(reads("/api/v1/admin/usage")).toBe(2))
+
+    await act()
+
+    await waitFor(() => expect(reads("/api/v1/admin/usage")).toBe(4))
+    expect(reads("/api/v1/admin/users")).toBe(2)
+    expect(reads("/api/v1/me/wallet")).toBe(2)
   })
 
   it("grants the smallest amount as one micro-unit", async () => {
@@ -215,7 +328,7 @@ describe("UserWalletDialog", () => {
     http.route(`${url}/grants`, wallet)
     setup()
 
-    await userEvent.type(await screen.findAllByLabelText(/Amount/).then((l) => l[1]), "0.000001")
+    await userEvent.type(await screen.findByLabelText("Amount (EUR)"), "0.000001")
     await userEvent.click(screen.getByRole("button", { name: "Grant credit" }))
 
     await waitFor(() =>
@@ -223,8 +336,8 @@ describe("UserWalletDialog", () => {
     )
   })
 
-  const creditField = () => screen.getAllByLabelText(/Amount/)[0]
-  const grantField = () => screen.getAllByLabelText(/Amount/)[1]
+  const creditField = () => screen.getByLabelText("Monthly credit (EUR)")
+  const grantField = () => screen.getByLabelText("Amount (EUR)")
   const saveButton = () => screen.getByRole("button", { name: "Save limits" })
   const balanceShows = (text: string) =>
     waitFor(() => expect(screen.getByTestId("wallet-balance")).toHaveTextContent(text))
@@ -253,23 +366,22 @@ describe("UserWalletDialog", () => {
 
   it("sends nothing on Enter in the untouched credit field after a reopen", async () => {
     await reopenAfterCreditChange()
-    expect(creditField()).toHaveFocus()
 
-    await userEvent.keyboard("{Enter}")
+    await userEvent.type(creditField(), "{Enter}")
 
     expect(sent("PATCH", url)).toBeUndefined()
   })
 
-  it("saves a flipped hard limit with the server's credit after a reopen", async () => {
+  it("saves a flipped switch with the server's credit after a reopen", async () => {
     await reopenAfterCreditChange()
 
-    await userEvent.click(screen.getByRole("switch", { name: "Hard limit" }))
+    await userEvent.click(screen.getByRole("switch", { name: "No limit" }))
     await userEvent.click(saveButton())
 
     await waitFor(() =>
       expect(sent("PATCH", url)?.body).toEqual({
         monthly_credit: 50_000_000,
-        hard_limit: false,
+        no_limit: true,
       }),
     )
   })
@@ -294,7 +406,7 @@ describe("UserWalletDialog", () => {
     await waitFor(() =>
       expect(sent("PATCH", url)?.body).toEqual({
         monthly_credit: 7_500_000,
-        hard_limit: true,
+        no_limit: false,
       }),
     )
   })

@@ -1,5 +1,5 @@
 /** Fallback for any block the tokenizer cannot type, kept as one `raw` string, shown as a chip and written back verbatim. */
-import { Node } from "@tiptap/core"
+import { mergeAttributes, Node } from "@tiptap/core"
 import type { MarkdownToken, MarkdownTokenizer } from "@tiptap/core"
 import { ReactNodeViewRenderer } from "@tiptap/react"
 import { Lexer } from "marked"
@@ -75,7 +75,11 @@ export const OpaqueBlock = Node.create({
 
   addAttributes() {
     return {
-      raw: { default: "" },
+      raw: {
+        default: "",
+        renderHTML: ({ raw }) => ({ "data-raw": raw }),
+        parseHTML: (el) => el.getAttribute("data-raw") ?? "",
+      },
       // Set on a whole body that failed to parse, which is saved byte for byte.
       wholeBody: { default: false, rendered: false },
     }
@@ -85,8 +89,8 @@ export const OpaqueBlock = Node.create({
     return [{ tag: `div[data-type="${OPAQUE_NAME}"]` }]
   },
 
-  renderHTML() {
-    return ["div", { "data-type": OPAQUE_NAME }]
+  renderHTML({ HTMLAttributes }) {
+    return ["div", mergeAttributes(HTMLAttributes, { "data-type": OPAQUE_NAME })]
   },
 
   addNodeView() {

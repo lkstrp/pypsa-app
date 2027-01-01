@@ -417,7 +417,7 @@ export interface paths {
         head?: never;
         /**
          * Update User Wallet
-         * @description Set the monthly credit and hard limit the client sent.
+         * @description Set the monthly credit and "No limit" switch the client sent.
          */
         patch: operations["update_user_wallet_api_v1_admin_users__user_id__wallet_patch"];
         trace?: never;
@@ -736,46 +736,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/auth/oidc/callback": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Callback
-         * @description Finish a login, exchanging the code, resolving the user, opening a session.
-         */
-        get: operations["callback_api_v1_auth_oidc_callback_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/auth/oidc/login": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Login
-         * @description Start a login, redirecting to the IdP with the flow's state in a cookie.
-         */
-        get: operations["login_api_v1_auth_oidc_login_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/auth/password": {
         parameters: {
             query?: never;
@@ -832,7 +792,7 @@ export interface paths {
          * @description Create the first admin while no login-capable user exists. 409 afterwards.
          *
          *     The password-less system row from local mode does not count, so a reused
-         *     database still reaches setup. A federated admin does count.
+         *     database still reaches setup.
          */
         post: operations["setup_api_v1_auth_setup_post"];
         delete?: never;
@@ -2596,10 +2556,10 @@ export interface components {
             by_meter: {
                 [key: string]: number;
             };
-            /** Hard Limit */
-            hard_limit: boolean | null;
             /** Monthly Credit */
             monthly_credit: number | null;
+            /** No Limit */
+            no_limit: boolean;
             /** Total */
             total: number;
             /**
@@ -2748,6 +2708,8 @@ export interface components {
             enabled: boolean;
             /** Id */
             id: string;
+            /** Priced */
+            priced: boolean;
             /** Probe Checked At */
             probe_checked_at: string | null;
             /** Probe Message */
@@ -3058,12 +3020,6 @@ export interface components {
         AuthCapabilities: {
             /** Enabled */
             enabled: boolean;
-            /** Oidc Enabled */
-            oidc_enabled: boolean;
-            /** Oidc Provider Name */
-            oidc_provider_name: string | null;
-            /** Password Login Enabled */
-            password_login_enabled: boolean;
             /** Registration Approval */
             registration_approval: boolean;
             /** Registration Enabled */
@@ -3162,6 +3118,8 @@ export interface components {
             name: string;
             /** Open To Members */
             open_to_members: boolean;
+            /** Priced */
+            priced: boolean | null;
             /** Restricted */
             restricted: boolean;
             /** Signup Closed */
@@ -5806,12 +5764,12 @@ export interface components {
             currency: string;
             /** Gating */
             gating: boolean;
-            /** Hard Limit */
-            hard_limit?: boolean | null;
             /** Monthly Credit */
             monthly_credit?: number | null;
             /** Next Top Up */
             next_top_up?: string | null;
+            /** No Limit */
+            no_limit?: boolean | null;
         };
         /**
          * MemberLookupResponse
@@ -6519,10 +6477,6 @@ export interface components {
             project_id: string | null;
             /** Project Name */
             project_name: string | null;
-            /** Runs */
-            runs: number;
-            /** Sessions */
-            sessions: number;
         };
         /**
          * QuestionAnswer
@@ -8534,6 +8488,11 @@ export interface components {
             id: string;
             /** Last Login */
             last_login?: string | null;
+            /**
+             * No Limit
+             * @default false
+             */
+            no_limit: boolean;
             /** Role */
             role: string;
             /** Status */
@@ -8666,12 +8625,10 @@ export interface components {
             balance: number;
             /** Currency */
             currency: string;
-            /** Hard Limit */
-            hard_limit: boolean;
-            /** Holder Kind */
-            holder_kind: string;
             /** Monthly Credit */
             monthly_credit: number | null;
+            /** No Limit */
+            no_limit: boolean;
             /**
              * User Id
              * Format: uuid
@@ -8680,10 +8637,10 @@ export interface components {
         };
         /** WalletUpdate */
         WalletUpdate: {
-            /** Hard Limit */
-            hard_limit?: boolean | null;
             /** Monthly Credit */
             monthly_credit?: number | null;
+            /** No Limit */
+            no_limit?: boolean | null;
         };
         WireFrame: components["schemas"]["MessageFrame"] | components["schemas"]["TextDeltaFrame"] | components["schemas"]["PartFrame"] | components["schemas"]["ToolResultFrame"] | components["schemas"]["SessionFrame"] | components["schemas"]["ProjectFrame"] | components["schemas"]["MonitorsFrame"];
         /**
@@ -9997,70 +9954,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserResponse"];
-                };
-            };
-        };
-    };
-    callback_api_v1_auth_oidc_callback_get: {
-        parameters: {
-            query?: {
-                code?: string | null;
-                state?: string | null;
-                error?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    login_api_v1_auth_oidc_login_get: {
-        parameters: {
-            query?: {
-                next?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

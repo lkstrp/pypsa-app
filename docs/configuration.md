@@ -69,13 +69,6 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 | `PYPSA_APP_AUTH_REGISTRATION_ENABLED` | Allow self-service account registration in server mode. | `false` | server | live |
 | `PYPSA_APP_AUTH_REGISTRATION_APPROVAL` | Require admin approval before a self-registered account can sign in. Off activates new accounts immediately. | `true` | server | live |
 | `PYPSA_APP_AUTH_REGISTRATION_VERIFY_EMAIL` | Require a self-registering user to confirm their email address before the account is created. Needs SMTP (PYPSA_APP_AUTH_SMTP_HOST). | `true` | server | live |
-| `PYPSA_APP_AUTH_OIDC_ISSUER_URL` | OIDC provider issuer URL (e.g. https://accounts.example.com). Enables SSO login when set together with the client id and secret. | - | server | restart |
-| `PYPSA_APP_AUTH_OIDC_CLIENT_ID` | OIDC client id registered with the provider. | - | server | restart |
-| `PYPSA_APP_AUTH_OIDC_CLIENT_SECRET` | OIDC client secret registered with the provider. | - | server | restart |
-| `PYPSA_APP_AUTH_OIDC_PROVIDER_NAME` | Label shown on the SSO login button. | `SSO` | server | live |
-| `PYPSA_APP_AUTH_OIDC_JIT_ENABLED` | Provision a new user on first OIDC login. Off requires a user with a matching federated identity to already exist. | `true` | server | live |
-| `PYPSA_APP_AUTH_OIDC_ONLY` | Disable password login. | `false` | server | live |
-| `PYPSA_APP_AUTH_OIDC_INITIAL_ADMIN` | Email of the OIDC user to promote to admin on first login. | - | server | live |
 
 ## Networks
 
@@ -203,7 +196,7 @@ Behind a reverse proxy, set `FORWARDED_ALLOW_IPS` too, or all visitors count as 
 | `PYPSA_APP_BILLING_EXEC_CPU_HOUR_RATE` | Price of one exec-host cpu-hour in the billing currency, for run VMs, tool calls and dry runs alike. Run VMs are billed on their CPU count times the wall-clock span from launch to the exit the worker sees. | `0` | both | live |
 | `PYPSA_APP_BILLING_BACKEND_CORE_HOUR_RATES` | Price of one core-hour per compute backend name, as JSON, in the billing currency. A backend without an entry is metered at zero. | - | both | live |
 | `PYPSA_APP_BILLING_ENABLED` | Gate turns and run dispatch on each user's wallet balance, and top wallets up monthly. Off leaves usage metered but never refused. | `false` | server | live |
-| `PYPSA_APP_BILLING_DEFAULT_MONTHLY_CREDIT` | Monthly credit in the billing currency that seeds each new wallet. Unset gives new wallets no monthly credit. | - | server | live |
+| `PYPSA_APP_BILLING_DEFAULT_MONTHLY_CREDIT` | Monthly credit in the billing currency that seeds each new wallet. Unset or 0 means new accounts are refused until an admin gives credit. It never means no limit. | - | server | live |
 
 ## VM host
 

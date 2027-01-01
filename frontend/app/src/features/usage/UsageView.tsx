@@ -79,6 +79,9 @@ export function UsageView({
           <NoPrices />
         )}
       </div>
+      <p className="mt-2 text-sm text-muted-foreground">
+        Each job of a run counts in full on the day it started (UTC).
+      </p>
       {children}
     </div>
   )

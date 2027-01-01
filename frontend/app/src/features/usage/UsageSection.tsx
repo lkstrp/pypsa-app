@@ -28,11 +28,11 @@ const topUpDate = (iso: string) =>
 
 function BalanceLine({ wallet }: { wallet: MeWalletResponse }) {
   const money = useMoney()
-  const { balance, monthly_credit: credit, next_top_up: topUp, hard_limit: hard } = wallet
+  const { balance, monthly_credit: credit, next_top_up: topUp } = wallet
+  if (wallet.no_limit) return <p className="text-sm text-muted-foreground">No limit</p>
   const rest = [
     credit != null && `Monthly credit ${money(credit)}`,
     topUp && `next top-up ${topUpDate(topUp)}`,
-    hard != null && (hard ? "hard limit" : "soft limit"),
   ].filter(Boolean)
   return (
     <p className="text-sm text-muted-foreground tabular-nums">
@@ -118,7 +118,7 @@ function Breakdown({ usage }: { usage: MeUsageResponse }) {
 function Projects({ usage }: { usage: MeUsageResponse }) {
   const money = useMoney()
   const projects = usage.projects.filter((p) => p.project_id !== null)
-  if (projects.length === 0) return null
+  if (!usage.priced || projects.length === 0) return null
   return (
     <p className="mt-2.5 flex flex-wrap gap-x-3 gap-y-1 text-xs">
       <span className="text-muted-foreground">By project:</span>
@@ -128,14 +128,7 @@ function Projects({ usage }: { usage: MeUsageResponse }) {
           to={`/projects/${p.project_id}`}
           className="tabular-nums underline-offset-4 hover:underline"
         >
-          {[
-            p.project_name ?? "Project",
-            usage.priced && money(p.amount),
-            `${p.runs} ${p.runs === 1 ? "run" : "runs"}`,
-            `${p.sessions} ${p.sessions === 1 ? "session" : "sessions"}`,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
+          {p.project_name ?? "Project"} · {money(p.amount)}
         </Link>
       ))}
     </p>

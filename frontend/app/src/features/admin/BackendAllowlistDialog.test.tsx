@@ -35,6 +35,7 @@ const user = (id: string, username: string): UserResponse => ({
   status: "active",
   created_at: "2026-01-01T00:00:00Z",
   last_login: null,
+  no_limit: false,
 })
 
 const ALICE = user("u1", "alice")
@@ -53,6 +54,7 @@ const backend = (
   restricted: true,
   signup_closed: false,
   open_to_members: false,
+  priced: true,
   allowlist_users: listed.map(({ id, username, email }) => ({
     id,
     username,

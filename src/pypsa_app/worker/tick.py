@@ -27,7 +27,7 @@ from pypsa_app.backend.models import utcnow
 from pypsa_app.backend.observability.health import Check, healthy, unhealthy
 from pypsa_app.backend.services.assistant.announce import announce_monitors
 from pypsa_app.backend.services.assistant.monitors import evaluate_armed
-from pypsa_app.backend.services.metering import top_up_due
+from pypsa_app.backend.services.metering.wallets import top_up_due
 from pypsa_app.backend.services.runs.reconcile import sweep_stuck_runs
 from pypsa_app.backend.settings import current
 from pypsa_app.worker.reaper import reap

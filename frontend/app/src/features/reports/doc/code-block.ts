@@ -2,9 +2,14 @@
  * The stock code block plus a `fence` attr, so `~~~` and longer fences serialize back as written.
  * A block whose own text would close its fence is saved with a longer one.
  */
+import type { Attributes } from "@tiptap/core"
 import { CodeBlock } from "@tiptap/extension-code-block"
 
+// Not `data-language`, which web pages set on their own code blocks.
+const INFO_ATTR = "data-report-language"
+
 const DEFAULT_FENCE = "```"
+const FENCE = /^(?:`{3,}|~{3,})$/
 /** Backticks and tildes mixed, since the editor's parser lets such a run close a fence too. */
 const CLOSING_LINE = /^ {0,3}([`~]{3,})[ \t]*$/gm
 
@@ -19,9 +24,21 @@ function fenceFor(body: string, fence: string): string {
 
 export const ReportCodeBlock = CodeBlock.extend({
   addAttributes() {
+    const stock: Attributes = this.parent?.() ?? {}
     return {
-      ...this.parent?.(),
-      fence: { default: DEFAULT_FENCE, rendered: false },
+      ...stock,
+      language: {
+        ...stock.language,
+        rendered: true,
+        // The stock class name ends at the first space, so it cannot carry `{python} echo=false`.
+        renderHTML: ({ language }) => (/\s/.test(language ?? "") ? { [INFO_ATTR]: language } : {}),
+        parseHTML: (el) => el.getAttribute(INFO_ATTR) ?? stock.language?.parseHTML?.(el),
+      },
+      fence: {
+        default: DEFAULT_FENCE,
+        renderHTML: ({ fence }) => (fence === DEFAULT_FENCE ? {} : { "data-fence": fence }),
+        parseHTML: (el) => FENCE.exec(el.getAttribute("data-fence") ?? "")?.[0] ?? DEFAULT_FENCE,
+      },
     }
   },
 

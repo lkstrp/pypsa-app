@@ -280,17 +280,6 @@
       "title": "By Meter",
       "type": "object"
      },
-     "hard_limit": {
-      "anyOf": [
-       {
-        "type": "boolean"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Hard Limit"
-     },
      "monthly_credit": {
       "anyOf": [
        {
@@ -301,6 +290,10 @@
        }
       ],
       "title": "Monthly Credit"
+     },
+     "no_limit": {
+      "title": "No Limit",
+      "type": "boolean"
      },
      "total": {
       "title": "Total",
@@ -321,7 +314,7 @@
      "username",
      "balance",
      "monthly_credit",
-     "hard_limit",
+     "no_limit",
      "by_meter",
      "total"
     ],
@@ -839,6 +832,10 @@
       "title": "Id",
       "type": "string"
      },
+     "priced": {
+      "title": "Priced",
+      "type": "boolean"
+     },
      "probe_checked_at": {
       "anyOf": [
        {
@@ -882,6 +879,7 @@
      "id",
      "context_length",
      "enabled",
+     "priced",
      "available",
      "probe_status",
      "probe_message",
@@ -1588,25 +1586,6 @@
       "title": "Enabled",
       "type": "boolean"
      },
-     "oidc_enabled": {
-      "title": "Oidc Enabled",
-      "type": "boolean"
-     },
-     "oidc_provider_name": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Oidc Provider Name"
-     },
-     "password_login_enabled": {
-      "title": "Password Login Enabled",
-      "type": "boolean"
-     },
      "registration_approval": {
       "title": "Registration Approval",
       "type": "boolean"
@@ -1629,10 +1608,7 @@
      "registration_enabled",
      "registration_approval",
      "registration_verify_email",
-     "setup_required",
-     "password_login_enabled",
-     "oidc_enabled",
-     "oidc_provider_name"
+     "setup_required"
     ],
     "title": "AuthCapabilities",
     "type": "object"
@@ -1825,6 +1801,17 @@
       "title": "Open To Members",
       "type": "boolean"
      },
+     "priced": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Priced"
+     },
      "restricted": {
       "title": "Restricted",
       "type": "boolean"
@@ -1854,6 +1841,7 @@
      "restricted",
      "signup_closed",
      "open_to_members",
+     "priced",
      "allowlist_users"
     ],
     "title": "BackendResponse",
@@ -8720,17 +8708,6 @@
       "title": "Gating",
       "type": "boolean"
      },
-     "hard_limit": {
-      "anyOf": [
-       {
-        "type": "boolean"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Hard Limit"
-     },
      "monthly_credit": {
       "anyOf": [
        {
@@ -8753,6 +8730,17 @@
        }
       ],
       "title": "Next Top Up"
+     },
+     "no_limit": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "No Limit"
      }
     },
     "required": [
@@ -10504,22 +10492,12 @@
        }
       ],
       "title": "Project Name"
-     },
-     "runs": {
-      "title": "Runs",
-      "type": "integer"
-     },
-     "sessions": {
-      "title": "Sessions",
-      "type": "integer"
      }
     },
     "required": [
      "project_id",
      "project_name",
-     "amount",
-     "runs",
-     "sessions"
+     "amount"
     ],
     "title": "ProjectUsage",
     "type": "object"
@@ -15989,6 +15967,11 @@
       ],
       "title": "Last Login"
      },
+     "no_limit": {
+      "default": false,
+      "title": "No Limit",
+      "type": "boolean"
+     },
      "role": {
       "title": "Role",
       "type": "string"
@@ -16340,14 +16323,6 @@
       "title": "Currency",
       "type": "string"
      },
-     "hard_limit": {
-      "title": "Hard Limit",
-      "type": "boolean"
-     },
-     "holder_kind": {
-      "title": "Holder Kind",
-      "type": "string"
-     },
      "monthly_credit": {
       "anyOf": [
        {
@@ -16359,6 +16334,10 @@
       ],
       "title": "Monthly Credit"
      },
+     "no_limit": {
+      "title": "No Limit",
+      "type": "boolean"
+     },
      "user_id": {
       "format": "uuid",
       "title": "User Id",
@@ -16367,10 +16346,9 @@
     },
     "required": [
      "user_id",
-     "holder_kind",
      "balance",
      "monthly_credit",
-     "hard_limit",
+     "no_limit",
      "currency"
     ],
     "title": "WalletResponse",
@@ -16378,17 +16356,6 @@
    },
    "WalletUpdate": {
     "properties": {
-     "hard_limit": {
-      "anyOf": [
-       {
-        "type": "boolean"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Hard Limit"
-     },
      "monthly_credit": {
       "anyOf": [
        {
@@ -16401,6 +16368,17 @@
        }
       ],
       "title": "Monthly Credit"
+     },
+     "no_limit": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "No Limit"
      }
     },
     "title": "WalletUpdate",
@@ -17188,7 +17166,7 @@
       "schema": {
        "anyOf": [
         {
-         "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+         "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
          "type": "string"
         },
         {
@@ -17759,7 +17737,7 @@
     ]
    },
    "patch": {
-    "description": "Set the monthly credit and hard limit the client sent.",
+    "description": "Set the monthly credit and \"No limit\" switch the client sent.",
     "operationId": "update_user_wallet_api_v1_admin_users__user_id__wallet_patch",
     "parameters": [
      {
@@ -18600,134 +18578,6 @@
     ]
    }
   },
-  "/api/v1/auth/oidc/callback": {
-   "get": {
-    "description": "Finish a login, exchanging the code, resolving the user, opening a session.",
-    "operationId": "callback_api_v1_auth_oidc_callback_get",
-    "parameters": [
-     {
-      "in": "query",
-      "name": "code",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Code"
-      }
-     },
-     {
-      "in": "query",
-      "name": "state",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "State"
-      }
-     },
-     {
-      "in": "query",
-      "name": "error",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Error"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {}
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Callback",
-    "tags": [
-     "auth"
-    ]
-   }
-  },
-  "/api/v1/auth/oidc/login": {
-   "get": {
-    "description": "Start a login, redirecting to the IdP with the flow's state in a cookie.",
-    "operationId": "login_api_v1_auth_oidc_login_get",
-    "parameters": [
-     {
-      "in": "query",
-      "name": "next",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Next"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {}
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Login",
-    "tags": [
-     "auth"
-    ]
-   }
-  },
   "/api/v1/auth/password": {
    "put": {
     "description": "Change the signed-in user's password.\n\n403 on a wrong current password, 429 after too many of them.",
@@ -18807,7 +18657,7 @@
   },
   "/api/v1/auth/setup": {
    "post": {
-    "description": "Create the first admin while no login-capable user exists. 409 afterwards.\n\nThe password-less system row from local mode does not count, so a reused\ndatabase still reaches setup. A federated admin does count.",
+    "description": "Create the first admin while no login-capable user exists. 409 afterwards.\n\nThe password-less system row from local mode does not count, so a reused\ndatabase still reaches setup.",
     "operationId": "setup_api_v1_auth_setup_post",
     "requestBody": {
      "content": {
@@ -19025,7 +18875,7 @@
       "schema": {
        "anyOf": [
         {
-         "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+         "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
          "type": "string"
         },
         {

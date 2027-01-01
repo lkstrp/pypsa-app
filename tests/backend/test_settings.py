@@ -1,4 +1,4 @@
-"""Settings validation: auth, workers, execution, OIDC, telemetry and feedback."""
+"""Settings validation: auth, workers, execution, telemetry and feedback."""
 
 import logging
 import os
@@ -92,14 +92,31 @@ def test_env_variable_lands_in_its_domain(
     assert read(Settings()) == expected
 
 
-def test_oidc_env_variables_land_in_auth(monkeypatch: pytest.MonkeyPatch) -> None:
+_REMOVED_SSO_NAMES = (
+    "ISSUER_URL",
+    "CLIENT_ID",
+    "CLIENT_SECRET",
+    "PROVIDER_NAME",
+    "JIT_ENABLED",
+    "ONLY",
+    "INITIAL_ADMIN",
+)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        f"{prefix}{name}"
+        for prefix in ("PYPSA_APP_AUTH_OIDC_", "OIDC_")
+        for name in _REMOVED_SSO_NAMES
+    ],
+)
+def test_a_leftover_sso_variable_does_not_stop_the_server(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
     _server_env(monkeypatch)
-    monkeypatch.setenv("PYPSA_APP_AUTH_OIDC_ISSUER_URL", "https://issuer.example")
-    monkeypatch.setenv("PYPSA_APP_AUTH_OIDC_CLIENT_ID", "client")
-    monkeypatch.setenv("PYPSA_APP_AUTH_OIDC_CLIENT_SECRET", "secret")
-    s = Settings()
-    assert s.auth.oidc_client_id == "client"
-    assert s.oidc_enabled is True
+    monkeypatch.setenv(name, "true")
+    assert Settings().mode == "server"
 
 
 def test_mode_is_a_root_variable(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -121,10 +138,10 @@ def test_an_old_bare_name_is_refused_naming_its_new_variable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("MODE", "server")
-    monkeypatch.setenv("OIDC_ONLY", "true")
+    monkeypatch.setenv("SMTP_HOST", "mail.example")
     with pytest.raises(
         ValidationError,
-        match="MODE -> PYPSA_APP_MODE, OIDC_ONLY -> PYPSA_APP_AUTH_OIDC_ONLY",
+        match="MODE -> PYPSA_APP_MODE, SMTP_HOST -> PYPSA_APP_AUTH_SMTP_HOST",
     ):
         Settings()
 
@@ -266,11 +283,10 @@ def test_derived_values_are_not_explicit() -> None:
 # --- Auth ---------------------------------------------------------------
 
 
-def test_defaults_keep_auth_registration_and_oidc_disabled() -> None:
+def test_defaults_keep_auth_and_registration_disabled() -> None:
     s = Settings()
     assert s.auth_enabled is False
     assert s.auth.registration_enabled is False
-    assert s.oidc_enabled is False
 
 
 def test_server_infrastructure_accepts_the_full_stack() -> None:
@@ -392,41 +408,6 @@ def test_server_exec_host_url_alone_requires_the_secret() -> None:
     settings = Settings(**_exec("disabled", exec_host_url="http://exec-host:8000"))
     with pytest.raises(RuntimeError, match="PYPSA_APP_RUNS_EXEC_HOST_SECRET"):
         check_server_infrastructure(settings)
-
-
-# --- OIDC ---------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "auth",
-    [
-        {"oidc_issuer_url": "https://issuer.example"},
-        {"oidc_issuer_url": "https://issuer.example", "oidc_client_id": "client"},
-    ],
-    ids=["issuer-only", "missing-secret"],
-)
-def test_partial_oidc_config_raises(auth: dict[str, str]) -> None:
-    with pytest.raises(ValueError, match="PYPSA_APP_AUTH_OIDC_ISSUER_URL"):
-        Settings(**_auth_kwargs(auth=auth))
-
-
-def test_oidc_only_without_oidc_raises() -> None:
-    with pytest.raises(ValueError, match="PYPSA_APP_AUTH_OIDC_ONLY"):
-        Settings(**_auth_kwargs(auth={"oidc_only": True}))
-
-
-FULL_OIDC = {
-    "oidc_issuer_url": "https://issuer.example",
-    "oidc_client_id": "client",
-    "oidc_client_secret": "secret",
-}
-
-
-@pytest.mark.parametrize("oidc_only", [False, True])
-def test_full_oidc_config_is_accepted_and_enabled(*, oidc_only: bool) -> None:
-    s = Settings(**_auth_kwargs(auth={**FULL_OIDC, "oidc_only": oidc_only}))
-    assert s.oidc_enabled is True
-    assert s.auth.oidc_only is oidc_only
 
 
 def test_worker_kinds_accept_the_in_loop_kinds() -> None:
@@ -625,22 +606,9 @@ def test_local_mode_never_has_open_sign_up() -> None:
     assert Settings(mode="local").open_signup is False
 
 
-def test_full_oidc_with_unsafe_process_is_accepted() -> None:
-    """OIDC accounts are vetted by the identity provider, not by this rule."""
-    s = Settings(
-        **_auth_kwargs(auth=FULL_OIDC, runs={"exec_runtime": "unsafe-process"})
-    )
-    assert s.open_signup is False
-
-
 # --- Named conflicts --------------------------------------------------------
 
 
-_OIDC_FIELDS = (
-    "auth.oidc_issuer_url",
-    "auth.oidc_client_id",
-    "auth.oidc_client_secret",
-)
 _BUCKET_FIELDS = (
     "store.bucket_endpoint",
     "store.bucket_name",
@@ -733,14 +701,6 @@ _BUCKET_FIELDS = (
         ),
         pytest.param(
             {"store": {"bucket_name": ""}}, _BUCKET_FIELDS, id="partial-bucket"
-        ),
-        pytest.param(
-            {"auth": {"oidc_client_id": "client"}}, _OIDC_FIELDS, id="partial-oidc"
-        ),
-        pytest.param(
-            {"auth": {"oidc_only": True}},
-            ("auth.oidc_only", *_OIDC_FIELDS),
-            id="oidc-only",
         ),
         pytest.param(
             {

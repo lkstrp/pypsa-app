@@ -31,7 +31,7 @@ from pypsa_app.backend.services.assistant import turn_actions
 from pypsa_app.backend.services.assistant.turn_types import (
     ProjectDirInfo,
 )
-from pypsa_app.backend.services.metering.llm import UsageContext, usage_context
+from pypsa_app.backend.services.metering.entries import UsageContext, usage_context
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.runs.compute.local import build_local_exec
 from pypsa_app.backend.workdir import tree

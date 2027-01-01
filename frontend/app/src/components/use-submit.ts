@@ -7,15 +7,13 @@ interface UseSubmitOptions<TVars, TData> {
   /** Replaces the error sentence for an `ApiError`; return undefined to keep its own message. */
   message?: (error: ApiError) => string | undefined
   onSuccess?: (data: TData, vars: TVars) => void
-  /** An error shown before any submit, e.g. one handed over in the URL. */
-  initialError?: string | null
 }
 
 export function useSubmit<TVars, TData>(
   mutation: UseMutationResult<TData, unknown, TVars>,
   opts: UseSubmitOptions<TVars, TData> = {},
 ) {
-  const [error, setError] = useState<string | null>(opts.initialError ?? null)
+  const [error, setError] = useState<string | null>(null)
 
   const submit = async (vars: TVars) => {
     setError(null)

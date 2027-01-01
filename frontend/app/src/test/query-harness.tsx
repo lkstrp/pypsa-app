@@ -145,9 +145,6 @@ export const VERSION: components["schemas"]["VersionResponse"] = {
     registration_approval: false,
     registration_verify_email: false,
     setup_required: false,
-    password_login_enabled: true,
-    oidc_enabled: false,
-    oidc_provider_name: null,
   },
   sharing: {
     instance_visible: true,
@@ -163,6 +160,7 @@ export const ME: components["schemas"]["UserResponse"] = {
   role: "member",
   status: "active",
   created_at: "2026-01-01T00:00:00Z",
+  no_limit: false,
 }
 
 export const PROJECT: ProjectResponse = {

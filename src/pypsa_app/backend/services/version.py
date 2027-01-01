@@ -13,10 +13,7 @@ from pypsa_app.backend.schemas.version import (
     VersionResponse,
 )
 from pypsa_app.backend.services.access.policy import is_admin
-from pypsa_app.backend.services.accounts.auth import (
-    login_capable_user_exists,
-    password_login_enabled,
-)
+from pypsa_app.backend.services.accounts.auth import login_capable_user_exists
 from pypsa_app.backend.services.assistant.node_models import node_models
 from pypsa_app.backend.services.llm import agent_capability, allowed_models
 from pypsa_app.backend.services.runs.exec_host import in_process_pixi_missing
@@ -32,23 +29,13 @@ def _auth_capabilities(db: Session) -> AuthCapabilities:
             registration_approval=False,
             registration_verify_email=False,
             setup_required=False,
-            password_login_enabled=True,
-            oidc_enabled=False,
-            oidc_provider_name=None,
         )
-    pw_login_enabled = password_login_enabled()
     return AuthCapabilities(
         enabled=True,
         registration_enabled=settings.auth.registration_enabled,
         registration_approval=settings.auth.registration_approval,
         registration_verify_email=settings.auth.registration_verify_email,
-        # An OIDC-only instance skips /setup, unless password login is on with no users.
-        setup_required=pw_login_enabled and not login_capable_user_exists(db),
-        password_login_enabled=pw_login_enabled,
-        oidc_enabled=settings.oidc_enabled,
-        oidc_provider_name=settings.auth.oidc_provider_name
-        if settings.oidc_enabled
-        else None,
+        setup_required=not login_capable_user_exists(db),
     )
 
 

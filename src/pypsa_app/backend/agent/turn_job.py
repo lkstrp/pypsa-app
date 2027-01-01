@@ -40,7 +40,7 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     TurnSink,
 )
 from pypsa_app.backend.services.assistant.turn_types import Outcome, SummaryEntry
-from pypsa_app.backend.services.metering.llm import UsageContext, usage_context
+from pypsa_app.backend.services.metering.entries import UsageContext, usage_context
 from pypsa_app.backend.services.projects.history import commit_pending
 from pypsa_app.backend.services.projects.publish import ensure_current
 from pypsa_app.backend.services.runs.status import REASON_WORKDIR_UNAVAILABLE
@@ -242,7 +242,7 @@ async def run(
     state: TurnState,
 ) -> Outcome:
     """Run the turn, then its title and compaction, and return its outcome."""
-    # The metering hook reads this for every model request.
+    # The metered model and the exec-call meter read this on every call.
     with usage_context(UsageContext(turn.user_id, turn.project_id, turn.message_id)):
         try:
             if await _restore_workdir(turn, sink, state):

@@ -14,6 +14,11 @@ def llm_price(model: str) -> LlmPrice | None:
     return current().billing.llm_prices.get(model)
 
 
+def backend_priced(name: str) -> bool:
+    """Whether a rate is entered for the compute backend, 0 included."""
+    return name in current().billing.backend_core_hour_rates
+
+
 def token_unit_prices(price: LlmPrice) -> dict[str, Decimal]:
     """Micro-units per token for each token class."""
     return {

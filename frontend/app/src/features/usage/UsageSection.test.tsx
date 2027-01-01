@@ -24,7 +24,7 @@ const USAGE: MeUsageResponse = {
   month,
   first_month: prior,
   priced: true,
-  total: 12_340_000,
+  total: 13_340_000,
   daily: [{ day: `${month}-01`, meter: "llm", amount: 5_000_000, quantity: 1000 }],
   meters: [
     {
@@ -67,10 +67,8 @@ const USAGE: MeUsageResponse = {
       project_id: "p1",
       project_name: "Grid",
       amount: 12_340_000,
-      runs: 3,
-      sessions: 2,
     },
-    { project_id: null, project_name: null, amount: 0, runs: 1, sessions: 0 },
+    { project_id: null, project_name: null, amount: 1_000_000 },
   ],
 }
 
@@ -80,8 +78,10 @@ const WALLET: MeWalletResponse = {
   balance: 12_340_000,
   monthly_credit: 50_000_000,
   next_top_up: "2027-01-01",
-  hard_limit: true,
+  no_limit: false,
 }
+
+const RUN_DAY = "Each job of a run counts in full on the day it started (UTC)."
 
 let http: FetchStub
 
@@ -103,9 +103,10 @@ describe("UsageSection", () => {
     )
     expect(line.textContent).toMatch(/Monthly credit 50\.00 EUR/)
     expect(line.textContent).toMatch(/next top-up 1 Jan/)
-    expect(line.textContent).toMatch(/hard limit/)
-    expect(screen.getAllByText("12.34 EUR").length).toBeGreaterThan(0)
+    expect(line.textContent).not.toMatch(/limit/i)
+    expect(screen.getAllByText("13.34 EUR").length).toBeGreaterThan(0)
     expect(screen.getByTestId("usage-chart")).toBeInTheDocument()
+    expect(screen.getByText(RUN_DAY)).toBeInTheDocument()
     expect(screen.getByText("Compute", { selector: "td *, td" })).toBeInTheDocument()
     expect(screen.queryByText("gpt-5")).not.toBeInTheDocument()
     const toggle = screen.getByRole("button", {
@@ -116,10 +117,19 @@ describe("UsageSection", () => {
     expect(await screen.findByText("gpt-5")).toBeInTheDocument()
     expect(
       screen.getByRole("link", {
-        name: /Grid · 12\.34 EUR · 3 runs · 2 sessions/,
+        name: /^Grid · 12\.34 EUR$/,
       }),
     ).toHaveAttribute("href", "/projects/p1")
     expect(screen.getAllByRole("link")).toHaveLength(1)
+  })
+
+  it("shows only No limit and the month's total for a wallet without a limit", async () => {
+    setup({ ...WALLET, balance: -500_000_000, no_limit: true })
+    const line = await screen.findByText("No limit")
+    expect(line.textContent).toBe("No limit")
+    expect(line).not.toHaveClass("text-destructive")
+    expect((await screen.findAllByText("13.34 EUR")).length).toBeGreaterThan(0)
+    expect(screen.queryByText(/Balance|Monthly credit|next top-up/)).not.toBeInTheDocument()
   })
 
   it("keeps the chart and table without a balance line when billing is off", async () => {
@@ -137,7 +147,7 @@ describe("UsageSection", () => {
         priced: false,
         total: 0,
         daily: [],
-        projects: [],
+        projects: USAGE.projects.map((p) => ({ ...p, amount: 0 })),
         meters: USAGE.meters.map((m) => ({ ...m, amount: 0 })),
       },
     )
@@ -146,10 +156,13 @@ describe("UsageSection", () => {
         "No prices are set on this instance, so usage shows raw quantities only.",
       ),
     ).toBeInTheDocument()
+    expect(screen.getByText(RUN_DAY)).toBeInTheDocument()
     expect(screen.queryByTestId("usage-chart")).not.toBeInTheDocument()
     expect(screen.queryByRole("columnheader", { name: "Amount" })).not.toBeInTheDocument()
     expect(screen.queryByText(/EUR/)).not.toBeInTheDocument()
     expect(screen.getByText("1.5M tokens")).toBeInTheDocument()
+    expect(screen.queryByText("By project:")).not.toBeInTheDocument()
+    expect(screen.queryByRole("link")).not.toBeInTheDocument()
   })
 
   it("says so when the month is empty", async () => {
@@ -158,6 +171,7 @@ describe("UsageSection", () => {
       { ...USAGE, total: 0, daily: [], meters: [], projects: [] },
     )
     expect(await screen.findByText("No usage in this month.")).toBeInTheDocument()
+    expect(screen.getByText(RUN_DAY)).toBeInTheDocument()
   })
 
   it("disables Next on the current month and requests the prior month on Previous", async () => {

@@ -138,17 +138,26 @@ export const ChartDirective = Node.create<ChartDirectiveOptions>({
 
   addAttributes() {
     return {
-      ...Object.fromEntries(NAMED_ATTRS.map((key) => [key, { default: null }])),
-      params: { default: {} },
+      ...Object.fromEntries(NAMED_ATTRS.map((key) => [key, { default: null, rendered: false }])),
+      params: { default: {}, rendered: false },
     }
   },
 
   parseHTML() {
-    return [{ tag: `div[data-type="${CHART_NAME}"]` }]
+    return [
+      {
+        tag: `div[data-type="${CHART_NAME}"]`,
+        getAttrs: (el) => {
+          const attrs = chartAttrsFromLine(el.getAttribute("data-line") ?? "")
+          return attrs && chartNodeAttrs(attrs)
+        },
+      },
+    ]
   },
 
-  renderHTML() {
-    return ["div", { "data-type": CHART_NAME }]
+  // The whole line in one attribute, so that a new chart attr survives a paste too.
+  renderHTML({ node }) {
+    return ["div", { "data-type": CHART_NAME, "data-line": chartLine(chartLineAttrs(node.attrs)) }]
   },
 
   addNodeView() {
