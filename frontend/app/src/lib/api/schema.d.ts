@@ -417,7 +417,7 @@ export interface paths {
         head?: never;
         /**
          * Update User Wallet
-         * @description Set the monthly credit and hard limit the client sent.
+         * @description Set the monthly credit and "No limit" switch the client sent.
          */
         patch: operations["update_user_wallet_api_v1_admin_users__user_id__wallet_patch"];
         trace?: never;
@@ -707,7 +707,7 @@ export interface paths {
         put?: never;
         /**
          * Logout
-         * @description Delete the session and clear the cookie. 204 either way.
+         * @description End the sign-in and clear the cookie. 204 either way.
          */
         post: operations["logout_api_v1_auth_logout_post"];
         delete?: never;
@@ -746,9 +746,10 @@ export interface paths {
         get?: never;
         /**
          * Change Password
-         * @description Change the signed-in user's password.
+         * @description Change the signed-in user's password and end every other sign-in.
          *
-         *     403 on a wrong current password, 429 after too many of them.
+         *     The caller's browser gets a new cookie, its old one stops working. 403 on a
+         *     wrong current password, 429 after too many of them.
          */
         put: operations["change_password_api_v1_auth_password_put"];
         post?: never;
@@ -812,29 +813,9 @@ export interface paths {
         put?: never;
         /**
          * Verify
-         * @description Confirm a pending signup. Opens no session, the user signs in afterwards.
+         * @description Confirm a pending signup and sign in, unless the account awaits approval.
          */
         post: operations["verify_api_v1_auth_verify_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/auth/verify/resend": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Resend Verification
-         * @description Send a new link for a waiting signup, answering alike whether one exists.
-         */
-        post: operations["resend_verification_api_v1_auth_verify_resend_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2556,10 +2537,10 @@ export interface components {
             by_meter: {
                 [key: string]: number;
             };
-            /** Hard Limit */
-            hard_limit: boolean | null;
             /** Monthly Credit */
             monthly_credit: number | null;
+            /** No Limit */
+            no_limit: boolean;
             /** Total */
             total: number;
             /**
@@ -5764,12 +5745,12 @@ export interface components {
             currency: string;
             /** Gating */
             gating: boolean;
-            /** Hard Limit */
-            hard_limit?: boolean | null;
             /** Monthly Credit */
             monthly_credit?: number | null;
             /** Next Top Up */
             next_top_up?: string | null;
+            /** No Limit */
+            no_limit?: boolean | null;
         };
         /**
          * MemberLookupResponse
@@ -6686,17 +6667,6 @@ export interface components {
             name?: string | null;
             /** Version */
             version: number;
-        };
-        /**
-         * ResendVerificationRequest
-         * @description Body for asking for a fresh verification link.
-         */
-        ResendVerificationRequest: {
-            /**
-             * Email
-             * Format: email
-             */
-            email: string;
         };
         /**
          * ResolvedChart
@@ -8488,6 +8458,11 @@ export interface components {
             id: string;
             /** Last Login */
             last_login?: string | null;
+            /**
+             * No Limit
+             * @default false
+             */
+            no_limit: boolean;
             /** Role */
             role: string;
             /** Status */
@@ -8620,12 +8595,10 @@ export interface components {
             balance: number;
             /** Currency */
             currency: string;
-            /** Hard Limit */
-            hard_limit: boolean;
-            /** Holder Kind */
-            holder_kind: string;
             /** Monthly Credit */
             monthly_credit: number | null;
+            /** No Limit */
+            no_limit: boolean;
             /**
              * User Id
              * Format: uuid
@@ -8634,10 +8607,10 @@ export interface components {
         };
         /** WalletUpdate */
         WalletUpdate: {
-            /** Hard Limit */
-            hard_limit?: boolean | null;
             /** Monthly Credit */
             monthly_credit?: number | null;
+            /** No Limit */
+            no_limit?: boolean | null;
         };
         WireFrame: components["schemas"]["MessageFrame"] | components["schemas"]["TextDeltaFrame"] | components["schemas"]["PartFrame"] | components["schemas"]["ToolResultFrame"] | components["schemas"]["SessionFrame"] | components["schemas"]["ProjectFrame"] | components["schemas"]["MonitorsFrame"];
         /**
@@ -10072,39 +10045,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VerifyResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    resend_verification_api_v1_auth_verify_resend_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ResendVerificationRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MessageResponse"];
                 };
             };
             /** @description Validation Error */

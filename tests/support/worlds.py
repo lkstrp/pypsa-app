@@ -31,7 +31,6 @@ from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.api.deps import get_current_user_optional
 from pypsa_app.backend.api.error_handlers import install_exception_handlers
 from pypsa_app.backend.api.nul_text import refuse_nul_text
-from pypsa_app.backend.auth import session as session_module
 from pypsa_app.backend.database import build_engine, new_session
 from pypsa_app.backend.models import Project, User, UserRole, UserStatus
 from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
@@ -47,7 +46,6 @@ from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.fakes.envs import FakeEnvs
 from tests.support.fakes.fakellm import _Handler, reset_gates
 from tests.support.fakes.fakellm_endpoint import FakeEndpoint
-from tests.support.fakes.session_store import FakeSessionStore
 from tests.support.git import mark_checkout
 from tests.support.mail import smtp
 from tests.support.schema import drop_database, install_schema, recreate_database
@@ -66,7 +64,6 @@ __all__ = [
     "deps",
     "door",
     "engine_db",
-    "fake_session_store",
     "fakellm_endpoint",
     "fakellm_server",
     "make_record",
@@ -296,14 +293,6 @@ def app(engine_db: Session, routers: tuple[tuple[APIRouter, str], ...]) -> FastA
 
     app.dependency_overrides[get_current_user_optional] = _override_user
     return app
-
-
-@pytest.fixture
-def fake_session_store() -> FakeSessionStore:
-    """Install a fresh fake as the process's session store."""
-    store = FakeSessionStore()
-    session_module.store.install(store)
-    return store
 
 
 @pytest.fixture

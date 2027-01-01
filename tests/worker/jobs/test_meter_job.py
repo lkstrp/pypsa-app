@@ -30,9 +30,7 @@ if TYPE_CHECKING:
 
 
 def _sample(seconds: float) -> UsageSample:
-    return UsageSample(
-        job_id="j1", unit="core_second", quantity=seconds, watermark=seconds
-    )
+    return UsageSample(job_id="j1", unit="core_second", quantity=seconds)
 
 
 def _handed_over(db: Session) -> Run:

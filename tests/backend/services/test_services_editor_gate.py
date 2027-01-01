@@ -83,7 +83,7 @@ from pypsa_app.backend.services.documents import service as documents
 from pypsa_app.backend.services.documents.chat_uses import chat_uses
 from pypsa_app.backend.services.katalog import attach as katalog_attach
 from pypsa_app.backend.services.katalog.attached import list_runs
-from pypsa_app.backend.services.metering import run_cost
+from pypsa_app.backend.services.metering.ledger import run_cost
 from pypsa_app.backend.services.networks import ingest, records
 from pypsa_app.backend.services.pointers.adjust import adjust_chart
 from pypsa_app.backend.services.pointers.resolve import resolve_chart

@@ -65,10 +65,10 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 
 | Variable | Description | Default | Mode | Editable |
 |----------|-------------|---------|------|----------|
-| `PYPSA_APP_AUTH_SESSION_TTL` | Session time-to-live in seconds (default: 7 days) | `604800` | server | live |
+| `PYPSA_APP_AUTH_SESSION_TTL` | Seconds without use after which a sign-in ends (default: 7 days). It ends 30 days after signing in in any case, also under a longer value. A change applies to open sign-ins at once. | `604800` | server | live |
 | `PYPSA_APP_AUTH_REGISTRATION_ENABLED` | Allow self-service account registration in server mode. | `false` | server | live |
 | `PYPSA_APP_AUTH_REGISTRATION_APPROVAL` | Require admin approval before a self-registered account can sign in. Off activates new accounts immediately. | `true` | server | live |
-| `PYPSA_APP_AUTH_REGISTRATION_VERIFY_EMAIL` | Require a self-registering user to confirm their email address before the account is created. Needs SMTP (PYPSA_APP_AUTH_SMTP_HOST). | `true` | server | live |
+| `PYPSA_APP_AUTH_REGISTRATION_VERIFY_EMAIL` | Require a self-registering user to confirm their email address before the account is created. Needs SMTP (PYPSA_APP_AUTH_SMTP_HOST). Off means addresses are not checked, and sign-up shows whether an address has an account. | `true` | server | live |
 
 ## Networks
 
@@ -153,7 +153,7 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 
 | Variable | Description | Default | Mode | Editable |
 |----------|-------------|---------|------|----------|
-| `PYPSA_APP_INFRA_REDIS_URL` | Redis connection URL for sessions, caching and rate limits. Server mode requires one with a password, `redis://:<password>@<host>:6379/0`. | - | server | restart |
+| `PYPSA_APP_INFRA_REDIS_URL` | Redis connection URL for caching, live streams and rate limits. Server mode requires one with a password, `redis://:<password>@<host>:6379/0`. | - | server | restart |
 | `PYPSA_APP_INFRA_CHART_CACHE_TTL` | Time-to-live in seconds for the chart render Redis cache entries. | `86400` | server | live |
 
 ## Rate limiting
@@ -196,7 +196,7 @@ Behind a reverse proxy, set `FORWARDED_ALLOW_IPS` too, or all visitors count as 
 | `PYPSA_APP_BILLING_EXEC_CPU_HOUR_RATE` | Price of one exec-host cpu-hour in the billing currency, for run VMs, tool calls and dry runs alike. Run VMs are billed on their CPU count times the wall-clock span from launch to the exit the worker sees. | `0` | both | live |
 | `PYPSA_APP_BILLING_BACKEND_CORE_HOUR_RATES` | Price of one core-hour per compute backend name, as JSON, in the billing currency. A backend without an entry is metered at zero. | - | both | live |
 | `PYPSA_APP_BILLING_ENABLED` | Gate turns and run dispatch on each user's wallet balance, and top wallets up monthly. Off leaves usage metered but never refused. | `false` | server | live |
-| `PYPSA_APP_BILLING_DEFAULT_MONTHLY_CREDIT` | Monthly credit in the billing currency that seeds each new wallet. Unset gives new wallets no monthly credit. | - | server | live |
+| `PYPSA_APP_BILLING_DEFAULT_MONTHLY_CREDIT` | Monthly credit in the billing currency that seeds each new wallet. Unset or 0 means new accounts are refused until an admin gives credit. It never means no limit. | - | server | live |
 
 ## VM host
 

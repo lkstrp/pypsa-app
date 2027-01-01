@@ -3,7 +3,6 @@ and a failed run with one failed job."""
 
 from __future__ import annotations
 
-import subprocess
 import uuid
 from typing import TYPE_CHECKING, Any
 
@@ -173,12 +172,9 @@ def add_backend(
 def local_git_repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
-    for args in (
-        ["git", "init", "-b", "main"],
-        ["git", "config", "user.email", "t@example.invalid"],
-        ["git", "config", "user.name", "t"],
-    ):
-        subprocess.run(args, cwd=repo, check=True, capture_output=True)
+    git("init", "-b", "main", cwd=repo)
+    git("config", "user.email", "t@example.invalid", cwd=repo)
+    git("config", "user.name", "t", cwd=repo)
     (repo / "Snakefile").write_text("rule all:\n    shell: 'true'\n")
     (repo / "config").mkdir()
     (repo / "config" / "config.default.yaml").write_text(
@@ -197,10 +193,8 @@ def local_git_repo(tmp_path: Path) -> Path:
         "cap = cfg['renewable']['onwind']['capacity_per_sqkm']\n"
         "solver = cfg['solving']['solver']['name']\n"
     )
-    subprocess.run(["git", "add", "-A"], cwd=repo, check=True, capture_output=True)
-    subprocess.run(
-        ["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True
-    )
+    git("add", "-A", cwd=repo)
+    git("commit", "-m", "init", cwd=repo)
     return repo
 
 

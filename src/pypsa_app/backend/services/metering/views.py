@@ -72,9 +72,9 @@ def me_wallet(db: Session, user: User) -> MeWalletResponse:
         gating=True,
         balance=balance(db, user.id),
         monthly_credit=wallet.monthly_credit,
-        hard_limit=wallet.hard_limit,
+        no_limit=wallet.no_limit,
         next_top_up=None
-        if wallet.monthly_credit is None
+        if wallet.no_limit or wallet.monthly_credit is None
         else month_bounds(parse_month(None, utcnow()))[1].date(),
     )
 
@@ -161,13 +161,14 @@ def admin_usage(db: Session, month: date) -> AdminUsageResponse:
         by_user.setdefault(row.user_id, {})[row.meter] = row.spend
     wallets = {w.user_id: w for w in db.scalars(select(Wallet))}
     held = balances(db)
+    unlimited = {user_id for user_id, w in wallets.items() if w.no_limit}
     rows = [
         AdminUserUsage(
             user_id=user_id,
             username=username,
             balance=held.get(user_id, 0),
             monthly_credit=wallet.monthly_credit if wallet else None,
-            hard_limit=wallet.hard_limit if wallet else None,
+            no_limit=user_id in unlimited,
             by_meter=by_user.get(user_id, {}),
             total=sum(by_user.get(user_id, {}).values()),
         )
@@ -182,7 +183,9 @@ def admin_usage(db: Session, month: date) -> AdminUsageResponse:
         currency=current().billing.currency,
         priced=prices.any_priced(),
         total=sum(r.total for r in rows),
-        outstanding_credit=sum(b for b in held.values() if b > 0),
+        outstanding_credit=sum(
+            b for user_id, b in held.items() if b > 0 and user_id not in unlimited
+        ),
         daily=_daily(db, month, None),
         users=rows,
     )

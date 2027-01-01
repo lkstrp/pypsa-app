@@ -14,6 +14,7 @@ from decimal import Decimal
 from typing import Annotated
 
 import pytest
+import redis
 from fastapi import APIRouter, FastAPI, Header
 from fastapi.testclient import TestClient
 from httpx import Response
@@ -52,7 +53,7 @@ def routers() -> tuple[tuple[APIRouter, str], ...]:
 
 
 @pytest.fixture
-def auth_app(app: FastAPI, fake_session_store) -> FastAPI:
+def auth_app(app: FastAPI) -> FastAPI:
     """Admin router plus the real auth router, so password changes can be
     proven by an actual login rather than by peeking at the stored hash.
     """
@@ -180,7 +181,6 @@ def test_admin_user_routes_refuse_an_invalid_body(app: FastAPI, db: Session) -> 
     assert accepted == []
 
 
-@pytest.mark.usefixtures("fake_session_store")
 def test_admin_sets_any_password_of_15_characters(app: FastAPI, db: Session) -> None:
     client = TestClient(app)
     password = "x" * 15
@@ -280,6 +280,47 @@ class TestLoginFlows:
         assert old.status_code == 401
         assert new.status_code == 200
 
+    def test_only_the_password_decides_who_stays_signed_in(
+        self, app: FastAPI, db: Session, redis_client: redis.Redis, redis_url: str
+    ) -> None:
+        """A password change, a cache clear and a reset, each over real cookies."""
+        settings_override(infra={"redis_url": redis_url})
+        app.dependency_overrides.clear()
+        app.include_router(auth_router, prefix="/api/v1/auth")
+        add_admin(db, "root")
+        add_user(db, username="alice", password=GOOD_PASSWORD)
+        a, b, stolen, admin = (TestClient(app) for _ in range(4))
+
+        def _login(client: TestClient, name: str) -> None:
+            body = {"identifier": name, "password": GOOD_PASSWORD}
+            assert client.post("/api/v1/auth/login", json=body).status_code == 200
+
+        def _me(client: TestClient) -> int:
+            return client.get("/api/v1/auth/me").status_code
+
+        for client, name in ((a, "alice"), (b, "alice"), (admin, "root")):
+            _login(client, name)
+        stolen.cookies.update(a.cookies)
+        assert [_me(c) for c in (a, b, stolen)] == [200, 200, 200]
+
+        changed = a.put(
+            "/api/v1/auth/password",
+            json={"current_password": GOOD_PASSWORD, "new_password": "brand-new-one-1"},
+        )
+        assert changed.status_code == 204
+        assert [_me(c) for c in (a, b, stolen)] == [200, 401, 401]
+
+        redis_client.set("cached", "1")
+        assert admin.delete("/admin/cache/redis").json()["deleted_keys"] == 1
+        assert [_me(c) for c in (a, admin)] == [200, 200]
+
+        alice = a.get("/api/v1/auth/me").json()["id"]
+        reset = admin.post(
+            f"/admin/users/{alice}/reset-password", json={"password": GOOD_PASSWORD}
+        )
+        assert reset.status_code == 204
+        assert [_me(c) for c in (a, admin)] == [401, 200]
+
     def test_a_disabled_user_cannot_sign_in_until_enabled(
         self, auth_app: FastAPI
     ) -> None:
@@ -304,7 +345,6 @@ class TestLoginFlows:
 # --- last-admin protection --------------------------------------------------
 
 
-@pytest.mark.usefixtures("fake_session_store")
 @pytest.mark.parametrize(
     ("method", "path", "body", "sentence"),
     [
@@ -384,15 +424,14 @@ def test_reading_a_wallet_creates_it_with_the_default_credit(
     assert res.status_code == 200
     assert res.json() == {
         "user_id": str(target.id),
-        "holder_kind": "user",
         "balance": 5_000_000,
         "monthly_credit": 5_000_000,
-        "hard_limit": True,
+        "no_limit": False,
         "currency": current().billing.currency,
     }
 
 
-def test_patching_a_wallet_sets_and_clears_credit_and_flips_the_limit(
+def test_patching_a_wallet_sets_and_clears_credit_and_switch_independently(
     app: FastAPI, db: Session
 ) -> None:
     settings_override(mode="server", billing={"default_monthly_credit": None})
@@ -400,18 +439,42 @@ def test_patching_a_wallet_sets_and_clears_credit_and_flips_the_limit(
     client = TestClient(app)
     url = f"/admin/users/{target.id}/wallet"
 
-    set_ = client.patch(url, json={"monthly_credit": 2_000_000, "hard_limit": False})
-    untouched = client.patch(url, json={"hard_limit": True})
-    cleared = client.patch(url, json={"monthly_credit": None})
+    def patch(body: dict) -> tuple[int | None, bool]:
+        res = client.patch(url, json=body)
+        assert res.status_code == 200, res.text
+        return res.json()["monthly_credit"], res.json()["no_limit"]
 
-    assert (set_.json()["monthly_credit"], set_.json()["hard_limit"]) == (
-        2_000_000,
-        False,
+    assert patch({"monthly_credit": 2_000_000}) == (2_000_000, False)
+    assert patch({"no_limit": True}) == (2_000_000, True)
+    assert patch({"monthly_credit": None}) == (None, True)
+    assert patch({"monthly_credit": 3_000_000}) == (3_000_000, True)
+    assert patch({"no_limit": False}) == (3_000_000, False)
+    assert patch({"no_limit": None}) == (3_000_000, False)
+
+
+@pytest.mark.parametrize(
+    ("method", "suffix", "body"),
+    [
+        ("GET", "", None),
+        ("PATCH", "", {"no_limit": True}),
+        ("POST", "/grants", {"amount": 1}),
+    ],
+    ids=["get", "patch", "grant"],
+)
+def test_a_member_cannot_touch_a_wallet(
+    app: FastAPI, db: Session, method: str, suffix: str, body: dict | None
+) -> None:
+    settings_override(mode="server")
+    member = add_user(db)
+    authenticate_as(app, member)
+
+    res = TestClient(app).request(
+        method, f"/admin/users/{member.id}/wallet{suffix}", json=body
     )
-    assert untouched.json()["monthly_credit"] == 2_000_000
-    assert untouched.json()["hard_limit"] is True
-    assert cleared.json()["monthly_credit"] is None
-    assert cleared.json()["hard_limit"] is True
+
+    assert res.status_code == 403, res.text
+    assert db.query(Wallet).count() == 0
+    assert db.query(LedgerEntry).count() == 0
 
 
 def test_a_grant_raises_the_balance(app: FastAPI, db: Session) -> None:
@@ -481,7 +544,7 @@ def test_admin_usage_totals_daily_and_per_user_rows(app: FastAPI, db: Session) -
     big = _named(db, "big")
     small = _named(db, "small")
     _named(db, "idle")
-    db.add(Wallet(user_id=big.id, monthly_credit=7, hard_limit=False))
+    db.add(Wallet(user_id=big.id, monthly_credit=7, no_limit=True))
     db.commit()
     _ledger(db, big, 950, kind=LedgerKind.GRANT, meter=None)
     _ledger(db, big, 50, kind=LedgerKind.TOPUP, meter=None)
@@ -496,7 +559,7 @@ def test_admin_usage_totals_daily_and_per_user_rows(app: FastAPI, db: Session) -
     assert body["first_month"] == "2026-02"
     assert body["priced"] is True
     assert body["total"] == 450
-    assert body["outstanding_credit"] == 600
+    assert body["outstanding_credit"] == 0
     assert sum(d["amount"] for d in body["daily"]) == 450
     rows = {u["username"]: u for u in body["users"]}
     assert [u["username"] for u in body["users"][:3]] == ["big", "small", "idle"]
@@ -504,11 +567,35 @@ def test_admin_usage_totals_daily_and_per_user_rows(app: FastAPI, db: Session) -
     assert rows["big"]["by_meter"] == {"llm": 300, "exec": 100}
     assert rows["big"]["balance"] == 600
     assert rows["big"]["monthly_credit"] == 7
-    assert rows["big"]["hard_limit"] is False
+    assert rows["big"]["no_limit"] is True
     assert rows["idle"]["balance"] == 0
     assert rows["idle"]["monthly_credit"] is None
-    assert rows["idle"]["hard_limit"] is None
+    assert rows["idle"]["no_limit"] is False
     assert rows["idle"]["by_meter"] == {}
+
+
+def test_outstanding_credit_leaves_out_wallets_with_no_limit(
+    app: FastAPI, db: Session
+) -> None:
+    settings_override(mode="server")
+    unlimited = _named(db, "unlimited")
+    limited = _named(db, "limited")
+    walletless = _named(db, "walletless")
+    overdrawn = _named(db, "overdrawn")
+    db.add(Wallet(user_id=unlimited.id, no_limit=True))
+    db.add(Wallet(user_id=limited.id, no_limit=False))
+    db.commit()
+    for user, amount in (
+        (unlimited, 1000),
+        (limited, 300),
+        (walletless, 20),
+        (overdrawn, -5),
+    ):
+        _ledger(db, user, amount, kind=LedgerKind.GRANT, meter=None)
+
+    body = TestClient(app).get("/admin/usage?month=2026-03").json()
+
+    assert body["outstanding_credit"] == 320
 
 
 @pytest.mark.parametrize(
@@ -562,6 +649,26 @@ def test_users_list_carries_balances_when_gating_is_on(
 
     assert {u["username"]: u["balance"] for u in data}["funded"] == 500
     assert all(u["balance"] is not None for u in data)
+
+
+def test_users_list_carries_no_limit_when_gating_is_on(
+    app: FastAPI, db: Session
+) -> None:
+    settings_override(mode="server", billing={"enabled": True})
+    unlimited = _named(db, "unlimited")
+    limited = _named(db, "limited")
+    _named(db, "walletless")
+    db.add(Wallet(user_id=unlimited.id, no_limit=True))
+    db.add(Wallet(user_id=limited.id, no_limit=False))
+    db.commit()
+
+    data = TestClient(app).get("/admin/users").json()["data"]
+
+    flags = {u["username"]: u["no_limit"] for u in data}
+    assert flags["unlimited"] is True
+    assert flags["limited"] is False
+    assert flags["walletless"] is False
+    assert db.query(Wallet).count() == 2
 
 
 def test_users_list_balance_is_null_when_gating_is_off(

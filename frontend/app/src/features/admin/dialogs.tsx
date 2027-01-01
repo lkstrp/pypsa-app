@@ -1,7 +1,7 @@
 /**
  * The admin form dialogs: creating a user, resetting a user's password and editing a user's wallet.
  */
-import { useState, type FormEvent } from "react"
+import { useEffect, useRef, useState, type FormEvent } from "react"
 import { Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DialogBody } from "@/components/DialogBody"
@@ -191,30 +191,39 @@ export function UserWalletDialog({ request, onOpenChange }: DialogProps<"user-wa
 function WalletForm({ userId, wallet }: { userId: string; wallet: WalletResponse }) {
   // A limit's draft is undefined until edited, so an untouched field follows the wallet's refetches.
   const [creditDraft, setCreditDraft] = useState<string>()
-  const [hardLimitDraft, setHardLimitDraft] = useState<boolean>()
+  const [noLimitDraft, setNoLimitDraft] = useState<boolean>()
   const [grantAmount, setGrantAmount] = useState("")
   const [note, setNote] = useState("")
   const update = useUpdateWallet(userId)
   const grant = useGrantCredit(userId)
+  // The switch renders a span, on which React ignores `autoFocus`.
+  const noLimitSwitch = useRef<HTMLElement>(null)
+  useEffect(() => noLimitSwitch.current?.focus(), [])
 
   const credit = creditDraft ?? fromMicros(wallet.monthly_credit)
-  const hardLimit = hardLimitDraft ?? wallet.hard_limit
+  const noLimit = noLimitDraft ?? wallet.no_limit
+  // Undefined while the text is invalid.
   const monthlyCredit = creditDraft === undefined ? wallet.monthly_credit : toMicros(creditDraft)
   const granted = toMicros(grantAmount)
   const grantValid = typeof granted === "number" && granted > 0
 
-  const dirty = monthlyCredit !== wallet.monthly_credit || hardLimit !== wallet.hard_limit
+  const dirty =
+    noLimit !== wallet.no_limit ||
+    (monthlyCredit !== undefined && monthlyCredit !== wallet.monthly_credit)
+  // An invalid credit blocks only while its field is enabled, else it is left out of the request.
+  const savable = dirty && (noLimit || monthlyCredit !== undefined)
 
   const save = (e: FormEvent) => {
     e.preventDefault()
-    if (monthlyCredit === undefined || !dirty) return
+    if (!savable) return
     update.mutate(
-      { monthly_credit: monthlyCredit, hard_limit: hardLimit },
+      { monthly_credit: monthlyCredit, no_limit: noLimit },
       {
-        // An edit made while the save was in flight stays.
+        // An edit made while the save was in flight stays, as does a credit that was left out.
         onSuccess: () => {
-          setCreditDraft((draft) => (draft === creditDraft ? undefined : draft))
-          setHardLimitDraft((draft) => (draft === hardLimitDraft ? undefined : draft))
+          if (monthlyCredit !== undefined)
+            setCreditDraft((draft) => (draft === creditDraft ? undefined : draft))
+          setNoLimitDraft((draft) => (draft === noLimitDraft ? undefined : draft))
         },
       },
     )
@@ -245,15 +254,30 @@ function WalletForm({ userId, wallet }: { userId: string; wallet: WalletResponse
             </dd>
           </dl>
           <section className="flex flex-col gap-4">
-            <h3 className="text-xs font-medium text-muted-foreground">Monthly credit</h3>
+            <h3 className="text-xs font-medium text-muted-foreground">Limit</h3>
             <form onSubmit={save} className="flex flex-col gap-4">
               <Field>
-                <FieldLabel htmlFor="wallet-credit">Amount ({wallet.currency})</FieldLabel>
+                <Field orientation="horizontal">
+                  <Switch
+                    id="wallet-no-limit"
+                    ref={noLimitSwitch}
+                    checked={noLimit}
+                    onCheckedChange={setNoLimitDraft}
+                    aria-label="No limit"
+                  />
+                  <FieldLabel htmlFor="wallet-no-limit">No limit</FieldLabel>
+                </Field>
+                <FieldDescription>
+                  Answers and runs are never refused or stopped for lack of credit.
+                </FieldDescription>
+              </Field>
+              <Field data-disabled={noLimit}>
+                <FieldLabel htmlFor="wallet-credit">Monthly credit ({wallet.currency})</FieldLabel>
                 <Input
                   id="wallet-credit"
                   inputMode="decimal"
                   className="tabular-nums"
-                  autoFocus
+                  disabled={noLimit}
                   value={credit}
                   onChange={(e) => setCreditDraft(e.target.value)}
                 />
@@ -261,24 +285,11 @@ function WalletForm({ userId, wallet }: { userId: string; wallet: WalletResponse
                   The balance is topped up to this each month. Empty means no credit.
                 </FieldDescription>
               </Field>
-              <Field orientation="horizontal">
-                <Switch
-                  id="wallet-hard-limit"
-                  checked={hardLimit}
-                  onCheckedChange={setHardLimitDraft}
-                  aria-label="Hard limit"
-                />
-                <FieldLabel htmlFor="wallet-hard-limit">Hard limit</FieldLabel>
-              </Field>
-              <FieldDescription>
-                With a hard limit, runs and turns stop at a balance of zero. Without, they only
-                warn.
-              </FieldDescription>
               <Button
                 type="submit"
                 variant="outline"
                 className="w-full md:w-auto md:self-end"
-                disabled={monthlyCredit === undefined || !dirty || update.isPending}
+                disabled={!savable || update.isPending}
               >
                 {update.isPending && <Loader2 className="size-4 animate-spin" />}
                 Save limits

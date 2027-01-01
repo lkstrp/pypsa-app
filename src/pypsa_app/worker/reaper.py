@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import delete
 
+from pypsa_app.backend.auth.sign_ins import prune_sign_ins
 from pypsa_app.backend.database import (
     SweepLock,
     db_now,
@@ -34,10 +35,11 @@ class ReapResult:
     instances: int = 0
     pruned: int = 0
     emails: int = 0
+    sign_ins: int = 0
 
     @property
     def total(self) -> int:
-        return self.turns + self.instances + self.pruned + self.emails
+        return self.turns + self.instances + self.pruned + self.emails + self.sign_ins
 
 
 def reap() -> ReapResult:
@@ -56,18 +58,21 @@ def reap() -> ReapResult:
         instances = cast("CursorResult[Any]", deleted).rowcount
         pruned = queue.prune(db)
         emails = prune_outbox(db, Email, "email")
+        sign_ins = prune_sign_ins(db)
         db.commit()
-    result = ReapResult(turns, instances, pruned, emails)
+    result = ReapResult(turns, instances, pruned, emails, sign_ins)
     if result.total:
         logger.info(
             "Reaped %d turn(s) of stopped instances, "
             "%d instance row(s), "
             "%d old job/task row(s), "
-            "%d old email row(s)",
+            "%d old email row(s), "
+            "%d ended sign-in(s)",
             turns,
             instances,
             pruned,
             emails,
+            sign_ins,
         )
     return result
 

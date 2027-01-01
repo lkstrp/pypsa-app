@@ -146,20 +146,42 @@ describe("RegisterPage", () => {
     expect(screen.queryByLabelText("Username")).not.toBeInTheDocument()
   })
 
-  it("says check your inbox on a verify_email outcome and offers a resend", async () => {
+  const registrations = () => apiRequests(http).filter((r) => r.path === "/api/v1/auth/register")
+
+  it("sends the same entries again from the check-your-inbox page", async () => {
     http.route("/api/v1/auth/register", { outcome: "verify_email" }, 202)
-    http.route("/api/v1/auth/verify/resend", { message: "A new link has been sent." }, 202)
     await setup()
     await fill()
     expect(await screen.findByRole("heading", { name: "Check your inbox" })).toBeInTheDocument()
-    expect(screen.getByText(/expires in 24 hours/)).toBeInTheDocument()
-    await userEvent.click(screen.getByRole("button", { name: "Send a new link" }))
-    expect(apiRequests(http).find((r) => r.path === "/api/v1/auth/verify/resend")?.body).toEqual({
+    expect(screen.getByText(/expires in 24 hours\./)).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole("button", { name: "Send again" }))
+
+    expect(
+      await screen.findByText(
+        "We sent another link to ada@example.org. One address gets at most three mails in an hour.",
+      ),
+    ).toBeInTheDocument()
+    expect(registrations()).toHaveLength(2)
+    expect(registrations()[1].body).toEqual({
+      username: "ada",
       email: "ada@example.org",
+      password: "a few plain words",
     })
-    expect(await screen.findByText("A new link has been sent.")).toBeInTheDocument()
-    expect(screen.queryByText(/expires in 24 hours/)).not.toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Send a new link" })).not.toBeInTheDocument()
+  })
+
+  it("shows a refusal of sending again on the check-your-inbox page", async () => {
+    http.route("/api/v1/auth/register", { outcome: "verify_email" }, 202)
+    await setup()
+    await fill()
+    await screen.findByRole("heading", { name: "Check your inbox" })
+    http.route("/api/v1/auth/register", { detail: "Username already registered" }, 409)
+
+    await userEvent.click(screen.getByRole("button", { name: "Send again" }))
+
+    expect(await screen.findByText("Username already registered")).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: "Check your inbox" })).toBeInTheDocument()
+    expect(screen.queryByText(/We sent another link/)).not.toBeInTheDocument()
   })
 
   it("trusts the server's outcome over a cached verify_email capability", async () => {

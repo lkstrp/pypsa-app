@@ -20,7 +20,6 @@ from pypsa_app.backend.models import (
     Run,
     RunTransfer,
 )
-from pypsa_app.backend.services.runs.budget import SoftWarning
 from pypsa_app.backend.services.runs.usage import sample_run
 from pypsa_app.worker.jobs._metering import _enforce_wallet
 from pypsa_app.worker.jobs._runspec import (
@@ -69,9 +68,9 @@ async def _attempt(spec: RunSpec) -> bool:
             # A failed final sample keeps the job, so a retry meters the tail.
             done = stopped and sampled
             db.commit()
-            # A retry's sample can overdraw a hard wallet like a monitor's tick.
+            # A retry's sample can overdraw the wallet like a monitor's tick.
             # Ahead of closing the job, so a failed enforcement is retried.
-            _enforce_wallet(db, spec.run_id, user_id, SoftWarning())
+            _enforce_wallet(db, spec.run_id, user_id)
             if done:
                 _mark_stopped(db, spec.run_id)
                 db.commit()

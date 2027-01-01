@@ -6,20 +6,28 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import BudgetExhaustedError
-from pypsa_app.backend.models import LedgerEntry, LedgerKind, Meter, Wallet
-from pypsa_app.backend.services.metering import (
+from pypsa_app.backend.models import (
+    LedgerEntry,
+    LedgerKind,
+    UserRole,
+    Wallet,
+)
+from pypsa_app.backend.services.metering.ledger import balance
+from pypsa_app.backend.services.metering.wallets import (
     admit,
-    balance,
+    check_credit,
     format_amount,
     grant,
-    overdraft,
+    overdrawn,
     top_up,
     top_up_due,
     update_wallet,
     wallet_for,
 )
 from tests.support.settings import settings_override
+from tests.support.statements import captured_statements
 from tests.support.users import add_user
 from tests.support.worlds import *  # noqa: F403
 
@@ -55,7 +63,7 @@ def test_creation_seeds_the_default_and_tops_up_once(
     db.commit()
     assert again.id == wallet.id
     assert wallet.monthly_credit == credit
-    assert wallet.hard_limit is True
+    assert wallet.no_limit is False
     assert [r.amount for r in _rows(db, LedgerKind.TOPUP)] == topups
     assert balance(db, user.id) == sum(topups)
 
@@ -110,58 +118,156 @@ def test_a_grant_adds_to_the_balance(db: Session) -> None:
 
 def test_update_wallet_sets_and_clears_fields(db: Session) -> None:
     user = add_user(db)
-    update_wallet(db, user.id, {"monthly_credit": 1_000_000, "hard_limit": False})
+    update_wallet(db, user.id, {"monthly_credit": 1_000_000, "no_limit": True})
     wallet = wallet_for(db, user.id)
-    assert (wallet.monthly_credit, wallet.hard_limit) == (1_000_000, False)
+    assert (wallet.monthly_credit, wallet.no_limit) == (1_000_000, True)
     update_wallet(db, user.id, {"monthly_credit": None})
-    assert (wallet.monthly_credit, wallet.hard_limit) == (None, False)
+    assert (wallet.monthly_credit, wallet.no_limit) == (None, True)
 
 
 @pytest.mark.parametrize("spent", [0, 1_230_000])
-def test_admit_refuses_a_hard_wallet_at_zero_and_below(db: Session, spent: int) -> None:
+def test_admit_refuses_at_zero_and_below(db: Session, spent: int) -> None:
     _server(billing={"enabled": True})
     user = add_user(db)
     _spend(db, user, spent)
     with pytest.raises(BudgetExhaustedError) as err:
-        admit(db, user, Meter.LLM)
+        admit(db, user)
     assert err.value.status_code == 402
     assert format_amount(-spent) in err.value.detail
 
 
-def test_admit_passes_with_billing_off_credit_or_a_soft_wallet(
-    db: Session, caplog
-) -> None:
-    _server(billing={"enabled": False})
-    admit(db, add_user(db), Meter.LLM)
+def test_admit_refuses_an_admin_at_zero(db: Session) -> None:
     _server(billing={"enabled": True})
-    funded, soft = add_user(db), add_user(db)
+    with pytest.raises(BudgetExhaustedError):
+        admit(db, add_user(db, role=UserRole.ADMIN))
+
+
+def test_admit_passes_with_billing_off_or_with_credit(db: Session) -> None:
+    _server(billing={"enabled": False})
+    admit(db, add_user(db))
+    _server(billing={"enabled": True})
+    funded = add_user(db)
     grant(db, funded.id, 1, actor_id=funded.id, note="x")
-    admit(db, funded, Meter.LLM)
-    update_wallet(db, soft.id, {"hard_limit": False})
-    with caplog.at_level("WARNING"):
-        admit(db, soft, Meter.COMPUTE)
-    assert "soft limit" in caplog.text
+    admit(db, funded)
 
 
-def test_overdraft_has_three_states(db: Session) -> None:
-    hard, soft = add_user(db), add_user(db)
-    _server(billing={"enabled": False})
-    _spend(db, hard, 1)
-    assert overdraft(db, hard.id) == "none"
+@pytest.mark.parametrize("spent", [0, 1_230_000])
+async def test_check_credit_refuses_as_admit_does(
+    engine_db: Session, spent: int
+) -> None:
     _server(billing={"enabled": True})
-    assert overdraft(db, hard.id) == "hard"
-    update_wallet(db, soft.id, {"hard_limit": False})
-    assert overdraft(db, soft.id) == "none"
-    _spend(db, soft, 1)
-    assert overdraft(db, soft.id) == "soft"
+    user = add_user(engine_db)
+    _spend(engine_db, user, spent)
+    with pytest.raises(BudgetExhaustedError) as admitted:
+        admit(engine_db, user)
+    engine_db.commit()
+    with pytest.raises(BudgetExhaustedError) as checked:
+        await check_credit(user.id)
+    assert checked.value.detail == admitted.value.detail
 
 
-def test_overdraft_reads_the_balance_after_the_first_top_up(db: Session) -> None:
+async def test_check_credit_passes_with_credit_or_no_limit_off_the_loop(
+    engine_db: Session,
+) -> None:
+    _server(billing={"enabled": True})
+    funded, unlimited = add_user(engine_db), add_user(engine_db)
+    grant(engine_db, funded.id, 1, actor_id=funded.id, note="x")
+    update_wallet(engine_db, unlimited.id, {"no_limit": True})
+    _spend(engine_db, unlimited, 1)
+    funded_id, unlimited_id = funded.id, unlimited.id
+    engine_db.commit()
+    with captured_statements() as statements:
+        await check_credit(funded_id)
+        await check_credit(unlimited_id)
+    assert statements.executions
+    assert {e.on_loop for e in statements.executions} == {False}
+
+
+async def test_check_credit_reads_nothing_with_billing_off(engine_db: Session) -> None:
+    _server(billing={"enabled": False})
+    user_id = add_user(engine_db).id
+    with captured_statements() as statements:
+        await check_credit(user_id)
+    assert statements.executions == []
+
+
+async def test_check_credit_commits_the_wallet_it_creates(engine_db: Session) -> None:
+    _server(billing={"enabled": True, "default_monthly_credit": 5})
+    user_id = add_user(engine_db).id
+    engine_db.commit()
+    await check_credit(user_id)
+    with new_session() as db:
+        assert db.scalar(select(Wallet).where(Wallet.user_id == user_id)) is not None
+        assert balance(db, user_id) == 5_000_000
+
+
+def test_no_limit_passes_both_checks_far_below_zero(db: Session) -> None:
+    _server(billing={"enabled": True})
+    user = add_user(db)
+    update_wallet(db, user.id, {"no_limit": True})
+    _spend(db, user, 10**12)
+    admit(db, user)
+    assert overdrawn(db, user.id) is False
+
+
+def test_overdrawn_only_below_zero_and_with_billing_on(db: Session) -> None:
+    user = add_user(db)
+    _server(billing={"enabled": True})
+    assert overdrawn(db, user.id) is False
+    _spend(db, user, 1)
+    assert overdrawn(db, user.id) is True
+    _server(billing={"enabled": False})
+    assert overdrawn(db, user.id) is False
+
+
+def test_overdrawn_reads_the_balance_after_the_first_top_up(db: Session) -> None:
     user = add_user(db)
     _server(billing={"enabled": False, "default_monthly_credit": 5})
     _spend(db, user, 1)
     _server(billing={"enabled": True, "default_monthly_credit": 5})
-    assert overdraft(db, user.id) == "none"
+    assert overdrawn(db, user.id) is False
+
+
+def _topup_month(db: Session, user) -> object:
+    return db.scalar(select(Wallet.topup_month).where(Wallet.user_id == user.id))
+
+
+def test_no_limit_gets_no_top_up_until_it_has_a_limit_again(db: Session) -> None:
+    user = add_user(db)
+    wallet = wallet_for(db, user.id)
+    update_wallet(db, user.id, {"monthly_credit": 3_000_000, "no_limit": True})
+
+    assert top_up(db, wallet, JAN) is None
+    assert top_up_due(db, JAN) == 0
+    assert _topup_month(db, user) is None
+
+    update_wallet(db, user.id, {"no_limit": False})
+    assert top_up_due(db, JAN) == 1
+    assert balance(db, user.id) == 3_000_000
+
+
+def test_credit_stays_when_the_limit_is_switched_off_and_on(db: Session) -> None:
+    user = add_user(db)
+    grant(db, user.id, 2_000_000, actor_id=user.id, note="x")
+    update_wallet(db, user.id, {"no_limit": True})
+    update_wallet(db, user.id, {"no_limit": False})
+    assert balance(db, user.id) == 2_000_000
+    assert len(list(db.scalars(select(LedgerEntry)))) == 1
+
+
+def test_a_cleared_credit_stays_closed_at_zero_after_the_next_month(
+    db: Session,
+) -> None:
+    _server(billing={"enabled": True, "default_monthly_credit": None})
+    user = add_user(db)
+    update_wallet(db, user.id, {"monthly_credit": 1_000_000})
+    top_up_due(db, JAN)
+    _spend(db, user, 1_000_000)
+    update_wallet(db, user.id, {"monthly_credit": None})
+
+    assert top_up_due(db, FEB) == 0
+    with pytest.raises(BudgetExhaustedError):
+        admit(db, user)
 
 
 def test_format_amount_uses_the_billing_currency() -> None:

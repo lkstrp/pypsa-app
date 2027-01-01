@@ -19,7 +19,6 @@ from pypsa_app.backend.models import (
     OPEN_STATUSES,
     AgentMessage,
     MessageStatus,
-    Meter,
     ProjectRole,
     User,
 )
@@ -34,7 +33,7 @@ from pypsa_app.backend.services.assistant.status import settle_message
 from pypsa_app.backend.services.assistant.turn_input import TurnInput, build_turn_input
 from pypsa_app.backend.services.assistant.turn_sink import interrupt_turn
 from pypsa_app.backend.services.assistant.turn_types import ProjectNetworkInfo
-from pypsa_app.backend.services.metering import admit
+from pypsa_app.backend.services.metering.wallets import admit
 from pypsa_app.backend.services.networks.scan import ready_networks
 
 if TYPE_CHECKING:
@@ -100,7 +99,7 @@ def begin_turn(message_id: uuid.UUID) -> TurnInput | TurnRefused | None:
                 write=True,
             )
             require(access, ProjectRole.EDITOR)
-            admit(db, access.user, Meter.LLM)
+            admit(db, access.user)
         except DomainError as e:
             kind = "budget" if isinstance(e, BudgetExhaustedError) else "refused"
             return _refuse(db, message_id, session.id, e.detail, kind=kind)

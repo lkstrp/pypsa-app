@@ -7,8 +7,8 @@ from sqlalchemy import exists, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.auth import session as session_module
 from pypsa_app.backend.auth.password import hash_password
+from pypsa_app.backend.auth.sign_ins import end_user_sign_ins, lock_user
 from pypsa_app.backend.errors import ConflictError, NotFoundError, UnprocessableError
 from pypsa_app.backend.listing import (
     FieldMap,
@@ -47,7 +47,7 @@ from pypsa_app.backend.services.access.audit import audit_backend_event
 from pypsa_app.backend.services.access.policy import is_admin
 from pypsa_app.backend.services.accounts.email_outbox import queue_email
 from pypsa_app.backend.services.documents import service as documents
-from pypsa_app.backend.services.metering import balances
+from pypsa_app.backend.services.metering.queries import balances, no_limit_users
 from pypsa_app.backend.services.runs.backends import backend_response
 from pypsa_app.backend.settings import current
 
@@ -112,11 +112,14 @@ def list_users_page(db: Session, filters: FilteredListParams) -> UserListRespons
         allowed_sort_fields={"created_at", "username", "email", "last_login", "role"},
     )
     users = db.scalars(users_query).all()
-    held = balances(db, [u.id for u in users]) if current().billing.enabled else None
     data = [user_response(u) for u in users]
-    if held is not None:
+    if current().billing.enabled:
+        ids = [u.id for u in users]
+        held = balances(db, ids)
+        unlimited = no_limit_users(db, ids)
         for item in data:
             item.balance = held.get(item.id, 0)
+            item.no_limit = item.id in unlimited
 
     return UserListResponse(
         data=data,
@@ -138,6 +141,7 @@ def create_user(db: Session, body: UserCreate, *, actor: User) -> User:
     user = User(
         username=body.username,
         email=body.email,
+        email_confirmed=body.email is not None,
         role=body.role,
         status=UserStatus.ACTIVE,
         avatar_url=body.avatar_url,
@@ -204,49 +208,40 @@ def approve_user(db: Session, user: User, *, actor: User) -> User:
 
 
 def reset_password(db: Session, user: User, password: str, *, actor: User) -> None:
-    """Set a user's password. No current password needed, this is an admin act."""
-    user.password_hash = hash_password(password)
+    """Set a user's password and end their sign-ins, in one transaction.
+
+    No current password needed, this is an admin act.
+    """
+    password_hash = hash_password(password)
+    locked = _lock_user_or_raise(db, user.id)
+    locked.password_hash = password_hash
+    end_user_sign_ins(db, locked.id)
     db.commit()
 
-    # Revoke all of the target's sessions so the old password's holder is out.
-    # A store outage must not undo the committed reset.
-    try:
-        session_module.get_session_store().delete_user_sessions(user.id)
-    except session_module.STORE_TRANSIENT_ERRORS:
-        logger.exception("Could not revoke sessions after password reset")
-
-    logger.info("Password reset for %s by %s", user.username, actor.username)
+    logger.info("Password reset for %s by %s", locked.username, actor.username)
 
 
 def disable_user(db: Session, user: User, *, actor: User) -> User:
-    """Block a user's login and revoke their sessions. Also serves as reject.
+    """Block a user's login and end their sign-ins, in one transaction.
 
-    Commits the status change before revoking sessions, so a store outage
-    can't undo the disable, only leave an already-open session live a little
-    longer.
+    Also serves as reject.
     """
+    # Admins first, so two admins disabling each other lock in the same order.
     if _lock_is_last_admin(db, user):
         msg = "Cannot disable the last admin"
         raise ConflictError(msg)
-    if user.id == actor.id:
+    locked = _lock_user_or_raise(db, user.id)
+    if locked.id == actor.id:
         msg = "Cannot disable your own account"
         raise UnprocessableError(msg)
 
-    user.status = UserStatus.DISABLED
+    locked.status = UserStatus.DISABLED
+    end_user_sign_ins(db, locked.id)
     db.commit()
-    db.refresh(user)
+    db.refresh(locked)
 
-    try:
-        session_module.get_session_store().delete_user_sessions(user.id)
-    except session_module.STORE_TRANSIENT_ERRORS:
-        logger.warning(
-            "Could not revoke sessions after disabling user",
-            exc_info=True,
-            extra={"user_id": str(user.id)},
-        )
-
-    logger.info("User disabled: %s by %s", user.username, actor.username)
-    return user
+    logger.info("User disabled: %s by %s", locked.username, actor.username)
+    return locked
 
 
 def enable_user(db: Session, user: User, *, actor: User) -> User:
@@ -320,6 +315,14 @@ def delete_user(db: Session, user: User, *, actor: User) -> MessageResponse:
     logger.info("User deleted: %s by %s", username, actor.username)
 
     return MessageResponse(message=f"User {username} deleted successfully")
+
+
+def _lock_user_or_raise(db: Session, user_id: UUID) -> User:
+    """Lock and re-read a user, refusing with 404 if it is gone."""
+    user = lock_user(db, user_id)
+    if user is None:
+        raise NotFoundError(_USER_NOT_FOUND)
+    return user
 
 
 def get_user_or_raise(db: Session, user_id: UUID) -> User:

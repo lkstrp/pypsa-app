@@ -23,7 +23,9 @@ from pypsa_app.backend.services.assistant.versions import (
     active_messages,
     version_fields,
 )
-from pypsa_app.backend.services.metering import message_costs, prices, session_cost
+from pypsa_app.backend.services.metering import prices
+from pypsa_app.backend.services.metering.ledger import session_cost
+from pypsa_app.backend.services.metering.queries import message_costs
 
 if TYPE_CHECKING:
     import uuid

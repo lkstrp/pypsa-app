@@ -48,6 +48,7 @@ from pypsa_app.backend.services.assistant.turn_sink import (
 from tests.support.agent import branch_reports, make_turn, of, tool_calls
 from tests.support.agent_llm import patch_build_model, seed_agent_models
 from tests.support.agent_monitors import add_session
+from tests.support.credit import OVERDRAWN, add_credit, pay_call
 from tests.support.settings import settings_override
 from tests.support.users import add_project, add_user
 
@@ -90,6 +91,8 @@ class Probe:
         self.in_report: Callable[[], None] | None = None
         self.halts = False
         self.looks = 0
+        self.on_helper: Callable[[], None] | None = None
+        self.helper_calls = 0
 
 
 PROBE = Probe()
@@ -169,6 +172,9 @@ def _winding_down(messages: list[ModelMessage]) -> bool:
 
 
 def _helper(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    PROBE.helper_calls += 1
+    if PROBE.on_helper is not None:
+        PROBE.on_helper()
     if len(messages) == 1:
         PROBE.helper_firsts.append(list(messages))
     out = info.output_tools[0].name
@@ -463,6 +469,33 @@ async def test_an_exhausted_tree_budget_fails_the_turn_and_the_branch(
     assert "Request budget of 2" in failed.failure.message
     (report,) = world.engine_session().step("s1").reports
     assert report.outcome is Outcome.FAILED
+    run = world.db.scalars(select(AgentRun)).one()
+    assert (run.agent, run.status) == ("helper", "failed")
+    row = world.db.scalars(
+        select(AgentMessage).where(AgentMessage.step_id == report.step_id)
+    ).one()
+    assert row.status is MessageStatus.ERROR
+    assert row.model_messages
+
+
+async def test_credit_used_up_in_the_child_fails_the_turn_without_a_salvage(
+    world: World,
+) -> None:
+    settings_override(billing={"enabled": True})
+    user_id = world.turn.user_id
+    add_credit(world.db, user_id)
+    PROBE.on_helper = lambda: pay_call(user_id)
+
+    events = await world.run()
+
+    assert PROBE.helper_calls == 1
+    assert len(PROBE.chat_tools) == 1
+    (failed,) = of(events, Failed)
+    assert failed.failure.kind == "budget"
+    assert OVERDRAWN in failed.failure.message
+    (report,) = world.engine_session().step("s1").reports
+    assert report.outcome is Outcome.FAILED
+    assert report.note == "credit exhausted"
     run = world.db.scalars(select(AgentRun)).one()
     assert (run.agent, run.status) == ("helper", "failed")
     row = world.db.scalars(

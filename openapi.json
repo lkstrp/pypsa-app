@@ -280,17 +280,6 @@
       "title": "By Meter",
       "type": "object"
      },
-     "hard_limit": {
-      "anyOf": [
-       {
-        "type": "boolean"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Hard Limit"
-     },
      "monthly_credit": {
       "anyOf": [
        {
@@ -301,6 +290,10 @@
        }
       ],
       "title": "Monthly Credit"
+     },
+     "no_limit": {
+      "title": "No Limit",
+      "type": "boolean"
      },
      "total": {
       "title": "Total",
@@ -321,7 +314,7 @@
      "username",
      "balance",
      "monthly_credit",
-     "hard_limit",
+     "no_limit",
      "by_meter",
      "total"
     ],
@@ -8715,17 +8708,6 @@
       "title": "Gating",
       "type": "boolean"
      },
-     "hard_limit": {
-      "anyOf": [
-       {
-        "type": "boolean"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Hard Limit"
-     },
      "monthly_credit": {
       "anyOf": [
        {
@@ -8748,6 +8730,17 @@
        }
       ],
       "title": "Next Top Up"
+     },
+     "no_limit": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "No Limit"
      }
     },
     "required": [
@@ -11059,22 +11052,6 @@
      "kind"
     ],
     "title": "ReportDocumentSave",
-    "type": "object"
-   },
-   "ResendVerificationRequest": {
-    "description": "Body for asking for a fresh verification link.",
-    "properties": {
-     "email": {
-      "format": "email",
-      "maxLength": 254,
-      "title": "Email",
-      "type": "string"
-     }
-    },
-    "required": [
-     "email"
-    ],
-    "title": "ResendVerificationRequest",
     "type": "object"
    },
    "ResolvedChart": {
@@ -15974,6 +15951,11 @@
       ],
       "title": "Last Login"
      },
+     "no_limit": {
+      "default": false,
+      "title": "No Limit",
+      "type": "boolean"
+     },
      "role": {
       "title": "Role",
       "type": "string"
@@ -16325,14 +16307,6 @@
       "title": "Currency",
       "type": "string"
      },
-     "hard_limit": {
-      "title": "Hard Limit",
-      "type": "boolean"
-     },
-     "holder_kind": {
-      "title": "Holder Kind",
-      "type": "string"
-     },
      "monthly_credit": {
       "anyOf": [
        {
@@ -16344,6 +16318,10 @@
       ],
       "title": "Monthly Credit"
      },
+     "no_limit": {
+      "title": "No Limit",
+      "type": "boolean"
+     },
      "user_id": {
       "format": "uuid",
       "title": "User Id",
@@ -16352,10 +16330,9 @@
     },
     "required": [
      "user_id",
-     "holder_kind",
      "balance",
      "monthly_credit",
-     "hard_limit",
+     "no_limit",
      "currency"
     ],
     "title": "WalletResponse",
@@ -16363,17 +16340,6 @@
    },
    "WalletUpdate": {
     "properties": {
-     "hard_limit": {
-      "anyOf": [
-       {
-        "type": "boolean"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Hard Limit"
-     },
      "monthly_credit": {
       "anyOf": [
        {
@@ -16386,6 +16352,17 @@
        }
       ],
       "title": "Monthly Credit"
+     },
+     "no_limit": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "No Limit"
      }
     },
     "title": "WalletUpdate",
@@ -17744,7 +17721,7 @@
     ]
    },
    "patch": {
-    "description": "Set the monthly credit and hard limit the client sent.",
+    "description": "Set the monthly credit and \"No limit\" switch the client sent.",
     "operationId": "update_user_wallet_api_v1_admin_users__user_id__wallet_patch",
     "parameters": [
      {
@@ -18550,7 +18527,7 @@
   },
   "/api/v1/auth/logout": {
    "post": {
-    "description": "Delete the session and clear the cookie. 204 either way.",
+    "description": "End the sign-in and clear the cookie. 204 either way.",
     "operationId": "logout_api_v1_auth_logout_post",
     "responses": {
      "204": {
@@ -18587,7 +18564,7 @@
   },
   "/api/v1/auth/password": {
    "put": {
-    "description": "Change the signed-in user's password.\n\n403 on a wrong current password, 429 after too many of them.",
+    "description": "Change the signed-in user's password and end every other sign-in.\n\nThe caller's browser gets a new cookie, its old one stops working. 403 on a\nwrong current password, 429 after too many of them.",
     "operationId": "change_password_api_v1_auth_password_put",
     "requestBody": {
      "content": {
@@ -18706,7 +18683,7 @@
   },
   "/api/v1/auth/verify": {
    "post": {
-    "description": "Confirm a pending signup. Opens no session, the user signs in afterwards.",
+    "description": "Confirm a pending signup and sign in, unless the account awaits approval.",
     "operationId": "verify_api_v1_auth_verify_post",
     "requestBody": {
      "content": {
@@ -18741,48 +18718,6 @@
      }
     },
     "summary": "Verify",
-    "tags": [
-     "auth"
-    ]
-   }
-  },
-  "/api/v1/auth/verify/resend": {
-   "post": {
-    "description": "Send a new link for a waiting signup, answering alike whether one exists.",
-    "operationId": "resend_verification_api_v1_auth_verify_resend_post",
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/ResendVerificationRequest"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "202": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/MessageResponse"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Resend Verification",
     "tags": [
      "auth"
     ]

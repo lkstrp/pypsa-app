@@ -80,7 +80,7 @@ stays empty while any of its models has none.
 - A resource with a zero price (a model, or a backend core-hour rate) makes the EUR cap inert
   for it and appears in the digest's unpriced line.
 - The console refuses a batch against an instance whose billing currency is not EUR.
-- With gating on, the console account's wallet needs its hard limit off, or a monthly credit
+- With gating on, the console account's wallet needs "No limit" on, or a monthly credit
   sized for the schedules; otherwise the app refuses a batch as `budget` without a named cause.
 
 ## Feedback route

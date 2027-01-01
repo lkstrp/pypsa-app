@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import joinedload
 
 from pypsa_app.backend.errors import ConflictError, NotFoundError
@@ -198,9 +198,10 @@ def lookup_users(db: Session, access: Access, q: str) -> MemberLookupResponse:
         return MemberLookupResponse(data=[])
 
     exact = _escape_like(q)
+    # An unconfirmed address may be someone else's, so it finds nobody.
     conditions = [
         User.username.ilike(exact, escape="\\"),
-        User.email.ilike(exact, escape="\\"),
+        and_(User.email_confirmed, User.email.ilike(exact, escape="\\")),
     ]
     if (
         settings.auth.sharing_member_lookup_enabled
@@ -209,7 +210,7 @@ def lookup_users(db: Session, access: Access, q: str) -> MemberLookupResponse:
         substring = f"%{_escape_like(q)}%"
         conditions += [
             User.username.ilike(substring, escape="\\"),
-            User.email.ilike(substring, escape="\\"),
+            and_(User.email_confirmed, User.email.ilike(substring, escape="\\")),
         ]
 
     users = db.scalars(

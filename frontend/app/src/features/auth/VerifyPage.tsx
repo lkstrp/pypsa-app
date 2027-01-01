@@ -10,21 +10,24 @@ import { useVerifySignup } from "@/lib/api/queries"
 import { useDocumentTitle } from "@/lib/document-title"
 import { useAuth } from "@/lib/stores/auth"
 import { AuthLayout } from "./AuthLayout"
-import { ResendForm } from "./ResendForm"
 
 /**
  * Posts the token only on submit, so a mail scanner opening the link cannot spend it.
  * The sign-up password goes along, so only whoever chose it can activate the account.
  */
 export default function VerifyPage() {
-  const { setupRequired } = useAuth()
+  const { mode, registrationEnabled, setupRequired, version } = useAuth()
+  const approvalRequired = version?.auth?.registration_approval ?? true
   const [params] = useSearchParams()
   const token = params.get("token") ?? ""
   const verify = useVerifySignup()
-  const { submit, pending, error } = useSubmit(verify)
-  const [sent, setSent] = useState<string | null>(null)
+  const { submit, pending, error } = useSubmit(verify, {
+    onSuccess: (data) => {
+      if (data.status === "active") window.location.assign("/")
+    },
+  })
   const [password, setPassword] = useState("")
-  useDocumentTitle("Confirm email")
+  useDocumentTitle("Finish your sign-up")
 
   if (setupRequired) return <Navigate to="/setup" replace />
 
@@ -32,15 +35,14 @@ export default function VerifyPage() {
   const invalid = !token || code === "verification_token_invalid"
   const conflict = code === "signup_conflict"
 
-  if (verify.data) {
+  // The texts and buttons below depend on the server's settings, unknown until it answers.
+  if (mode === "loading") return null
+
+  if (verify.data?.status === "pending") {
     return (
       <AuthLayout
-        title="Email confirmed"
-        description={
-          verify.data.status === "active"
-            ? "Your account is ready. You can sign in now"
-            : "Your account now awaits administrator approval. You will be able to sign in once it is approved"
-        }
+        title="Your account is waiting"
+        description="An admin has to approve it before you can sign in."
       >
         <Button variant="outline" size="lg" className="w-full" render={<Link to="/login" />}>
           Sign in
@@ -51,14 +53,17 @@ export default function VerifyPage() {
 
   if (invalid) {
     return (
-      <AuthLayout
-        title={sent ? "Check your inbox" : token ? "Link invalid or expired" : "Get a new link"}
-        description={sent ?? "Enter your email address to get a new link"}
-      >
-        {!sent && <ResendForm onSent={setSent} />}
-        <Button variant="outline" size="lg" className="w-full" render={<Link to="/login" />}>
-          Sign in
-        </Button>
+      <AuthLayout title="This link is not valid any more">
+        <div className="flex flex-col gap-3">
+          {registrationEnabled && (
+            <Button size="lg" className="w-full" render={<Link to="/register" />}>
+              Sign up
+            </Button>
+          )}
+          <Button variant="outline" size="lg" className="w-full" render={<Link to="/login" />}>
+            Sign in
+          </Button>
+        </div>
       </AuthLayout>
     )
   }
@@ -80,7 +85,14 @@ export default function VerifyPage() {
   }
 
   return (
-    <AuthLayout title="Confirm your email" description="Enter your sign-up password">
+    <AuthLayout
+      title="Finish your sign-up"
+      description={
+        approvalRequired
+          ? "Enter the password you chose. It finishes your sign-up. An admin approves your account next."
+          : "Enter the password you chose. It finishes your sign-up and signs you in."
+      }
+    >
       <form onSubmit={onSubmit} className="flex flex-col gap-4">
         <FieldGroup className="gap-3">
           <Field>
@@ -89,18 +101,30 @@ export default function VerifyPage() {
               size="lg"
               id="verify-password"
               autoComplete="current-password"
+              aria-invalid={code === "signup_password_mismatch"}
               value={password}
               onChange={setPassword}
             />
           </Field>
           {error && <FieldError>{error}</FieldError>}
           <Field>
-            <Button type="submit" size="lg" className="w-full" disabled={pending || !password}>
+            <Button
+              type="submit"
+              size="lg"
+              className="w-full"
+              disabled={pending || verify.isSuccess || !password}
+            >
               {pending && <Loader2 className="size-4 animate-spin" />}
-              Confirm email
+              Finish sign-up
             </Button>
           </Field>
         </FieldGroup>
+        <div className="text-center text-sm text-muted-foreground">
+          Forgot your password?{" "}
+          <Link to="/register" className="text-foreground underline underline-offset-2">
+            Sign up again
+          </Link>
+        </div>
       </form>
     </AuthLayout>
   )

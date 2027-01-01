@@ -12,7 +12,11 @@ class AuthSettings(BaseModel):
         default=604800,
         ge=60,
         le=10**9,
-        description="Session time-to-live in seconds (default: 7 days)",
+        description=(
+            "Seconds without use after which a sign-in ends (default: 7 days). "
+            "It ends 30 days after signing in in any case, also under a longer value. "
+            "A change applies to open sign-ins at once."
+        ),
         json_schema_extra={
             "restricts": True,
             "scope": "server",
@@ -51,7 +55,9 @@ class AuthSettings(BaseModel):
         default=True,
         description=(
             "Require a self-registering user to confirm their email address "
-            "before the account is created. Needs SMTP (PYPSA_APP_AUTH_SMTP_HOST)."
+            "before the account is created. Needs SMTP (PYPSA_APP_AUTH_SMTP_HOST). "
+            "Off means addresses are not checked, and sign-up shows whether an "
+            "address has an account."
         ),
         json_schema_extra={
             "restricts": True,

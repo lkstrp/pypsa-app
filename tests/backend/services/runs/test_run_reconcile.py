@@ -10,7 +10,6 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import timedelta
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -20,7 +19,6 @@ from sqlalchemy.orm import Session
 
 import pypsa_app.backend.settings as settings_module
 from pypsa_app.backend import boot
-from pypsa_app.backend import cache as cache_module
 from pypsa_app.backend.database import db_now, new_session
 from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.jobs import queue
@@ -258,7 +256,6 @@ def _active_backend_names() -> set[str]:
 def test_lifespan_server_boot_with_a_backends_file_syncs_the_slurm_ssh_backend(
     engine_db: Session,
     monkeypatch: pytest.MonkeyPatch,
-    fake_session_store,
     tmp_path: Path,
 ) -> None:
     """The boot syncs the file's backend and the exec runtime's own `local` row."""
@@ -281,7 +278,6 @@ def test_lifespan_server_boot_with_a_backends_file_syncs_the_slurm_ssh_backend(
             "backends_file": str(backends_path),
         },
     )
-    cache_module.service.install(SimpleNamespace(ping=lambda: True, close=lambda: None))
     install_fake_backend(FakeComputeBackend())
 
     app = create_app(
@@ -301,7 +297,6 @@ def test_lifespan_server_boot_with_a_backends_file_syncs_the_slurm_ssh_backend(
 def test_lifespan_server_boot_with_no_backends_file_deactivates_stale_rows(
     engine_db: Session,
     monkeypatch: pytest.MonkeyPatch,
-    fake_session_store,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """No backends file on disk still calls `sync_backends(db, [])`, so the rows
@@ -315,7 +310,6 @@ def test_lifespan_server_boot_with_no_backends_file_deactivates_stale_rows(
         db.add(ComputeBackendRow(name="stale", type="slurm-ssh"))
         db.add(ComputeBackendRow(name=LOCAL_BACKEND_NAME, type="local"))
         db.commit()
-    cache_module.service.install(SimpleNamespace(ping=lambda: True, close=lambda: None))
 
     app = create_app(
         worker_factory=IdleWorker, serve_file_host=False, require_local_token=False
@@ -335,7 +329,6 @@ def test_lifespan_server_boot_with_no_backends_file_deactivates_stale_rows(
 def test_lifespan_server_boot_with_local_off_fails_a_queued_local_run(
     engine_db: Session,
     monkeypatch: pytest.MonkeyPatch,
-    fake_session_store,
     tmp_path: Path,
 ) -> None:
     """PYPSA_APP_RUNS_LOCAL_ENABLED=false retires the sentinel and fails a run
@@ -353,7 +346,6 @@ def test_lifespan_server_boot_with_local_off_fails_a_queued_local_run(
             "backends_file": str(backends_path),
         },
     )
-    cache_module.service.install(SimpleNamespace(ping=lambda: True, close=lambda: None))
     run_id = _run(engine_db, status=RunStatus.QUEUED)
     local = ComputeBackendRow(name=LOCAL_BACKEND_NAME, type="local")
     engine_db.add(local)
@@ -379,7 +371,6 @@ def test_lifespan_server_boot_with_local_off_fails_a_queued_local_run(
 def test_lifespan_server_boot_with_an_explicit_missing_backends_file_refuses_to_boot(
     engine_db: Session,
     monkeypatch: pytest.MonkeyPatch,
-    fake_session_store,
     tmp_path: Path,
 ) -> None:
     """An explicitly configured backends file that does not exist on disk
@@ -392,7 +383,6 @@ def test_lifespan_server_boot_with_an_explicit_missing_backends_file_refuses_to_
         infra={"redis_url": "redis://:pw@localhost:6379/0", "ratelimit_enabled": False},
         runs={"backends_file": str(missing_path)},
     )
-    cache_module.service.install(SimpleNamespace(ping=lambda: True, close=lambda: None))
 
     app = create_app(
         worker_factory=IdleWorker, serve_file_host=False, require_local_token=False
@@ -432,7 +422,6 @@ class TestLocalBoot:
 def test_lifespan_server_boot_with_local_off_stops_a_running_local_run(
     engine_db: Session,
     monkeypatch: pytest.MonkeyPatch,
-    fake_session_store,
     tmp_path: Path,
 ) -> None:
     """A RUNNING run failed on the retired sentinel gets a cancel sent to its job."""
@@ -449,7 +438,6 @@ def test_lifespan_server_boot_with_local_off_stops_a_running_local_run(
             "backends_file": str(backends_path),
         },
     )
-    cache_module.service.install(SimpleNamespace(ping=lambda: True, close=lambda: None))
     # The fake even bypasses the inactive-row refusal, so any stop attempt lands.
     fake = install_fake_backend(FakeComputeBackend())
     run_id = _run(engine_db, status=RunStatus.RUNNING)

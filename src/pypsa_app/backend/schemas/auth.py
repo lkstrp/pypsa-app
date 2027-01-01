@@ -65,6 +65,7 @@ class UserResponse(UserPublicResponse):
     last_login: datetime | None = None
     # Set on the admin list when billing gating is on.
     balance: int | None = None
+    no_limit: bool = False
 
 
 class UserListResponse(BaseModel):
@@ -129,12 +130,6 @@ class VerifyResponse(BaseModel):
     """The status of the account a confirmed signup created."""
 
     status: Literal["pending", "active"]
-
-
-class ResendVerificationRequest(BaseModel):
-    """Body for asking for a fresh verification link."""
-
-    email: NormalizedEmail
 
 
 class LoginRequest(BaseModel):

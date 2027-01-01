@@ -504,7 +504,7 @@ async def test_stream_sends_the_call_as_the_body_with_stdin(tmp_path: Path) -> N
 async def test_usage_round_trips_through_the_route(tmp_path: Path) -> None:
     transport = FakeTransport()
     transport.usage_samples = [
-        UsageSample(job_id="vm", unit="core_second", quantity=12.0, watermark=3.0)
+        UsageSample(job_id="vm", unit="core_second", quantity=12.0)
     ]
     async with _client(tmp_path, transport) as client:
         samples = await client.usage("job-1", workdir(tmp_path), final=True)
@@ -513,13 +513,15 @@ async def test_usage_round_trips_through_the_route(tmp_path: Path) -> None:
     assert transport.usage_calls == [("job-1", workdir(tmp_path), True)]
 
 
-@pytest.mark.parametrize("field", ["quantity", "watermark"])
-async def test_usage_rejects_a_negative_sample(tmp_path: Path, field: str) -> None:
-    good = {"job_id": "vm", "unit": "core_second", "quantity": 1.0, "watermark": 1.0}
+@pytest.mark.parametrize(("field", "value"), [("quantity", -1.0), ("job_id", "")])
+async def test_usage_rejects_a_negative_or_nameless_sample(
+    tmp_path: Path, field: str, value: float | str
+) -> None:
+    bad = {"job_id": "vm", "unit": "core_second", "quantity": 1.0, field: value}
     with pytest.raises(ValueError, match=field):
-        UsageSample(**{**good, field: -1.0})
+        UsageSample(**bad)
     transport = FakeTransport()
-    transport.usage_samples = [UsageSample.model_construct(**{**good, field: -1.0})]
+    transport.usage_samples = [UsageSample.model_construct(**bad)]
     async with _client(tmp_path, transport) as client:
         with pytest.raises(ValueError, match=field):
             await client.usage("job-1", workdir(tmp_path), final=True)

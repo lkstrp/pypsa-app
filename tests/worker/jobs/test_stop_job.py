@@ -50,9 +50,7 @@ if TYPE_CHECKING:
 
 
 def _sample(seconds: float) -> UsageSample:
-    return UsageSample(
-        job_id="vm", unit="core_second", quantity=seconds, watermark=seconds
-    )
+    return UsageSample(job_id="vm", unit="core_second", quantity=seconds)
 
 
 def _handed_over(db: Session) -> Run:
@@ -176,10 +174,10 @@ def test_a_failed_final_sample_keeps_the_job_open(db: Session) -> None:
     assert _open(run)
 
 
-def test_a_stop_retry_that_overdraws_a_hard_wallet_cancels_the_users_runs(
+def test_a_stop_retry_that_overdraws_a_wallet_cancels_the_users_runs(
     db: Session,
 ) -> None:
-    from pypsa_app.backend.services.metering import update_wallet
+    from pypsa_app.backend.services.metering.wallets import update_wallet
 
     settings_override(
         mode="server",
@@ -191,7 +189,7 @@ def test_a_stop_retry_that_overdraws_a_hard_wallet_cancels_the_users_runs(
     )
     run = _handed_over(db)
     settings_override(billing={"backend_core_hour_rates": {run.backend.name: 3.6}})
-    update_wallet(db, run.user_id, {"hard_limit": True})
+    update_wallet(db, run.user_id, {"no_limit": False})
     sibling = _queued_run(db, run.project, run.backend, user_id=run.user_id)
     db.commit()
     fake = FakeComputeBackend(usage_samples=[[_sample(10)]])

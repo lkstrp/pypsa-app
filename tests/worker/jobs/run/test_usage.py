@@ -26,8 +26,8 @@ from pypsa_app.backend.models import (
     RuntimeSetting,
 )
 from pypsa_app.backend.services import runtime_settings
-from pypsa_app.backend.services.metering import update_wallet
 from pypsa_app.backend.services.metering.compute import record_run_samples
+from pypsa_app.backend.services.metering.wallets import update_wallet
 from pypsa_app.backend.services.runs import control as run_control
 from pypsa_app.backend.services.runs.compute import BackendBusyError
 from pypsa_app.backend.services.runs.compute.adapter import ComputeAdapter
@@ -79,9 +79,7 @@ def _created(cpus: int | None) -> JobStatusResponse:
 
 
 def _sample(seconds: float, job_id: str = "j1") -> UsageSample:
-    return UsageSample(
-        job_id=job_id, unit="core_second", quantity=seconds, watermark=seconds
-    )
+    return UsageSample(job_id=job_id, unit="core_second", quantity=seconds)
 
 
 def _rows(db: Session) -> list[LedgerEntry]:
@@ -119,10 +117,11 @@ async def test_samples_become_priced_rows_for_the_dispatcher(db: Session) -> Non
     await _execute(run)
 
     rows = _rows(db)
-    billed = {part: Decimal(0) for part in ("j1", "cached")}
-    for row in rows:
-        billed[row.source_part] += row.quantity
-    assert billed == {"j1": Decimal(40), "cached": Decimal(12)}
+    assert len(rows) == 2
+    assert {row.source_part: row.quantity for row in rows} == {
+        "j1": Decimal(40),
+        "cached": Decimal(12),
+    }
     for row in rows:
         assert row.user_id == run.user_id
         assert row.project_id == run.project_id
@@ -200,7 +199,9 @@ async def test_a_failed_final_sample_hands_the_run_to_a_meter_job(
     assert _meter_job_open(run)
 
 
-def _overdraw_setup(db: Session, *, hard: bool) -> tuple[Run, Run, FakeComputeBackend]:
+def _overdraw_setup(
+    db: Session, *, no_limit: bool
+) -> tuple[Run, Run, FakeComputeBackend]:
     """A running and a queued run of one user whose first sample overdraws."""
     settings_override(
         mode="server",
@@ -212,7 +213,7 @@ def _overdraw_setup(db: Session, *, hard: bool) -> tuple[Run, Run, FakeComputeBa
     )
     run = _run(db)
     settings_override(billing={"backend_core_hour_rates": {run.backend.name: 3.6}})
-    update_wallet(db, run.user_id, {"hard_limit": hard})
+    update_wallet(db, run.user_id, {"no_limit": no_limit})
     sibling = _queued_run(db, _project(db), run.backend, user_id=run.user_id)
     fake = FakeComputeBackend(
         [RUNNING, RUNNING, RUNNING, EXITED], usage_samples=[[_sample(10)]]
@@ -221,10 +222,10 @@ def _overdraw_setup(db: Session, *, hard: bool) -> tuple[Run, Run, FakeComputeBa
     return run, sibling, fake
 
 
-async def test_a_hard_wallet_overdrawn_by_a_sample_cancels_the_users_runs(
+async def test_a_wallet_overdrawn_by_a_sample_cancels_the_users_runs(
     db: Session,
 ) -> None:
-    run, sibling, _ = _overdraw_setup(db, hard=True)
+    run, sibling, _ = _overdraw_setup(db, no_limit=False)
 
     await _execute(run)
 
@@ -235,17 +236,16 @@ async def test_a_hard_wallet_overdrawn_by_a_sample_cancels_the_users_runs(
     assert queue.open_job(db, "stop", sibling.id) is not None
 
 
-async def test_a_soft_wallet_overdrawn_keeps_running(
-    db: Session, caplog: pytest.LogCaptureFixture
+async def test_a_no_limit_wallet_overdrawn_by_a_sample_keeps_running(
+    db: Session,
 ) -> None:
-    run, sibling, _ = _overdraw_setup(db, hard=False)
+    run, sibling, _ = _overdraw_setup(db, no_limit=True)
 
     await _execute(run)
 
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.COMPLETED
     assert db.get(Run, sibling.id).status is RunStatus.QUEUED
-    assert "soft wallet" in caplog.text
 
 
 def _store_setting(name: str, value: object) -> None:
@@ -265,7 +265,7 @@ def _on_sample(fake: FakeComputeBackend, number: int, act: Callable[[], None]) -
     fake.on_usage = hook
 
 
-async def test_a_price_stored_mid_run_applies_to_the_later_samples(
+async def test_a_price_stored_mid_run_applies_only_to_jobs_first_seen_later(
     db: Session,
 ) -> None:
     drop_from_base("billing.backend_core_hour_rates")
@@ -276,7 +276,11 @@ async def test_a_price_stored_mid_run_applies_to_the_later_samples(
     fake = install_fake_backend(
         FakeComputeBackend(
             [RUNNING, RUNNING, RUNNING, EXITED],
-            usage_samples=[[_sample(10)], [_sample(25)], [_sample(45)]],
+            usage_samples=[
+                [_sample(10)],
+                [_sample(25)],
+                [_sample(45), _sample(20, "j2")],
+            ],
         )
     )
     # The second tick has read its price by then, so the third is the first to differ.
@@ -288,15 +292,16 @@ async def test_a_price_stored_mid_run_applies_to_the_later_samples(
 
     await _execute(run)
 
-    prices = {row.quantity: row.unit_price for row in _rows(db)}
-    assert prices == {
-        Decimal(10): Decimal(1000),
-        Decimal(15): Decimal(1000),
-        Decimal(20): Decimal(2000),
+    entries = {
+        row.source_part: (row.quantity, row.unit_price, row.amount) for row in _rows(db)
+    }
+    assert entries == {
+        "j1": (Decimal(45), Decimal(1000), -45_000),
+        "j2": (Decimal(20), Decimal(2000), -40_000),
     }
 
 
-async def test_billing_enabled_mid_run_cancels_an_overdrawn_hard_wallet(
+async def test_billing_enabled_mid_run_cancels_an_overdrawn_wallet(
     db: Session,
 ) -> None:
     settings_override(mode="server", billing={"default_monthly_credit": None})
@@ -304,7 +309,7 @@ async def test_billing_enabled_mid_run_cancels_an_overdrawn_hard_wallet(
     run = _run(db)
     _store_setting("billing.backend_core_hour_rates", {run.backend.name: 3.6})
     runtime_settings.reload(db, at_boot=True)
-    update_wallet(db, run.user_id, {"hard_limit": True})
+    update_wallet(db, run.user_id, {"no_limit": False})
     fake = install_fake_backend(
         FakeComputeBackend([RUNNING] * 6 + [EXITED], usage_samples=[[_sample(10)]])
     )
@@ -508,7 +513,7 @@ async def test_a_run_active_at_upgrade_stays_unbilled(db: Session) -> None:
     assert fake.usage_calls == []
 
 
-async def test_a_microvm_hard_wallet_overdraw_cancels_within_an_interval(
+async def test_a_microvm_wallet_overdraw_cancels_within_an_interval(
     db: Session,
 ) -> None:
     settings_override(
@@ -520,7 +525,7 @@ async def test_a_microvm_hard_wallet_overdraw_cancels_within_an_interval(
         },
     )
     run = _run(db, backend_type="local")
-    update_wallet(db, run.user_id, {"hard_limit": True})
+    update_wallet(db, run.user_id, {"no_limit": False})
     clock = FakeClock()
     install_fake_backend(
         FakeComputeBackend([_created(4), RUNNING, RUNNING, RUNNING, EXITED])

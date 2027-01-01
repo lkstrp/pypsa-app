@@ -9,6 +9,8 @@ import json
 import logging
 import uuid
 from collections.abc import AsyncIterator
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -17,7 +19,10 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from opentelemetry.trace import StatusCode, get_current_span
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
+from pydantic_ai.toolsets import FunctionToolset
+from sqlalchemy.orm import Session
 
+from contextgraph import load_graph
 from pypsa_app.backend.observability import telemetry
 from pypsa_app.backend.services.assistant.turn_input import TurnInput
 from pypsa_app.backend.services.assistant.turn_sink import Failed, History
@@ -26,8 +31,12 @@ from pypsa_app.backend.settings import install_overrides
 from tests.backend.agent.loop.helpers import _exec_request, _stub_networks
 from tests.support.agent import collect_events, make_turn, of
 from tests.support.agent_llm import patch_build_model
+from tests.support.credit import OVERDRAWN, add_credit, pay_call
+from tests.support.next_graph import PROBE, World
 from tests.support.settings import settings_override
 from tests.support.tracing import finished, fresh_telemetry, tracing
+
+SPAWN_FIXTURE = Path(__file__).parents[2] / "fixtures" / "graph" / "spawn"
 
 _fresh_telemetry = pytest.fixture(autouse=True)(fresh_telemetry)
 
@@ -271,9 +280,10 @@ def _calls_then_replies(tool: str, args: dict[str, Any]) -> FunctionModel:
 
 
 def _leaked(spans: list[ReadableSpan]) -> str:
-    """Every attribute and event value of every span, as one string."""
+    """Every name, status, attribute and event of every span, as one string."""
     out = []
     for s in spans:
+        out.append(s.name)
         out.append(json.dumps(dict(s.attributes or {}), default=str))
         out.append(str(s.status.description))
         for ev in s.events:
@@ -338,6 +348,52 @@ async def test_metadata_level_drops_a_tool_retry_text(
         "pydantic_ai.exceptions.ToolRetryError"
     ]
     assert RETRY_MARK not in _leaked(spans)
+
+
+@pytest.mark.parametrize("paid_from", [1, 2], ids=["assistant", "helper"])
+async def test_metadata_level_names_no_balance_on_a_credit_stop(
+    engine_db: Session, monkeypatch: pytest.MonkeyPatch, paid_from: int
+) -> None:
+    """The call that empties the wallet is the assistant's first or the helper's."""
+    family = SimpleNamespace(
+        toolset=FunctionToolset(id="look"),
+        available=lambda _deps: True,
+        instructions=lambda _ctx: None,
+    )
+    world = World(
+        engine_db,
+        load_graph(SPAWN_FIXTURE),
+        monkeypatch,
+        start="chat",
+        families=(family,),
+    )
+    settings_override(billing={"enabled": True})
+    turn = world.turn(node_id="chat")
+    add_credit(engine_db, turn.user_id)
+    exporter = tracing("metadata")
+
+    def pay() -> None:
+        if len(PROBE.requests) == paid_from:
+            pay_call(turn.user_id)
+
+    PROBE.reset()
+    PROBE.plan = [("helper", {"topic": "wind"})]
+    PROBE.on_request = pay
+    try:
+        events = await world.run(turn)
+        requests = len(PROBE.requests)
+    finally:
+        PROBE.reset()
+
+    assert requests == paid_from
+    [failed] = of(events, Failed)
+    assert OVERDRAWN in failed.failure.message
+    spans = finished(exporter)
+    assert OVERDRAWN not in _leaked(spans)
+    turn_span = _by_name(spans, telemetry.TURN_SPAN_NAME)
+    assert turn_span.status.description == (
+        "UsageLimitExceeded: Credit exhausted for this turn"
+    )
 
 
 async def test_content_level_exports_content_and_hashes(

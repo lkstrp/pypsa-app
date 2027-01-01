@@ -4,6 +4,7 @@ import asyncio
 import enum
 import json
 import logging
+import uuid
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, get_args
@@ -26,7 +27,7 @@ from pydantic_ai.messages import (
 
 from pypsa_app.backend.agent import effects
 from pypsa_app.backend.agent.effects import Effects
-from pypsa_app.backend.errors import DomainError
+from pypsa_app.backend.errors import BudgetExhaustedError, DomainError
 from pypsa_app.backend.schemas.agent import (
     BranchReportPart,
     ChangeCardPart,
@@ -46,6 +47,7 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     tip_tree,
     workdir_tree,
 )
+from pypsa_app.backend.services.metering.wallets import check_credit
 
 if TYPE_CHECKING:
     from pypsa_app.backend.agent.deps import TurnDeps
@@ -71,11 +73,31 @@ class StreamEnd(enum.Enum):
     END = enum.auto()
 
 
-class TreeBudgetExceeded(UsageLimitExceeded):
+class TreeStopped(UsageLimitExceeded):
+    """The turn's whole run tree has to stop.
+
+    `detail` is for the person. `str()` is safe to log and trace.
+    """
+
+    def __init__(self, message: str, detail: str) -> None:
+        super().__init__(message)
+        self.message = message  # without the hint pydantic-ai appends
+        self.detail = detail
+
+
+class TreeBudgetExceeded(TreeStopped):
     """The turn's run tree spent its whole model-request budget."""
 
     def __init__(self, limit: int) -> None:
-        super().__init__(f"Request budget of {limit} exhausted for this turn")
+        text = f"Request budget of {limit} exhausted for this turn"
+        super().__init__(text, detail=text)
+
+
+class CreditExhausted(TreeStopped):
+    """The user's wallet ran out of credit. Only `detail` names the balance."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__("Credit exhausted for this turn", detail=detail)
 
 
 @dataclass
@@ -85,10 +107,16 @@ class TreeBudget:
     limit: int = TREE_REQUEST_BUDGET
     spent: int = 0
 
-    def spend(self) -> None:
+    async def spend(self, user_id: uuid.UUID) -> None:
+        """Count one model request, refused past the limit or without credit."""
+        # Counted before the await, so parallel runs cannot pass the limit.
         if self.spent >= self.limit:
             raise TreeBudgetExceeded(self.limit)
         self.spent += 1
+        try:
+            await check_credit(user_id)
+        except BudgetExhaustedError as e:
+            raise CreditExhausted(e.detail) from None
 
 
 def summarize(content: object) -> str:
@@ -356,6 +384,7 @@ async def stream_nodes(
     run: AgentRun[Any, Any],
     *,
     budget: TreeBudget,
+    user_id: uuid.UUID,
     tag: Tag | None = None,
     stop: Callable[[], bool] | None = None,
 ) -> AsyncIterator[TurnSignal]:
@@ -366,7 +395,7 @@ async def stream_nodes(
     """
     async for node in run:
         if Agent.is_model_request_node(node):
-            budget.spend()
+            await budget.spend(user_id)
             async with node.stream(run.ctx) as stream:
                 async for event in stream:
                     if tag is not None:

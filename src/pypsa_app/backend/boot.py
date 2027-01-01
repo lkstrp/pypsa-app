@@ -19,7 +19,6 @@ from sqlalchemy import text
 
 from pypsa_app.backend import spa
 from pypsa_app.backend.__version__ import __version__
-from pypsa_app.backend.auth import session
 from pypsa_app.backend.auth.authenticate import ensure_system_user
 from pypsa_app.backend.cache import CacheProbe, get_cache_service
 from pypsa_app.backend.database import DatabaseProbe, get_engine, new_session
@@ -64,7 +63,6 @@ from pypsa_app.backend.services.runs.exec_host import (
 from pypsa_app.backend.settings import (
     Capacity,
     dropped_overrides,
-    env_var,
     settings,
 )
 from pypsa_app.redaction import redact_url
@@ -109,25 +107,6 @@ def _on_stop(stops: AsyncExitStack, part: str, stop: Callable[[], object]) -> No
             logger.debug("Stopped %s", part)
 
     stops.push_async_callback(run)
-
-
-def _start_auth(stops: AsyncExitStack) -> None:
-    """Open the session store when auth is enabled."""
-    if not settings.auth_enabled:
-        logger.info("Authentication disabled")
-        return
-
-    cache = get_cache_service()
-    _on_stop(stops, "cache", cache.close)
-    if not cache.ping():
-        msg = (
-            "Session based auth requires Redis. "
-            f"Set {env_var('infra.redis_url')} and ensure Redis is running."
-        )
-        raise RuntimeError(msg)
-
-    # Connect now so a bad Redis configuration fails at startup.
-    _on_stop(stops, "session store", session.get_session_store().close)
 
 
 async def _sync_backends() -> None:
@@ -403,7 +382,8 @@ def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
             if settings.store_bucket_enabled:
                 await asyncio.to_thread(publish_templates)
             mark_hub_dirs()
-            _start_auth(stops)
+            if settings.redis_enabled:
+                _on_stop(stops, "cache", get_cache_service().close)
             # Local mode hands this same nudge to its in-process worker.
             job_nudge = build_job_nudge(settings.infra)
             _on_stop(stops, "job nudge", job_nudge.aclose)

@@ -160,6 +160,7 @@ export const ME: components["schemas"]["UserResponse"] = {
   role: "member",
   status: "active",
   created_at: "2026-01-01T00:00:00Z",
+  no_limit: false,
 }
 
 export const PROJECT: ProjectResponse = {

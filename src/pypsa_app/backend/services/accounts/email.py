@@ -125,16 +125,15 @@ def scrub_error(exc: BaseException) -> str:
     return text[:500]
 
 
-def render_account_approved(username: str) -> RenderedEmail:
-    """Render the account-approved notification."""
+def render_account_approved() -> RenderedEmail:
+    """Render the account-approved notification, without a name."""
     return _render(
         subject="Your account has been approved",
         paragraphs=[
-            f"Hi {username},",
             (
                 "Your PyPSA App account has been approved. "
                 "You can now sign in and start using the application."
-            ),
+            )
         ],
         action_label="Sign in",
         action_url=settings.public_base_url,
@@ -154,17 +153,16 @@ def render_new_user_pending(username: str) -> RenderedEmail:
     )
 
 
-def render_verification(username: str, link: str) -> RenderedEmail:
-    """Render the signup verification link."""
+def render_verification(link: str) -> RenderedEmail:
+    """Render the signup verification link, without a name."""
     return _render(
         subject="Verify your email address",
         paragraphs=[
-            f"Hi {username},",
             (
-                "Please confirm your email address to finish creating your "
-                "PyPSA App account. The link is valid for 24 hours."
-            ),
-            "If you did not sign up, you can ignore this email.",
+                "Someone signed up for PyPSA App with this address. Open the link and "
+                "enter the password chosen at sign-up to finish. The link is valid for "
+                "24 hours. If this was not you, ignore this email."
+            )
         ],
         action_label="Verify email",
         action_url=link,

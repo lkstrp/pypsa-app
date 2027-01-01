@@ -2,6 +2,7 @@
 
 from pypsa_app.backend.models.accounts import (
     PendingSignup,
+    SignIn,
     User,
     UserRole,
     UserStatus,
@@ -74,7 +75,7 @@ from pypsa_app.backend.models.store import (
     StoreTier,
 )
 from pypsa_app.backend.models.study import Study, StudyRun
-from pypsa_app.backend.models.wallets import HolderKind, Wallet
+from pypsa_app.backend.models.wallets import Wallet
 
 __all__ = [
     "DEFAULT_SESSION_NAME",
@@ -95,7 +96,6 @@ __all__ = [
     "Email",
     "EmailTemplate",
     "EntryOrigin",
-    "HolderKind",
     "Instance",
     "Job",
     "LedgerEntry",
@@ -120,6 +120,7 @@ __all__ = [
     "RunStatus",
     "RunTransfer",
     "RuntimeSetting",
+    "SignIn",
     "SnapshotCause",
     "SnapshotEntryKind",
     "SourceOrigin",
