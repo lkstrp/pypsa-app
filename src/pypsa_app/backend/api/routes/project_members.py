@@ -1,6 +1,6 @@
 """Project-membership routes.
 
-List, add, change role, remove, and search for a user to add. Mounted alongside
+List, add, change role, remove, and look up a user to add. Mounted alongside
 `projects.router`, so the guard ladder and 404-before-403 semantics come from the same
 `require_project` dependency; the owner gate sits in each service.
 """
@@ -13,8 +13,9 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend.api.deps import Authorized, get_db, require_project
 from pypsa_app.backend.models import Project
+from pypsa_app.backend.schemas.limits import NAME_MAX
 from pypsa_app.backend.schemas.project import (
-    MemberLookupResponse,
+    FindMemberResponse,
     ProjectMemberAdd,
     ProjectMemberListResponse,
     ProjectMemberResponse,
@@ -24,7 +25,7 @@ from pypsa_app.backend.services.projects.members import (
     add_member,
     change_role,
     list_members,
-    lookup_users,
+    lookup_user,
     remove_member,
 )
 
@@ -80,17 +81,13 @@ def remove_project_member(
 
 
 @router.get("/{project_id}/members/lookup")
-def lookup_project_members(
-    q: Annotated[str, Query(min_length=1)],
+def lookup_project_member(
+    q: Annotated[str, Query(min_length=1, max_length=NAME_MAX)],
     auth: Annotated[Authorized[Project], Depends(require_project)],
     db: Annotated[Session, Depends(get_db)],
-) -> MemberLookupResponse:
-    """Search active users by username or email, to add as a member.
-
-    Substring matching is gated behind `settings.sharing_member_lookup_enabled`;
-    off, only an exact username or email match returns.
-    """
-    return lookup_users(db, auth.access, q)
+) -> FindMemberResponse:
+    """Find a user to add as a member by their full name or address."""
+    return lookup_user(db, auth.access, q)
 
 
 __all__ = ["router"]

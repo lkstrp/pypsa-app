@@ -5,6 +5,7 @@ import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field
 import { Input } from "@/components/ui/input"
 import { PasswordField } from "@/components/password-input"
 import { isValidPassword } from "@/components/password-rule"
+import { UsernameField } from "@/components/username-field"
 import { useSubmit } from "@/components/use-submit"
 import { AuthLayout } from "./AuthLayout"
 import { useSetup } from "@/lib/api/queries"
@@ -43,17 +44,13 @@ export default function SetupPage() {
     >
       <form onSubmit={onSubmit} className="flex flex-col gap-4">
         <FieldGroup className="gap-3">
-          <Field>
-            <FieldLabel htmlFor="username">Username</FieldLabel>
-            <Input
-              size="lg"
-              id="username"
-              autoComplete="username"
-              required
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-            />
-          </Field>
+          <UsernameField
+            id="username"
+            autoComplete="username"
+            value={username}
+            onChange={setUsername}
+            size="lg"
+          />
           <Field>
             <FieldLabel htmlFor="email">Email</FieldLabel>
             <Input

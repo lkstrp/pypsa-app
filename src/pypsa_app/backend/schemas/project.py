@@ -201,10 +201,16 @@ class ProjectMemberListResponse(BaseModel):
     data: list[ProjectMemberResponse]
 
 
-class MemberLookupResponse(BaseModel):
-    """Users an owner's search box can offer to add."""
+class FoundMember(UserPublicResponse):
+    """A looked-up user, with the address only when it was the address typed."""
 
-    data: list[UserPublicResponse]
+    email: str | None = None
+
+
+class FindMemberResponse(BaseModel):
+    """The user an owner can add, null when nobody matches."""
+
+    user: FoundMember | None
 
 
 class AdminProjectResponse(BaseModel):

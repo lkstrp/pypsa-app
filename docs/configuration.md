@@ -185,7 +185,6 @@ Behind a reverse proxy, set `FORWARDED_ALLOW_IPS` too, or all visitors count as 
 | Variable | Description | Default | Mode | Editable |
 |----------|-------------|---------|------|----------|
 | `PYPSA_APP_AUTH_SHARING_INSTANCE_VISIBLE_ENABLED` | Allow a project owner to mark their project instance-wide visible, granting every active user an implicit viewer role on it. Off refuses the flag everywhere: no implicit viewer, no listing, and responses report it false even where the row still carries it. | `true` | server | live |
-| `PYPSA_APP_AUTH_SHARING_MEMBER_LOOKUP_ENABLED` | Allow substring matching when a project owner searches for a user to add as a member. Off restricts a search to an exact username or email match. | `true` | server | live |
 
 ## Billing
 

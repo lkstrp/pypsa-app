@@ -144,13 +144,6 @@ describe("keys", () => {
     expect(projectKeys.workdir("p1", "a")).toEqual(["project", "p1", "workdir", "a"])
     expect(projectKeys.workdirRoot("p1")).toEqual(["project", "p1", "workdir"])
     expect(projectKeys.members("p1")).toEqual(["project", "p1", "members"])
-    expect(projectKeys.memberLookup("p1", "al")).toEqual([
-      "project",
-      "p1",
-      "members",
-      "lookup",
-      "al",
-    ])
     expect(projectKeys.fsBrowse("/x")).toEqual(["fs-browse", "/x"])
   })
 

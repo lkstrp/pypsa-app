@@ -97,6 +97,8 @@ describe("RegisterPage", () => {
     })
   })
 
+  const registrations = () => apiRequests(http).filter((r) => r.path === "/api/v1/auth/register")
+
   const fill = async () => {
     await userEvent.type(screen.getByLabelText("Username"), "ada")
     await userEvent.type(screen.getByLabelText("Email"), "ada@example.org")
@@ -112,29 +114,53 @@ describe("RegisterPage", () => {
     expect(screen.getByLabelText("Username")).toBeInTheDocument()
   })
 
-  it("names the username rule on the field when the username has a space", async () => {
-    http.route(
-      "/api/v1/auth/register",
-      {
-        detail: [
-          {
-            type: "value_error",
-            loc: ["body", "username"],
-            msg: "Value error, Username cannot contain whitespace, control characters or '@'",
-          },
-        ],
-      },
-      422,
-    )
+  it("shows the username rule before anything is typed", async () => {
     await setup()
-    await userEvent.type(screen.getByLabelText("Username"), "Jane Doe")
-    await userEvent.type(screen.getByLabelText("Email"), "jane@example.org")
+    expect(screen.getByLabelText("Username")).toHaveAccessibleDescription(
+      "1 to 64 letters (A to Z), digits, dots, dashes and underscores.",
+    )
+    expect(screen.getByLabelText("Username")).toHaveAttribute(
+      "title",
+      "1 to 64 letters (A to Z), digits, dots, dashes and underscores.",
+    )
+  })
+
+  it("refuses a name with an umlaut in the browser and sends nothing", async () => {
+    await setup()
+    await userEvent.type(screen.getByLabelText("Username"), "jörg")
+    await userEvent.type(screen.getByLabelText("Email"), "jorg@example.org")
     await userEvent.type(screen.getByLabelText("Password"), "a few plain words")
     await userEvent.click(screen.getByRole("button", { name: "Create account" }))
 
-    expect(await screen.findByText(/cannot contain (spaces|whitespace)/i)).toBeInTheDocument()
-    expect(screen.getByLabelText("Username")).toHaveAttribute("aria-invalid", "true")
-    expect(screen.queryByText("That request was not accepted.")).not.toBeInTheDocument()
+    expect(screen.getByLabelText("Username")).toBeInvalid()
+    expect(registrations()).toHaveLength(0)
+  })
+
+  it("sends a name with dots, dashes, underscores and outer spaces", async () => {
+    http.route("/api/v1/auth/register", { outcome: "pending" }, 201)
+    await setup()
+    await userEvent.type(screen.getByLabelText("Username"), " ada.b-c_1 ")
+    expect(screen.getByLabelText("Username")).toBeValid()
+    await userEvent.type(screen.getByLabelText("Email"), "ada@example.org")
+    await userEvent.type(screen.getByLabelText("Password"), "a few plain words")
+    await userEvent.click(screen.getByRole("button", { name: "Create account" }))
+
+    await screen.findByRole("heading", { name: "Account created" })
+    expect(registrations()[0].body).toMatchObject({ username: " ada.b-c_1 " })
+  })
+
+  it("shows the server's refusal of a username on a 422", async () => {
+    const msg = "String should match pattern '^[A-Za-z0-9._-]+$'"
+    http.route(
+      "/api/v1/auth/register",
+      { detail: [{ type: "string_pattern_mismatch", loc: ["body", "username"], msg }] },
+      422,
+    )
+    await setup()
+    await fill()
+
+    expect(await screen.findByText("That request was not accepted.")).toBeInTheDocument()
+    expect(screen.getByLabelText("Username")).toBeInTheDocument()
   })
 
   it("swaps the form for the approval copy on 201", async () => {
@@ -145,8 +171,6 @@ describe("RegisterPage", () => {
     expect(screen.getByRole("link", { name: "Sign in" })).toBeInTheDocument()
     expect(screen.queryByLabelText("Username")).not.toBeInTheDocument()
   })
-
-  const registrations = () => apiRequests(http).filter((r) => r.path === "/api/v1/auth/register")
 
   it("sends the same entries again from the check-your-inbox page", async () => {
     http.route("/api/v1/auth/register", { outcome: "verify_email" }, 202)

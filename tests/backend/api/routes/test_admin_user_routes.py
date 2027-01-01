@@ -152,6 +152,12 @@ def test_admin_user_routes_refuse_an_invalid_body(app: FastAPI, db: Session) -> 
                 {"username": "   "},
                 {"username": "a@b"},
                 {"username": "a b"},
+                {"username": "J\u00f6rg"},
+                {"username": "\u0430lice"},
+                {"username": "al\u200bice"},
+                {"username": "al/ice"},
+                {"username": "al:ice"},
+                {"username": "x" * 65},
             )
         ),
         ("POST", f"{me}/reset-password", {"password": "x" * 14}),
@@ -213,6 +219,23 @@ def test_create_admin_user(app: FastAPI) -> None:
 
     assert res.status_code == 201
     assert res.json()["role"] == "admin"
+
+
+@pytest.mark.parametrize(
+    ("typed", "stored"),
+    [("x" * 64, "x" * 64), ("Ada.L_o-9", "Ada.L_o-9"), ("  ada  ", "ada")],
+    ids=["64-characters", "punctuation", "padded"],
+)
+def test_create_user_accepts_a_name_within_the_rule(
+    app: FastAPI, typed: str, stored: str
+) -> None:
+    res = TestClient(app).post(
+        "/admin/users",
+        json={"username": typed, "role": "member", "password": GOOD_PASSWORD},
+    )
+
+    assert res.status_code == 201, res.text
+    assert res.json()["username"] == stored
 
 
 # --- password + activation flows, proven through a real login ---------------

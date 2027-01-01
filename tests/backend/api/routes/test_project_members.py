@@ -11,6 +11,7 @@ import contextlib
 import logging
 import threading
 import uuid
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated
 
@@ -26,28 +27,19 @@ from pypsa_app.backend.api.routes.project_members import router as members_route
 from pypsa_app.backend.api.routes.projects import router as projects_router
 from pypsa_app.backend.database import new_session, session_factory
 from pypsa_app.backend.models import (
-    Project,
     ProjectMember,
     ProjectRole,
     User,
     UserStatus,
 )
 from pypsa_app.backend.services.access.audit import AUDIT_LOGGER
-from pypsa_app.backend.services.access.policy import Access
-from pypsa_app.backend.services.projects.members import lookup_users
-from tests.support.settings import settings_override
 from tests.support.users import (
     add_member,
     add_project,
     add_user,
     admin_user,
     authenticate_as,
-    editor_access,
 )
-
-
-def _owner_access() -> Access:
-    return editor_access(Project(name="p"), role=ProjectRole.OWNER)
 
 
 @pytest.fixture
@@ -274,44 +266,139 @@ def test_two_owners_leaving_at_once_keep_one_owner(
     assert refused.json()["detail"] == "A project needs at least one owner"
 
 
-def test_lookup_exact_email_and_exact_username_case_insensitive(
-    app: FastAPI, db: Session
-) -> None:
+def _lookup(app: FastAPI, db: Session) -> Callable[[str], Response]:
+    """Sign an owner in and return the lookup call for a project of theirs."""
     owner = add_user(db)
     project = add_project(db, owner)
-    target = add_user(db, email="ExactMatch@example.com", email_confirmed=True)
     authenticate_as(app, owner)
     client = TestClient(app)
+    url = f"/projects/{project.id}/members/lookup"
+    return lambda q: client.get(url, params={"q": q})
 
-    by_email = client.get(
-        f"/projects/{project.id}/members/lookup",
-        params={"q": "exactmatch@example.com"},
+
+@pytest.mark.parametrize(
+    ("q", "email"),
+    [
+        ("Ada.Lovelace", None),
+        ("  aDA.lOVELACE  ", None),
+        ("Countess@Example.com", "Countess@Example.com"),
+        ("  countess@EXAMPLE.com  ", "Countess@Example.com"),
+    ],
+)
+def test_lookup_finds_by_full_name_or_address_and_shows_only_a_typed_address(
+    app: FastAPI, db: Session, q: str, email: str | None
+) -> None:
+    target = add_user(
+        db,
+        username="Ada.Lovelace",
+        email="Countess@Example.com",
+        email_confirmed=True,
     )
-    assert by_email.status_code == 200
-    assert [u["username"] for u in by_email.json()["data"]] == [target.username]
 
-    by_username = client.get(
-        f"/projects/{project.id}/members/lookup",
-        params={"q": target.username.upper()},
-    )
-    assert by_username.status_code == 200
-    assert [u["username"] for u in by_username.json()["data"]] == [target.username]
-
-
-def test_lookup_exact_username_returns_one_account(app: FastAPI, db: Session) -> None:
-    settings_override(mode="server", auth={"sharing_member_lookup_enabled": False})
-    owner = add_user(db)
-    project = add_project(db, owner)
-    target = add_user(db, username="Lookalike")
-    add_user(db, username="lookalike2")
-    authenticate_as(app, owner)
-
-    res = TestClient(app).get(
-        f"/projects/{project.id}/members/lookup", params={"q": " lookalike "}
-    )
+    res = _lookup(app, db)(q)
 
     assert res.status_code == 200
-    assert [u["id"] for u in res.json()["data"]] == [str(target.id)]
+    assert res.json() == {
+        "user": {
+            "id": str(target.id),
+            "username": "Ada.Lovelace",
+            "avatar_url": None,
+            "email": email,
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    "q",
+    [
+        "Ada",
+        "Lovelace",
+        "countess@exam",
+        "@example.com",
+        "nobody",
+        "%",
+        "Ada%",
+        "Ada_Lovelace",
+        "count_ss@example.com",
+        "%@example.com",
+        "   ",
+    ],
+)
+def test_lookup_finds_nobody_by_a_part_or_a_wildcard(
+    app: FastAPI, db: Session, q: str
+) -> None:
+    add_user(
+        db,
+        username="Ada.Lovelace",
+        email="countess@example.com",
+        email_confirmed=True,
+    )
+
+    res = _lookup(app, db)(q)
+
+    assert res.status_code == 200
+    assert res.json() == {"user": None}
+
+
+def test_lookup_takes_an_underscore_as_itself(app: FastAPI, db: Session) -> None:
+    add_user(db, username="axb")
+    lookup = _lookup(app, db)
+    assert lookup("a_b").json() == {"user": None}
+
+    target = add_user(db, username="a_b")
+
+    assert lookup("a_b").json()["user"]["id"] == str(target.id)
+
+
+@pytest.mark.parametrize("status", [UserStatus.PENDING, UserStatus.DISABLED])
+@pytest.mark.parametrize("q", ["sleeper", "sleeper@example.com"])
+def test_lookup_hides_an_account_that_is_not_active(
+    app: FastAPI, db: Session, status: UserStatus, q: str
+) -> None:
+    add_user(
+        db,
+        username="sleeper",
+        email="sleeper@example.com",
+        email_confirmed=True,
+        status=status,
+    )
+
+    res = _lookup(app, db)(q)
+
+    assert res.status_code == 200
+    assert res.json() == {"user": None}
+
+
+def test_lookup_finds_an_unconfirmed_account_by_name_only(
+    app: FastAPI, db: Session
+) -> None:
+    target = add_user(db, username="claimant", email="hidden@example.com")
+    lookup = _lookup(app, db)
+
+    assert lookup("hidden@example.com").json() == {"user": None}
+    assert lookup("claimant").json()["user"]["id"] == str(target.id)
+
+
+def test_lookup_finds_a_name_older_than_the_rule(app: FastAPI, db: Session) -> None:
+    target = add_user(db, username="Jörg/Old:1")
+
+    res = _lookup(app, db)("Jörg/Old:1")
+
+    assert res.json()["user"]["id"] == str(target.id)
+
+
+def test_lookup_never_offers_a_name_that_looks_like_an_address(
+    app: FastAPI, db: Session
+) -> None:
+    add_user(db, username="old@example.com")
+
+    res = _lookup(app, db)("old@example.com")
+
+    assert res.json() == {"user": None}
+
+
+def test_lookup_refuses_a_text_longer_than_any_name(app: FastAPI, db: Session) -> None:
+    assert _lookup(app, db)("a" * 256).status_code == 422
 
 
 def test_lookup_route_is_403_for_a_non_owner(app: FastAPI, db: Session) -> None:
@@ -325,79 +412,6 @@ def test_lookup_route_is_403_for_a_non_owner(app: FastAPI, db: Session) -> None:
         f"/projects/{project.id}/members/lookup", params={"q": "anything"}
     )
     assert res.status_code == 403
-
-
-def test_lookup_service_autocomplete_substring_capped_active_only(db: Session) -> None:
-    settings_override(mode="server", auth={"sharing_member_lookup_enabled": True})
-    for i in range(12):
-        add_user(db, email=f"finder-{i}@example.com", email_confirmed=True)
-    disabled = add_user(
-        db,
-        email="finder-disabled@example.com",
-        status=UserStatus.DISABLED,
-        email_confirmed=True,
-    )
-
-    with new_session() as session:
-        results = lookup_users(session, _owner_access(), "finder").data
-
-    assert len(results) == 10
-    assert disabled.id not in {u.id for u in results}
-    usernames = [u.username for u in results]
-    assert usernames == sorted(usernames)
-
-
-def test_lookup_service_autocomplete_off_returns_only_an_exact_match(
-    db: Session,
-) -> None:
-    settings_override(mode="server", auth={"sharing_member_lookup_enabled": False})
-    target = add_user(db, email="onlysubstring@example.com", email_confirmed=True)
-
-    with new_session() as session:
-        substring = lookup_users(session, _owner_access(), "onlysubstr")
-        exact = lookup_users(session, _owner_access(), "onlysubstring@example.com")
-
-    assert substring.data == []
-    assert [u.id for u in exact.data] == [target.id]
-
-
-def test_lookup_route_substring_is_empty_when_disabled_exact_email_still_returns(
-    app: FastAPI, db: Session
-) -> None:
-    owner = add_user(db)
-    project = add_project(db, owner)
-    target = add_user(db, email="findme@example.com", email_confirmed=True)
-    authenticate_as(app, owner)
-    settings_override(mode="server", auth={"sharing_member_lookup_enabled": False})
-    client = TestClient(app)
-
-    substring = client.get(
-        f"/projects/{project.id}/members/lookup", params={"q": "findme"}
-    )
-    assert substring.status_code == 200
-    assert substring.json()["data"] == []
-
-    exact = client.get(
-        f"/projects/{project.id}/members/lookup",
-        params={"q": "findme@example.com"},
-    )
-    assert exact.status_code == 200
-    assert [u["username"] for u in exact.json()["data"]] == [target.username]
-
-
-@pytest.mark.parametrize("q", ["hidden@example.com", "hidden@exam"])
-def test_lookup_does_not_find_an_account_by_an_unconfirmed_address(
-    db: Session, q: str
-) -> None:
-    settings_override(mode="server", auth={"sharing_member_lookup_enabled": True})
-    target = add_user(db, username="claimant", email="hidden@example.com")
-
-    with new_session() as session:
-        by_address = lookup_users(session, _owner_access(), q)
-        by_name = lookup_users(session, _owner_access(), "claim")
-
-    assert by_address.data == []
-    assert [u.id for u in by_name.data] == [target.id]
 
 
 def test_each_write_logs_exactly_one_event_with_expected_fields(

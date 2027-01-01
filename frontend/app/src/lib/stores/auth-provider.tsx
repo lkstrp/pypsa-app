@@ -57,10 +57,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const authDisabled = auth?.enabled === false
   const setupRequired = auth?.enabled === true && auth.setup_required
   const registrationEnabled = auth?.registration_enabled ?? false
-  const sharing = {
-    instanceVisible: version?.sharing?.instance_visible ?? false,
-    memberLookup: version?.sharing?.member_lookup ?? false,
-  }
+  const sharing = { instanceVisible: version?.sharing?.instance_visible ?? false }
 
   // Wait for /version so a deployment without auth never probes /auth/me (a 404).
   const { data: me, isError: meError } = useMe({

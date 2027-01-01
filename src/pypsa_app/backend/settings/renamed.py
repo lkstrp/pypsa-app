@@ -96,7 +96,6 @@ RENAMED_ENV: Mapping[str, str] = MappingProxyType(
         "SMTP_USE_TLS": "auth.smtp_use_tls",
         "SMTP_FROM_ADDRESS": "auth.smtp_from_address",
         "SHARING_INSTANCE_VISIBLE_ENABLED": "auth.sharing_instance_visible_enabled",
-        "SHARING_MEMBER_LOOKUP_ENABLED": "auth.sharing_member_lookup_enabled",
         "BILLING_CURRENCY": "billing.currency",
         "BILLING_LLM_PRICES": "billing.llm_prices",
         "BILLING_EXEC_CPU_HOUR_RATE": "billing.exec_cpu_hour_rate",

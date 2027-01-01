@@ -966,11 +966,12 @@ def test_without_confirmation_a_search_by_the_address_finds_nobody(
     project = add_project(db, owner)
     access = editor_access(project, role=ProjectRole.OWNER)
 
-    by_address = members_service.lookup_users(db, access, "n@example.com")
-    by_name = members_service.lookup_users(db, access, "newbie")
+    by_address = members_service.lookup_user(db, access, "n@example.com")
+    by_name = members_service.lookup_user(db, access, "newbie")
 
-    assert by_address.data == []
-    assert [u.username for u in by_name.data] == ["newbie"]
+    assert by_address.user is None
+    assert by_name.user is not None
+    assert by_name.user.username == "newbie"
 
 
 # --- login ------------------------------------------------------------------

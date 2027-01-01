@@ -42,12 +42,11 @@ def _auth_capabilities(db: Session) -> AuthCapabilities:
 
 
 def _sharing_capabilities() -> SharingCapabilities:
-    """Both false in local mode, the two settings in server mode."""
+    """Report false in local mode, the setting in server mode."""
     if not settings.auth_enabled:
-        return SharingCapabilities(instance_visible=False, member_lookup=False)
+        return SharingCapabilities(instance_visible=False)
     return SharingCapabilities(
         instance_visible=settings.auth.sharing_instance_visible_enabled,
-        member_lookup=settings.auth.sharing_member_lookup_enabled,
     )
 
 

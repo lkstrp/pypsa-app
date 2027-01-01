@@ -1527,13 +1527,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Lookup Project Members
-         * @description Search active users by username or email, to add as a member.
-         *
-         *     Substring matching is gated behind `settings.sharing_member_lookup_enabled`;
-         *     off, only an exact username or email match returns.
+         * Lookup Project Member
+         * @description Find a user to add as a member by their full name or address.
          */
-        get: operations["lookup_project_members_api_v1_projects__project_id__members_lookup_get"];
+        get: operations["lookup_project_member_api_v1_projects__project_id__members_lookup_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4632,6 +4629,13 @@ export interface components {
             values?: string[] | null;
         };
         /**
+         * FindMemberResponse
+         * @description The user an owner can add, null when nobody matches.
+         */
+        FindMemberResponse: {
+            user: components["schemas"]["FoundMember"] | null;
+        };
+        /**
          * Fix
          * @description A config change a subagent applied.
          */
@@ -4660,6 +4664,23 @@ export interface components {
              * Format: email
              */
             email: string;
+        };
+        /**
+         * FoundMember
+         * @description A looked-up user, with the address only when it was the address typed.
+         */
+        FoundMember: {
+            /** Avatar Url */
+            avatar_url?: string | null;
+            /** Email */
+            email?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Username */
+            username: string;
         };
         /**
          * GeoData
@@ -5788,14 +5809,6 @@ export interface components {
             next_top_up?: string | null;
             /** No Limit */
             no_limit?: boolean | null;
-        };
-        /**
-         * MemberLookupResponse
-         * @description Users an owner's search box can offer to add.
-         */
-        MemberLookupResponse: {
-            /** Data */
-            data: components["schemas"]["UserPublicResponse"][];
         };
         /**
          * MessageContext
@@ -7454,16 +7467,11 @@ export interface components {
         };
         /**
          * SharingCapabilities
-         * @description Which sharing settings are on, so the client knows which UI to offer.
-         *
-         *     Local mode reports both false: there is only one user, so neither
-         *     instance-wide visibility nor a member search means anything there.
+         * @description Which sharing settings are on, all false in single-user local mode.
          */
         SharingCapabilities: {
             /** Instance Visible */
             instance_visible: boolean;
-            /** Member Lookup */
-            member_lookup: boolean;
         };
         /**
          * SnapshotEntry
@@ -11390,7 +11398,7 @@ export interface operations {
             };
         };
     };
-    lookup_project_members_api_v1_projects__project_id__members_lookup_get: {
+    lookup_project_member_api_v1_projects__project_id__members_lookup_get: {
         parameters: {
             query: {
                 q: string;
@@ -11410,7 +11418,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MemberLookupResponse"];
+                    "application/json": components["schemas"]["FindMemberResponse"];
                 };
             };
             /** @description Validation Error */
