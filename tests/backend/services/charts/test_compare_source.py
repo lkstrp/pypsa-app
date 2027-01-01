@@ -29,6 +29,7 @@ from tests.backend.services.charts.helpers import (
     bound_over,
     part_time_wind_record,
     stamped_copy,
+    stores_record,
 )
 from tests.recordstats.fixtures import group_of
 
@@ -732,3 +733,176 @@ def test_binding_of_follows_the_source(name: str) -> None:
     definition: Any = SimpleNamespace(source=name)
     expected = "files" if name in {"grid", "geometry", "table"} else "records"
     assert binding_of(definition) == expected
+
+
+INF = float("inf")
+NO_CO2_LIMIT = "co2 has no limit and is left out"
+
+
+def storage_figure(
+    tmp_path: Path, *stores: dict[str, Any], form: str = "stacked", **query: Any
+) -> ChartPayload:
+    """Storage capacity of members `a`, `b`, ... holding `stores`."""
+    ids = list("abc"[: len(stores)])
+    records = [
+        stores_record(tmp_path / i, **own) for i, own in zip(ids, stores, strict=True)
+    ]
+    query = {"metric": "optimal_capacity", "storage": True, **query}
+    return render(ids, records, form=form, query=query)
+
+
+def limits(payload: ChartPayload) -> list[str]:
+    return [n for n in payload.notes if "limit" in n]
+
+
+def values(payload: ChartPayload, column: str = "value") -> dict[tuple[str, ...], Any]:
+    """`{(network, group): value}`, the group missing for `by: none`."""
+    out = frame(payload)
+    keys = [c for c in out.columns if c not in ("value", "change")]
+    return dict(
+        zip(out[keys].itertuples(index=False, name=None), out[column], strict=True)
+    )
+
+
+def test_an_unlimited_store_leaves_the_compared_values(tmp_path: Path) -> None:
+    stores = {"co2": INF, "gas": 500.0, "H2": 50.0}
+    payload = storage_figure(tmp_path, stores, stores, by="carrier")
+    assert values(payload) == {
+        ("a", "gas"): 500.0,
+        ("a", "H2"): 50.0,
+        ("b", "gas"): 500.0,
+        ("b", "H2"): 50.0,
+    }
+    assert limits(payload) == [NO_CO2_LIMIT]
+
+
+def test_a_total_sums_what_has_a_limit(tmp_path: Path) -> None:
+    stores = {"co2": INF, "gas": 500.0, "H2": 50.0}
+    payload = storage_figure(tmp_path, stores, stores, by="none")
+    assert values(payload) == {("a",): 550.0, ("b",): 550.0}
+
+
+@pytest.mark.parametrize(
+    ("by", "drawn", "left_out"),
+    [
+        ("none", {("a",): 550.0, ("b",): 500.0}, "part of gas"),
+        ("carrier", {("a", "H2"): 50.0, ("b", "gas"): 500.0}, "gas"),
+    ],
+    ids=["none", "carrier"],
+)
+def test_only_a_total_keeps_the_limited_store_beside_an_unlimited_one(
+    tmp_path: Path, by: str, drawn: dict[tuple[str, ...], float], left_out: str
+) -> None:
+    stores = {"gas": [INF, 500.0], "H2": 50.0}
+    payload = storage_figure(tmp_path, stores, {"gas": 500.0}, by=by)
+    assert values(payload) == drawn
+    assert limits(payload) == [f"a: {left_out} has no limit and is left out"]
+
+
+def test_a_sector_keeps_its_stores_with_a_limit(tmp_path: Path) -> None:
+    stores = {"co2": INF, "co2 sequestered": 250.0, "gas": 500.0}
+    payload = storage_figure(tmp_path, stores, stores, by="sector")
+    assert values(payload)["a", "Carbon"] == 250.0
+    assert values(payload)["b", "Carbon"] == 250.0
+
+
+@pytest.mark.parametrize(
+    ("form", "query"),
+    [("delta", {}), ("dots", {"relative": "change"})],
+    ids=["delta", "dots"],
+)
+def test_a_store_unlimited_in_one_member_is_no_change(
+    tmp_path: Path, form: str, query: dict[str, Any]
+) -> None:
+    payload = storage_figure(
+        tmp_path,
+        {"gas": INF, "H2": 50.0},
+        {"gas": 500.0, "H2": 80.0},
+        form=form,
+        by="carrier",
+        **query,
+    )
+    assert values(payload, "change") == {("b", "H2"): 30.0}
+    assert limits(payload) == ["a: gas has no limit and is left out"]
+
+
+def test_an_unlimited_store_leaves_the_change_of_another_member(
+    tmp_path: Path,
+) -> None:
+    payload = storage_figure(
+        tmp_path,
+        {"gas": 500.0, "H2": 50.0},
+        {"gas": INF, "H2": 50.0},
+        {"gas": 800.0, "H2": 50.0},
+        form="delta",
+        by="carrier",
+        relative="percent_change",
+    )
+    assert values(payload, "change") == {
+        ("b", "H2"): 0.0,
+        ("c", "gas"): pytest.approx(300 / 550 * 100),
+        ("c", "H2"): 0.0,
+    }
+
+
+def test_a_store_unlimited_in_one_member_is_noted_with_it(tmp_path: Path) -> None:
+    payload = storage_figure(
+        tmp_path, {"gas": 500.0, "H2": 50.0}, {"gas": INF, "H2": 50.0}, by="carrier"
+    )
+    assert values(payload) == {
+        ("a", "gas"): 500.0,
+        ("a", "H2"): 50.0,
+        ("b", "H2"): 50.0,
+    }
+    assert limits(payload) == ["b: gas has no limit and is left out"]
+
+
+@pytest.mark.parametrize(
+    ("by", "drawn"),
+    [
+        ("none", {("a",): 550.0}),
+        ("carrier", {("a", "gas"): 500.0, ("a", "H2"): 50.0, ("b", "H2"): 0.0}),
+    ],
+    ids=["none", "carrier"],
+)
+def test_a_member_with_only_an_unlimited_store_is_not_zero_there(
+    tmp_path: Path, by: str, drawn: dict[tuple[str, ...], float]
+) -> None:
+    payload = storage_figure(tmp_path, {"gas": 500.0, "H2": 50.0}, {"gas": INF}, by=by)
+    assert values(payload) == drawn
+    assert limits(payload) == ["b: gas has no limit and is left out"]
+
+
+def test_a_member_without_storage_changes_from_a_partly_unlimited_total(
+    tmp_path: Path,
+) -> None:
+    payload = storage_figure(
+        tmp_path, {"co2": INF, "gas": 500.0}, {}, form="delta", by="none"
+    )
+    assert values(payload, "change") == {("b",): -500.0}
+    assert limits(payload) == ["a: co2 has no limit and is left out"]
+
+
+@pytest.mark.parametrize(
+    ("by", "group"), [("none", ()), ("sector", ("Carbon",))], ids=["none", "sector"]
+)
+def test_a_member_with_only_an_unlimited_store_changes_to_zero(
+    tmp_path: Path, by: str, group: tuple[str, ...]
+) -> None:
+    payload = storage_figure(
+        tmp_path,
+        {"co2": INF, "co2 sequestered": 250.0},
+        {"co2": INF},
+        form="delta",
+        by=by,
+    )
+    assert values(payload, "change") == {("b", *group): -250.0}
+    assert limits(payload) == [NO_CO2_LIMIT]
+
+
+def test_a_total_without_a_common_limited_store_has_no_change(tmp_path: Path) -> None:
+    payload = storage_figure(
+        tmp_path, {"co2": INF}, {"co2": 7.0}, form="delta", by="none"
+    )
+    assert values(payload, "change") == {}
+    assert limits(payload) == ["a: co2 has no limit and is left out"]

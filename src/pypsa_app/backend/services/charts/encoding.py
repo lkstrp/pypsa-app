@@ -10,6 +10,7 @@ import math
 import numbers
 from typing import TYPE_CHECKING
 
+import numpy as np
 import pandas as pd
 
 from pypsa_app.backend.errors import UnprocessableError
@@ -18,6 +19,8 @@ from pypsa_app.backend.services.charts.limits import MAX_PANELS, require_drawabl
 from recordstats import METRICS
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
     from recordstats import StatisticsFrame, StatisticsQuery
 
 __all__ = [
@@ -30,7 +33,11 @@ __all__ = [
     "check_facet_column",
     "empty_statistic",
     "fold_series",
+    "split_unlimited",
     "table_data",
+    "unlimited_note",
+    "unlimited_notes",
+    "unlimited_subject",
     "without_zero_series",
     "zero_noise",
 ]
@@ -143,7 +150,7 @@ def fold_series(
     column: str,
     keep: int,
     *,
-    rank_within: str | None = None,
+    rank_within: Sequence[str] | None = None,
     share_within: str | None = None,
     drop_rest: bool = False,
 ) -> tuple[pd.DataFrame, str | None]:
@@ -152,7 +159,7 @@ def fold_series(
     Values rank by the sum of their magnitudes over the whole frame, so a
     store that charges as much as it discharges still counts, and every facet
     panel keeps the same set. With `rank_within` they rank by their largest
-    absolute value inside any one group of that column instead, so a value
+    absolute value inside any one group of those columns instead, so a value
     that is large in one member only is kept. With `share_within` they rank by
     the largest share they take of any one group's magnitude, so a panel of
     small flows keeps its own main series beside a panel of large ones. With
@@ -161,7 +168,7 @@ def fold_series(
     """
     magnitude = frame[VALUE].abs()
     if rank_within is not None:
-        per_group = frame.groupby([column, rank_within], observed=True)[VALUE].sum()
+        per_group = frame.groupby([column, *rank_within], observed=True)[VALUE].sum()
         totals = per_group.abs().groupby(level=column, observed=True).max()
     elif share_within is not None:
         per_group = magnitude.groupby(
@@ -264,21 +271,55 @@ def collapse_component(
 def zero_noise(frame: pd.DataFrame) -> pd.DataFrame:
     """`frame` with values at float-noise level snapped to exactly 0.
 
-    Noise is below `_NOISE_RELATIVE` of the largest magnitude, or below that
-    absolute amount when every value is tiny, so a constant attribute that sums
-    to rounding error plots as a flat zero line. Noise differs in its last bits
-    across platforms, so a payload that kept it would too.
+    Noise is below `_NOISE_RELATIVE` of the largest finite magnitude, or below
+    that absolute amount when every value is tiny, so a constant attribute that
+    sums to rounding error plots as a flat zero line. Noise differs in its last
+    bits across platforms, so a payload that kept it would too. Infinite values
+    stay as they are.
     """
     if frame.empty or VALUE not in frame:
         return frame
     values = pd.to_numeric(frame[VALUE], errors="coerce")
-    peak = values.abs().max()
+    peak = values[np.isfinite(values)].abs().max()
     if pd.isna(peak):
         return frame
     floor = max(peak * _NOISE_RELATIVE, _NOISE_RELATIVE)
     out = frame.copy()
     out[VALUE] = values.mask(values.abs() < floor, 0.0).where(values.notna())
     return out
+
+
+def split_unlimited(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Return the rows of `frame` without an infinite value, and those with one."""
+    infinite = np.isinf(pd.to_numeric(frame[VALUE], errors="coerce"))
+    return (
+        frame[~infinite].reset_index(drop=True),
+        frame[infinite].reset_index(drop=True),
+    )
+
+
+def unlimited_subject(names: Sequence[str]) -> str:
+    """Return the sentence start that says `names` have no limit."""
+    return f"{', '.join(names)} {'has' if len(names) == 1 else 'have'} no limit"
+
+
+def unlimited_note(names: Sequence[str], network: str | None = None) -> str:
+    """Return the note that `names` are left out, in `network` alone if given."""
+    prefix = "" if network is None else f"{network}: "
+    verb = "is" if len(names) == 1 else "are"
+    return f"{prefix}{unlimited_subject(names)} and {verb} left out"
+
+
+def unlimited_notes(by_network: Mapping[str, Sequence[str]]) -> list[str]:
+    """Return one note for the names every network leaves out, and one per network."""
+    distinct = dict.fromkeys(n for names in by_network.values() for n in names)
+    shared = [n for n in distinct if all(n in names for names in by_network.values())]
+    notes = [unlimited_note(shared)] if shared else []
+    for network, names in by_network.items():
+        own = [n for n in dict.fromkeys(names) if n not in shared]
+        if own:
+            notes.append(unlimited_note(own, network))
+    return notes
 
 
 def without_zero_series(frame: pd.DataFrame) -> pd.DataFrame:

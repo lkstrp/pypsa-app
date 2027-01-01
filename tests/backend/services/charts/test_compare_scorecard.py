@@ -18,7 +18,11 @@ from pypsa_app.backend.services.charts.sources.compare_scorecard import (
 )
 from pypsa_app.backend.workdir.record import write_network_record
 from recordstats import StatisticsQuery, compute_statistics
-from tests.backend.services.charts.helpers import bound_over
+from tests.backend.services.charts.helpers import (
+    bound_over,
+    charger_record,
+    stores_record,
+)
 from tests.recordstats.fixtures import group_of
 from tests.recordstats.networks import solved
 from tests.recordstats.sector_networks import sector_network
@@ -281,3 +285,83 @@ def test_a_pumping_reservoir_counts_its_net_output(tmp_path: Path) -> None:
     share = out[out["indicator"] == "Renewable share of electricity"]
     # 125 MWh wind and 160 MWh inflow of a 400 MWh load
     assert share["value"].tolist() == pytest.approx([71.25, 71.25])
+
+
+def _mwh(out: pd.DataFrame, indicator: str) -> list[float]:
+    """An energy row's values in MWh, whatever unit the row states."""
+    row = out[out["indicator"] == indicator]
+    factors = {"MWh": 1, "GWh": 1e3, "TWh": 1e6, "PWh": 1e9}
+    return [v * factors[u] for v, u in zip(row["value"], row["unit"], strict=True)]
+
+
+@pytest.mark.parametrize(
+    ("stores", "expected", "notes"),
+    [
+        ({"co2": float("inf"), "gas": 500.0, "H2": 50.0}, 550.0, []),
+        (
+            {"gas": float("inf"), "H2": 50.0},
+            50.0,
+            ["Storage energy capacity: gas has no limit and is left out"],
+        ),
+        (
+            {"gas": [float("inf"), 500.0], "H2": 50.0},
+            550.0,
+            ["Storage energy capacity: part of gas has no limit and is left out"],
+        ),
+    ],
+    ids=["co2", "gas", "part-of-gas"],
+)
+def test_storage_sums_the_stores_with_a_limit(
+    tmp_path: Path, stores: dict[str, Any], expected: float, notes: list[str]
+) -> None:
+    records = [stores_record(tmp_path / name, **stores) for name in ("a", "b")]
+    payload = scorecard(["a", "b"], records)
+    assert _mwh(frame(payload), "Storage energy capacity") == [expected, expected]
+    assert [n for n in payload.notes if "limit" in n] == notes
+
+
+def test_a_member_with_only_an_unlimited_store_has_no_storage_value(
+    tmp_path: Path,
+) -> None:
+    records = [
+        stores_record(tmp_path / "a", gas=500.0),
+        stores_record(tmp_path / "b", gas=float("inf")),
+        stores_record(tmp_path / "c", gas=800.0),
+    ]
+    payload = scorecard(["a", "b", "c"], records)
+    out = frame(payload)
+    storage = out[out["indicator"] == "Storage energy capacity"]
+    assert list(storage["network"]) == ["a", "c"]
+    note = "Storage energy capacity: b: gas has no limit and is left out"
+    assert note in payload.notes
+
+
+def test_totals_without_the_same_stores_have_no_change(tmp_path: Path) -> None:
+    records = [
+        stores_record(tmp_path / "a", gas=500.0, H2=50.0),
+        stores_record(tmp_path / "b", gas=float("inf"), H2=50.0),
+        stores_record(tmp_path / "c", gas=500.0, H2=600.0),
+    ]
+    out = frame(scorecard(["a", "b", "c"], records))
+    storage = out[out["indicator"] == "Storage energy capacity"]
+    changes = dict(zip(storage["network"], storage["change"], strict=True))
+    assert pd.isna(changes["b"])
+    assert changes["c"] == pytest.approx(100.0)
+    assert _mwh(out, "Storage energy capacity") == [550.0, 50.0, 1100.0]
+
+
+def test_curtailment_counts_generators_only(tmp_path: Path) -> None:
+    record = charger_record(tmp_path / "a")
+    out = frame(scorecard(["a", "b"], [record, record]))
+    assert _mwh(out, "Curtailment") == pytest.approx([96.0, 96.0])
+
+
+@group_of("eur_validator", "scorecard")
+def test_a_real_sector_network_reads_sensibly(stats_fixtures: FixtureStore) -> None:
+    [record] = stats_fixtures.get("eur_validator").records
+    out = frame(scorecard(["a", "b"], [record, record]))
+    storage = _mwh(out, "Storage energy capacity")
+    curtailed = _mwh(out, "Curtailment")
+    assert len(storage) == len(curtailed) == 2
+    assert all(1e9 < v < 3e9 for v in storage)
+    assert all(50e6 < v < 150e6 for v in curtailed)

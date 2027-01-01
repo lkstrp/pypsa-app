@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+import pandas as pd
+import pypsa
 import pytest
 
 from recordstats.engine import (
@@ -14,9 +16,10 @@ from recordstats.engine import (
 from recordstats.errors import StatisticsQueryError
 from recordstats.query import StatisticsQuery
 from tests.recordstats.fixtures import group_of
+from tests.recordstats.networks import solved, write_record_dir
 
 if TYPE_CHECKING:
-    import pandas as pd
+    from pathlib import Path
 
     from recordstats.query import StatisticsFrame
     from recordstats.reader import RecordReader
@@ -287,3 +290,18 @@ def test_statistics_unit_refuses_an_absent_bus_carrier(
     )
     with pytest.raises(StatisticsQueryError):
         reader.statistics_unit(query)
+
+
+def test_an_unlimited_asset_leaves_the_expansion_of_its_group(tmp_path: Path) -> None:
+    n = pypsa.Network(snapshots=pd.date_range("2030-01-01", periods=1))
+    n.add("Bus", "b", country="DE")
+    n.add("Load", "l", bus="b", p_set=1)
+    n.add("Generator", "g", bus="b", p_nom=2, marginal_cost=1)
+    n.add("Store", "co2", bus="b", e_nom=float("inf"))
+    n.add("Store", "H2", bus="b", e_nom=10, e_nom_extendable=True, e_nom_min=50)
+    write_record_dir(solved(n), tmp_path / "n")
+    query = StatisticsQuery(
+        metric="expanded_capacity", networks=["n"], groupby=["country"], storage=True
+    )
+    frame = compute_statistics(query, [tmp_path / "n"]).frame
+    assert list(frame["value"]) == [pytest.approx(40.0)]

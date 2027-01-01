@@ -24,14 +24,17 @@ from pypsa_app.backend.services.charts.encoding import (
     MAX_SERIES,
     assign_encoding,
 )
-from pypsa_app.backend.services.charts.registry import SOURCES
+from pypsa_app.backend.services.charts.recipes import NetworkSet, recipe
+from pypsa_app.backend.services.charts.registry import SOURCES, render_definition
 from pypsa_app.backend.services.charts.sources import statistics as statistics_source
 from pypsa_app.backend.workdir.record import write_network_record
 from recordstats import StatisticsFrame, StatisticsParams
 from tests.backend.services.charts.helpers import (
     WIND_SUPPLY,
+    bound_over,
     part_time_wind_record,
     render_payload,
+    stores_record,
     synthetic,
 )
 from tests.recordstats.fixtures import group_of
@@ -900,3 +903,124 @@ def test_components_without_a_carrier_are_named_unassigned(
     payload = render_payload("statistics", query, [record], ["n"], form)
     carriers = column(payload.model_dump(), "carrier")
     assert set(carriers) == {"gas", "wind", "unassigned"}
+
+
+STORAGE: dict[str, Any] = {"metric": "optimal_capacity", "storage": True}
+NO_CO2_LIMIT = "co2 has no limit and is left out"
+
+
+def render_stores(
+    records: dict[str, Path], form: str = "bar", **query: Any
+) -> dict[str, Any]:
+    query = {**STORAGE, **query}
+    return render_payload(
+        "statistics", query, list(records.values()), list(records), form
+    ).model_dump()
+
+
+@pytest.fixture(scope="module")
+def unlimited_record(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    path = tmp_path_factory.mktemp("unlimited") / "record"
+    return stores_record(path, co2=float("inf"), gas=500.0, H2=50.0)
+
+
+@pytest.fixture(scope="module")
+def limited_record(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    path = tmp_path_factory.mktemp("limited") / "record"
+    return stores_record(path, co2=7.0, gas=500.0, H2=50.0)
+
+
+def test_an_unlimited_store_leaves_the_others_their_values(
+    unlimited_record: Path,
+) -> None:
+    spec = render_stores({"a": unlimited_record}, groupby=["carrier"])
+    shown = dict(zip(column(spec, "carrier"), column(spec, "value"), strict=True))
+    assert shown == {"gas": 500.0, "H2": 50.0}
+    assert spec["notes"].count(NO_CO2_LIMIT) == 1
+
+
+@pytest.mark.parametrize("drop_zero", [True, False])
+def test_a_country_keeps_the_finite_part_of_its_storage(
+    unlimited_record: Path, *, drop_zero: bool
+) -> None:
+    spec = render_stores(
+        {"a": unlimited_record}, groupby=["country"], drop_zero=drop_zero
+    )
+    assert spec["data"]["columns"] == ["country", "value"]
+    assert spec["data"]["rows"] == [["DE", 550.0]]
+    assert spec["unit"] == "MWh"
+    assert NO_CO2_LIMIT in spec["notes"]
+
+
+def test_a_country_keeps_the_limited_stores_of_an_unlimited_carrier(
+    tmp_path: Path,
+) -> None:
+    record = stores_record(tmp_path / "a", gas=[float("inf"), 500.0], H2=50.0)
+    spec = render_stores({"a": record}, groupby=["country"])
+    assert spec["data"]["rows"] == [["DE", 550.0]]
+    assert [n for n in spec["notes"] if "limit" in n] == [
+        "part of gas has no limit and is left out"
+    ]
+
+
+def test_a_carrier_drawn_in_one_group_is_noted_as_left_out_in_part(
+    tmp_path: Path,
+) -> None:
+    record = stores_record(tmp_path / "a", gas=[float("inf"), 500.0])
+    spec = render_stores({"a": record}, groupby=["name", "carrier"])
+    assert column(spec, "value") == [500.0]
+    assert [n for n in spec["notes"] if "limit" in n] == [
+        "part of gas has no limit and is left out"
+    ]
+
+
+def test_a_group_of_only_an_unlimited_store_is_left_out(
+    unlimited_record: Path,
+) -> None:
+    spec = render_stores({"a": unlimited_record}, groupby=["bus_carrier"])
+    assert dict(spec["data"]["rows"]) == {"gas": 500.0, "H2": 50.0}
+    assert NO_CO2_LIMIT in spec["notes"]
+
+
+def test_ungrouped_assets_are_noted_by_name(unlimited_record: Path) -> None:
+    spec = render_stores({"a": unlimited_record}, groupby=False)
+    assert set(column(spec, "name")) == {"gas", "H2"}
+    assert NO_CO2_LIMIT in spec["notes"]
+
+
+def test_only_an_unlimited_store_is_refused_by_name(unlimited_record: Path) -> None:
+    with pytest.raises(
+        UnprocessableError, match=r"^co2 has no limit; there is nothing else to draw$"
+    ):
+        render_stores(
+            {"a": unlimited_record}, groupby=["carrier"], filters={"carrier": "co2"}
+        )
+
+
+def test_a_store_unlimited_in_one_network_is_noted_with_it(
+    unlimited_record: Path, limited_record: Path
+) -> None:
+    spec = render_stores(
+        {"a": unlimited_record, "b": limited_record}, groupby=["carrier"]
+    )
+    rows = {(n, c): v for n, c, v in spec["data"]["rows"]}
+    assert rows == {
+        ("a", "gas"): 500.0,
+        ("a", "H2"): 50.0,
+        ("b", "co2"): 7.0,
+        ("b", "gas"): 500.0,
+        ("b", "H2"): 50.0,
+    }
+    assert [n for n in spec["notes"] if "limit" in n] == [f"a: {NO_CO2_LIMIT}"]
+
+
+def test_the_capacity_mix_keeps_values_beside_an_unlimited_store(
+    unlimited_record: Path,
+) -> None:
+    built = recipe("capacity-mix").build(NetworkSet(("a", "b")))
+    bound = bound_over("records", {"a": unlimited_record, "b": unlimited_record})
+    payload = render_definition(built, bound).model_dump()
+    rows = {(n, c): v for n, c, v in payload["data"]["rows"]}
+    assert {c for _, c in rows} == {"oil", "gas", "H2"}
+    assert all(v > 0 for v in rows.values())
+    assert [n for n in payload["notes"] if "limit" in n] == [NO_CO2_LIMIT]

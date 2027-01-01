@@ -19,11 +19,13 @@ from pypsa_app.backend.services.charts.recipes import (
     recipes,
 )
 from pypsa_app.backend.services.charts.recipes.table import NETWORKS, TABLE
-from tests.backend.services.charts.helpers import render_payload
+from tests.backend.services.charts.helpers import charger_record, render_payload
 from tests.recordstats.fixtures import group_of
 from tests.support.catalogue import make
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from tests.recordstats.fixtures import FixtureStore
 
 pytestmark = group_of("comparison")
@@ -135,6 +137,24 @@ def test_every_multi_network_recipe_renders_on_the_comparison_fixture(
     assert isinstance(payload.data, TableData)
     if r.slug not in LACKS_CARRIER:
         assert payload.data.rows
+
+
+def test_the_curtailment_recipe_counts_generators_only(tmp_path: Path) -> None:
+    record = charger_record(tmp_path / "a")
+    ids, records = ["a", "b"], [record, record]
+    source, form, query = _shape(recipe("compare-curtailment"), PLACEHOLDERS)
+
+    drawn = render_payload(source, query, records, ids, form).data
+    assert drawn.columns == ["network", "carrier", "value"]
+    assert {(n, c): pytest.approx(v) for n, c, v in drawn.rows} == {
+        ("a", "wind"): 96.0,
+        ("b", "wind"): 96.0,
+    }
+
+    asked = {"metric": "curtailment", "by": "carrier"}
+    unfiltered = render_payload("compare", asked, records, ids, "stacked").data
+    links = [v for _, c, v in unfiltered.rows if c == "BEV charger"]
+    assert links == pytest.approx([3596.0, 3596.0])
 
 
 def test_a_networks_recipe_lists_its_paths() -> None:

@@ -172,6 +172,25 @@ def test_float_noise_snaps_to_zero_but_real_values_survive() -> None:
     assert mixed["value"].tolist() == [1000.0, 0.0, 0.5]
 
 
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        ([math.inf, -math.inf], [math.inf, -math.inf]),
+        ([0.0, 0.0], [0.0, 0.0]),
+        (
+            [math.inf, -math.inf, 1000.0, 0.5, 1e-9, math.nan],
+            [math.inf, -math.inf, 1000.0, 0.5, 0.0, math.nan],
+        ),
+    ],
+    ids=["all-infinite", "all-zero", "mixed"],
+)
+def test_noise_is_measured_by_the_largest_finite_value(
+    values: list[float], expected: list[float]
+) -> None:
+    snapped = zero_noise(pd.DataFrame({"value": values}))["value"].tolist()
+    assert snapped == pytest.approx(expected, rel=0, abs=0, nan_ok=True)
+
+
 def test_registered() -> None:
     assert set(AttributeChart.FORMS) == {"bar", "line", "heatmap"}
     assert "facet" not in AttributeChart.model_fields
