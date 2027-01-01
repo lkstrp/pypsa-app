@@ -178,6 +178,8 @@ success_metric:
 
 ## What
 
+**Does not run in the app**; the nearest thing that does is a run with the consumer's load and no matching rule, the comparison case and not a matching result. The scripts and the Snakemake rule file this card names are not shipped with the app: tell the user so, and write no config, no bundle and no rule file for this method. That run gives the cost of serving the consumer from the grid. The load is added by the entry "a large constant consumer at one place" of the carrier card electricity-load, which edits the workflow's files, so it needs a study that can edit them. What follows describes the method.
+
 Put ONE participating consumer (a data centre, a campus, an electrolyser draw) behind its zone's AC bus with a contracted portfolio of NEW assets in that zone — wind, solar, battery, optionally an H2 chain and clean firm, cloned from the zone's own components — and require in EVERY snapshot that contracted generation plus credited storage discharge minus excess sales cover a CFE score x of its load (Riepin et al. 2024, Eq. 2). Sweep x against a no-rule case and the annual PPA rung; read the premium in EUR/MWh, the system-cost delta, the ex-post CFE score, the procured mix and scope-2.
 
 ## Notes

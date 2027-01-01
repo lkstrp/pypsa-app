@@ -73,6 +73,8 @@ success_metric:
 
 ## What
 
+**Does not run in the app**; the nearest thing that does is a normal expansion run, which places plants by cost. The scripts and the Snakemake rule file this card names are not shipped with the app: tell the user so, and write no config, no bundle and no rule file for this method. That run has locational signals, the opposite of what this method is about, so it is not an approximation of it. What follows describes the method.
+
 Distributes FIXED per-country/technology renewable capacity targets (auction volumes) to buses the way Thomassen et al. (2025) §3.2 models investment without locational signals: a blend of cost-optimal siting (copperplate-per-country expansion LP — no intra-zonal grid) and an even spread over available land (same share of each cell's potential), mixed by the auction effectiveness eta (0.6, calibrated on German zip-code deployment). Not extrapolation — a calibrated allocative-efficiency heuristic. Output: network with the blended capacities as fixed generators.
 
 ## Notes
