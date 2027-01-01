@@ -3,21 +3,17 @@
 from __future__ import annotations
 
 import hashlib
-import itertools
 import os
 import pickle
-import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import h5py
-import httpx
 import netCDF4
 import numpy as np
 import pytest
-import respx
 from sqlalchemy import select
 
 from pypsa_app.backend.errors import UnavailableError, UnprocessableError
@@ -49,13 +45,11 @@ from pypsa_app.backend.workdir.uploads import (
     list_staged_uploads,
     partial_upload_path,
     stage_upload,
-    staged_upload_path,
 )
 from pypsa_app.worker.jobs import reconcile as worker_reconcile
 from pypsa_app.worker.jobs.reconcile import entry
 from runner.plugin.pypsa_app_snapshot._walk import tier_object
 from runner.sitetier import tier_root
-from tests.support.drip import header_drip_server
 from tests.support.git import mark_checkout
 from tests.support.linked_files import add_reference, write_marker
 from tests.support.networks import (
@@ -70,10 +64,8 @@ from tests.support.networks import (
     stamp_record,
     write_nc,
 )
-from tests.support.settings import settings_override
 from tests.support.site_tier import stock
 from tests.support.users import add_project
-from tests.support.waiting import wait_for
 from tests.support.workdir import add_live_run
 
 if TYPE_CHECKING:
@@ -84,7 +76,6 @@ if TYPE_CHECKING:
 def env(db: Session, monkeypatch: pytest.MonkeyPatch):
     # Records here are written a moment before the scan looks at them.
     monkeypatch.setattr(scan_module, "ORPHAN_GRACE_SECONDS", 0.0)
-    monkeypatch.setattr(reconcile_module, "validate_external_url", lambda _url: None)
     system = db.scalar(select(User).where(User.username == "system"))
     project = add_project(db, system)
     root = project_dir(project)
@@ -95,11 +86,6 @@ def env(db: Session, monkeypatch: pytest.MonkeyPatch):
 def verdicts(db: Session, project: Project) -> dict[str, NetworkSourceVerdict]:
     db.expire_all()
     return read_verdicts(db, project)
-
-
-def stage_url(project: Project, url: str) -> str:
-    upload_id, _path = stage_upload(project, url.rsplit("/", 1)[-1], url=url)
-    return upload_id
 
 
 def raising(monkeypatch: pytest.MonkeyPatch, exc: BaseException) -> list[int]:
@@ -455,74 +441,6 @@ def test_a_staged_file_converts_beside_its_source_and_the_staging_goes(
     ] == [("networks/grid.record", "ready", "upload")]
 
 
-def test_a_staged_url_downloads_then_converts(env, tmp_path: Path) -> None:
-    db, project, root = env
-    body = write_nc(tmp_path / "grid.nc").read_bytes()
-    stage_url(project, "https://example.com/data/grid.nc")
-
-    with respx.mock as mock:
-        mock.get("https://example.com/data/grid.nc").mock(
-            return_value=httpx.Response(200, content=body)
-        )
-        reconcile(project)
-
-    assert (root / "networks" / "grid.record").is_dir()
-    assert (root / "networks" / "grid.nc").read_bytes() == body
-    assert list_staged_uploads(project) == []
-    assert verdicts(db, project) == {}
-
-
-@pytest.mark.parametrize(
-    ("response", "limit_mb", "detail"),
-    [
-        (
-            httpx.Response(302, headers={"location": "http://10.0.0.1/x"}),
-            None,
-            "URL returned a redirect. Provide a direct download link.",
-        ),
-        (
-            httpx.Response(
-                200, headers={"content-length": str(2 * 1024 * 1024)}, content=b"x"
-            ),
-            1,
-            "Remote file too large. Maximum: 1 MB",
-        ),
-        (httpx.Response(404), None, "The remote server answered 404"),
-        (
-            httpx.Response(200, content=iter([b"x" * (1024 * 1024)] * 2)),
-            1,
-            "File too large. Maximum: 1 MB",
-        ),
-    ],
-    ids=["redirect", "oversize", "error-status", "chunked-oversize"],
-)
-def test_a_refused_download_writes_its_detail_and_drops_the_staging(
-    env, response, limit_mb, detail
-) -> None:
-    db, project, root = env
-    if limit_mb is not None:
-        settings_override(mode="server", networks={"max_upload_size_mb": limit_mb})
-    stage_url(project, "https://example.com/grid.nc")
-
-    with respx.mock as mock:
-        mock.get("https://example.com/grid.nc").mock(return_value=response)
-        reconcile(project)
-
-    verdict = verdicts(db, project)["networks/grid.nc"]
-    assert (verdict.kind, verdict.transient, verdict.origin) == (
-        VerdictKind.FAILED,
-        False,
-        SourceOrigin.UPLOAD,
-    )
-    assert verdict.detail == detail
-    assert list_staged_uploads(project) == []
-    assert not (root / "networks" / "grid.record").exists()
-    listed = scan(db, project, live=False).entries
-    assert [(e.path, e.state, e.error, e.origin) for e in listed] == [
-        ("networks/grid.nc", "failed", detail, "upload")
-    ]
-
-
 def test_a_second_staged_file_of_the_same_name_lands_at_the_next_free_name(
     env, tmp_path: Path
 ) -> None:
@@ -588,19 +506,16 @@ def test_a_staging_with_no_file_is_swept(env) -> None:
     assert upload_id
 
 
-def test_a_download_still_receiving_is_not_claimed_again(env) -> None:
+def test_a_file_still_receiving_is_neither_listed_nor_claimed(env) -> None:
     db, project, _root = env
-    upload_id, path = stage_upload(
-        project, "grid.nc", url="https://example.com/grid.nc"
-    )
+    _upload_id, path = stage_upload(project, "grid.nc")
     partial_upload_path(path).write_bytes(b"half")
-    (upload,) = list_staged_uploads(project)
 
-    reconcile_module._reconcile_upload(project, upload, (0.0, 0.0))
+    assert list_staged_uploads(project) == []
+    reconcile(project)
 
     assert verdicts(db, project) == {}
     assert partial_upload_path(path).read_bytes() == b"half"
-    assert [u.upload_id for u in list_staged_uploads(project)] == [upload_id]
 
 
 def test_a_run_finalize_pass_leaves_staged_uploads_unclaimed(
@@ -748,55 +663,6 @@ def test_deleting_a_failed_upload_clears_its_verdict(env) -> None:
         delete_network(access, "networks/grid.nc")
 
 
-def test_a_slow_drip_download_fails_past_the_deadline_and_drops_the_partial(
-    env, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    db, project, root = env
-    settings_override(mode="server", networks={"import_timeout": 60})
-    upload_id = stage_url(project, "https://example.com/grid.nc")
-    partial = partial_upload_path(staged_upload_path(project, upload_id))
-    # Each read moves 35 s on: the first chunk lands in time, the second past 60 s.
-    clock = itertools.count(0.0, 35.0)
-    monkeypatch.setattr(time, "monotonic", lambda: next(clock))
-
-    def drip():
-        for _ in range(3):
-            yield b"x" * 10
-
-    with respx.mock as mock:
-        mock.get("https://example.com/grid.nc").mock(
-            return_value=httpx.Response(200, content=drip())
-        )
-        reconcile(project)
-
-    verdict = verdicts(db, project)["networks/grid.nc"]
-    assert (verdict.kind, verdict.transient) == (VerdictKind.FAILED, False)
-    assert verdict.detail == "the download did not finish within 60 s"
-    assert not partial.exists()
-    assert list_staged_uploads(project) == []
-    assert not (root / "networks" / "grid.record").exists()
-
-
-def test_a_url_refused_at_download_time_fails_for_good(
-    env, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    db, project, _root = env
-
-    def refuse(_url: str) -> None:
-        msg = "URL resolves to a private address"
-        raise ValueError(msg)
-
-    monkeypatch.setattr(reconcile_module, "validate_external_url", refuse)
-    stage_url(project, "https://example.com/grid.nc")
-
-    reconcile(project)
-
-    verdict = verdicts(db, project)["networks/grid.nc"]
-    assert (verdict.kind, verdict.transient) == (VerdictKind.FAILED, False)
-    assert verdict.detail == "URL resolves to a private address"
-    assert list_staged_uploads(project) == []
-
-
 def test_a_reupload_of_a_failed_name_is_tried_again(env, tmp_path: Path) -> None:
     db, project, root = env
     bad = tmp_path / "bad" / "grid.nc"
@@ -867,84 +733,3 @@ def test_a_second_claimant_with_a_stale_scan_is_refused(env) -> None:
     assert first is not None
     assert second is None
     assert verdicts(db, project)["study.nc"].attempts == 1
-
-
-@pytest.fixture
-def fast_clock(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Run `time.monotonic` 100 times fast, so a 60 s deadline passes in 0.6 s."""
-    real = time.monotonic
-    monkeypatch.setattr(time, "monotonic", lambda: real() * 100)
-
-
-def test_the_watchdog_shuts_down_the_socket_a_tls_wrap_returns() -> None:
-    shut: list[str] = []
-
-    class Sock:
-        def __init__(self, name: str) -> None:
-            self.name = name
-
-        def shutdown(self, _how: int) -> None:
-            shut.append(self.name)
-
-    class Stream:
-        def __init__(self, name: str) -> None:
-            self.sock = Sock(name)
-
-        def get_extra_info(self, _info: str) -> Sock:
-            return self.sock
-
-    watchdog = reconcile_module._Watchdog(time.monotonic())
-    with watchdog:
-        watchdog.trace(
-            "connection.connect_tcp.complete", {"return_value": Stream("tcp")}
-        )
-        watchdog.trace("proxy.start_tls.complete", {"return_value": Stream("tls")})
-        watchdog.trace("http11.send_request_headers.complete", {"return_value": None})
-        wait_for(lambda: watchdog.fired or None, timeout=5)
-        watchdog.trace(
-            "connection.start_tls.complete", {"return_value": Stream("late")}
-        )
-    assert shut == ["tcp", "tls", "late"]
-
-
-@pytest.mark.usefixtures("fast_clock")
-def test_a_slow_header_drip_is_bounded_by_the_deadline(env) -> None:
-    _db, project, _root = env
-    settings_override(mode="server", networks={"import_timeout": 60})
-    with header_drip_server() as base:
-        url = f"{base}/grid.nc"
-        upload_id = stage_url(project, url)
-        started = time.perf_counter()
-        with pytest.raises(UnprocessableError, match="did not finish within 60 s"):
-            reconcile_module._download(project, upload_id, url)
-        elapsed = time.perf_counter() - started
-    assert elapsed < 3
-
-
-@pytest.mark.usefixtures("fast_clock")
-def test_a_header_drip_past_the_deadline_is_recorded_as_a_final_failure(env) -> None:
-    db, project, _root = env
-    settings_override(mode="server", networks={"import_timeout": 60})
-    with header_drip_server() as base:
-        stage_url(project, f"{base}/grid.nc")
-        reconcile(project)
-
-    verdict = verdicts(db, project)["networks/grid.nc"]
-    assert (verdict.kind, verdict.transient) == (VerdictKind.FAILED, False)
-    assert verdict.detail == "the download did not finish within 60 s"
-
-
-@pytest.mark.usefixtures("fast_clock")
-def test_a_close_framed_body_cut_at_the_deadline_is_not_published(env) -> None:
-    db, project, root = env
-    settings_override(mode="server", networks={"import_timeout": 60})
-    with header_drip_server(body=True) as base:
-        upload_id = stage_url(project, f"{base}/grid.nc")
-        partial = partial_upload_path(staged_upload_path(project, upload_id))
-        reconcile(project)
-
-    verdict = verdicts(db, project)["networks/grid.nc"]
-    assert verdict.detail == "the download did not finish within 60 s"
-    assert not partial.exists()
-    assert list_staged_uploads(project) == []
-    assert not (root / "networks" / "grid.record").exists()

@@ -123,7 +123,6 @@ def seed_every_kind_of_work(db: Session, project: Project, root: Path) -> None:
     )
     add_network(project, rel="networks/orphan.record")
     staged(project, "up.nc")
-    staged(project, "remote.nc", url="https://example.com/remote.nc")
 
 
 def test_a_scan_writes_nothing_and_listing_opens_one_reconcile_job(env) -> None:
@@ -135,7 +134,7 @@ def test_a_scan_writes_nothing_and_listing_opens_one_reconcile_job(env) -> None:
 
     assert [s.path for s in listing.due_sources] == ["failed.nc", "unsniffed.nc"]
     assert listing.orphans == ["networks/orphan.record"]
-    assert sorted(u.filename for u in listing.uploads) == ["remote.nc", "up.nc"]
+    assert sorted(u.filename for u in listing.uploads) == ["up.nc"]
     assert listing.due
     assert snapshot(db, project, root) == before
     assert open_reconcile_jobs(db, project) == []

@@ -2,23 +2,16 @@
 
 from __future__ import annotations
 
-import contextlib
 import logging
-import socket
 import sys
-import threading
-import time
 from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Any, Self
-
-import httpx
+from typing import TYPE_CHECKING
 
 from pypsa_app.backend.database import db_now, new_session
 from pypsa_app.backend.errors import (
     DomainError,
     NotFoundError,
-    PayloadTooLargeError,
     UnavailableError,
     UnprocessableError,
 )
@@ -49,12 +42,6 @@ from pypsa_app.backend.services.runs.live import (
     live_run,
     require_workdir_writable,
 )
-from pypsa_app.backend.settings import settings
-from pypsa_app.backend.utils.uploads import (
-    max_upload_bytes,
-    stream_to_file_with_limit,
-)
-from pypsa_app.backend.utils.validation import validate_external_url
 from pypsa_app.backend.workdir import networks as workdir_networks
 from pypsa_app.backend.workdir import tree as workdir_tree
 from pypsa_app.backend.workdir import uploads as workdir_uploads
@@ -67,7 +54,7 @@ from pypsa_app.backend.workflows.profile import profile_for_project
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import Iterable, Iterator, Sequence
+    from collections.abc import Sequence
     from pathlib import Path
 
     from sqlalchemy.orm import Session
@@ -80,7 +67,6 @@ logger = logging.getLogger(__name__)
 
 INTERRUPTED_DETAIL = "conversion did not complete"
 _UNREADABLE_DETAIL = "the network file could not be read"
-_DOWNLOAD_DETAIL = "The remote file could not be downloaded"
 # Wait before the next attempt, indexed by the attempts made so far.
 CONVERSION_RETRY_DELAYS = (60.0, 300.0)
 MAX_CONVERSION_ATTEMPTS = 3
@@ -385,136 +371,12 @@ def _convert_due(
             _log_failure(project, "Network reconcile failed", source_path=source.path)
 
 
-def _within_deadline(
-    chunks: Iterable[bytes], deadline: float, limit: int
-) -> Iterator[bytes]:
-    """Yield `chunks`, refusing the next one once `deadline` has passed."""
-    for chunk in chunks:
-        if time.monotonic() > deadline:
-            msg = f"the download did not finish within {limit} s"
-            raise UnprocessableError(msg)
-        yield chunk
-
-
-class _Watchdog:
-    """Shuts down every socket a download opened once its deadline passes.
-
-    A shutdown wakes any blocked read, nested TLS and slow header drips included.
-    """
-
-    def __init__(self, deadline: float) -> None:
-        self._deadline = deadline
-        self._sockets: list[socket.socket] = []
-        self._lock = threading.Lock()
-        self._done = threading.Event()
-        self.fired = False
-        self._thread = threading.Thread(target=self._watch, daemon=True)
-
-    def _watch(self) -> None:
-        # ponytail: polls every 0.5 s, so the cut lands up to 0.5 s past the deadline
-        while not self._done.wait(0.5):
-            if time.monotonic() >= self._deadline:
-                self._fire()
-                return
-
-    def trace(self, event: str, info: dict[str, Any]) -> None:
-        """Collect each new socket as the httpx `trace` extension hook.
-
-        TLS wraps detach the plain socket, so the wrapped one is collected too.
-        """
-        if not event.endswith(("connect_tcp.complete", "start_tls.complete")):
-            return
-        sock = info["return_value"].get_extra_info("socket")
-        with self._lock:
-            self._sockets.append(sock)
-            if self.fired:
-                self._shutdown(sock)
-
-    def _fire(self) -> None:
-        with self._lock:
-            self.fired = True
-            for sock in self._sockets:
-                self._shutdown(sock)
-
-    @staticmethod
-    def _shutdown(sock: socket.socket) -> None:
-        with contextlib.suppress(OSError):
-            sock.shutdown(socket.SHUT_RDWR)
-
-    def __enter__(self) -> Self:
-        self._thread.start()
-        return self
-
-    def __exit__(self, *_: object) -> None:
-        self._done.set()
-
-
-def _download(project: Project, upload_id: str, url: str) -> None:
-    """Download `url` into the staged upload, refusing redirects and oversize bodies."""
-    try:
-        validate_external_url(url)
-    except ValueError as exc:
-        raise UnprocessableError(str(exc)) from exc
-    max_bytes = max_upload_bytes()
-    path = workdir_uploads.staged_upload_path(project, upload_id)
-    partial = workdir_uploads.partial_upload_path(path)
-    timeout = httpx.Timeout(connect=10, read=30, write=None, pool=5)
-    limit = settings.networks.import_timeout
-    deadline = time.monotonic() + limit
-    with _Watchdog(deadline) as watchdog:
-        try:
-            _fetch(url, partial, timeout, watchdog, deadline, limit, max_bytes)
-        except httpx.TransportError as exc:
-            if not watchdog.fired and time.monotonic() <= deadline:
-                raise
-            msg = f"the download did not finish within {limit} s"
-            raise UnprocessableError(msg) from exc
-    workdir_uploads.finish_staged_upload(path)
-
-
-def _fetch(
-    url: str,
-    partial: Path,
-    timeout: httpx.Timeout,
-    watchdog: _Watchdog,
-    deadline: float,
-    limit: int,
-    max_bytes: int,
-) -> None:
-    with (
-        httpx.Client(timeout=timeout, follow_redirects=False) as client,
-        client.stream("GET", url, extensions={"trace": watchdog.trace}) as resp,
-    ):
-        if resp.is_redirect:
-            msg = "URL returned a redirect. Provide a direct download link."
-            raise UnprocessableError(msg)
-        if resp.is_error:
-            msg = f"The remote server answered {resp.status_code}"
-            raise UnprocessableError(msg)
-        content_length = resp.headers.get("content-length")
-        if content_length and int(content_length) > max_bytes:
-            max_mb = settings.networks.max_upload_size_mb
-            msg = f"Remote file too large. Maximum: {max_mb} MB"
-            raise UnprocessableError(msg)
-        chunks = _within_deadline(resp.iter_bytes(), deadline, limit)
-        try:
-            stream_to_file_with_limit(chunks, partial, max_bytes)
-        except BaseException:
-            partial.unlink(missing_ok=True)
-            raise
-        # A cut socket ends a body framed by connection close as if complete.
-        if watchdog.fired:
-            partial.unlink(missing_ok=True)
-            msg = f"the download did not finish within {limit} s"
-            raise UnprocessableError(msg)
-
-
 def _convert_upload(project: Project, upload_id: str) -> str:
     """Convert the staged upload into the next free `networks/<stem>.record`."""
     staged = workdir_uploads.staged_upload_path(project, upload_id)
     filename = staged.name
     while True:
-        # The staging-time check can be stale after a slow download.
+        # A run can start between staging and conversion.
         with new_session() as db:
             require_workdir_writable(db, project)
         rel = workdir_uploads.upload_record_rel(project, filename)
@@ -556,29 +418,10 @@ def _staged_stat(project: Project, upload_id: str) -> tuple[Path, int, int] | No
     return path, stat.st_size, stat.st_mtime_ns
 
 
-def _download_failed(
-    project: Project, upload_id: str, url: str, rel: str, claim: NetworkSourceVerdict
-) -> bool:
-    """Fetch the upload URL; on failure record it as final and return True."""
-    try:
-        _download(project, upload_id, url)
-    except (UnprocessableError, PayloadTooLargeError) as exc:
-        _log_failure(project, "Upload download refused", upload_path=rel)
-        _final_failure(project, rel, claim, exc.detail)
-        return True
-    except (httpx.HTTPError, OSError):
-        _log_failure(project, "Upload download failed", upload_path=rel)
-        _final_failure(project, rel, claim, _DOWNLOAD_DETAIL)
-        return True
-    return False
-
-
 def _reconcile_upload(
     project: Project, upload: StagedUpload, retry_delays: Sequence[float]
 ) -> None:
     rel = workdir_networks.upload_listing_rel(upload.filename)
-    if workdir_uploads.is_receiving_upload(project, upload.upload_id):
-        return
     staged = _staged_stat(project, upload.upload_id)
     if staged is None:
         return
@@ -596,13 +439,6 @@ def _reconcile_upload(
         return
     drop = False
     try:
-        if (
-            upload.url is not None
-            and size == 0
-            and _download_failed(project, upload.upload_id, upload.url, rel, claim)
-        ):
-            drop = True
-            return
         _convert_upload(project, upload.upload_id)
     except UnprocessableError as exc:
         _log_failure(project, "Upload conversion failed", upload_path=rel)

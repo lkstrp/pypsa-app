@@ -19,20 +19,6 @@ class NetworksSettings(BaseModel):
         },
     )
 
-    import_timeout: int = Field(
-        default=1800,
-        ge=60,
-        description=(
-            "Seconds a network import from a URL may take in total "
-            "before it is abandoned"
-        ),
-        json_schema_extra={
-            "scope": "server",
-            "editable": "live",
-            "category": "Networks",
-        },
-    )
-
     record_cache_size: int = Field(
         default=8,
         ge=1,

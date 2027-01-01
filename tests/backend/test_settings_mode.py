@@ -34,7 +34,6 @@ EXPECTED_SERVER_ONLY = {
     "app.projects_root",
     "app.templates_dir",
     "networks.max_upload_size_mb",
-    "networks.import_timeout",
     "runs.sync_interval",
     "runs.exec_runtime",
     "runs.local_enabled",

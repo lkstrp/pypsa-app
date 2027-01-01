@@ -1,9 +1,6 @@
-"""Input validation utilities (paths, URLs) to prevent traversal and SSRF."""
+"""Path validation to prevent traversal."""
 
-import ipaddress
 import logging
-import socket
-import urllib.parse
 from pathlib import Path
 
 from pypsa_app.backend.errors import ForbiddenError, NotFoundError
@@ -57,33 +54,3 @@ def validate_path(
         _check_exists(path)
 
     return path
-
-
-def validate_external_url(url: str) -> None:
-    """Verify that url does not resolve to a private or reserved address.
-
-    Raises ValueError with a user-safe message on failure.
-    """
-    parsed = urllib.parse.urlparse(url)
-    hostname = parsed.hostname
-    if not hostname:
-        msg = "URL has no hostname"
-        raise ValueError(msg)
-
-    try:
-        infos = socket.getaddrinfo(hostname, None, proto=socket.IPPROTO_TCP)
-    except socket.gaierror as exc:
-        msg = f"Cannot resolve hostname: {hostname}"
-        raise ValueError(msg) from exc
-
-    for _family, _type, _proto, _canon, sockaddr in infos:
-        addr = ipaddress.ip_address(sockaddr[0])
-        if (
-            addr.is_private
-            or addr.is_loopback
-            or addr.is_link_local
-            or addr.is_reserved
-            or addr.is_multicast
-        ):
-            msg = "URLs pointing to internal or reserved networks are not allowed"
-            raise ValueError(msg)
