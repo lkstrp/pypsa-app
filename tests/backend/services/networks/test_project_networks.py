@@ -34,14 +34,15 @@ from pypsa_app.backend.services.networks.verdicts import (
     read_verdicts,
     set_verdict,
 )
+from pypsa_app.backend.workdir.conversion import convert_to_record
 from pypsa_app.backend.workdir.networks import discard_orphan_record, scan_networks
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.backend.workdir.record import (
     RECORD_FORMAT,
-    convert_to_record,
     read_stamp,
 )
 from pypsa_app.backend.workdir.uploads import place_upload_source, publish_upload_source
+from tests.support.conversion_children import stub_child
 from tests.support.git import mark_checkout
 from tests.support.jobs import drain_jobs
 from tests.support.networks import (
@@ -672,28 +673,22 @@ def test_a_failed_publish_takes_the_placed_source_and_record_with_it(
     assert not (root / "networks" / "up.record").exists()
 
 
-def test_the_kernel_classifies_a_full_disk_as_transient(
-    workdir, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from pypsa_app.backend.workdir import record as kernel_record
-
+def test_the_kernel_passes_on_that_the_child_was_unavailable(workdir) -> None:
     _project, root = workdir
     source = write_nc(tiny(), root / "study.nc")
 
-    def full(*_args, **_kwargs):
-        raise OSError(28, "No space left on device")
-
-    monkeypatch.setattr(kernel_record, "write_network_record", full)
-
     with pytest.raises(UnavailableError):
-        _convert(
+        convert_to_record(
             source,
             root / "study.record",
-            root / ".pypsa-app" / "staging",
+            staging_root=root / ".pypsa-app" / "staging",
             origin="converted",
             source_path="study.nc",
+            run_id=None,
             display_name="study.nc",
             replace=True,
+            currency=None,
+            command=stub_child("unavailable"),
         )
     assert not (root / "study.record").exists()
     assert list((root / ".pypsa-app" / "staging").iterdir()) == []

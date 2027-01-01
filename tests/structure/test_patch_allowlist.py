@@ -137,7 +137,6 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("pypsa_app.backend.services.store.snapshots", "MAX_SNAPSHOT_FILES"): 1,
     ("pypsa_app.backend.services.study.asks", "uuid4"): 1,
     ("pypsa_app.backend.services.study.settle", "_compute"): 1,
-    ("pypsa_app.backend.workdir.record", "write_network_record"): 1,
     ("pypsa_app.backend.workdir.tree", "folder_present"): 1,
     ("pypsa_app.backend.workdir.tree", "resolve_visible"): 1,
     ("pypsa_app.backend.workdir.uploads", "list_staging_ids"): 1,

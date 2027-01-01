@@ -33,6 +33,17 @@ class NetworksSettings(BaseModel):
         },
     )
 
+    conversion_memory_mb: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Megabytes of memory one conversion of a network file may use. Unset "
+            "means 8192 or half of the machine's memory, whichever is less. Each "
+            "conversion running at the same time has its own limit."
+        ),
+        json_schema_extra={"scope": "both", "editable": "live", "category": "Networks"},
+    )
+
     record_cache_size: int = Field(
         default=8,
         ge=1,

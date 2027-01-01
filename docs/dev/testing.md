@@ -188,6 +188,11 @@ Every run merges its cases into `.pytest_cache/d/benchmarks/results.json`; `make
 file first. Budgets are literals in `tests/benchmarks/budgets.py`; a case without one is measured
 and never fails.
 
+The convert timings in `tests/benchmarks/test_convert.py` include about 3 s for starting the
+conversion process, and its writer runs with 1 GB and 2 threads. Expect them to be higher than the
+numbers from before. The peak memory is the larger of the spawned process and the conversion
+process.
+
 Budgets are never lowered, with one exception (#1560): the first datarecord pin bump that cuts
 cold-open time re-records `open.first_views.small` and `open.first_views.scale` downwards on the
 Apple M1 Pro, under the usual `max(0.02, 3 x p95)` rule in `budgets.py`, because those budgets

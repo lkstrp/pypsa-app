@@ -58,8 +58,8 @@ from pypsa_app.backend.utils.validation import validate_external_url
 from pypsa_app.backend.workdir import networks as workdir_networks
 from pypsa_app.backend.workdir import tree as workdir_tree
 from pypsa_app.backend.workdir import uploads as workdir_uploads
+from pypsa_app.backend.workdir.conversion import convert_to_record
 from pypsa_app.backend.workdir.record import (
-    convert_to_record,
     is_network_source,
     read_stamp,
 )

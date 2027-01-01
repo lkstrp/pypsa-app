@@ -1,6 +1,7 @@
 """`convert_to_record` wall time and peak RSS, each run in a fresh spawned child.
 
-The child's own `ru_maxrss` is the peak, so the parent's memory does not skew it.
+The conversion runs in a child of that spawned process, so the peak is the larger
+`ru_maxrss` of the two.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pypsa_app.backend.errors import UnprocessableError
-from pypsa_app.backend.workdir.record import convert_to_record
+from pypsa_app.backend.workdir.conversion import convert_to_record
 from tests.support.bench import Timing, check_budget
 from tests.support.scale_network import build_scale_network
 
@@ -31,8 +32,14 @@ _KIB_PER_MB = 1024
 
 
 def _peak_rss_mb() -> float:
-    """This process's peak RSS in MB: `ru_maxrss` is bytes on macOS, KiB elsewhere."""
-    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    """The peak RSS in MB of this process or of a child it waited for.
+
+    `ru_maxrss` is bytes on macOS, KiB elsewhere.
+    """
+    peak = max(
+        resource.getrusage(who).ru_maxrss
+        for who in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)
+    )
     return peak / (_BYTES_PER_MB if sys.platform == "darwin" else _KIB_PER_MB)
 
 

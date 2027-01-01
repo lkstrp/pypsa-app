@@ -26,12 +26,11 @@ from pypsa_app.backend.database import db_now, new_session
 from pypsa_app.backend.models import NetworkSourceVerdict, Project, Run, User
 from pypsa_app.backend.services.networks.verdicts import set_verdict
 from pypsa_app.backend.workdir import uploads as workdir_uploads
-from pypsa_app.backend.workdir.networks import conversion_staging_root
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.backend.workdir.record import (
     RECORD_FORMAT,
     ConversionStamp,
-    convert_to_record,
+    network_name,
     read_stamp,
     write_network_record,
 )
@@ -40,6 +39,7 @@ from pypsa_app.backend.workdir.uploads import (
     partial_upload_path,
     stage_upload,
 )
+from runner.contentstore import stream_digest
 from tests.recordstats.networks import (
     dispatch_network,
     example_network,
@@ -239,7 +239,10 @@ def stamp_record(
     source_path: str | None = None,
     network: pypsa.Network | None = None,
 ) -> None:
-    """Convert ``network`` (default a one-bus one) into a stamped record at ``rel``."""
+    """Write ``network`` (default a one-bus one) as a stamped record at ``rel``.
+
+    It is written here rather than converted, since a conversion child takes seconds.
+    """
     n = network
     if n is None:
         n = pypsa.Network(name=name)
@@ -249,17 +252,23 @@ def stamp_record(
     with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp) / f"{name}.nc"
         n.export_to_netcdf(source)
-        convert_to_record(
-            source,
-            project_dir(project) / rel,
-            staging_root=conversion_staging_root(project),
-            origin="converted",
-            source_path=source_path,
-            run_id=run_id,
-            display_name=source.name,
-            replace=True,
-            currency=None,
-        )
+        stat = source.stat()
+        with source.open("rb") as stream:
+            digest = stream_digest(stream)
+    stamp = ConversionStamp(
+        format=RECORD_FORMAT,
+        name=network_name(n.name) or name,
+        origin="converted",
+        source_path=source_path,
+        source_size=stat.st_size,
+        source_mtime_ns=stat.st_mtime_ns,
+        source_sha256=digest,
+        run_id=str(run_id) if run_id else None,
+    )
+    dest = project_dir(project) / rel
+    shutil.rmtree(dest, ignore_errors=True)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    write_network_record(n, dest, stamp=stamp)
 
 
 @cache

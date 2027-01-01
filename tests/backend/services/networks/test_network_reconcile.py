@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import itertools
 import os
 import pickle
+import threading
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -16,6 +18,7 @@ import h5py
 import httpx
 import netCDF4
 import numpy as np
+import psutil
 import pytest
 import respx
 from sqlalchemy import select
@@ -43,6 +46,7 @@ from pypsa_app.backend.services.networks.reconcile import (
 )
 from pypsa_app.backend.services.networks.scan import scan
 from pypsa_app.backend.services.networks.verdicts import read_verdicts, set_verdict
+from pypsa_app.backend.workdir.networks import conversion_staging_root
 from pypsa_app.backend.workdir.paths import project_dir, store_dir
 from pypsa_app.backend.workdir.record import read_stamp
 from pypsa_app.backend.workdir.uploads import (
@@ -175,6 +179,78 @@ def test_an_unprocessable_source_fails_for_good(env) -> None:
     ]
     assert listed.due_sources == []
     assert source.exists()
+
+
+def test_a_file_too_large_to_convert_is_tried_again_only_once_it_changes(
+    env,
+) -> None:
+    db, project, root = env
+    write_nc(root / "a.nc")
+    settings_override(networks={"conversion_memory_mb": 50})
+
+    reconcile(project)
+
+    failed = verdicts(db, project)["a.nc"]
+    assert (failed.transient, failed.attempts, failed.retry_at) == (False, 1, None)
+    assert failed.detail == (
+        "a.nc needs more than the 0.0488 GB of memory a conversion may use. "
+        "The file is too large, not damaged."
+    )
+
+    settings_override(networks={"conversion_memory_mb": None})
+    write_nc(root / "b.nc")
+    reconcile(project)
+
+    # With room for it now, a second try would have converted `a.nc`.
+    assert read_stamp(root / "b.record").source_path == "b.nc"
+    assert not (root / "a.record").exists()
+    assert verdicts(db, project)["a.nc"].detail == failed.detail
+
+    write_nc(root / "a.nc", name="changed")
+    reconcile(project)
+
+    assert read_stamp(root / "a.record").name == "changed"
+    assert "a.nc" not in verdicts(db, project)
+
+
+def _kill_first_conversion_child(stop: threading.Event, killed: list[int]) -> None:
+    """Kill the first conversion child of this process as soon as it shows up."""
+    while not stop.wait(0.01):
+        for child in psutil.Process().children():
+            # A child may end between being listed and being read.
+            with contextlib.suppress(psutil.Error):
+                if "pypsa_app.backend.workdir.conversion_child" in child.cmdline():
+                    child.kill()
+                    killed.append(child.pid)
+                    return
+
+
+def test_a_killed_conversion_fails_for_good_and_the_next_file_converts(env) -> None:
+    db, project, root = env
+    write_nc(root / "a.nc")
+    write_nc(root / "b.nc")
+    stop = threading.Event()
+    killed: list[int] = []
+    killer = threading.Thread(target=_kill_first_conversion_child, args=(stop, killed))
+    killer.start()
+    try:
+        reconcile(project)
+    finally:
+        stop.set()
+        killer.join()
+
+    assert len(killed) == 1
+    ((rel, verdict),) = verdicts(db, project).items()
+    assert (verdict.transient, verdict.attempts, verdict.retry_at) == (False, 1, None)
+    assert verdict.detail == (
+        f"the conversion of {rel} stopped unexpectedly, the file may be damaged "
+        "or need more memory than was free"
+    )
+    (converted,) = {"a.nc", "b.nc"} - {rel}
+    assert [p.name for p in root.glob("*.record")] == [
+        Path(converted).with_suffix(".record").name
+    ]
+    assert list(conversion_staging_root(project).iterdir()) == []
 
 
 def test_a_disk_full_write_walks_the_ladder_and_sticks_failed(

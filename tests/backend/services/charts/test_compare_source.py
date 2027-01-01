@@ -23,7 +23,7 @@ from pypsa_app.backend.services.charts.registry import (
 )
 from pypsa_app.backend.services.charts.sectors import SECTORS
 from pypsa_app.backend.services.charts.sources.compare import waterfall_crosses_zero
-from pypsa_app.backend.workdir.record import convert_to_record
+from pypsa_app.backend.workdir.conversion import convert_to_record
 from tests.backend.services.charts.helpers import (
     WIND_SUPPLY,
     bound_over,
