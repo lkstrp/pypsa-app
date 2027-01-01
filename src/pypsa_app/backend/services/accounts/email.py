@@ -186,3 +186,19 @@ def render_signup_attempt(email: str) -> RenderedEmail:
         action_label="Sign in",
         action_url=f"{settings.public_base_url}/login",
     )
+
+
+def render_password_reset(link: str) -> RenderedEmail:
+    """Render the link to choose a new password, without a name."""
+    return _render(
+        subject="Choose a new password",
+        paragraphs=[
+            "Someone asked for a new PyPSA App password for this address.",
+            (
+                "The link is valid for one hour and works once. "
+                "If this was not you, ignore this email. Your password stays the same."
+            ),
+        ],
+        action_label="Choose a new password",
+        action_url=link,
+    )

@@ -132,6 +132,19 @@ class VerifyResponse(BaseModel):
     status: Literal["pending", "active"]
 
 
+class ForgotPasswordRequest(BaseModel):
+    """Body for asking for a password reset link."""
+
+    email: NormalizedEmail
+
+
+class RedeemResetRequest(BaseModel):
+    """Body for setting a new password with the emailed token."""
+
+    token: str = Field(min_length=1, max_length=256)
+    password: NewPassword
+
+
 class LoginRequest(BaseModel):
     """Body for password login. The identifier is a username or an email."""
 

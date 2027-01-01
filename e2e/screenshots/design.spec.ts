@@ -948,6 +948,71 @@ test.describe("signed-out auth pages", () => {
     await page.getByRole("button", { name: "Sign in", exact: true }).click()
     await expect(page.getByText("Incorrect username or password.")).toBeVisible()
     await captureAll(page, "auth-login-error")
+
+    for (const [stem, mail, text] of [
+      ["auth-login-with-mail", true, "Forgot your password?"],
+      ["auth-login-no-mail", false, "Ask your administrator for a new password."],
+    ] as const) {
+      await stubAuthConfig(page, { password_reset_by_mail: mail })
+      await page.goto("/login")
+      await expect(page.getByText(text)).toBeVisible()
+      await captureAll(page, stem)
+      await page.unroute(VERSION_URL)
+    }
+  })
+
+  test("forgot password", async ({ page, request }) => {
+    await ensureUser(request)
+    await stubAuthConfig(page, { password_reset_by_mail: false })
+    await page.goto("/forgot-password")
+    await expect(page.getByText("Ask your administrator for a new password.")).toBeVisible()
+    await captureAll(page, "auth-forgot-no-mail")
+    await page.unroute(VERSION_URL)
+
+    await stubAuthConfig(page, { password_reset_by_mail: true })
+    await page.goto("/forgot-password")
+    await expect(page.getByLabel("Email")).toBeVisible()
+    await captureAll(page, "auth-forgot")
+
+    await page.route(/\/api\/v1\/auth\/forgot-password$/, (route) => route.fulfill({ status: 204 }))
+    await page.getByLabel("Email").fill("ada@example.com")
+    await page.getByRole("button", { name: "Send link" }).click()
+    await expect(page.getByRole("heading", { name: "Check your inbox" })).toBeVisible()
+    await captureAll(page, "auth-forgot-sent")
+  })
+
+  test("reset password", async ({ page, request }) => {
+    await ensureUser(request)
+    await stubAuthConfig(page, { password_reset_by_mail: true })
+    const resetUrl = /\/api\/v1\/auth\/reset-password$/
+    const password = "a few plain words"
+    await page.goto("/reset-password#token=design-token")
+    await expect(page.getByRole("button", { name: "Change password" })).toBeVisible()
+    await captureAll(page, "auth-reset")
+
+    await page.route(resetUrl, (route) =>
+      route.fulfill({
+        status: 422,
+        json: {
+          detail: "This link is not valid any more. Ask for a new one.",
+          code: "password_reset_token_invalid",
+        },
+      }),
+    )
+    await page.getByLabel("New password", { exact: true }).fill(password)
+    await page.getByRole("button", { name: "Change password" }).click()
+    await expect(
+      page.getByRole("heading", { name: "This link is not valid any more" }),
+    ).toBeVisible()
+    await captureAll(page, "auth-reset-expired")
+    await page.unroute(resetUrl)
+
+    await page.route(resetUrl, (route) => route.fulfill({ status: 204 }))
+    await page.reload()
+    await page.getByLabel("New password", { exact: true }).fill(password)
+    await page.getByRole("button", { name: "Change password" }).click()
+    await expect(page.getByRole("heading", { name: "Your password is changed" })).toBeVisible()
+    await captureAll(page, "auth-reset-done")
   })
 
   test("register", async ({ page, request }) => {

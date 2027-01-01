@@ -1,11 +1,13 @@
 /**
  * The app version, the signed-in user, and the auth flows: login, register,
- * setup, logout and the password change.
+ * setup, logout, the password change and the reset of a forgotten password.
  */
 import { queryOptions, useMutation, useQuery } from "@tanstack/react-query"
 import { api, unwrap, unwrapVoid } from "../client"
 import type {
+  ForgotPasswordRequest,
   LoginRequest,
+  RedeemResetRequest,
   RegisterRequest,
   SetupRequest,
   UserResponse,
@@ -68,8 +70,8 @@ export function useChangePassword() {
 }
 
 /**
- * The three auth pages (login, register, setup) render their own inline error and
- * redirect themselves on success, so these hooks add no toast and no `onError`,
+ * The signed-out auth pages render their own inline error and
+ * handle success themselves, so these hooks add no toast and no `onError`,
  * just `mutateAsync` to await and `isPending` to disable the submit button.
  */
 export function useLogin() {
@@ -91,6 +93,22 @@ export function useVerifySignup() {
   return useMutation({
     mutationFn: async (body: VerifyRequest) =>
       unwrap(await api.POST("/api/v1/auth/verify", { body })),
+  })
+}
+
+/** Ask for a mailed link. 204 whether or not the address has an account. */
+export function useForgotPassword() {
+  return useMutation({
+    mutationFn: async (body: ForgotPasswordRequest) =>
+      unwrapVoid(await api.POST("/api/v1/auth/forgot-password", { body })),
+  })
+}
+
+/** Set a new password with the token from the link, which signs nobody in. */
+export function useRedeemReset() {
+  return useMutation({
+    mutationFn: async (body: RedeemResetRequest) =>
+      unwrapVoid(await api.POST("/api/v1/auth/reset-password", { body })),
   })
 }
 

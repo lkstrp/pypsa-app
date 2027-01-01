@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: 0146
+Revision ID: 0147
 Revises:
-Create Date: 2026-12-31 17:02:24.154404
+Create Date: 2026-12-31 19:06:52.694935
 
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "0146"
+revision: str = "0147"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -58,6 +58,7 @@ def upgrade() -> None:
                 "signup_attempt",
                 "new_user_pending",
                 "account_approved",
+                "password_reset",
                 name="emailtemplate",
                 native_enum=False,
                 length=32,
@@ -414,6 +415,25 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("project_id", "path"),
     )
+    op.create_table(
+        "password_reset_links",
+        sa.Column("token_hash", sa.String(length=64), nullable=False),
+        sa.Column("user_id", sa.Uuid(), nullable=False),
+        sa.Column("email", sa.String(length=255), nullable=False),
+        sa.Column("expires_at", sa.TIMESTAMP(), nullable=False),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("token_hash"),
+    )
+    with op.batch_alter_table("password_reset_links", schema=None) as batch_op:
+        batch_op.create_index(
+            batch_op.f("ix_password_reset_links_expires_at"),
+            ["expires_at"],
+            unique=False,
+        )
+        batch_op.create_index(
+            batch_op.f("ix_password_reset_links_user_id"), ["user_id"], unique=False
+        )
+
     op.create_table(
         "project_members",
         sa.Column("project_id", sa.Uuid(), nullable=False),

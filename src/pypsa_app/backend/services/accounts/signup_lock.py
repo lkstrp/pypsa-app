@@ -1,4 +1,4 @@
-"""One lock per email address for the writes of its sign-ups."""
+"""One lock per email address for the writes of its sign-ups and reset mails."""
 
 import uuid
 

@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING
 from sqlalchemy import event
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from sqlalchemy.orm import Session
 
 
@@ -24,3 +26,19 @@ def meet_at_the_flush(session: Session, barrier: threading.Barrier) -> None:
             pass
 
     event.listen(session, "before_flush", _wait)
+
+
+def at_the_first_rollback(session: Session, act: Callable[[], object]) -> None:
+    """Run ``act`` once, at the first rollback of ``session``.
+
+    The account services roll back once they have hashed the password, right
+    before they take the write lock.
+    """
+    ran: list[bool] = []
+
+    def _once(_: Session) -> None:
+        if not ran:
+            ran.append(True)
+            act()
+
+    event.listen(session, "after_rollback", _once)

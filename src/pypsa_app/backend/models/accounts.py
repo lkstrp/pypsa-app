@@ -113,6 +113,24 @@ class SignIn(Base):
     last_used_at: Mapped[datetime] = mapped_column(TIMESTAMP)
 
 
+class PasswordResetLink(Base):
+    """An open link that sets a new password. An account can have several.
+
+    The mail holds the token, the row only the hash.
+    """
+
+    __tablename__ = "password_reset_links"
+
+    # sha256 hex of the emailed token.
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    # Compared on use, so that a changed account address ends the link.
+    email: Mapped[str] = mapped_column(String(255))
+    expires_at: Mapped[datetime] = mapped_column(TIMESTAMP, index=True)
+
+
 class PendingSignup(Base):
     """A self-service signup awaiting email confirmation.
 

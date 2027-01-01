@@ -19,6 +19,7 @@ from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.liveness import STALE_AFTER, current_instance_id
 from pypsa_app.backend.jobs.outbox import prune_outbox
 from pypsa_app.backend.models import Email, Instance
+from pypsa_app.backend.services.accounts.reset_links import prune_reset_links
 from pypsa_app.backend.services.assistant.status import reap_stale_turns
 
 if TYPE_CHECKING:
@@ -36,10 +37,18 @@ class ReapResult:
     pruned: int = 0
     emails: int = 0
     sign_ins: int = 0
+    reset_links: int = 0
 
     @property
     def total(self) -> int:
-        return self.turns + self.instances + self.pruned + self.emails + self.sign_ins
+        return (
+            self.turns
+            + self.instances
+            + self.pruned
+            + self.emails
+            + self.sign_ins
+            + self.reset_links
+        )
 
 
 def reap() -> ReapResult:
@@ -59,20 +68,23 @@ def reap() -> ReapResult:
         pruned = queue.prune(db)
         emails = prune_outbox(db, Email, "email")
         sign_ins = prune_sign_ins(db)
+        reset_links = prune_reset_links(db)
         db.commit()
-    result = ReapResult(turns, instances, pruned, emails, sign_ins)
+    result = ReapResult(turns, instances, pruned, emails, sign_ins, reset_links)
     if result.total:
         logger.info(
             "Reaped %d turn(s) of stopped instances, "
             "%d instance row(s), "
             "%d old job/task row(s), "
             "%d old email row(s), "
-            "%d ended sign-in(s)",
+            "%d ended sign-in(s), "
+            "%d expired password reset link(s)",
             turns,
             instances,
             pruned,
             emails,
             sign_ins,
+            reset_links,
         )
     return result
 

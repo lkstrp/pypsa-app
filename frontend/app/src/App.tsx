@@ -8,7 +8,14 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { RootLayout, StartRecents } from "@/shell"
 import { NotFound } from "@/components/NotFound"
 import { AuthProvider } from "@/lib/stores/auth-provider"
-import { LoginPage, RegisterPage, SetupPage, VerifyPage } from "@/features/auth"
+import {
+  ForgotPasswordPage,
+  LoginPage,
+  RegisterPage,
+  ResetPasswordPage,
+  SetupPage,
+  VerifyPage,
+} from "@/features/auth"
 import { recordRoute } from "@/lib/evidence"
 import WorkspaceShell from "@/workspace/WorkspaceShell"
 import AssistantColumn from "@/features/assistant/AssistantColumn"
@@ -42,6 +49,8 @@ export function AppRoutes() {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/verify" element={<VerifyPage />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="/setup" element={<SetupPage />} />
         <Route element={<RootLayout />}>
           <Route index element={<Navigate to="/projects/new" replace />} />

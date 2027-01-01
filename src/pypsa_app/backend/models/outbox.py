@@ -31,6 +31,7 @@ class EmailTemplate(enum.StrEnum):
     SIGNUP_ATTEMPT = "signup_attempt"
     NEW_USER_PENDING = "new_user_pending"
     ACCOUNT_APPROVED = "account_approved"
+    PASSWORD_RESET = "password_reset"  # noqa: S105
 
 
 class Email(DeliveryState, Base):
@@ -44,8 +45,9 @@ class Email(DeliveryState, Base):
 
     template: Mapped[EmailTemplate] = mapped_column(str_enum(EmailTemplate))
     # Pending signup id for verification, user id for new_user_pending and
-    # account_approved, None for signup_attempt.
+    # account_approved, None for signup_attempt and password_reset.
     ref_id: Mapped[uuid.UUID | None]
-    # The address for verification and signup_attempt, which the mail limit counts
-    # by, and for each admin's new_user_pending copy.
+    # The address for verification, signup_attempt and password_reset, which the mail
+    # limit counts by, and for each admin's new_user_pending copy. For password_reset
+    # it is the typed one, whether or not an account has it.
     recipient: Mapped[str | None] = mapped_column(String(255), index=True)

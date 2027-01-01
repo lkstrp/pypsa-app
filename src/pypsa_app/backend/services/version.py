@@ -28,6 +28,7 @@ def _auth_capabilities(db: Session) -> AuthCapabilities:
             registration_enabled=False,
             registration_approval=False,
             registration_verify_email=False,
+            password_reset_by_mail=False,
             setup_required=False,
         )
     return AuthCapabilities(
@@ -35,6 +36,7 @@ def _auth_capabilities(db: Session) -> AuthCapabilities:
         registration_enabled=settings.auth.registration_enabled,
         registration_approval=settings.auth.registration_approval,
         registration_verify_email=settings.auth.registration_verify_email,
+        password_reset_by_mail=settings.smtp_enabled,
         setup_required=not login_capable_user_exists(db),
     )
 
