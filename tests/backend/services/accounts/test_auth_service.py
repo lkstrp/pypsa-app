@@ -294,6 +294,7 @@ def test_setup_gives_the_first_admin_the_signup_credit(db: Session) -> None:
 @pytest.mark.parametrize("approval", [False, True], ids=["active", "pending"])
 def test_a_direct_signup_gives_the_credit_once(db: Session, *, approval: bool) -> None:
     _direct(approval=approval, billing=_CREDIT)
+    add_admin(db)
 
     user = _signup(db).user
 
@@ -306,6 +307,7 @@ def test_a_confirmed_signup_gives_the_credit_once(
     db: Session, smtp: FakeSmtp, *, approval: bool
 ) -> None:
     _verifying(approval=approval, billing=_CREDIT)
+    add_admin(db)
     _signup(db)
     assert signup_credits(db) == []
 
@@ -320,6 +322,7 @@ def test_a_signup_with_a_taken_name_leaves_no_credit(
     db: Session, *, raced: bool
 ) -> None:
     _direct(approval=False, billing=_CREDIT)
+    add_admin(db)
     if raced:
         lose_username_race(db, "newbie")
     else:
@@ -336,6 +339,7 @@ def test_a_confirmed_signup_that_loses_its_name_in_a_race_leaves_no_credit(
     db: Session, smtp: FakeSmtp
 ) -> None:
     _verifying(approval=False, billing=_CREDIT)
+    add_admin(db)
     _signup(db)
     token = smtp.deliver_token()
     lose_username_race(db, "newbie")
