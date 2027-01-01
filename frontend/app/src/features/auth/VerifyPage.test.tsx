@@ -1,6 +1,7 @@
 /** The token is posted only on submit, with the sign-up password, so a mail scanner opening the link cannot spend it. */
 import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { Route, Routes } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { VERSION, apiRequests, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import VerifyPage from "./VerifyPage"
@@ -41,6 +42,21 @@ const deadLink = {
 }
 
 describe("VerifyPage", () => {
+  it("leads to the setup while the server is not set up", async () => {
+    renderApp(
+      <Routes>
+        <Route path="/verify" element={<VerifyPage />} />
+        <Route path="/setup" element={<p>setup page</p>} />
+      </Routes>,
+      {
+        stub: http,
+        route: "/verify?token=abc",
+        auth: { me: null, version: { auth: { ...VERSION.auth, setup_required: true } } },
+      },
+    )
+    expect(await screen.findByText("setup page")).toBeInTheDocument()
+  })
+
   it("renders nothing while the auth mode is loading", async () => {
     http.route("/api/v1/version/", () => new Promise(() => {}))
     http.route("/api/v1/auth/me", { detail: "Not authenticated" }, 401)

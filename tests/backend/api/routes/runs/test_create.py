@@ -48,6 +48,7 @@ from tests.support.settings import (
 )
 from tests.support.users import (
     GOOD_PASSWORD,
+    add_admin,
     add_member,
     add_project,
     add_user,
@@ -828,6 +829,7 @@ def _first_run_after_sign_up(
         auth={"registration_verify_email": False},
         billing={"enabled": True, "default_monthly_credit": default_credit},
     )
+    add_admin(db)
     add_local_backend(app, db)
     app.include_router(auth_router, prefix="/auth")
     client = TestClient(app)

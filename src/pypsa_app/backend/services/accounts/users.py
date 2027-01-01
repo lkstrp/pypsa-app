@@ -3,7 +3,7 @@
 import logging
 from uuid import UUID
 
-from sqlalchemy import delete, exists, func, select
+from sqlalchemy import delete, exists, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -64,14 +64,31 @@ _USER_FIELD_MAP: FieldMap = {
 }
 
 
-def _is_last_admin(db: Session, user: User) -> bool:
-    """Whether demoting or disabling this user would leave no admin at all."""
-    if not is_admin(user):
+def _lock_is_last_admin(db: Session, user: User) -> bool:
+    """Lock every admin until commit, then say if only ``user`` can still act as one.
+
+    An admin counts while active and able to sign in, which needs a password.
+    Refreshes ``user``, and raises 404 when it was deleted in the meantime.
+    """
+    # key_share keeps inserts that reference an admin, such as a new run, from waiting.
+    admins = db.scalars(
+        select(User)
+        .where(User.role == UserRole.ADMIN)
+        .order_by(User.id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    ).all()
+    if db.get(User, user.id, populate_existing=True) is None:
+        raise NotFoundError(_USER_NOT_FOUND)
+    if not is_admin(user) or user.status != UserStatus.ACTIVE:
         return False
-    admin_count = db.scalar(
-        select(func.count()).select_from(User).where(User.role == UserRole.ADMIN)
+
+    return not any(
+        a.id != user.id
+        and a.status == UserStatus.ACTIVE
+        and a.password_hash is not None
+        for a in admins
     )
-    return admin_count == 1
 
 
 def user_response(user: User) -> UserResponse:
@@ -153,7 +170,7 @@ def create_user(db: Session, body: UserCreate, *, actor: User) -> User:
 
 def update_role(db: Session, user: User, role: UserRole, *, actor: User) -> User:
     """Change a user's role, guarding against orphaning admin access."""
-    if role != UserRole.ADMIN and _is_last_admin(db, user):
+    if role != UserRole.ADMIN and _lock_is_last_admin(db, user):
         msg = "Cannot demote the last admin"
         raise ConflictError(msg)
     if user.id == actor.id and role != UserRole.ADMIN:
@@ -213,10 +230,11 @@ def disable_user(db: Session, user: User, *, actor: User) -> User:
 
     Also serves as reject.
     """
-    locked = _lock_user_or_raise(db, user.id)
-    if _is_last_admin(db, locked):
+    # Admins first, so two admins disabling each other lock in the same order.
+    if _lock_is_last_admin(db, user):
         msg = "Cannot disable the last admin"
         raise ConflictError(msg)
+    locked = _lock_user_or_raise(db, user.id)
     if locked.id == actor.id:
         msg = "Cannot disable your own account"
         raise UnprocessableError(msg)
@@ -280,11 +298,15 @@ _HAS_USAGE = "User has usage history and cannot be deleted"
 def delete_user(db: Session, user: User, *, actor: User) -> MessageResponse:
     """Delete a user and their unused credit.
 
-    Refuses once they used something, or while they still own a project outright.
+    Refuses for the last admin, once they used something, or while they still own a
+    project outright.
     """
     if user.id == actor.id:
         msg = "Cannot delete yourself"
         raise UnprocessableError(msg)
+    if _lock_is_last_admin(db, user):
+        msg = "Cannot delete the last admin"
+        raise ConflictError(msg)
 
     beyond_credit = exists().where(
         LedgerEntry.user_id == user.id, LedgerEntry.kind.not_in(_CREDIT_KINDS)

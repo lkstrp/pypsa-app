@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react"
-import { Link, useSearchParams } from "react-router"
+import { Link, Navigate, useSearchParams } from "react-router"
 import { Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
@@ -16,7 +16,7 @@ import { AuthLayout } from "./AuthLayout"
  * The sign-up password goes along, so only whoever chose it can activate the account.
  */
 export default function VerifyPage() {
-  const { mode, registrationEnabled, version } = useAuth()
+  const { mode, registrationEnabled, setupRequired, version } = useAuth()
   const approvalRequired = version?.auth?.registration_approval ?? true
   const [params] = useSearchParams()
   const token = params.get("token") ?? ""
@@ -28,6 +28,8 @@ export default function VerifyPage() {
   })
   const [password, setPassword] = useState("")
   useDocumentTitle("Finish your sign-up")
+
+  if (setupRequired) return <Navigate to="/setup" replace />
 
   const code = verify.error instanceof ApiError ? verify.error.code : undefined
   const invalid = !token || code === "verification_token_invalid"

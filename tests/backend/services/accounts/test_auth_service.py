@@ -263,6 +263,7 @@ def test_a_direct_pending_signup_writes_one_notice_per_admin(db: Session) -> Non
 
 def test_a_direct_pending_signup_writes_nothing_with_smtp_off(db: Session) -> None:
     _direct(approval=True, smtp=False)
+    add_admin(db)
 
     auth_service.register(
         db,
@@ -293,6 +294,7 @@ def test_setup_gives_the_first_admin_the_signup_credit(db: Session) -> None:
 @pytest.mark.parametrize("approval", [False, True], ids=["active", "pending"])
 def test_a_direct_signup_gives_the_credit_once(db: Session, *, approval: bool) -> None:
     _direct(approval=approval, billing=_CREDIT)
+    add_admin(db)
 
     user = _signup(db).user
 
@@ -305,6 +307,7 @@ def test_a_confirmed_signup_gives_the_credit_once(
     db: Session, smtp: FakeSmtp, *, approval: bool
 ) -> None:
     _verifying(approval=approval, billing=_CREDIT)
+    add_admin(db)
     _signup(db)
     assert signup_credits(db) == []
 
@@ -319,6 +322,7 @@ def test_a_signup_with_a_taken_name_leaves_no_credit(
     db: Session, *, raced: bool
 ) -> None:
     _direct(approval=False, billing=_CREDIT)
+    add_admin(db)
     if raced:
         lose_username_race(db, "newbie")
     else:
@@ -335,6 +339,7 @@ def test_a_confirmed_signup_that_loses_its_name_in_a_race_leaves_no_credit(
     db: Session, smtp: FakeSmtp
 ) -> None:
     _verifying(approval=False, billing=_CREDIT)
+    add_admin(db)
     _signup(db)
     token = smtp.deliver_token()
     lose_username_race(db, "newbie")
@@ -422,6 +427,7 @@ def test_register_with_verification_writes_a_pending_row_and_no_user(
     db: Session,
 ) -> None:
     _verifying()
+    add_admin(db)
 
     outcome = _signup(db)
 
@@ -436,6 +442,7 @@ def test_register_with_verification_writes_a_pending_row_and_no_user(
 
 def test_register_with_verification_but_no_smtp_is_refused(db: Session) -> None:
     _verifying()
+    add_admin(db)
     settings_override(auth={"smtp_host": None})
 
     with pytest.raises(UnavailableError):
@@ -486,6 +493,7 @@ def test_a_later_signup_leaves_the_earlier_link_and_password_working(
     db: Session, smtp: FakeSmtp
 ) -> None:
     _verifying()
+    add_admin(db)
     _signup(db, username="owner", password="the-owners-password")
     link = smtp.deliver_token()
     _no_raw_token_stored(db, link)
@@ -501,6 +509,7 @@ def test_expired_token_is_refused_and_the_row_cleaned_up(
     db: Session, smtp: FakeSmtp
 ) -> None:
     _verifying()
+    add_admin(db)
     _signup(db)
     token = smtp.deliver_token()
     (row,) = _pending_rows(db)
@@ -517,6 +526,7 @@ def test_expired_token_is_refused_and_the_row_cleaned_up(
 
 def test_token_works_one_time(db: Session, smtp: FakeSmtp) -> None:
     _verifying()
+    add_admin(db)
     _signup(db)
     token = smtp.deliver_token()
 
@@ -575,6 +585,7 @@ def test_confirm_loses_to_a_user_created_in_the_meantime(
     db: Session, smtp: FakeSmtp, username: str, email: str
 ) -> None:
     _verifying()
+    add_admin(db)
     _signup(db)
     token = smtp.deliver_token()
     add_user(db, username=username, email=email, password=GOOD_PASSWORD)
@@ -624,6 +635,7 @@ def test_each_password_finishes_its_own_signup_through_either_link(
     db: Session, link: str, own: str
 ) -> None:
     _verifying(approval=False)
+    add_admin(db)
     _two_open_signups(db)
     password = f"password-of-the-{own}"
 
@@ -646,6 +658,7 @@ def test_the_same_password_takes_the_links_own_signup_and_then_the_newest(
     db: Session, link: str, completed: str
 ) -> None:
     _verifying()
+    add_admin(db)
     _open_signup(db, "older", GOOD_PASSWORD, "older-link", age=3)
     _open_signup(db, "newer", GOOD_PASSWORD, "newer-link", age=1)
     _open_signup(db, "other", "another-password-entirely", "other-link", age=2)
@@ -659,6 +672,7 @@ def test_a_password_of_no_open_signup_makes_no_account_and_keeps_all(
     db: Session,
 ) -> None:
     _verifying()
+    add_admin(db)
     _two_open_signups(db)
 
     with pytest.raises(auth_service.SignupPasswordMismatchError) as exc_info:
@@ -673,6 +687,7 @@ def test_a_password_of_no_open_signup_makes_no_account_and_keeps_all(
 
 def test_an_expired_sibling_does_not_match(db: Session) -> None:
     _verifying()
+    add_admin(db)
     _open_signup(db, "live", "password-of-the-live", "live-link")
     _open_signup(db, "gone", "password-of-the-gone", "gone-link", lives=-1)
 
@@ -682,6 +697,7 @@ def test_an_expired_sibling_does_not_match(db: Session) -> None:
 
 def test_a_taken_name_ends_only_the_signups_of_that_name(db: Session) -> None:
     _verifying()
+    add_admin(db)
     _open_signup(db, "newbie", GOOD_PASSWORD, "first-link")
     _open_signup(db, "NewBie", GOOD_PASSWORD, "twin-link")
     _open_signup(db, "other", "password-of-the-other", "other-link")
@@ -699,6 +715,7 @@ def test_a_name_taken_in_parallel_ends_only_the_signups_of_that_name(
     if db.get_bind().dialect.name != "postgresql":
         pytest.skip("SQLite's write lock lets no name be taken after the check")
     _verifying()
+    add_admin(db)
     _open_signup(db, "newbie", GOOD_PASSWORD, "first-link")
     _open_signup(db, "other", "password-of-the-other", "other-link")
     taken: list[str] = []
@@ -723,6 +740,7 @@ def test_two_parallel_confirmations_of_one_address_make_one_account(
     db: Session,
 ) -> None:
     _verifying(approval=False)
+    add_admin(db)
     _two_open_signups(db)
     checked = threading.Barrier(2)
     flushing = threading.Barrier(2)
@@ -758,6 +776,7 @@ def test_two_parallel_confirmations_of_one_address_make_one_account(
 
 def test_finishing_an_active_account_signs_it_in(db: Session) -> None:
     _verifying(approval=False)
+    add_admin(db)
     _open_signup(db, "newbie", GOOD_PASSWORD, "the-link")
 
     registration = auth_service.confirm_signup(db, "the-link", GOOD_PASSWORD)
@@ -769,6 +788,7 @@ def test_finishing_an_active_account_signs_it_in(db: Session) -> None:
 
 def test_finishing_a_waiting_account_signs_nobody_in(db: Session) -> None:
     _verifying(approval=True)
+    add_admin(db)
     _open_signup(db, "newbie", GOOD_PASSWORD, "the-link")
 
     registration = auth_service.confirm_signup(db, "the-link", GOOD_PASSWORD)
@@ -783,6 +803,7 @@ def test_the_cleanup_of_expired_signups_skips_a_row_another_one_holds(
     if db.get_bind().dialect.name != "postgresql":
         pytest.skip("SQLite has no row locks")
     _verifying()
+    add_admin(db)
     _open_signup(db, "gone", GOOD_PASSWORD, "gone-link", lives=-1)
 
     def _confirm() -> None:
@@ -815,6 +836,7 @@ def test_the_fourth_mail_of_an_hour_is_neither_stored_nor_sent(
     db: Session, smtp: FakeSmtp, links: int
 ) -> None:
     _verifying()
+    add_admin(db)
     for attempt in range(3):
         if attempt == links:
             _notice(db)
@@ -837,6 +859,7 @@ def test_a_signup_above_the_limit_wakes_the_mails_waiting_out_a_backoff(
     db: Session, smtp: FakeSmtp
 ) -> None:
     _verifying()
+    add_admin(db)
     for attempt in range(3):
         _signup(db, username=f"newbie{attempt}")
     _signup(db, username="other", email="other@example.com")
@@ -854,6 +877,7 @@ def test_a_signup_above_the_limit_wakes_the_mails_waiting_out_a_backoff(
 
 def test_the_limit_counts_each_address_on_its_own(db: Session) -> None:
     _verifying()
+    add_admin(db)
     for attempt in range(3):
         _signup(db, username=f"newbie{attempt}")
 
@@ -927,6 +951,7 @@ def test_admin_notices_and_approval_mails_do_not_count(db: Session) -> None:
 
 def test_parallel_signups_of_one_address_end_with_three_rows(db: Session) -> None:
     _verifying()
+    add_admin(db)
     requests = 5
     started = threading.Barrier(requests)
     flushing = threading.Barrier(requests)
@@ -960,6 +985,7 @@ def test_without_confirmation_a_search_by_the_address_finds_nobody(
     db: Session,
 ) -> None:
     _direct(approval=False)
+    add_admin(db)
     outcome = _signup(db)
     assert outcome.kind == "active"
     owner = add_alice(db)

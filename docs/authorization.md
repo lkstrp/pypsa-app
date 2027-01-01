@@ -23,10 +23,17 @@ carries the `admin` role, it just cannot sign in:
 | `active` | can sign in and act | setup, admin-created users, self-registration with approval off, `POST /api/v1/admin/users/{user_id}/approve`, `POST /api/v1/admin/users/{user_id}/enable` |
 | `disabled` | blocked from signing in, sign-ins ended | `POST /api/v1/admin/users/{user_id}/disable` (also serves as "reject" for a pending account) |
 
+Self-registration opens once the setup is done: until then, signing up and confirming a
+sign-up are refused with 409.
+
 Transitions: `pending -> active` (`POST /api/v1/admin/users/{user_id}/approve`, 400 unless currently pending) and
 `disabled -> active` (`POST /api/v1/admin/users/{user_id}/enable`, 400 unless currently disabled) both leave role
-untouched. `POST /api/v1/admin/users/{user_id}/disable` refuses to disable the last remaining admin or the caller's
-own account, and ends every sign-in of the target in the same transaction.
+untouched. `POST /api/v1/admin/users/{user_id}/disable` refuses the caller's own account,
+and ends every sign-in of the target in the same transaction.
+
+Demoting, disabling and deleting an account all refuse the last remaining admin with 409. Only
+active admins with a password count as remaining, since no one can sign in without one.
+
 The gate every route sits behind 401s an
 anonymous caller and 403s a pending or disabled one before any project role is even
 considered.

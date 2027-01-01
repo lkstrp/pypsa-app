@@ -257,9 +257,20 @@ def require_registration_enabled() -> None:
         raise ForbiddenError(msg)
 
 
+def require_setup_done(db: Session) -> None:
+    """409 while the setup is open, since a sign-up would close it without an admin."""
+    if not login_capable_user_exists(db):
+        msg = "This server is not set up yet"
+        raise ConflictError(msg)
+
+
 def register(db: Session, body: RegisterRequest) -> RegisterOutcome:
-    """Register an account, verified by email first when the instance requires it."""
+    """Register an account, verified by email first when the instance requires it.
+
+    Raises 409 while the setup is open.
+    """
     require_registration_enabled()
+    require_setup_done(db)
 
     if settings.auth.registration_verify_email:
         if registration_verification_problem(current()) is not None:
@@ -384,11 +395,12 @@ def confirm_signup(db: Session, token: str, password: str) -> Registration:
     """Turn a pending signup of the link's address into a user, signed in if active.
 
     Raises 422 on a bad token or a password of no open signup, 409 on a taken name
-    or address.
+    or address. Also 409 while the setup is open, which leaves the signups in place.
 
     Any link of the address opens all its signups and the password picks one, so the
     mailbox owner cannot activate a stranger's.
     """
+    require_setup_done(db)
     _delete_expired_signups(db)
     db.commit()
     signups = _open_signups_behind(db, token)

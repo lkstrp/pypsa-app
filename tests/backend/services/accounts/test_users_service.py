@@ -8,6 +8,7 @@ tests/backend/api/routes/test_admin_authorization.py.
 """
 
 import uuid
+from collections.abc import Callable
 
 import pytest
 from sqlalchemy import event, insert, select
@@ -42,6 +43,7 @@ from tests.support.settings import settings_override
 from tests.support.sign_ins import is_signed_in, sign_in
 from tests.support.users import (
     GOOD_PASSWORD,
+    add_admin,
     add_alice,
     add_member,
     add_project,
@@ -55,6 +57,11 @@ from tests.support.users import (
 
 def _params(filter_q: str | None = None) -> FilteredListParams:
     return FilteredListParams(filter_q=filter_q)
+
+
+def _disable_the_seeded_admin(db: Session) -> None:
+    admin_user(db).status = UserStatus.DISABLED
+    db.commit()
 
 
 # --- list_users_page ----------------------------------------------------------
@@ -192,7 +199,7 @@ def test_update_role_demoting_the_sole_admin_raises_409(db: Session) -> None:
 
 
 def test_update_role_demoting_an_admin_with_a_spare_succeeds(db: Session) -> None:
-    admin = admin_user(db)
+    admin = add_admin(db)
     other_admin = add_user(
         db,
         username="root2",
@@ -222,6 +229,83 @@ def test_update_role_actor_demoting_self_raises_422(db: Session) -> None:
     assert exc_info.value.detail == "Cannot remove your own admin role"
     db.refresh(admin)
     assert admin.role == UserRole.ADMIN
+
+
+# --- the last admin who can sign in ------------------------------------------
+
+
+def _demote(db: Session, user: User, actor: User) -> None:
+    users_service.update_role(db, user, UserRole.MEMBER, actor=actor)
+
+
+def _disable(db: Session, user: User, actor: User) -> None:
+    users_service.disable_user(db, user, actor=actor)
+
+
+def _delete(db: Session, user: User, actor: User) -> None:
+    users_service.delete_user(db, user, actor=actor)
+
+
+_REMOVALS = pytest.mark.parametrize(
+    ("remove", "sentence"),
+    [
+        (_demote, "Cannot demote the last admin"),
+        (_disable, "Cannot disable the last admin"),
+        (_delete, "Cannot delete the last admin"),
+    ],
+    ids=["demote", "disable", "delete"],
+)
+
+
+@_REMOVALS
+def test_a_disabled_admin_does_not_stand_in_for_the_last_active_one(
+    db: Session, remove: Callable[[Session, User, User], None], sentence: str
+) -> None:
+    _disable_the_seeded_admin(db)
+    active = add_admin(db, "active")
+    disabled = add_admin(db, "disabled")
+    disabled.status = UserStatus.DISABLED
+    db.commit()
+
+    with pytest.raises(ConflictError) as exc_info:
+        remove(db, active, add_alice(db))
+
+    assert exc_info.value.detail == sentence
+    db.rollback()
+    db.expire_all()
+    row = db.get_one(User, active.id)
+    assert (row.role, row.status) == (UserRole.ADMIN, UserStatus.ACTIVE)
+
+
+@pytest.mark.parametrize("remove", [_demote, _delete], ids=["demote", "delete"])
+def test_a_disabled_admin_can_be_removed(
+    db: Session, remove: Callable[[Session, User, User], None]
+) -> None:
+    _disable_the_seeded_admin(db)
+    active = add_admin(db, "active")
+    disabled = add_admin(db, "disabled")
+    disabled.status = UserStatus.DISABLED
+    db.commit()
+    disabled_id = disabled.id
+
+    remove(db, disabled, active)
+
+    db.expire_all()
+    row = db.get(User, disabled_id)
+    assert row is None or row.role == UserRole.MEMBER
+
+
+@_REMOVALS
+def test_an_admin_without_a_way_to_sign_in_does_not_stand_in(
+    db: Session, remove: Callable[[Session, User, User], None], sentence: str
+) -> None:
+    """The seeded ``system`` admin is active but has no password."""
+    real = add_admin(db, "real")
+
+    with pytest.raises(ConflictError) as exc_info:
+        remove(db, real, admin_user(db))
+
+    assert exc_info.value.detail == sentence
 
 
 # --- approve_user -------------------------------------------------------------
@@ -328,7 +412,7 @@ def test_disable_user_sole_admin_raises_409(db: Session) -> None:
 
 
 def test_disable_user_self_raises_422(db: Session) -> None:
-    admin_user(db)
+    add_admin(db)
     other_admin = add_user(
         db,
         username="root2",
