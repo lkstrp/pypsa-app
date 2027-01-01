@@ -307,6 +307,11 @@ def restore(
     # HEAD too, as a detached HEAD names no ref.
     git(
         workdir,
+        # Detached maintenance would still replace packs while the caller reads them.
+        "-c",
+        "maintenance.autoDetach=false",
+        "-c",
+        "gc.autoDetach=false",
         "fetch",
         "-q",
         "--update-head-ok",

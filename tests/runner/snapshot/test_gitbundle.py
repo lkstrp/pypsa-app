@@ -153,6 +153,22 @@ def test_a_full_bundle_unshallows_a_shallow_workdir(
     assert gitbundle.refs_digest(shallow) == gitbundle.refs_digest(origin)
 
 
+def test_a_restore_leaves_no_maintenance_running(
+    tmp_path: Path, origin: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trace = tmp_path / "trace"
+    user_config = tmp_path / "gitconfig"
+    user_config.write_text(f"[trace2]\n\tnormalTarget = {trace}\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(user_config))
+
+    _round_trip(origin, tmp_path, "dest")
+
+    lines = trace.read_text().splitlines()
+    runs = [line for line in lines if "maintenance run" in line]
+    assert runs
+    assert [line for line in runs if "--no-detach" not in line] == []
+
+
 def _bumped_gitlink(tmp_path: Path, origin: Path) -> tuple[Path, Path, Path]:
     """Return a planted workdir, a bundle that bumps its gitlink and the marker."""
     dest = tmp_path / "dest"
