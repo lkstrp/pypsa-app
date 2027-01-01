@@ -62,6 +62,23 @@ Open sign-ins stay valid while a name is refused. The form for a new password co
 tries of the current one separately, so an attack on the login does not block it.
 `PYPSA_APP_INFRA_RATELIMIT_ENABLED` turns both counts off together with the other limits.
 
+### Sign-up by mail
+
+While `PYPSA_APP_AUTH_REGISTRATION_VERIFY_EMAIL` is on, a sign-up creates no account until
+the link mailed to its address is used.
+
+- An address can have several open sign-ups, each with its own name, password and link, valid
+  for 24 hours. A later one changes no earlier one.
+- Any valid link of an address together with the password of one of its open sign-ups
+  completes that one, and the others of the address are deleted.
+- One address gets at most three mails in an hour, links and "somebody tried to sign up with
+  your address" notices together. Above the limit nothing new is stored or sent, mails still
+  waiting for a retry are tried again at once, and the answer is the same.
+
+With the setting off, addresses are not checked. The account exists at once, sign-up shows
+whether an address has an account, and the search for project members does not find the new
+account by its address, only by name.
+
 ## Project roles and the action matrix
 
 A project role is one of three, ranked `viewer < editor < owner`:
@@ -184,7 +201,9 @@ mechanisms this phase ships:
   username or email. Off restricts it to an exact (case-insensitive) match on either
   field; a project owner can still add anyone by exact username or email, they just
   lose autocomplete-as-you-type. An exact username match returns one account, because
-  usernames are unique regardless of case.
+  usernames are unique regardless of case. An address finds an account only when it is
+  confirmed (the account was made by an admin or through the emailed link, or is the first
+  admin); the username finds it either way.
 
 ## Membership management
 
@@ -197,7 +216,7 @@ all mounted under `/api/v1/projects/{project_id}`:
 | `POST /members` | owner | Add a user at a given role. |
 | `PATCH /members/{user_id}` | owner | Change a member's role. |
 | `DELETE /members/{user_id}` | owner | Remove a member. |
-| `GET /members/lookup?q=` | owner | Search active users by username/email to add. An exact username or email match returns one account. |
+| `GET /members/lookup?q=` | owner | Search active users by username/email to add. An exact username or confirmed email match returns one account. |
 
 An owner may act on their own membership row — change their own role, remove
 themselves — subject to the same rules as acting on anyone else. Refusals:

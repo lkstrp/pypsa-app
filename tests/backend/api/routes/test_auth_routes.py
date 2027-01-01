@@ -11,18 +11,20 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from argon2 import PasswordHasher
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from limits.aio.storage import MemoryStorage
 from limits.aio.storage import memory as limits_memory
 from limits.errors import StorageError
-from sqlalchemy import event, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 import pypsa_app.backend.settings as settings_module
 from pypsa_app.backend.api.error_handlers import install_exception_handlers
 from pypsa_app.backend.api.ratelimit import build_rate_limiter
 from pypsa_app.backend.api.routes.auth import router as auth_router
+from pypsa_app.backend.api.routes.project_members import router as members_router
 from pypsa_app.backend.api.routes.version import router as version_router
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import ConflictError
@@ -32,10 +34,11 @@ from pypsa_app.backend.schemas.auth import SetupRequest
 from pypsa_app.backend.services.accounts import auth as auth_service
 from pypsa_app.backend.settings import SESSION_COOKIE_NAME
 from tests.support.mail import FakeSmtp
+from tests.support.races import meet_at_the_flush
 from tests.support.schema import install_schema
 from tests.support.settings import merged, settings_override
 from tests.support.sign_ins import is_signed_in, sign_in
-from tests.support.users import GOOD_PASSWORD, seed_user
+from tests.support.users import GOOD_PASSWORD, add_project, seed_user
 
 _LOGIN = {"identifier": "alice", "password": GOOD_PASSWORD}
 
@@ -190,14 +193,6 @@ def test_setup_conflicts_once_a_user_with_a_password_exists(
 def test_concurrent_setups_create_one_admin(db: Session) -> None:
     """Two setups racing past the eligibility check leave a single admin."""
     barrier = threading.Barrier(2)
-
-    def _gate(*_: object) -> None:
-        # Without the setup lock both threads reach the flush before either commits.
-        try:
-            barrier.wait(timeout=2)
-        except threading.BrokenBarrierError:
-            pass
-
     outcomes: list[object] = []
 
     def _setup(name: str) -> None:
@@ -205,7 +200,8 @@ def test_concurrent_setups_create_one_admin(db: Session) -> None:
             username=name, email=f"{name}@example.com", password=GOOD_PASSWORD
         )
         with new_session() as s:
-            event.listen(s, "before_flush", _gate)
+            # Without the setup lock both threads get there before either commits.
+            meet_at_the_flush(s, barrier)
             try:
                 auth_service.setup(s, body)
                 outcomes.append("created")
@@ -427,6 +423,15 @@ def _verifying_app(build_app: Callable[..., FastAPI], **overrides: object) -> Fa
     )
 
 
+def _signup_body(username: str, password: str) -> dict[str, str]:
+    return {"username": username, "email": "n@example.com", "password": password}
+
+
+def _user_rows() -> list[tuple[object, ...]]:
+    with new_session() as s:
+        return [tuple(row) for row in s.execute(select(User.__table__))]
+
+
 def test_register_with_verification_is_202_and_sends_a_link(
     build_app: Callable[..., FastAPI], smtp: FakeSmtp
 ) -> None:
@@ -440,7 +445,7 @@ def test_register_with_verification_is_202_and_sends_a_link(
     smtp.drain()
     (mail,) = smtp.sent
     assert mail["To"] == "n@example.com"
-    assert "newbie" in mail.get_body(preferencelist=("plain",)).get_content()
+    assert "newbie" not in mail.get_body(preferencelist=("plain",)).get_content()
     assert smtp.token()
     with new_session() as s:
         assert s.scalar(select(func.count()).select_from(User)) == 0
@@ -491,7 +496,11 @@ def test_verify_creates_the_user(
 
     assert res.status_code == 200
     assert res.json() == {"status": status}
-    assert SESSION_COOKIE_NAME not in res.cookies
+    if status == "active":
+        assert client.get("/auth/me").json()["username"] == "newbie"
+    else:
+        assert SESSION_COOKIE_NAME not in res.cookies
+        assert client.get("/auth/me").status_code == 401
     smtp.drain()
     assert [m["To"] for m in smtp.sent] == (["boss@example.com"] if notified else [])
     for mail in smtp.sent:
@@ -541,32 +550,122 @@ def test_verify_conflicts_with_a_case_variant_created_since(
     assert res.json()["code"] == "signup_conflict"
 
 
-def test_resend_answers_the_same_for_known_and_unknown_emails(
-    build_app: Callable[..., FastAPI], smtp: FakeSmtp
+@pytest.mark.parametrize("link", [0, 1], ids=["first-link", "second-link"])
+@pytest.mark.parametrize("own", [0, 1], ids=["first-signup", "second-signup"])
+def test_two_sign_ups_of_one_address_each_finish_through_either_link(
+    build_app: Callable[..., FastAPI], smtp: FakeSmtp, link: int, own: int
+) -> None:
+    client = TestClient(
+        _verifying_app(build_app, auth={"registration_approval": False})
+    )
+    signups = [("first", "password-of-the-first"), ("second", "password-of-the-second")]
+    links = []
+    for name, password in signups:
+        res = client.post("/auth/register", json=_signup_body(name, password))
+        assert res.status_code == 202
+        links.append(smtp.deliver_token())
+    name, password = signups[own]
+
+    res = client.post("/auth/verify", json={"token": links[link], "password": password})
+
+    assert res.status_code == 200
+    assert client.get("/auth/me").json()["username"] == name
+
+
+@pytest.mark.parametrize("has_account", [False, True], ids=["free", "with-account"])
+def test_register_answers_alike_below_and_above_the_mail_limit(
+    build_app: Callable[..., FastAPI],
+    smtp: FakeSmtp,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    has_account: bool,
 ) -> None:
     client = TestClient(_verifying_app(build_app))
-    client.post("/auth/register", json=_SIGNUP)
-    first = smtp.deliver_token()
+    if has_account:
+        seed_user(username="owner", email="n@example.com", password=GOOD_PASSWORD)
+    hashed: list[str] = []
+    real_hash = PasswordHasher.hash
 
-    known = client.post("/auth/verify/resend", json={"email": "N@example.com"})
-    unknown = client.post("/auth/verify/resend", json={"email": "who@example.com"})
+    def _counting(hasher: PasswordHasher, password: str) -> str:
+        hashed.append(password)
+        return real_hash(hasher, password)
 
-    assert known.status_code == unknown.status_code == 202
-    assert known.json() == unknown.json()
-    second = smtp.deliver_token()
-    assert [m["To"] for m in smtp.sent] == ["n@example.com"] * 2
-    assert second != first
-    assert (
-        client.post(
-            "/auth/verify", json={"token": first, "password": GOOD_PASSWORD}
-        ).status_code
-        == 422
+    # At the library, so every argon2 hash of the request counts.
+    monkeypatch.setattr(PasswordHasher, "hash", _counting)
+    users = _user_rows()
+
+    for _ in range(5):
+        hashed.clear()
+        res = client.post("/auth/register", json=_SIGNUP)
+
+        assert (res.status_code, res.json()) == (202, {"outcome": "verify_email"})
+        assert hashed == [GOOD_PASSWORD]
+        assert _user_rows() == users
+    smtp.drain()
+    assert len(smtp.sent) == 3
+
+
+def test_sign_up_by_mail_from_start_to_finish(
+    build_app: Callable[..., FastAPI], smtp: FakeSmtp
+) -> None:
+    app = _verifying_app(build_app, auth={"registration_approval": False})
+    app.include_router(members_router, prefix="/projects")
+    owner, stranger = "password-of-the-owner", "password-of-the-stranger"
+    visitor = TestClient(app)
+
+    links, mails = [], []
+    for name, password in (("ada", owner), ("evil.example.com", stranger)):
+        res = visitor.post("/auth/register", json=_signup_body(name, password))
+        assert res.status_code == 202
+        links.append(smtp.deliver_token())
+        (mail,) = smtp.sent[len(mails) :]
+        mails.append(mail)
+
+    texts = []
+    for mail, token in zip(mails, links, strict=True):
+        parts = [mail["Subject"], mail["To"]]
+        parts += [
+            mail.get_body(preferencelist=(kind,)).get_content()
+            for kind in ("plain", "html")
+        ]
+        text = "\n".join(parts)
+        assert token in text
+        text = text.replace(token, "<token>")
+        assert "ada" not in text
+        assert "evil.example.com" not in text
+        texts.append(text)
+    assert texts[0] == texts[1]
+
+    res = visitor.post("/auth/verify", json={"token": links[1], "password": owner})
+    assert res.status_code == 200
+    assert res.json() == {"status": "active"}
+    assert visitor.get("/auth/me").json()["username"] == "ada"
+
+    res = visitor.post("/auth/verify", json={"token": links[0], "password": stranger})
+    assert res.status_code == 422
+    assert res.json()["code"] == "verification_token_invalid"
+
+    boss = seed_user(username="boss", password=GOOD_PASSWORD)
+    with new_session() as s:
+        project_id = add_project(s, s.get_one(User, boss)).id
+    project_owner = TestClient(app)
+    login = {"identifier": "boss", "password": GOOD_PASSWORD}
+    assert project_owner.post("/auth/login", json=login).status_code == 200
+    found = project_owner.get(
+        f"/projects/{project_id}/members/lookup", params={"q": "n@example.com"}
     )
-    fresh = client.post(
-        "/auth/verify", json={"token": second, "password": GOOD_PASSWORD}
-    )
-    assert fresh.status_code == 200
-    assert fresh.json() == {"status": "pending"}
+    assert [u["username"] for u in found.json()["data"]] == ["ada"]
+
+    smtp.sent.clear()
+    answers = []
+    for sent in (1, 0):
+        res = visitor.post("/auth/register", json=_signup_body("late", stranger))
+        answers.append((res.status_code, res.json()))
+        before = len(smtp.sent)
+        smtp.drain()
+        assert len(smtp.sent) - before == sent
+    assert answers == [(202, {"outcome": "verify_email"})] * 2
+    assert "token=" not in smtp.sent[0].get_body(("plain",)).get_content()
 
 
 def test_signing_up_is_403_when_registration_is_disabled(
@@ -579,7 +678,6 @@ def test_signing_up_is_403_when_registration_is_disabled(
         for path, body in {
             "/auth/register": _SIGNUP,
             "/auth/verify": {"token": "x", "password": GOOD_PASSWORD},
-            "/auth/verify/resend": {"email": "a@example.com"},
         }.items()
     }
 
@@ -591,7 +689,6 @@ def test_signing_up_is_403_when_registration_is_disabled(
     [
         ("/auth/register", _SIGNUP),
         ("/auth/verify", {"token": "x", "password": GOOD_PASSWORD}),
-        ("/auth/verify/resend", {"email": "a@example.com"}),
     ],
 )
 def test_verification_routes_are_rate_limited(

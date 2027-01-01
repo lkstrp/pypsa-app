@@ -1,7 +1,7 @@
 /** The item tab of a chart and a table document, through the stage body that hosts it. */
 import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { DocumentResponse, TableRenderResponse } from "@/lib/api/types"
 import { documentKeys } from "@/lib/api/queries"
 import type { TableData } from "@/features/charts/compilers/types"
@@ -48,6 +48,9 @@ const TABLE: TableRenderResponse = {
 }
 
 let http: FetchStub
+
+// The kind lazy-loads its tab; a cold import outlasts the first render's wait.
+beforeAll(() => import("./ItemTab"), 30_000)
 
 beforeEach(() => {
   http = stubFetch()

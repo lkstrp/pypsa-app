@@ -28,7 +28,7 @@ from pypsa_app.backend.agent import ask_tools, calls, model
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.events import (
     StreamEnd,
-    TreeBudgetExceeded,
+    TreeStopped,
     stream_nodes,
 )
 from pypsa_app.backend.agent.instructions import (
@@ -83,6 +83,7 @@ async def _pump(run: AgentRun[Any, Any], deps: TurnDeps) -> None:
         async for event in stream_nodes(
             run,
             budget=deps.budget,
+            user_id=deps.user_id,
             stop=lambda: deps.halt is not None or deps.moved is not None,
         ):
             await deps.events.put(event)
@@ -104,11 +105,13 @@ def _halt_tail(run: AgentRun[Any, Any], notice: str) -> list[ModelMessage]:
     return tail
 
 
-def _budget_message(exc: UsageLimitExceeded) -> str:
-    if isinstance(exc, TreeBudgetExceeded):
-        return str(exc)
+def _budget_messages(exc: UsageLimitExceeded) -> tuple[str, str]:
+    """Return the reason for the person and the one for logs and traces."""
+    if isinstance(exc, TreeStopped):
+        return exc.detail, str(exc)
     limit = settings.agent.tool_call_budget
-    return f"Tool-call budget of {limit} exhausted for this turn"
+    text = f"Tool-call budget of {limit} exhausted for this turn"
+    return text, text
 
 
 def _families(
@@ -264,13 +267,13 @@ class ModelRunner(StepRunner):
                         # `iter` awaits while unwinding, which GeneratorExit cannot do.
                         raise _StreamClosed from None
                     except UsageLimitExceeded as exc:
-                        budget_message = _budget_message(exc)
-                        telemetry.record_budget_stop(span, budget_message)
+                        budget_message, logged = _budget_messages(exc)
+                        telemetry.record_budget_stop(span, logged)
                         logger.warning(
                             "Turn hit a request budget",
                             extra={
                                 "message_id": str(turn.message_id),
-                                "budget": budget_message,
+                                "budget": logged,
                             },
                         )
                     finally:

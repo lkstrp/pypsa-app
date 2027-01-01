@@ -52,9 +52,7 @@ def test_send_builds_and_sends_message(
     smtp_cls = MagicMock()
     monkeypatch.setattr(email_module.smtplib, "SMTP", smtp_cls)
 
-    email_module.send(
-        "alice@example.com", email_module.render_account_approved("alice")
-    )
+    email_module.send("alice@example.com", email_module.render_account_approved())
 
     smtp_cls.assert_called_once_with("smtp.test", 587, timeout=10)
     msg = _sent_message(smtp_cls)
@@ -62,7 +60,7 @@ def test_send_builds_and_sends_message(
     assert msg["Subject"] == "Your account has been approved"
     assert "noreply@test.local" in msg["From"]
     html = msg.get_body(preferencelist=("html",)).get_content()
-    assert "alice" in html
+    assert "has been approved" in html
     assert "Sign in" in html
     assert SIGN_IN_BUTTON in html
 
@@ -73,9 +71,7 @@ def test_logo_is_an_inline_png_the_html_references(
     smtp_cls = MagicMock()
     monkeypatch.setattr(email_module.smtplib, "SMTP", smtp_cls)
 
-    email_module.send(
-        "alice@example.com", email_module.render_account_approved("alice")
-    )
+    email_module.send("alice@example.com", email_module.render_account_approved())
 
     msg = _sent_message(smtp_cls)
     images = [part for part in msg.walk() if part.get_content_maintype() == "image"]
@@ -89,7 +85,7 @@ def test_logo_is_an_inline_png_the_html_references(
     content_id = logo["Content-ID"].removeprefix("<").removesuffix(">")
     assert re.findall(r'<img src="([^"]*)"', html) == [f"cid:{content_id}"]
     text = msg.get_body(preferencelist=("plain",)).get_content()
-    assert text.startswith("Hi alice,")
+    assert text.startswith("Your PyPSA App account has been approved.")
 
 
 def test_ssl_port_uses_smtp_ssl(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -108,7 +104,7 @@ def test_ssl_port_uses_smtp_ssl(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(email_module.smtplib, "SMTP_SSL", ssl_cls)
     monkeypatch.setattr(email_module.smtplib, "SMTP", plain_cls)
 
-    email_module.send("a@example.com", email_module.render_account_approved("alice"))
+    email_module.send("a@example.com", email_module.render_account_approved())
 
     ssl_cls.assert_called_once_with("smtp.test", 465, timeout=10, context=ANY)
     plain_cls.assert_not_called()
@@ -128,7 +124,7 @@ def test_tls_connection_verifies_server_certificate(
     monkeypatch.setattr(email_module.smtplib, "SMTP_SSL", ssl_cls)
     monkeypatch.setattr(email_module.smtplib, "SMTP", plain_cls)
 
-    email_module.send("a@example.com", email_module.render_account_approved("alice"))
+    email_module.send("a@example.com", email_module.render_account_approved())
 
     call = (
         ssl_cls.call_args if port == 465 else plain_cls.return_value.starttls.call_args
@@ -155,7 +151,7 @@ def test_login_used_when_credentials_present(
     smtp_cls = MagicMock()
     monkeypatch.setattr(email_module.smtplib, "SMTP", smtp_cls)
 
-    email_module.send("a@example.com", email_module.render_account_approved("alice"))
+    email_module.send("a@example.com", email_module.render_account_approved())
 
     server = smtp_cls.return_value
     server.starttls.assert_called_once()
@@ -170,9 +166,7 @@ def test_send_with_smtp_off_raises_not_configured(
     monkeypatch.setattr(email_module.smtplib, "SMTP", smtp_cls)
 
     with pytest.raises(email_module.EmailNotConfiguredError):
-        email_module.send(
-            "a@example.com", email_module.render_account_approved("alice")
-        )
+        email_module.send("a@example.com", email_module.render_account_approved())
 
     smtp_cls.assert_not_called()
 
@@ -183,11 +177,21 @@ def test_send_with_smtp_off_raises_not_configured(
 VERIFY_LINK = "http://app.test/verify?token=abc123&next=home"
 
 
+def test_render_verification_asks_for_the_sign_up_password(smtp_config: None) -> None:
+    mail = email_module.render_verification(VERIFY_LINK)
+
+    assert (
+        "Someone signed up for PyPSA App with this address. Open the link and "
+        "enter the password chosen at sign-up to finish. The link is valid for "
+        "24 hours. If this was not you, ignore this email."
+    ) in mail.text
+
+
 @pytest.mark.parametrize(
     ("render", "subject", "action_label", "action_url"),
     [
         pytest.param(
-            lambda: email_module.render_account_approved("alice"),
+            email_module.render_account_approved,
             "Your account has been approved",
             "Sign in",
             "http://app.test",
@@ -201,7 +205,7 @@ VERIFY_LINK = "http://app.test/verify?token=abc123&next=home"
             id="pending",
         ),
         pytest.param(
-            lambda: email_module.render_verification("alice", VERIFY_LINK),
+            lambda: email_module.render_verification(VERIFY_LINK),
             "Verify your email address",
             "Verify email",
             VERIFY_LINK,
@@ -238,21 +242,8 @@ def test_html_and_text_carry_the_same_paragraphs_and_link(
     assert button[2].strip() == action_label
 
 
-@pytest.mark.parametrize(
-    "render",
-    [
-        pytest.param(email_module.render_account_approved, id="approved"),
-        pytest.param(email_module.render_new_user_pending, id="pending"),
-        pytest.param(
-            lambda name: email_module.render_verification(name, VERIFY_LINK),
-            id="verification",
-        ),
-    ],
-)
-def test_markup_in_a_username_shows_as_text(
-    smtp_config: None, render: Callable[[str], email_module.RenderedEmail]
-) -> None:
-    mail = render("<b>alice</b>")
+def test_markup_in_a_username_shows_as_text(smtp_config: None) -> None:
+    mail = email_module.render_new_user_pending("<b>alice</b>")
 
     assert "&lt;b&gt;alice&lt;/b&gt;" in mail.html
     assert "<b>" not in mail.html
@@ -278,9 +269,7 @@ def test_send_errors_propagate_after_one_connect(
     monkeypatch.setattr(email_module.smtplib, "SMTP", smtp_cls)
 
     with pytest.raises(type(error)):
-        email_module.send(
-            "a@example.com", email_module.render_account_approved("alice")
-        )
+        email_module.send("a@example.com", email_module.render_account_approved())
 
     assert smtp_cls.call_count == 1
 

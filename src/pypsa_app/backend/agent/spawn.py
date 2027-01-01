@@ -27,7 +27,12 @@ from contextgraph.nodes import handle_fields
 from pypsa_app.backend.agent import calls
 from pypsa_app.backend.agent import model as model_seam
 from pypsa_app.backend.agent.deps import TurnDeps
-from pypsa_app.backend.agent.events import Tag, TreeBudgetExceeded, stream_nodes
+from pypsa_app.backend.agent.events import (
+    CreditExhausted,
+    Tag,
+    TreeStopped,
+    stream_nodes,
+)
 from pypsa_app.backend.agent.loop import failure_message, strip_instructions
 from pypsa_app.backend.agent.tree import TreeError
 from pypsa_app.backend.observability import telemetry
@@ -249,6 +254,7 @@ async def _drive(child: _Child) -> None:
                 async for event in stream_nodes(
                     run,
                     budget=parent.budget,
+                    user_id=parent.user_id,
                     tag=tag,
                     stop=lambda: child.deps.halt is not None,
                 ):
@@ -259,7 +265,7 @@ async def _drive(child: _Child) -> None:
                     if Agent.is_model_request_node(run.next_node):
                         history.append(run.next_node.request)
                     prompt = _halt_prompt(child.deps.halt)
-        except TreeBudgetExceeded:
+        except TreeStopped:
             child.messages = run.all_messages()
             raise
         except UsageLimitExceeded:
@@ -283,9 +289,11 @@ async def _drive(child: _Child) -> None:
                     usage=salvage_usage,
                     usage_limits=UsageLimits(request_limit=SALVAGE_REQUEST_LIMIT),
                 ) as run:
-                    async for event in stream_nodes(run, budget=parent.budget, tag=tag):
+                    async for event in stream_nodes(
+                        run, budget=parent.budget, user_id=parent.user_id, tag=tag
+                    ):
                         await parent.events.put(event)
-            except TreeBudgetExceeded:
+            except TreeStopped:
                 child.messages = run.all_messages()
                 raise
             finally:
@@ -466,13 +474,14 @@ def _set_walk(span: Span, walk: StepWalk | None) -> None:
 
 async def _run_child(
     child: _Child, span: Span
-) -> tuple[str | None, TreeBudgetExceeded | None]:
-    """Drive the child, return its failure and whether the tree budget stopped it."""
+) -> tuple[str | None, TreeStopped | None]:
+    """Drive the child, return its failure and the stop of the whole tree."""
     try:
         await _drive(child)
-    except TreeBudgetExceeded as e:
+    except TreeStopped as e:
         telemetry.record_error(span, e)
-        return "request budget exhausted", e
+        out_of_credit = isinstance(e, CreditExhausted)
+        return "credit exhausted" if out_of_credit else "request budget exhausted", e
     except Exception as e:
         telemetry.record_error(span, e)
         logger.warning(

@@ -55,7 +55,9 @@ class AuthSettings(BaseModel):
         default=True,
         description=(
             "Require a self-registering user to confirm their email address "
-            "before the account is created. Needs SMTP (PYPSA_APP_AUTH_SMTP_HOST)."
+            "before the account is created. Needs SMTP (PYPSA_APP_AUTH_SMTP_HOST). "
+            "Off means addresses are not checked, and sign-up shows whether an "
+            "address has an account."
         ),
         json_schema_extra={
             "restricts": True,

@@ -68,7 +68,7 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 | `PYPSA_APP_AUTH_SESSION_TTL` | Seconds without use after which a sign-in ends (default: 7 days). It ends 30 days after signing in in any case, also under a longer value. A change applies to open sign-ins at once. | `604800` | server | live |
 | `PYPSA_APP_AUTH_REGISTRATION_ENABLED` | Allow self-service account registration in server mode. | `false` | server | live |
 | `PYPSA_APP_AUTH_REGISTRATION_APPROVAL` | Require admin approval before a self-registered account can sign in. Off activates new accounts immediately. | `true` | server | live |
-| `PYPSA_APP_AUTH_REGISTRATION_VERIFY_EMAIL` | Require a self-registering user to confirm their email address before the account is created. Needs SMTP (PYPSA_APP_AUTH_SMTP_HOST). | `true` | server | live |
+| `PYPSA_APP_AUTH_REGISTRATION_VERIFY_EMAIL` | Require a self-registering user to confirm their email address before the account is created. Needs SMTP (PYPSA_APP_AUTH_SMTP_HOST). Off means addresses are not checked, and sign-up shows whether an address has an account. | `true` | server | live |
 
 ## Networks
 

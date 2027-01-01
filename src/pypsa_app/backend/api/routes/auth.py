@@ -23,13 +23,11 @@ from pypsa_app.backend.schemas.auth import (
     PasswordChangeRequest,
     RegisterRequest,
     RegisterResponse,
-    ResendVerificationRequest,
     SetupRequest,
     UserResponse,
     VerifyRequest,
     VerifyResponse,
 )
-from pypsa_app.backend.schemas.common import MessageResponse
 from pypsa_app.backend.services.accounts import auth as auth_service
 from pypsa_app.backend.services.accounts.password_attempts import PasswordAttempts
 from pypsa_app.backend.services.accounts.users import user_response
@@ -77,27 +75,15 @@ def register(
 @router.post("/verify", dependencies=[Depends(rate_limit_login)])
 def verify(
     body: VerifyRequest,
+    response: Response,
     db: Annotated[Session, Depends(get_db)],
 ) -> VerifyResponse:
-    """Confirm a pending signup. Opens no session, the user signs in afterwards."""
+    """Confirm a pending signup and sign in, unless the account awaits approval."""
     auth_service.require_registration_enabled()
     result = auth_service.confirm_signup(db, body.token, body.password)
+    if result.secret is not None:
+        attach_session_cookie(response, result.secret)
 
-    return result.response
-
-
-@router.post(
-    "/verify/resend",
-    status_code=202,
-    dependencies=[Depends(rate_limit_login)],
-)
-def resend_verification(
-    body: ResendVerificationRequest,
-    db: Annotated[Session, Depends(get_db)],
-) -> MessageResponse:
-    """Send a new link for a waiting signup, answering alike whether one exists."""
-    auth_service.require_registration_enabled()
-    result = auth_service.resend_verification(db, body.email)
     return result.response
 
 

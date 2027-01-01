@@ -61,9 +61,9 @@ def settings_overrides() -> dict[str, object]:
     }
 
 
-def _pending(db: Session) -> PendingSignup:
+def _pending(db: Session, username: str = "newbie") -> PendingSignup:
     pending = PendingSignup(
-        username="newbie",
+        username=username,
         email="newbie@example.com",
         password_hash="x",
         token_hash=None,
@@ -132,6 +132,11 @@ def test_verification_link_matches_the_stored_hash_and_retries_replace_it(
     smtp: FakeSmtp,
 ) -> None:
     email_id, pending_id = _verification()
+    with new_session() as db:
+        sibling = _pending(db, "sibling")
+        sibling.token_hash = digest("the-siblings-link")
+        db.commit()
+        sibling_id = sibling.id
     smtp.failure = OSError("down")
     _run(email_id)
     smtp.failure = None
@@ -140,6 +145,8 @@ def test_verification_link_matches_the_stored_hash_and_retries_replace_it(
     with new_session() as db:
         pending = db.get_one(PendingSignup, pending_id)
         assert pending.token_hash == digest(smtp.token())
+        sibling = db.get_one(PendingSignup, sibling_id)
+        assert sibling.token_hash == digest("the-siblings-link")
     assert pending.expires_at > utcnow() + timedelta(hours=23)
 
 
@@ -164,13 +171,17 @@ def test_a_mail_with_nobody_left_to_send_it_to_fails_its_row(smtp: FakeSmtp) -> 
     """Each reason leaves the job closed and nothing sent."""
     missing = uuid.uuid4()
     expired, pending_id = _verification()
-    approved, demoted = _admin_notices("stays@example.com", "goes@example.com")
+    approved, demoted, disabled = _admin_notices(
+        "stays@example.com", "goes@example.com", "off@example.com"
+    )
     with new_session() as db:
         db.get_one(PendingSignup, pending_id).expires_at = utcnow() - timedelta(
             minutes=1
         )
         goes = db.scalars(select(User).where(User.email == "goes@example.com")).one()
         goes.role = UserRole.MEMBER
+        off = db.scalars(select(User).where(User.email == "off@example.com")).one()
+        off.status = UserStatus.DISABLED
         mute = add_user(db).id
         db.commit()
     reasons = {
@@ -178,7 +189,8 @@ def test_a_mail_with_nobody_left_to_send_it_to_fails_its_row(smtp: FakeSmtp) -> 
         expired: "signup no longer pending",
         _queued(EmailTemplate.ACCOUNT_APPROVED, ref_id=missing): "user deleted",
         _queued(EmailTemplate.ACCOUNT_APPROVED, ref_id=mute): "user has no email",
-        demoted: "recipient no longer an admin",
+        demoted: "recipient no longer an active admin",
+        disabled: "recipient no longer an active admin",
     }
 
     for email_id in reasons:
@@ -215,6 +227,41 @@ def _admin_notices(*admins: str) -> list[uuid.UUID]:
         ids = [row.id for row in queue_admin_notice(db, pending_id)]
         db.commit()
         return ids
+
+
+def test_only_the_admin_notice_holds_the_chosen_name(smtp: FakeSmtp) -> None:
+    """A stranger types the name, and the other mails go to unproven addresses."""
+    name = "evil.example.com"
+    with new_session() as db:
+        pending_id = _pending(db, name).id
+        add_user(db, role=UserRole.ADMIN, email="admin@example.com")
+        user_id = add_user(
+            db, username=name, status=UserStatus.PENDING, email="u@example.com"
+        ).id
+        (notice,) = [row.id for row in queue_admin_notice(db, user_id)]
+        db.commit()
+    unproven = [
+        _queued(EmailTemplate.VERIFICATION, ref_id=pending_id),
+        _queued(EmailTemplate.SIGNUP_ATTEMPT, recipient="u@example.com"),
+        _queued(EmailTemplate.ACCOUNT_APPROVED, ref_id=user_id),
+    ]
+
+    for email_id in [notice, *unproven]:
+        _run(email_id)
+
+    admin_mail, *others = [
+        [
+            m["Subject"],
+            *(
+                m.get_body(preferencelist=(kind,)).get_content()
+                for kind in ("html", "plain")
+            ),
+        ]
+        for m in smtp.sent
+    ]
+    assert all(name in body for body in admin_mail[1:])
+    assert len(others) == len(unproven)
+    assert not [part for mail in others for part in mail if name in part]
 
 
 def test_a_refused_admin_retries_alone(smtp: FakeSmtp) -> None:
