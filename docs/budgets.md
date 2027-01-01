@@ -73,7 +73,8 @@ At a balance of zero or less, the app refuses new work:
 - A new run is refused with HTTP 402.
 - A new answer is not started. The chat shows the balance and says to ask an admin for credit.
 
-An answer that is already being written is not stopped.
+An answer that is already being written stops before its next model call. The text written so far
+stays, and the chat shows the same message.
 
 Below zero, the worker also cancels the user's unfinished runs, queued ones included. It checks
 this when it records the usage of one of those runs.

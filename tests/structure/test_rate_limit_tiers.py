@@ -96,7 +96,6 @@ TABLE: dict[Route, str] = {
     ("POST", "/api/v1/auth/register"): "login",
     ("POST", "/api/v1/auth/setup"): "login",
     ("POST", "/api/v1/auth/verify"): "login",
-    ("POST", "/api/v1/auth/verify/resend"): "login",
     ("POST", "/api/v1/charts/render"): "expensive",
     ("POST", "/api/v1/feedback"): "feedback",
     ("GET", "/api/v1/me/usage"): "default",

@@ -1,5 +1,6 @@
 """Wallets, monthly top-ups and the budget gate over the ledger balance."""
 
+import asyncio
 import uuid
 from collections.abc import Mapping
 from datetime import date, datetime
@@ -10,6 +11,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import BudgetExhaustedError
 from pypsa_app.backend.models import (
     LedgerEntry,
@@ -166,18 +168,36 @@ def wallet_response(db: Session, user_id: uuid.UUID) -> WalletResponse:
     )
 
 
-def admit(db: Session, user: User) -> None:
-    """Refuse a wallet with a limit and no credit left. A no-op while billing is off."""
-    if not current().billing.enabled:
-        return
-    wallet = wallet_for(db, user.id)  # may top up, so read the balance after
+def _require_credit(db: Session, user_id: uuid.UUID) -> None:
+    """Refuse a wallet with a limit and no credit left."""
+    wallet = wallet_for(db, user_id)  # may top up, so read the balance after
     if wallet.no_limit:
         return
-    funds = balance(db, user.id)
+    funds = balance(db, user_id)
     if funds > 0:
         return
     msg = f"Your balance is {format_amount(funds)}; ask an admin for credit."
     raise BudgetExhaustedError(msg)
+
+
+def admit(db: Session, user: User) -> None:
+    """Refuse a wallet with a limit and no credit left. A no-op while billing is off."""
+    if not current().billing.enabled:
+        return
+    _require_credit(db, user.id)
+
+
+async def check_credit(user_id: uuid.UUID) -> None:
+    """Refuse as `admit` does, on its own session and off the event loop."""
+    if not current().billing.enabled:
+        return
+    await asyncio.to_thread(_check_credit, user_id)
+
+
+def _check_credit(user_id: uuid.UUID) -> None:
+    with new_session() as db:
+        _require_credit(db, user_id)
+        db.commit()  # the wallet may be new
 
 
 def overdrawn(db: Session, user_id: uuid.UUID) -> bool:

@@ -257,11 +257,12 @@ class SweepLock(enum.IntEnum):
 STORE_JOIN_NAMESPACE = 0x7079736A  # "pysj", per project
 STORE_PENDING_NAMESPACE = 0x70797370  # "pysp", per run
 FORK_NAMESPACE = 0x70796672  # "pyfr", per user
+SIGNUP_NAMESPACE = 0x70797375  # "pysu", per email address
 
 
 @dataclass(frozen=True)
 class OwnerLock:
-    """An advisory lock key per project, run or user, in its own namespace."""
+    """An advisory lock key per project, run, user or address, in its own namespace."""
 
     namespace: int
     owner_id: uuid.UUID

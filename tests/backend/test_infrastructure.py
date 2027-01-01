@@ -7,7 +7,6 @@ from typing import Any
 
 import pytest
 
-from pypsa_app.backend.auth.session import SessionStore
 from pypsa_app.backend.cache import CacheService
 from pypsa_app.backend.infrastructure import (
     async_redis_client,
@@ -34,10 +33,7 @@ def test_async_redis_client_read_timeout_is_bounded_above_the_sse_wait() -> None
     assert timeout > SSE_WAIT
 
 
-@pytest.mark.parametrize("client", [SessionStore, CacheService])
-def test_redis_consumers_log_no_password(
-    client: Callable[[], Any], caplog: pytest.LogCaptureFixture
-) -> None:
+def test_the_cache_logs_no_redis_password(caplog: pytest.LogCaptureFixture) -> None:
     settings_override(
         mode="server",
         infra={
@@ -47,7 +43,7 @@ def test_redis_consumers_log_no_password(
     )
 
     with caplog.at_level(logging.INFO):
-        client()
+        CacheService()
 
     logged = [str(vars(record)) for record in caplog.records]
     assert any("redis://:***@redis:6379/0" in line for line in logged)

@@ -366,7 +366,7 @@ class Settings(BaseSettings):
 
     @property
     def redis_enabled(self) -> bool:
-        """Redis backs the cache, sessions and the turn log when a URL is set."""
+        """Redis backs the cache, rate limits and the turn log when a URL is set."""
         return self.infra.redis_url is not None
 
     @property

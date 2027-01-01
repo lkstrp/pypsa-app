@@ -279,7 +279,7 @@ def test_lookup_exact_email_and_exact_username_case_insensitive(
 ) -> None:
     owner = add_user(db)
     project = add_project(db, owner)
-    target = add_user(db, email="ExactMatch@example.com")
+    target = add_user(db, email="ExactMatch@example.com", email_confirmed=True)
     authenticate_as(app, owner)
     client = TestClient(app)
 
@@ -330,9 +330,12 @@ def test_lookup_route_is_403_for_a_non_owner(app: FastAPI, db: Session) -> None:
 def test_lookup_service_autocomplete_substring_capped_active_only(db: Session) -> None:
     settings_override(mode="server", auth={"sharing_member_lookup_enabled": True})
     for i in range(12):
-        add_user(db, email=f"finder-{i}@example.com")
+        add_user(db, email=f"finder-{i}@example.com", email_confirmed=True)
     disabled = add_user(
-        db, email="finder-disabled@example.com", status=UserStatus.DISABLED
+        db,
+        email="finder-disabled@example.com",
+        status=UserStatus.DISABLED,
+        email_confirmed=True,
     )
 
     with new_session() as session:
@@ -348,7 +351,7 @@ def test_lookup_service_autocomplete_off_returns_only_an_exact_match(
     db: Session,
 ) -> None:
     settings_override(mode="server", auth={"sharing_member_lookup_enabled": False})
-    target = add_user(db, email="onlysubstring@example.com")
+    target = add_user(db, email="onlysubstring@example.com", email_confirmed=True)
 
     with new_session() as session:
         substring = lookup_users(session, _owner_access(), "onlysubstr")
@@ -363,7 +366,7 @@ def test_lookup_route_substring_is_empty_when_disabled_exact_email_still_returns
 ) -> None:
     owner = add_user(db)
     project = add_project(db, owner)
-    target = add_user(db, email="findme@example.com")
+    target = add_user(db, email="findme@example.com", email_confirmed=True)
     authenticate_as(app, owner)
     settings_override(mode="server", auth={"sharing_member_lookup_enabled": False})
     client = TestClient(app)
@@ -380,6 +383,21 @@ def test_lookup_route_substring_is_empty_when_disabled_exact_email_still_returns
     )
     assert exact.status_code == 200
     assert [u["username"] for u in exact.json()["data"]] == [target.username]
+
+
+@pytest.mark.parametrize("q", ["hidden@example.com", "hidden@exam"])
+def test_lookup_does_not_find_an_account_by_an_unconfirmed_address(
+    db: Session, q: str
+) -> None:
+    settings_override(mode="server", auth={"sharing_member_lookup_enabled": True})
+    target = add_user(db, username="claimant", email="hidden@example.com")
+
+    with new_session() as session:
+        by_address = lookup_users(session, _owner_access(), q)
+        by_name = lookup_users(session, _owner_access(), "claim")
+
+    assert by_address.data == []
+    assert [u.id for u in by_name.data] == [target.id]
 
 
 def test_each_write_logs_exactly_one_event_with_expected_fields(

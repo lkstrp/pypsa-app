@@ -1,11 +1,13 @@
 """Users, their roles and the account records around them."""
 
 import enum
+import uuid
 from datetime import datetime
 
 from sqlalchemy import (
     TIMESTAMP,
     ColumnElement,
+    ForeignKey,
     Index,
     String,
 )
@@ -45,6 +47,8 @@ class User(Base):
     # User profile
     username: Mapped[str] = mapped_column(String(255))
     email: Mapped[str | None] = mapped_column(String(255), unique=True, index=True)
+    # True once the address is proven or an admin vouched for it.
+    email_confirmed: Mapped[bool] = mapped_column(default=False)
     avatar_url: Mapped[str | None] = mapped_column(String(512))
 
     # Argon2id hash, null for the system user.
@@ -94,15 +98,33 @@ def username_matches(name: str) -> ColumnElement[bool]:
     return func.lower(User.username) == func.lower(name)
 
 
+class SignIn(Base):
+    """One signed-in browser. Its cookie holds the secret, the row only the hash."""
+
+    __tablename__ = "sign_ins"
+
+    # sha256 hex of the cookie's secret.
+    secret_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    # Both from the database clock, `db_now`.
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP)
+    last_used_at: Mapped[datetime] = mapped_column(TIMESTAMP)
+
+
 class PendingSignup(Base):
-    """A self-service signup awaiting email confirmation."""
+    """A self-service signup awaiting email confirmation.
+
+    An address can have several, each with its own name, password and link.
+    """
 
     __tablename__ = "pending_signups"
 
     id: Mapped[RowId]
     # Not unique: the first signup to confirm wins the name.
     username: Mapped[str] = mapped_column(String(255))
-    email: Mapped[str] = mapped_column(String(255), unique=True)
+    email: Mapped[str] = mapped_column(String(255), index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     # sha256 hex of the emailed token. Null until the email job mints one.
     token_hash: Mapped[str | None] = mapped_column(String(64), unique=True)

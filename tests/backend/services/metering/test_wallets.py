@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import BudgetExhaustedError
 from pypsa_app.backend.models import (
     LedgerEntry,
@@ -19,6 +20,7 @@ from pypsa_app.backend.services.accounts.creation import add_account
 from pypsa_app.backend.services.metering.ledger import balance
 from pypsa_app.backend.services.metering.wallets import (
     admit,
+    check_credit,
     format_amount,
     grant,
     overdrawn,
@@ -28,6 +30,7 @@ from pypsa_app.backend.services.metering.wallets import (
     wallet_for,
 )
 from tests.support.settings import settings_override
+from tests.support.statements import captured_statements
 from tests.support.users import add_user, signup_credits
 from tests.support.worlds import *  # noqa: F403
 
@@ -233,6 +236,56 @@ def test_a_settings_change_leaves_existing_accounts_as_they_are(
 
     assert [amount for _, amount in signup_credits(db)] == booked
     assert balance(db, user.id) == sum(booked)
+
+
+@pytest.mark.parametrize("spent", [0, 1_230_000])
+async def test_check_credit_refuses_as_admit_does(
+    engine_db: Session, spent: int
+) -> None:
+    _server(billing={"enabled": True})
+    user = add_user(engine_db)
+    _spend(engine_db, user, spent)
+    with pytest.raises(BudgetExhaustedError) as admitted:
+        admit(engine_db, user)
+    engine_db.commit()
+    with pytest.raises(BudgetExhaustedError) as checked:
+        await check_credit(user.id)
+    assert checked.value.detail == admitted.value.detail
+
+
+async def test_check_credit_passes_with_credit_or_no_limit_off_the_loop(
+    engine_db: Session,
+) -> None:
+    _server(billing={"enabled": True})
+    funded, unlimited = add_user(engine_db), add_user(engine_db)
+    grant(engine_db, funded.id, 1, actor_id=funded.id, note="x")
+    update_wallet(engine_db, unlimited.id, {"no_limit": True})
+    _spend(engine_db, unlimited, 1)
+    funded_id, unlimited_id = funded.id, unlimited.id
+    engine_db.commit()
+    with captured_statements() as statements:
+        await check_credit(funded_id)
+        await check_credit(unlimited_id)
+    assert statements.executions
+    assert {e.on_loop for e in statements.executions} == {False}
+
+
+async def test_check_credit_reads_nothing_with_billing_off(engine_db: Session) -> None:
+    _server(billing={"enabled": False})
+    user_id = add_user(engine_db).id
+    with captured_statements() as statements:
+        await check_credit(user_id)
+    assert statements.executions == []
+
+
+async def test_check_credit_commits_the_wallet_it_creates(engine_db: Session) -> None:
+    _server(billing={"enabled": True, "default_monthly_credit": 5})
+    user_id = add_user(engine_db).id
+    engine_db.commit()
+    await check_credit(user_id)
+    with new_session() as db:
+        assert db.scalar(select(Wallet).where(Wallet.user_id == user_id)) is not None
+        assert balance(db, user_id) == 5_000_000
 
 
 def test_no_limit_passes_both_checks_far_below_zero(db: Session) -> None:

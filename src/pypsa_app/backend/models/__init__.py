@@ -2,6 +2,7 @@
 
 from pypsa_app.backend.models.accounts import (
     PendingSignup,
+    SignIn,
     User,
     UserRole,
     UserStatus,
@@ -119,6 +120,7 @@ __all__ = [
     "RunStatus",
     "RunTransfer",
     "RuntimeSetting",
+    "SignIn",
     "SnapshotCause",
     "SnapshotEntryKind",
     "SourceOrigin",

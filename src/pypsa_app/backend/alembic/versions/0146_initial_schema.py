@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: 0144
+Revision ID: 0146
 Revises:
-Create Date: 2026-12-31 16:41:15.215239
+Create Date: 2026-12-31 17:02:24.154404
 
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "0144"
+revision: str = "0146"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -74,6 +74,11 @@ def upgrade() -> None:
         sa.Column("attempts", sa.Integer(), nullable=False),
         sa.PrimaryKeyConstraint("id"),
     )
+    with op.batch_alter_table("emails", schema=None) as batch_op:
+        batch_op.create_index(
+            batch_op.f("ix_emails_recipient"), ["recipient"], unique=False
+        )
+
     op.create_table(
         "instances",
         sa.Column("id", sa.Uuid(), nullable=False),
@@ -131,10 +136,12 @@ def upgrade() -> None:
         sa.Column("created_at", sa.TIMESTAMP(), nullable=True),
         sa.Column("expires_at", sa.TIMESTAMP(), nullable=False),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("email"),
         sa.UniqueConstraint("token_hash"),
     )
     with op.batch_alter_table("pending_signups", schema=None) as batch_op:
+        batch_op.create_index(
+            batch_op.f("ix_pending_signups_email"), ["email"], unique=False
+        )
         batch_op.create_index(
             batch_op.f("ix_pending_signups_expires_at"), ["expires_at"], unique=False
         )
@@ -233,6 +240,7 @@ def upgrade() -> None:
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("username", sa.String(length=255), nullable=False),
         sa.Column("email", sa.String(length=255), nullable=True),
+        sa.Column("email_confirmed", sa.Boolean(), nullable=False),
         sa.Column("avatar_url", sa.String(length=512), nullable=True),
         sa.Column("password_hash", sa.String(length=255), nullable=True),
         sa.Column("created_at", sa.TIMESTAMP(), nullable=True),
@@ -427,6 +435,20 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("project_id", "user_id"),
     )
+    op.create_table(
+        "sign_ins",
+        sa.Column("secret_hash", sa.String(length=64), nullable=False),
+        sa.Column("user_id", sa.Uuid(), nullable=False),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=False),
+        sa.Column("last_used_at", sa.TIMESTAMP(), nullable=False),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("secret_hash"),
+    )
+    with op.batch_alter_table("sign_ins", schema=None) as batch_op:
+        batch_op.create_index(
+            batch_op.f("ix_sign_ins_user_id"), ["user_id"], unique=False
+        )
+
     op.create_table(
         "wallets",
         sa.Column("id", sa.Uuid(), nullable=False),

@@ -27,11 +27,9 @@ from pypsa_app.backend.api.ratelimit import (
     rate_limit_login,
 )
 from pypsa_app.backend.api.routes.charts import router as charts_router
-from pypsa_app.backend.auth import session as session_module
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
 from pypsa_app.backend.settings import API_V1_PREFIX, Settings
-from tests.support.fakes.session_store import FakeSessionStore
 from tests.support.schema import install_schema
 from tests.support.settings import (
     BUCKET_ENV,
@@ -450,10 +448,6 @@ def test_startup_refuses_an_unreachable_storage(
     """
     closed: list[str] = []
 
-    class _Store(FakeSessionStore):
-        def close(self) -> None:
-            closed.append("session store")
-
     class _Log(MemorySessionLog):
         async def aclose(self) -> None:
             closed.append("session log")
@@ -466,11 +460,7 @@ def test_startup_refuses_an_unreachable_storage(
         async def check(self) -> bool:
             return False
 
-    # Server-mode lifespan checks the session store's Redis before the limiter.
-    cache_module.service.install(
-        SimpleNamespace(ping=lambda: True, close=lambda: closed.append("cache"))
-    )
-    session_module.store.install(_Store())
+    cache_module.service.install(SimpleNamespace(close=lambda: closed.append("cache")))
     # The sqlite harness has no postgres or exec host for the infrastructure check.
     monkeypatch.setattr(boot, "check_server_infrastructure", lambda _settings: None)
     app = real_app(infra={"redis_url": "redis://:hunter2@redis:6379/0"}, mode="server")
@@ -489,7 +479,7 @@ def test_startup_refuses_an_unreachable_storage(
     ):
         pass
 
-    assert closed == ["session store", "cache", "rate limiter", "session log"]
+    assert closed == ["cache", "rate limiter", "session log"]
     stopped = [
         r.getMessage()
         for r in caplog.records
@@ -497,7 +487,6 @@ def test_startup_refuses_an_unreachable_storage(
     ]
     assert stopped == [
         "Stopped job nudge",
-        "Stopped session store",
         "Stopped cache",
         "Stopped rate limiter",
         "Stopped session log",

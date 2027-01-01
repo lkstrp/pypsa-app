@@ -18,7 +18,6 @@ export type UserListParams = NonNullable<paths["/api/v1/admin/users"]["get"]["pa
 export type LoginRequest = Schemas["LoginRequest"]
 export type RegisterRequest = Schemas["RegisterRequest"]
 export type VerifyRequest = Schemas["VerifyRequest"]
-export type ResendVerificationRequest = Schemas["ResendVerificationRequest"]
 export type SetupRequest = Schemas["SetupRequest"]
 export type VersionResponse = Schemas["VersionResponse"]
 export type WalletResponse = Schemas["WalletResponse"]
