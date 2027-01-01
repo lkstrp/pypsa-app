@@ -132,12 +132,6 @@ class VerifyResponse(BaseModel):
     status: Literal["pending", "active"]
 
 
-class ResendVerificationRequest(BaseModel):
-    """Body for asking for a fresh verification link."""
-
-    email: NormalizedEmail
-
-
 class LoginRequest(BaseModel):
     """Body for password login. The identifier is a username or an email."""
 

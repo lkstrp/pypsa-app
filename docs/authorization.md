@@ -21,15 +21,23 @@ carries the `admin` role, it just cannot sign in:
 |--------|---------|------------|
 | `pending` | registered but not yet usable | self-registration, when `PYPSA_APP_AUTH_REGISTRATION_APPROVAL` is on |
 | `active` | can sign in and act | setup, admin-created users, self-registration with approval off, `POST /api/v1/admin/users/{user_id}/approve`, `POST /api/v1/admin/users/{user_id}/enable` |
-| `disabled` | blocked from signing in, sessions revoked | `POST /api/v1/admin/users/{user_id}/disable` (also serves as "reject" for a pending account) |
+| `disabled` | blocked from signing in, sign-ins ended | `POST /api/v1/admin/users/{user_id}/disable` (also serves as "reject" for a pending account) |
 
 Transitions: `pending -> active` (`POST /api/v1/admin/users/{user_id}/approve`, 400 unless currently pending) and
 `disabled -> active` (`POST /api/v1/admin/users/{user_id}/enable`, 400 unless currently disabled) both leave role
 untouched. `POST /api/v1/admin/users/{user_id}/disable` refuses to disable the last remaining admin or the caller's
-own account, and revokes every session for the target through the session store.
+own account, and ends every sign-in of the target in the same transaction.
 The gate every route sits behind 401s an
 anonymous caller and 403s a pending or disabled one before any project role is even
 considered.
+
+### Sign-ins
+
+A sign-in ends after `PYPSA_APP_AUTH_SESSION_TTL` without use (7 days by default) and 30 days
+after signing in in any case. Changing the password, an admin's reset and disabling the account
+end the user's sign-ins in the same transaction, so either both happen or neither. A password
+change ends the one that made it too and gives that browser a new one. A login that checked the
+old password while a reset ran is refused.
 
 ### Usernames
 
@@ -50,9 +58,26 @@ waiting time and is the same for a name nobody has. A right password neither cou
 resets the count. A username and its email address count separately. This comes on top of
 the limit per internet address.
 
-Sessions stay signed in while a name is refused. The form for a new password counts wrong
+Open sign-ins stay valid while a name is refused. The form for a new password counts wrong
 tries of the current one separately, so an attack on the login does not block it.
 `PYPSA_APP_INFRA_RATELIMIT_ENABLED` turns both counts off together with the other limits.
+
+### Sign-up by mail
+
+While `PYPSA_APP_AUTH_REGISTRATION_VERIFY_EMAIL` is on, a sign-up creates no account until
+the link mailed to its address is used.
+
+- An address can have several open sign-ups, each with its own name, password and link, valid
+  for 24 hours. A later one changes no earlier one.
+- Any valid link of an address together with the password of one of its open sign-ups
+  completes that one, and the others of the address are deleted.
+- One address gets at most three mails in an hour, links and "somebody tried to sign up with
+  your address" notices together. Above the limit nothing new is stored or sent, mails still
+  waiting for a retry are tried again at once, and the answer is the same.
+
+With the setting off, addresses are not checked. The account exists at once, sign-up shows
+whether an address has an account, and the search for project members does not find the new
+account by its address, only by name.
 
 ## Project roles and the action matrix
 
@@ -176,7 +201,9 @@ mechanisms this phase ships:
   username or email. Off restricts it to an exact (case-insensitive) match on either
   field; a project owner can still add anyone by exact username or email, they just
   lose autocomplete-as-you-type. An exact username match returns one account, because
-  usernames are unique regardless of case.
+  usernames are unique regardless of case. An address finds an account only when it is
+  confirmed (the account was made by an admin or through the emailed link, or is the first
+  admin); the username finds it either way.
 
 ## Membership management
 
@@ -189,7 +216,7 @@ all mounted under `/api/v1/projects/{project_id}`:
 | `POST /members` | owner | Add a user at a given role. |
 | `PATCH /members/{user_id}` | owner | Change a member's role. |
 | `DELETE /members/{user_id}` | owner | Remove a member. |
-| `GET /members/lookup?q=` | owner | Search active users by username/email to add. An exact username or email match returns one account. |
+| `GET /members/lookup?q=` | owner | Search active users by username/email to add. An exact username or confirmed email match returns one account. |
 
 An owner may act on their own membership row — change their own role, remove
 themselves — subject to the same rules as acting on anyone else. Refusals:

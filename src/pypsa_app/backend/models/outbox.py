@@ -46,6 +46,6 @@ class Email(DeliveryState, Base):
     # Pending signup id for verification, user id for new_user_pending and
     # account_approved, None for signup_attempt.
     ref_id: Mapped[uuid.UUID | None]
-    # The address for signup_attempt (no row holds it) and for each admin's
-    # new_user_pending copy.
-    recipient: Mapped[str | None] = mapped_column(String(255))
+    # The address for verification and signup_attempt, which the mail limit counts
+    # by, and for each admin's new_user_pending copy.
+    recipient: Mapped[str | None] = mapped_column(String(255), index=True)

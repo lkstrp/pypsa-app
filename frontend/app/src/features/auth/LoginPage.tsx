@@ -101,22 +101,14 @@ export default function LoginPage() {
             </Button>
           </Field>
         </FieldGroup>
-        <div className="text-center text-sm text-muted-foreground">
-          Don't have an account?{" "}
-          {registrationEnabled ? (
+        {registrationEnabled && (
+          <div className="text-center text-sm text-muted-foreground">
+            Don't have an account?{" "}
             <Link to="/register" className="text-foreground underline underline-offset-2">
               Sign up
             </Link>
-          ) : (
-            <button
-              type="button"
-              onClick={() => toast.error("Sign up is not available yet.")}
-              className="text-foreground underline underline-offset-2"
-            >
-              Sign up
-            </button>
-          )}
-        </div>
+          </div>
+        )}
       </form>
     </AuthLayout>
   )

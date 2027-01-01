@@ -1,13 +1,10 @@
 """The session cookie helpers, on a bare Response."""
 
-import uuid
-
 import pytest
 from fastapi import Response
 
 from pypsa_app.backend.api import cookies
 from pypsa_app.backend.settings import SESSION_COOKIE_NAME
-from tests.support.fakes.session_store import FakeSessionStore
 from tests.support.settings import settings_override
 
 
@@ -27,11 +24,10 @@ def test_cookies_are_secure_off_localhost(
     assert cookies.cookie_secure(base_url) is secure
 
 
-def test_attach_session_cookie(fake_session_store: FakeSessionStore) -> None:
-    res = cookies.attach_session_cookie(Response(), uuid.uuid4())
+def test_attach_session_cookie() -> None:
+    res = cookies.attach_session_cookie(Response(), "the-secret")
     header = res.headers["set-cookie"].lower()
-    (sid,) = fake_session_store._sessions
-    assert f"{SESSION_COOKIE_NAME}={sid}".lower() in header
+    assert f"{SESSION_COOKIE_NAME}=the-secret;" in header
     assert "httponly" in header
     assert "samesite=lax" in header
     assert "max-age" not in header
@@ -51,13 +47,12 @@ def _set_and_delete_headers() -> list[str]:
     return [
         res.headers["set-cookie"]
         for res in (
-            cookies.attach_session_cookie(Response(), uuid.uuid4()),
+            cookies.attach_session_cookie(Response(), "the-secret"),
             cookies.clear_session_cookie(Response()),
         )
     ]
 
 
-@pytest.mark.usefixtures("fake_session_store")
 def test_an_https_deployment_prefixes_the_session_cookie_with_host() -> None:
     """A browser takes a `__Host-` cookie, or its deletion, only Secure, on Path=/."""
     settings_override(app={"base_url": "https://app.example.com"})
@@ -74,7 +69,6 @@ def test_an_https_deployment_prefixes_the_session_cookie_with_host() -> None:
         assert not any(a.startswith("domain") for a in attributes)
 
 
-@pytest.mark.usefixtures("fake_session_store")
 def test_a_localhost_deployment_keeps_the_plain_cookie_name() -> None:
     settings_override(app={"base_url": "http://localhost:8000"})
 

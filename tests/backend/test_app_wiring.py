@@ -13,7 +13,6 @@ import subprocess
 import sys
 from contextlib import nullcontext
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -22,7 +21,6 @@ from sqlalchemy import select
 
 import pypsa_app.backend.settings as settings_module
 from pypsa_app.backend import boot, infrastructure, spa
-from pypsa_app.backend import cache as cache_module
 from pypsa_app.backend.api.no_store import NO_STORE
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.jobs import liveness, nudge
@@ -54,7 +52,7 @@ from tests.support.settings import (
     merged,
     settings_override,
 )
-from tests.support.users import add_user, authenticate_as
+from tests.support.users import GOOD_PASSWORD, add_user, authenticate_as
 from tests.support.waiting import wait_for
 from tests.support.worker import IdleWorker
 
@@ -406,15 +404,39 @@ def test_lifespan_marks_the_hub_dirs_before_any_sweep(engine_db) -> None:
         assert (store_dir() / HUB_OWNED_MARKER).exists()
 
 
+def test_the_server_app_starts_while_redis_does_not_answer(
+    engine_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sign-ins need no Redis, so a login works during its outage."""
+    monkeypatch.setattr(boot, "check_server_infrastructure", lambda _settings: None)
+    # The rate limiter is off because it refuses to boot without its storage.
+    settings_override(
+        mode="server",
+        infra={"redis_url": "redis://:pw@127.0.0.1:1/0", "ratelimit_enabled": False},
+    )
+    add_user(engine_db, username="alice", password=GOOD_PASSWORD)
+
+    app = create_app(
+        worker_factory=IdleWorker, serve_file_host=False, require_local_token=False
+    )
+    with TestClient(app, base_url="http://localhost:5173") as client:
+        login = client.post(
+            f"{API_V1_PREFIX}/auth/login",
+            json={"identifier": "alice", "password": GOOD_PASSWORD},
+        )
+        me = client.get(f"{API_V1_PREFIX}/auth/me")
+
+    assert login.status_code == 200
+    assert me.status_code == 200
+
+
 def test_lifespan_seeds_the_catalogue_from_an_env_connection(
     engine_db,
-    fake_session_store,
     fakellm_endpoint: FakeEndpoint,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """An env-only connection is ready after boot, no admin visit to the models page."""
     monkeypatch.setattr(boot, "check_server_infrastructure", lambda _settings: None)
-    cache_module.service.install(SimpleNamespace(ping=lambda: True, close=lambda: None))
     fakellm_endpoint.models = [{"id": "gpt-4o"}]
     settings_override(
         mode="server",
