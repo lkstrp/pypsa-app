@@ -134,6 +134,11 @@ go: networks, reports and runs they created in a shared project stay in place, n
 unattributed, since those tables carry no creator column for the delete to cascade
 from.
 
+An account that has used something refuses with 409 as well (`"User has usage history and
+cannot be deleted"`). Any usage counts, also usage priced at zero. An account that only
+holds credit (from sign-up, the monthly allowance or an admin) deletes cleanly, and its
+credit goes with it. See [budgets.md](budgets.md).
+
 ## Instance visibility
 
 `instance_visible` is a project's analogue of the old per-row public

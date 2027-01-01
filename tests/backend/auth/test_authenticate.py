@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.api.deps import get_current_user_optional, get_db
 from pypsa_app.backend.auth.authenticate import ensure_system_user, resolve_current_user
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.models import User, UserRole
+from pypsa_app.backend.models import LedgerEntry, User, UserRole
 from pypsa_app.backend.settings import SESSION_COOKIE_NAME
 from tests.support.sign_ins import sign_in
 from tests.support.users import GOOD_PASSWORD, add_user
@@ -40,6 +40,14 @@ class TestAuthOff:
         self, db: Session, secret: str | None
     ) -> None:
         assert resolve_current_user(db, secret).username == "system"
+
+    def test_a_new_system_user_gets_no_credit(self, db: Session) -> None:
+        db.delete(db.scalar(select(User).where(User.username == "system")))
+        db.commit()
+
+        ensure_system_user(db)
+
+        assert db.scalars(select(LedgerEntry)).all() == []
 
 
 class TestAuthOn:
