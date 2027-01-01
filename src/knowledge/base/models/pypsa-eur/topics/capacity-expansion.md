@@ -10,8 +10,9 @@ methods:
   role: sequential horizons with capacity carry-over — answers WHEN capacity gets
     built and what retires, not just the end state
 - id: multi-scenario
-  role: the guideline's scenario dimension — repeat the with/without pair across demand/CO2
-    variants with harmonised collection to show the case holds beyond one future
+  role: the guideline's scenario dimension — repeat the with/without pair for each
+    demand/CO2 variant, one run per case, compared in the app, to show the case holds
+    beyond one future
 - id: geothermal-geology
   role: enhanced geothermal as a firm low-carbon candidate in a sector run — per-region
     supply curves from the subsurface temperature model, off by default; read the

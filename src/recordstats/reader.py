@@ -22,6 +22,7 @@ from recordstats.errors import (
     RecordReadError,
 )
 from recordstats.limits import require_within_cell_budget
+from recordstats.record import read_error
 from recordstats.views import BOOKKEEPING_COLUMNS, NAME_COLUMN, _quoted
 
 if TYPE_CHECKING:
@@ -61,8 +62,7 @@ class RecordReader:
         try:
             return self._cursor.execute(sql, params or {}).fetchdf()
         except Exception as exc:
-            msg = "the record could not be queried"
-            raise RecordReadError(msg) from exc
+            raise read_error(exc, "the record could not be queried") from exc
 
     def close(self) -> None:
         """Close the cursor and release the record, once."""

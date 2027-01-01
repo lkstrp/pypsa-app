@@ -240,6 +240,14 @@ text and JSON forms of a run's log (`text/plain`, never rendered) stay on the ap
 The worker reads networks with PyPSA's netCDF importer only, because the HDF5 reader can run code
 stored in the file. `.h5` and `.xlsx` networks are not converted.
 
+Each conversion runs in a process of its own. The process gets a named list of environment
+variables, no password and no open connection. It still runs as the app's user without a sandbox.
+So it can reach the files of every project, the network and, on Linux, the environment of its
+parent through `/proc`. The list of variables is therefore no boundary against a file crafted to
+take over the parser. The app's own processes, which hold the passwords, still parse such files
+too: the check whether a file is a network opens its header before the conversion, and charts
+read NetCDF files of a project directly.
+
 CSV files in a project are data and download byte for byte, with no guard against spreadsheet
 formulas: whoever can choose a name in a project can also upload a CSV. The formula guard sits at
 the app's own chart export.

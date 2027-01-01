@@ -849,23 +849,23 @@ describe("the chat and group shortcuts on the workspace shell", () => {
     expect(hidden()).toBe(false)
   })
 
-  it("Mod+\\ on a single tab opens the Explorer view and leaves the stage alone", async () => {
+  it("Alt+G on a single tab opens the Explorer view and leaves the stage alone", async () => {
     await renderOpen()
-    fireEvent.keyDown(window, { key: "\\", ...mod })
+    fireEvent.keyDown(window, { key: "g", altKey: true })
     expect(useShellStore.getState().views.A).toBe("explorer")
     expect(groups()).toBe(1)
   })
 
-  it("Mod+\\ opens a new group outside text fields only, and not below md", async () => {
+  it("Alt+G opens a new group outside text fields only, and not below md", async () => {
     await renderOpen()
     act(() => openTabDoor(net("n2")))
-    fireEvent.keyDown(draftBox(), { key: "\\", ...mod })
+    fireEvent.keyDown(draftBox(), { key: "g", altKey: true })
     expect(groups()).toBe(1)
     await setMobile(true)
-    fireEvent.keyDown(window, { key: "\\", ...mod })
+    fireEvent.keyDown(window, { key: "g", altKey: true })
     expect(groups()).toBe(1)
     await setMobile(false)
-    fireEvent.keyDown(window, { key: "\\", ...mod })
+    fireEvent.keyDown(window, { key: "g", altKey: true })
     expect(groups()).toBe(2)
   })
 })

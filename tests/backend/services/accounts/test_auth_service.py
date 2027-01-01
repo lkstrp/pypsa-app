@@ -58,6 +58,8 @@ from tests.support.users import (
     add_project,
     add_user,
     editor_access,
+    lose_username_race,
+    signup_credits,
 )
 from tests.support.waiting import wait_for
 
@@ -272,10 +274,83 @@ def test_a_direct_pending_signup_writes_nothing_with_smtp_off(db: Session) -> No
     assert outbox(db) == ([], [])
 
 
+# --- signup credit ------------------------------------------------------------
+
+_CREDIT = {"enabled": True, "signup_credit": 10}
+
+
+def test_setup_gives_the_first_admin_the_signup_credit(db: Session) -> None:
+    settings_override(mode="server", billing=_CREDIT)
+
+    user = auth_service.setup(
+        db,
+        SetupRequest(username="root", email="root@example.com", password=GOOD_PASSWORD),
+    ).user
+
+    assert signup_credits(db) == [(user.id, 10_000_000)]
+
+
+@pytest.mark.parametrize("approval", [False, True], ids=["active", "pending"])
+def test_a_direct_signup_gives_the_credit_once(db: Session, *, approval: bool) -> None:
+    _direct(approval=approval, billing=_CREDIT)
+
+    user = _signup(db).user
+
+    assert user.status == (UserStatus.PENDING if approval else UserStatus.ACTIVE)
+    assert signup_credits(db) == [(user.id, 10_000_000)]
+
+
+@pytest.mark.parametrize("approval", [False, True], ids=["active", "pending"])
+def test_a_confirmed_signup_gives_the_credit_once(
+    db: Session, smtp: FakeSmtp, *, approval: bool
+) -> None:
+    _verifying(approval=approval, billing=_CREDIT)
+    _signup(db)
+    assert signup_credits(db) == []
+
+    user = auth_service.confirm_signup(db, smtp.deliver_token(), GOOD_PASSWORD).user
+
+    assert user.status == (UserStatus.PENDING if approval else UserStatus.ACTIVE)
+    assert signup_credits(db) == [(user.id, 10_000_000)]
+
+
+@pytest.mark.parametrize("raced", [False, True], ids=["taken", "taken-in-a-race"])
+def test_a_signup_with_a_taken_name_leaves_no_credit(
+    db: Session, *, raced: bool
+) -> None:
+    _direct(approval=False, billing=_CREDIT)
+    if raced:
+        lose_username_race(db, "newbie")
+    else:
+        add_user(db, username="newbie")
+
+    with pytest.raises(ConflictError) as exc_info:
+        _signup(db)
+
+    assert exc_info.value.detail == "Username or email is already taken"
+    assert signup_credits(db) == []
+
+
+def test_a_confirmed_signup_that_loses_its_name_in_a_race_leaves_no_credit(
+    db: Session, smtp: FakeSmtp
+) -> None:
+    _verifying(approval=False, billing=_CREDIT)
+    _signup(db)
+    token = smtp.deliver_token()
+    lose_username_race(db, "newbie")
+
+    with pytest.raises(auth_service.SignupConflictError):
+        auth_service.confirm_signup(db, token, GOOD_PASSWORD)
+
+    assert signup_credits(db) == []
+
+
 # --- register with email verification ----------------------------------------
 
 
-def _verifying(*, approval: bool = True) -> None:
+def _verifying(
+    *, approval: bool = True, billing: dict[str, object] | None = None
+) -> None:
     settings_override(
         mode="server",
         auth={
@@ -285,6 +360,7 @@ def _verifying(*, approval: bool = True) -> None:
             "smtp_host": "smtp.test",
         },
         app={"base_url": "http://app.test"},
+        billing=billing or {},
     )
 
 
@@ -322,7 +398,9 @@ def _no_raw_token_stored(db: Session, token: str) -> None:
                 assert token not in str(getattr(row, column.key))
 
 
-def _direct(*, approval: bool, smtp: bool = True) -> None:
+def _direct(
+    *, approval: bool, smtp: bool = True, billing: dict[str, object] | None = None
+) -> None:
     settings_override(
         mode="server",
         auth={
@@ -331,6 +409,7 @@ def _direct(*, approval: bool, smtp: bool = True) -> None:
             "registration_approval": approval,
             "smtp_host": "smtp.test" if smtp else None,
         },
+        billing=billing or {},
     )
 
 

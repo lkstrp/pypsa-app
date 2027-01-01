@@ -22,7 +22,7 @@ from pypsa_app.backend.workdir.record import (
 )
 from recordstats import StatisticsFrame, StatisticsQuery
 from tests.recordstats.fixtures import group_of
-from tests.recordstats.networks import timed_network
+from tests.recordstats.networks import solved, timed_network
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -140,4 +140,60 @@ def part_time_wind_record(path: Path) -> Path:
     )
     n.loads_t.p = pd.DataFrame({"demand": 100.0}, index=n.snapshots)
     write_network_record(n, path)
+    return path
+
+
+def stores_record(path: Path, **stores: float | list[float]) -> Path:
+    """A solved network in one country with stores per carrier, of the given MWh.
+
+    `float("inf")` is a store without a limit. Each store sits on a bus of its
+    own carrier.
+    """
+    n = pypsa.Network()
+    n.set_snapshots(pd.date_range("2030-01-01", periods=2, freq="h"))
+    n.add("Carrier", ["AC", "oil", *stores])
+    n.add("Bus", "grid", carrier="AC", country="DE")
+    n.add("Load", "demand", bus="grid", p_set=10)
+    n.add("Generator", "oil", bus="grid", carrier="oil", p_nom=20, marginal_cost=1)
+    for carrier, e_nom in stores.items():
+        n.add("Bus", carrier, carrier=carrier, country="DE")
+        for i, size in enumerate(e_nom if isinstance(e_nom, list) else [e_nom]):
+            name = f"{carrier} {i}" if i else carrier
+            n.add("Store", name, bus=carrier, carrier=carrier, e_nom=size)
+    write_network_record(solved(n), path)
+    return path
+
+
+def charger_record(path: Path) -> Path:
+    """A solved wind farm beside an electric car charger with an availability series.
+
+    The farm offers 140 MWh and curtails 96 MWh of it. The charger could move
+    3,600 MWh and leaves 3,596 MWh unused.
+    """
+    n = pypsa.Network()
+    n.set_snapshots(pd.date_range("2030-01-01", periods=4, freq="h"))
+    n.add("Carrier", ["AC", "wind", "EV battery", "BEV charger"])
+    n.add("Bus", "grid", carrier="AC")
+    n.add("Bus", "cars", carrier="EV battery")
+    n.add("Load", "demand", bus="grid", p_set=10)
+    n.add("Load", "driving", bus="cars", p_set=1)
+    n.add(
+        "Generator",
+        "wind",
+        bus="grid",
+        carrier="wind",
+        p_nom=100,
+        marginal_cost=1,
+        p_max_pu=[0.5, 0.2, 0.5, 0.2],
+    )
+    n.add(
+        "Link",
+        "charger",
+        bus0="grid",
+        bus1="cars",
+        carrier="BEV charger",
+        p_nom=1000,
+        p_max_pu=[1.0, 0.8, 1.0, 0.8],
+    )
+    write_network_record(solved(n), path)
     return path

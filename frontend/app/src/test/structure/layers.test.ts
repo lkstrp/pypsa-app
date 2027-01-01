@@ -109,8 +109,8 @@ interface DebtLine {
 const DEBT: DebtLine[] = [
   // The group's plus asks the shell's command palette to open scoped to that group.
   { from: "workspace/stage/Group", to: "shell/store", unit: "group-scoped palette" },
-  // Mod+\ on a lone tab opens the shell's Explorer view.
-  { from: "workspace/actions", to: "shell/store", unit: "Explorer on Mod+\\" },
+  // Alt+G on a lone tab opens the shell's Explorer view.
+  { from: "workspace/actions", to: "shell/store", unit: "Explorer on Alt+G" },
   // The window fit rule reads the shell's open views to decide what a narrow window closes.
   { from: "workspace/window-fit", to: "shell/store", unit: "window fit" },
 ]

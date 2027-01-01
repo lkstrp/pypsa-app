@@ -53,7 +53,7 @@ class LedgerEntry(Base):
 
     id: Mapped[RowId]
     created_at: Mapped[Created]
-    # RESTRICT keeps a user with ledger rows from being deleted.
+    # RESTRICT refuses to delete a user with usage, even usage booked mid-delete.
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"), index=True, nullable=False
     )

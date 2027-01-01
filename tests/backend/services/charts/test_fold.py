@@ -77,10 +77,10 @@ def test_rank_within_keeps_a_group_that_is_large_in_one_member() -> None:
     )
     # by the frame total, c (9) ranks below a (20) and b (18); by the largest
     # value inside any member it is 8 against 10 and 9, so it is still last
-    out, _ = fold_series(frame, "carrier", 2, rank_within="network")
+    out, _ = fold_series(frame, "carrier", 2, rank_within=["network"])
     assert set(out["carrier"]) == {"a", "b", "Other"}
     wide = frame.assign(value=[1.0, 1.0, 1.0, 1.0, 1.0, 50.0])
-    out, note = fold_series(wide, "carrier", 1, rank_within="network")
+    out, note = fold_series(wide, "carrier", 1, rank_within=["network"])
     assert set(out["carrier"]) == {"c", "Other"}
     assert note == "folded 2 carrier values into Other"
     assert out["carrier"].iloc[-1] == "Other"
@@ -94,7 +94,9 @@ def test_drop_rest_drops_instead_of_summing() -> None:
             "value": [10.0, 9.0, 1.0],
         }
     )
-    out, note = fold_series(frame, "carrier", 2, rank_within="network", drop_rest=True)
+    out, note = fold_series(
+        frame, "carrier", 2, rank_within=["network"], drop_rest=True
+    )
     assert list(out["carrier"]) == ["a", "b"]
     assert note is not None
     assert "dropped" in note

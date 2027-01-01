@@ -385,6 +385,28 @@ says which answered in `source`: `version` or `current`. A redirect reports it i
 A run's console log (`GET /runs/{id}/logs`) and `networks/export` stay on the api. Uploads under
 `workdir/files` are unchanged.
 
+## Network conversion
+
+The app converts each `.nc` network file into a record in a process of its own. The process keeps
+only a named list of environment variables, so PyPSA options set through `PYPSA_*` variables do
+not apply to a conversion.
+
+Each conversion has two limits:
+
+- Memory: `PYPSA_APP_NETWORKS_CONVERSION_MEMORY_MB`. Unset means 8192 MB or half of the
+  machine's memory, whichever is less. A container's own limit is not read, so set the value if
+  the app runs under one. Conversions that run at the same time each have this limit. On macOS
+  compressed memory is not counted, so a conversion can go somewhat above it.
+- Time: 30 minutes.
+
+The network list shows a `failed` entry with the reason. A file that is over a limit, that cannot
+be read or converted, or whose process ends unexpectedly fails at the first attempt. It is tried
+again only when the file changes, so raising the memory limit alone does not retry it. A failed
+upload is not kept: upload the file again.
+
+Other failures can pass on their own, for example a failed disk write or a conversion stopped by
+SIGTERM, SIGINT or SIGHUP. These are tried up to three times in all.
+
 ## App-owned state
 
 App-owned state lives in a git-excluded `.pypsa-app/` inside the workdir, holding `project.json`,

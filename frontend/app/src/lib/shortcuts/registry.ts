@@ -87,7 +87,7 @@ export const DEFS: Record<ShortcutId, ShortcutDef> = {
   "group.new": {
     label: "Open tab in a new group",
     group: "Tabs and groups",
-    binding: "Mod+\\",
+    binding: "Alt+G",
     contexts: OUTSIDE,
   },
   "tab.close": {

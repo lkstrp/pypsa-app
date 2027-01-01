@@ -13,6 +13,16 @@ from tests.support.knowledge import (
     fixture_knowledge,
 )
 
+# A method card whose execution has a `payload` step names a program the app does not
+# ship. A new one opens its `## What` with these two strings, the nearest runnable
+# analysis between them.
+DOES_NOT_RUN = "**Does not run in the app**; the nearest thing that does is "
+NOT_SHIPPED = (
+    "The scripts and the Snakemake rule file this card names are not shipped with "
+    "the app: tell the user so, and write no config, no bundle and no rule file for "
+    "this method."
+)
+
 
 def _copy(tmp_path: Path) -> Knowledge:
     shutil.copytree(FIXTURE_TREE, tmp_path / "tree")
@@ -39,6 +49,25 @@ def test_the_fixture_and_shipped_trees_have_no_citation_or_reference_errors(
 
     assert citation_errors(handle) == []
     assert reference_errors(handle) == []
+
+
+def test_a_shipped_method_without_its_program_opens_with_the_note() -> None:
+    registry = Registry.open(default_root())
+    payload_cards = {
+        f"{method.id}/{model.manifest.id}": " ".join(method.prose["What"].split())
+        for model in registry.models()
+        for method in registry.knowledge(model.manifest.id).methods()
+        if method.section
+        and any(step.get("kind") == "payload" for step in method.section.execution)
+    }
+    unmarked = [
+        card
+        for card, what in payload_cards.items()
+        if not (what.startswith(DOES_NOT_RUN) and NOT_SHIPPED in what)
+    ]
+
+    assert payload_cards
+    assert unmarked == []
 
 
 def test_a_cited_method_that_is_missing_names_the_topic(tmp_path: Path) -> None:

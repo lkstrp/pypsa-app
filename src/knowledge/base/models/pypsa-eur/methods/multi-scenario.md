@@ -122,7 +122,9 @@ success_metric:
 
 ## What
 
-Optimise N variants of one system that differ by declared parameters, then HARMONISE: one collection rule applies agent-chosen extraction functions (a hooks module, one function per quantity) to every listed network and concatenates them into shared long-format CSVs (results/zygon_collect/<quantity>.csv: a `network` label column, the hook's index columns, `value`). Collection input is an explicit path list, so it composes with networks other methods produce (e.g. myopic horizons). Eur variants ride the native run.scenarios mechanism; earth ships a declarative prepared-network modifier. NOTE (2026-09-11): the pypsa-app consultant fans a study's scenarios out as one run per scenario itself (one folded config each, never run.scenarios), so do not combine this method with the app's scenarios key; it is for a single-workflow fan-out with harmonised collection only.
+**Does not run in the app**; the nearest thing that does is one run per scenario, compared in the app. The scripts and the Snakemake rule file this card names are not shipped with the app: tell the user so, and write no config, no bundle and no rule file for this method. Only the collecting script is missing, so comparing scenarios works. Start each scenario as a run with its own `run.name`, never through `run.scenarios`: the app refuses a study config that runs several scenarios at once. What follows describes the method.
+
+Optimise N variants of one system that differ by declared parameters, then HARMONISE: one collection rule applies agent-chosen extraction functions (a hooks module, one function per quantity) to every listed network and concatenates them into shared long-format CSVs (results/zygon_collect/<quantity>.csv: a `network` label column, the hook's index columns, `value`). Collection input is an explicit path list, so it composes with networks other methods produce (e.g. myopic horizons). Eur variants ride the native run.scenarios mechanism; earth ships a declarative prepared-network modifier.
 
 ## Notes
 

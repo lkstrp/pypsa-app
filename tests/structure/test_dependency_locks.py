@@ -33,6 +33,7 @@ UV_DIRS = sorted(map(_folder, UV_LOCKS))
 # The type generator's lock is pinned by hand because it needs TypeScript 5.
 CODEGEN_DIR = "/frontend/app/codegen"
 PIXI_LOCK = "docker/guest/tools/pixi.lock"
+PIXI_MANIFEST = "docker/guest/tools/pixi.toml"
 # Older releases trust a root whose intermediate keys are compromised.
 MIN_CERTIFI = (2026, 10, 19)
 # They read `.h5` and `.xlsx`, and reading a stored HDF5 object runs its code.
@@ -62,6 +63,32 @@ def test_network_reader_package_is_neither_locked_nor_installed(package: str) ->
 
     assert package not in {p["name"] for p in tomllib.loads(text)["package"]}
     assert importlib.util.find_spec(package) is None
+
+
+@pytest.mark.parametrize("package", ["pypsa", "datarecord"])
+def test_sandbox_has_the_version_of_the_app(package: str) -> None:
+    def read(name: str) -> str:
+        return (REPO_ROOT / name).read_text(encoding="utf-8")
+
+    dependencies = tomllib.loads(read("pyproject.toml"))["project"]["dependencies"]
+    [pin] = [
+        d.removeprefix(f"{package}==")
+        for d in dependencies
+        if d.startswith(f"{package}==")
+    ]
+    app_lock = [
+        p["version"]
+        for p in tomllib.loads(read("uv.lock"))["package"]
+        if p["name"] == package
+    ]
+    sandbox = tomllib.loads(read(PIXI_MANIFEST))["pypi-dependencies"][package]
+    sandbox_lock = re.findall(
+        rf"^  name: {package}\n  version: (\S+)$", read(PIXI_LOCK), re.MULTILINE
+    )
+
+    assert app_lock == [pin]
+    assert sandbox["version"] == f"=={pin}"
+    assert set(sandbox_lock) == {pin}
 
 
 def _dependabot_entry(ecosystem: str) -> dict[str, Any]:

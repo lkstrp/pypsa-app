@@ -111,6 +111,8 @@ success_metric:
 
 ## What
 
+**Does not run in the app**; the nearest thing that does is a run by [[price-formation]], for the prices a storage unit faces. The scripts and the Snakemake rule file this card names are not shipped with the app: tell the user so, and write no config, no bundle and no rule file for this method. The table per storage unit is not made. For batteries and hydrogen built as a Store plus links, the price at the store's own bus is the value of the stored energy. Leave `solving.options.assign_all_duals` out of the config, also where another card sets it: it is not in the workflow's config schema, so the app's key check refuses it. Without it, the storage duals of pumped hydro and reservoirs are not written. What follows describes the method.
+
 Turn a solved network into the storage investor's table: for every battery, home battery, H2 store, PHS and hydro unit, the energy-arbitrage revenue at the prices it actually faces (store + charger/discharger links valued on the grid side; other stores at their own bus), annualised cost, the cost-recovery ratio (the LP zero-profit identity puts a freely built asset at ~1), energy delivered, full cycles, capture and charge price, spread, realised duration, utilisation and the marginal storage value from the energy-balance dual. One post-processing rule over any list of solved networks.
 
 ## Notes

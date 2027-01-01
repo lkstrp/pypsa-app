@@ -1,11 +1,18 @@
 """The stateless table rules, what is refused unread, and the title."""
 
+from pathlib import Path
+
 import pytest
 from pydantic import TypeAdapter
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.tables import TableDefinition
-from pypsa_app.backend.services.tables.render import check_table, table_title
+from pypsa_app.backend.services.tables.render import (
+    _statistics,
+    check_table,
+    table_title,
+)
+from tests.backend.services.charts.helpers import bound_over, stores_record
 
 _PARSE = TypeAdapter(TableDefinition).validate_python
 
@@ -44,3 +51,21 @@ def test_the_title_names_the_statistic_or_the_data(
     definition: dict, title: str
 ) -> None:
     assert table_title(_PARSE(definition)) == title
+
+
+def test_a_table_leaves_out_an_unlimited_store_and_says_so(tmp_path: Path) -> None:
+    record = stores_record(tmp_path / "a", co2=float("inf"), gas=500.0, H2=50.0)
+    definition = _PARSE(
+        {
+            "source": "statistics",
+            "networks": ["a"],
+            "query": {
+                "metric": "optimal_capacity",
+                "groupby": ["carrier"],
+                "storage": True,
+            },
+        }
+    )
+    table = _statistics(definition, bound_over("records", {"a": record}))
+    assert dict(table.rows) == {"gas": 500.0, "H2": 50.0}
+    assert table.notes == ["co2 has no limit and is left out"]

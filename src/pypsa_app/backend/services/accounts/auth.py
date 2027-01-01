@@ -47,6 +47,7 @@ from pypsa_app.backend.schemas.auth import (
     SetupRequest,
     VerifyResponse,
 )
+from pypsa_app.backend.services.accounts.creation import add_account
 from pypsa_app.backend.services.accounts.email_outbox import (
     address_mail_allowed,
     queue_admin_notice,
@@ -217,9 +218,8 @@ def setup(db: Session, body: SetupRequest) -> SignedIn:
         role=UserRole.ADMIN,
         status=UserStatus.ACTIVE,
     )
-    db.add(user)
     try:
-        db.flush()
+        add_account(db, user)
         secret = _sign_in_written_user(db, user)
         db.commit()
     except IntegrityError as e:
@@ -320,11 +320,10 @@ def _register_direct(db: Session, body: RegisterRequest) -> RegisterOutcome:
         password_hash=hash_password(body.password),
         status=status,
     )
-    db.add(user)
     try:
+        add_account(db, user)
         # Nothing to approve once the account is already active.
         if status == UserStatus.PENDING:
-            db.flush()
             queue_admin_notice(db, user.id)
         db.commit()
     except IntegrityError as e:
@@ -425,10 +424,9 @@ def confirm_signup(db: Session, token: str, password: str) -> Registration:
         password_hash=signup.password_hash,
         status=_new_user_status(),
     )
-    db.add(user)
     secret = None
     try:
-        db.flush()
+        add_account(db, user)
         _delete_signups(db, signup.email)
         if user.status == UserStatus.ACTIVE:
             secret = _sign_in_written_user(db, user)

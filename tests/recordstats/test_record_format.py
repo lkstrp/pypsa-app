@@ -26,11 +26,16 @@ import pypsa
 import pytest
 from datarecord.tools.pypsa import PyPSA
 
-from recordstats import pin, set_record_link_roots
+from recordstats import pin, set_record_link_roots, set_record_pin_dir
 from recordstats.cache import open_record
-from recordstats.errors import CorruptRecordError, RecordUnavailableError
+from recordstats.errors import (
+    CorruptRecordError,
+    RecordReadError,
+    RecordUnavailableError,
+)
 from recordstats.record import (
     close_datarecord,
+    corrupt,
     load_network,
     open_datarecord,
     port_columns,
@@ -505,6 +510,78 @@ def test_an_open_record_cannot_reach_the_network(tmp_path: Path) -> None:
             con.execute("SET autoload_known_extensions=true")
     finally:
         close_datarecord(record)
+
+
+def _setting(con: duckdb.DuckDBPyConnection, name: str) -> Any:
+    row = con.execute("SELECT current_setting($name)", {"name": name}).fetchone()
+    assert row is not None
+    return row[0]
+
+
+def test_an_open_record_is_limited_in_memory_and_threads(sited: Path) -> None:
+    chosen = _setting(duckdb.connect(), "threads")
+    record = open_datarecord(sited)
+    con = record.workspace.con
+    try:
+        # 3 GB, which DuckDB reports in binary units.
+        assert _setting(con, "memory_limit") == "2.7 GiB"
+        assert _setting(con, "threads") == min(8, chosen)
+        for statement in (
+            "SET memory_limit='100GB'",
+            "SET threads=64",
+            "SET temp_directory='elsewhere'",
+        ):
+            with pytest.raises(duckdb.Error, match="locked"):
+                con.execute(statement)
+    finally:
+        close_datarecord(record)
+
+
+def test_closing_a_record_removes_its_view_and_spill_directory(
+    sited: Path, tmp_path: Path
+) -> None:
+    # A quote in the path must not end the SQL literal.
+    set_record_pin_dir(lambda: tmp_path / "it's")
+    try:
+        record = open_datarecord(sited)
+    finally:
+        set_record_pin_dir(None)
+    spill = Path(_setting(record.workspace.con, "temp_directory"))
+    view = spill.with_suffix("")
+    assert spill.name == f"{view.name}.spill"
+    assert view.is_relative_to((tmp_path / "it's").resolve())
+    assert (view / "manifest.json").is_file()
+    spill.mkdir(exist_ok=True)
+    (spill / "block").touch()
+
+    close_datarecord(record)
+
+    assert not view.exists()
+    assert not spill.exists()
+
+
+def test_running_out_of_memory_is_not_a_malformed_record() -> None:
+    with (
+        pytest.raises(RecordReadError, match="more memory than the app gives") as info,
+        corrupt("its entities"),
+    ):
+        raise duckdb.OutOfMemoryException("could not allocate block")
+
+    assert not isinstance(info.value, CorruptRecordError)
+
+
+def test_running_out_of_memory_while_loading_is_not_a_malformed_record(
+    sited: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def build(*_args: object) -> None:
+        raise duckdb.OutOfMemoryException("could not allocate block")
+
+    monkeypatch.setattr(PyPSA, "build", build)
+
+    with pytest.raises(RecordReadError, match="more memory than the app gives") as info:
+        load_network(sited)
+
+    assert not isinstance(info.value, CorruptRecordError)
 
 
 def test_the_record_outlives_its_workspace_handle(sited: Path) -> None:

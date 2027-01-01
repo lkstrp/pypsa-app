@@ -23,7 +23,11 @@ from pypsa_app.backend.services.charts.sources.compare_measure import (
 )
 from pypsa_app.backend.workdir.record import write_network_record
 from recordstats import StatisticsQuery
-from tests.backend.services.charts.helpers import WIND_SUPPLY, part_time_wind_record
+from tests.backend.services.charts.helpers import (
+    WIND_SUPPLY,
+    part_time_wind_record,
+    stores_record,
+)
 from tests.recordstats.fixtures import group_of
 
 if TYPE_CHECKING:
@@ -199,3 +203,17 @@ def test_an_idle_carrier_counts_in_the_mean_capacity_factor(tmp_path: Path) -> N
     assert list(rows.groupby("snapshot")["value"].mean()) == [
         w / 200 for w in WIND_SUPPLY
     ]
+
+
+def test_an_unlimited_store_is_measured_apart(tmp_path: Path) -> None:
+    record = stores_record(tmp_path / "a", co2=float("inf"), gas=500.0, H2=50.0)
+    [member] = members_of([record], ["a"], None)
+    measured = measure(member, "optimal_capacity", storage=True)
+    assert dict(zip(measured.rows["carrier"], measured.rows["value"], strict=True)) == {
+        "gas": 500.0,
+        "H2": 50.0,
+    }
+    assert list(measured.unlimited["carrier"]) == ["co2"]
+    assert list(measured.unlimited.columns) == list(measured.rows.columns)
+    hydrogen = measure(member, "optimal_capacity", storage=True, sector=["Hydrogen"])
+    assert hydrogen.unlimited.empty

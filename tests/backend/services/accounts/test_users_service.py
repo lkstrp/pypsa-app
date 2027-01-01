@@ -10,7 +10,7 @@ tests/backend/api/routes/test_admin_authorization.py.
 import uuid
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, insert, select
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.auth.password import verify_password
@@ -29,6 +29,7 @@ from pypsa_app.backend.models import (
     User,
     UserRole,
     UserStatus,
+    Wallet,
 )
 from pypsa_app.backend.schemas.auth import UserCreate
 from pypsa_app.backend.schemas.common import FilteredListParams
@@ -47,6 +48,8 @@ from tests.support.users import (
     add_user,
     admin_user,
     editor_access,
+    lose_username_race,
+    signup_credits,
 )
 
 
@@ -145,6 +148,32 @@ def test_create_user_succeeds_as_an_active_member_with_zero_projects(
         )
     )
     assert owned is None
+
+
+def test_create_user_gives_the_signup_credit_once(db: Session) -> None:
+    settings_override(mode="server", billing={"enabled": True, "signup_credit": 10})
+
+    user = users_service.create_user(
+        db,
+        UserCreate(username="alice", password=GOOD_PASSWORD),
+        actor=admin_user(db),
+    )
+
+    assert signup_credits(db) == [(user.id, 10_000_000)]
+
+
+def test_create_user_losing_its_name_in_a_race_leaves_no_credit(db: Session) -> None:
+    settings_override(mode="server", billing={"enabled": True, "signup_credit": 10})
+    actor = admin_user(db)
+    lose_username_race(db, "alice")
+
+    with pytest.raises(ConflictError) as exc_info:
+        users_service.create_user(
+            db, UserCreate(username="alice", password=GOOD_PASSWORD), actor=actor
+        )
+
+    assert exc_info.value.detail == "Username or email already taken"
+    assert signup_credits(db) == []
 
 
 # --- update_role ------------------------------------------------------------
@@ -394,22 +423,99 @@ def test_delete_user_removes_row_and_reports_it(db: Session) -> None:
     assert db.get(User, user_id) is None
 
 
-def test_delete_user_with_ledger_rows_is_409_and_the_row_survives(
-    db: Session,
+_USED = "User has usage history and cannot be deleted"
+_CREDIT_KINDS = [LedgerKind.SIGNUP, LedgerKind.TOPUP, LedgerKind.GRANT]
+
+
+def _ledger(db: Session) -> list[tuple[LedgerKind, int]]:
+    rows = db.execute(select(LedgerEntry.kind, LedgerEntry.amount))
+    return sorted((kind, amount) for kind, amount in rows)
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [(LedgerKind.USAGE, -100)],
+        [(LedgerKind.SIGNUP, 100), (LedgerKind.USAGE, -100)],
+        [(LedgerKind.USAGE, 0)],
+        [(LedgerKind.PURCHASE, 100)],
+    ],
+    ids=["usage", "credit-and-usage", "usage-priced-at-zero", "purchase"],
+)
+def test_delete_user_with_more_than_credit_is_409_and_the_rows_survive(
+    db: Session, rows: list[tuple[LedgerKind, int]]
 ) -> None:
     admin = admin_user(db)
     user = add_alice(db)
-    entry = LedgerEntry(user_id=user.id, kind=LedgerKind.GRANT, amount=100)
-    db.add(entry)
+    user_id = user.id
+    db.add_all(LedgerEntry(user_id=user_id, kind=k, amount=a) for k, a in rows)
     db.commit()
-    entry_id, user_id = entry.id, user.id
 
     with pytest.raises(ConflictError) as exc_info:
         users_service.delete_user(db, user, actor=admin)
 
-    assert exc_info.value.detail == "User has usage history and cannot be deleted"
-    assert db.get(LedgerEntry, entry_id) is not None
+    assert exc_info.value.detail == _USED
+    db.expire_all()
+    assert _ledger(db) == rows
     assert db.get(User, user_id) is not None
+
+
+def test_delete_user_takes_unused_credit_and_the_wallet_along(db: Session) -> None:
+    admin = admin_user(db)
+    user, other = add_alice(db), add_user(db)
+    user_id = user.id
+    db.add(Wallet(user_id=user_id))
+    db.add_all(LedgerEntry(user_id=user_id, kind=k, amount=100) for k in _CREDIT_KINDS)
+    db.add(LedgerEntry(user_id=other.id, kind=LedgerKind.GRANT, amount=7))
+    db.commit()
+
+    users_service.delete_user(db, user, actor=admin)
+
+    db.expire_all()
+    assert db.get(User, user_id) is None
+    assert _ledger(db) == [(LedgerKind.GRANT, 7)]
+    assert db.scalars(select(Wallet)).all() == []
+
+
+def test_delete_user_is_409_when_usage_arrives_after_the_check(db: Session) -> None:
+    admin = admin_user(db)
+    user = add_alice(db)
+    user_id = user.id
+    db.add(LedgerEntry(user_id=user_id, kind=LedgerKind.SIGNUP, amount=100))
+    db.commit()
+
+    # The user row is deleted by the next flush, after every check has passed.
+    @event.listens_for(db, "before_flush", once=True)
+    def _use(session: Session, *_: object) -> None:
+        session.execute(
+            insert(LedgerEntry).values(
+                user_id=user_id, kind=LedgerKind.USAGE, amount=-1
+            )
+        )
+
+    with pytest.raises(ConflictError) as exc_info:
+        users_service.delete_user(db, user, actor=admin)
+
+    assert exc_info.value.detail == _USED
+    db.expire_all()
+    assert db.get(User, user_id) is not None
+    assert _ledger(db) == [(LedgerKind.SIGNUP, 100)]
+
+
+def test_signing_up_again_after_an_unused_account_gives_one_credit(
+    db: Session,
+) -> None:
+    settings_override(mode="server", billing={"enabled": True, "signup_credit": 10})
+    admin = admin_user(db)
+    body = UserCreate(
+        username="alice", password=GOOD_PASSWORD, email="alice@example.com"
+    )
+    first = users_service.create_user(db, body, actor=admin)
+    users_service.delete_user(db, first, actor=admin)
+
+    second = users_service.create_user(db, body, actor=admin)
+
+    assert signup_credits(db) == [(second.id, 10_000_000)]
 
 
 def test_delete_user_without_ledger_rows_nulls_their_runs_user_id(

@@ -42,6 +42,7 @@ from limits.aio.storage import memory as limits_memory
 from tests.support.fakes.fakellm import reset_gates
 from tests.support.feedback_sink import stub_sink  # noqa: F401
 from tests.support.guest_image import default_guest_image, is_path_like
+from tests.support.library_caches import drop_closed_loops, drop_compiled_statements
 from tests.support.shard import pytest_collection_modifyitems  # noqa: F401
 from tests.support.vm import guest_image, microvm_runtime  # noqa: F401
 
@@ -190,6 +191,15 @@ def _process_state() -> Iterator[None]:
     nudge.install(MemoryJobNudge())
     set_record_link_roots()
     set_record_pin_dir(None)
+
+
+@pytest.fixture(autouse=True)
+def _library_caches() -> Iterator[None]:
+    """Release each test's engine and event loops, which library caches keep alive."""
+    yield
+    drop_closed_loops()
+    if _app_loaded():
+        drop_compiled_statements()
 
 
 @pytest.fixture(autouse=True)

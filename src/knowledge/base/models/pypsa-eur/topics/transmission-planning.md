@@ -16,9 +16,9 @@ methods:
     one) against the fixed reference grid — B1 system-cost, B2 CO2 and B3 RES deltas
     monetise it, its own capex compared off-model'
 - id: multi-scenario
-  role: 'the TYNDP scenario dimension and the cap sweep: demand/CO2 variants or transmission_limit
-    values as run.scenarios overrides with harmonised collection of total cost and
-    built volume — the robustness the guideline asks for'
+  role: 'the TYNDP scenario dimension and the cap sweep: one run per demand/CO2 variant
+    or transmission_limit value, with total cost and built volume compared in the
+    app — the robustness the guideline asks for'
 defaults:
 - aspect: transmission-expansion
   is: 'electricity.transmission_limit: vopt — every line and DC link extendable from
@@ -30,8 +30,8 @@ defaults:
   is: transmission_projects.enable true with tyndp2020, nep and manual included at
     status confirmed-or-better and new_link_capacity zero — candidates are present
     and must be bought
-  note: a user corridor is a row in data/transmission_projects/manual (data edit); admitting
-    less mature projects is the status list (config).
+  note: a user corridor is a row in data/transmission_projects/manual (data edit);
+    admitting less mature projects is the status list (config).
 - aspect: n-1-margin
   is: lines.s_max_pu 0.7 — one scalar derating network-wide, the only security representation
 - aspect: single-pass-impedances

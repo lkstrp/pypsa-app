@@ -10,14 +10,15 @@ methods:
   role: 'which fleet sets the margin: the merit order IS the ingested fleet; date
     filters and anchoring decide the thermal-priced and zero-price hours'
 - id: multi-scenario
-  role: price statistics across futures — repeat the extraction over demand/CO2 variants
-    with harmonised collection
+  role: price statistics across futures — one run per demand/CO2 variant, compared
+    in the app
 - id: pathway-myopic
   role: 'the trajectory: how the duration curve reshapes horizon by horizon as the
     system decarbonises'
 - id: flow-based-market-coupling
-  role: spatial prices under the market design actually in force — zonal clearing
-    prices when the question is the market price, not the nodal shadow price
+  role: explains the zonal clearing prices of the market design actually in force
+    and does not run in the app; the runnable approximation of a market price is a
+    national run ([[market-resolution]])
 defaults:
 - aspect: nodal-lmp-duals
   is: LMPs and congestion rent fall out of any solved network's duals — bus marginal

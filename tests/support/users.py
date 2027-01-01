@@ -5,12 +5,14 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import event, insert, select
 
 from pypsa_app.backend.api.deps import get_current_user_optional
 from pypsa_app.backend.auth.password import hash_password
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import (
+    LedgerEntry,
+    LedgerKind,
     Project,
     ProjectMember,
     ProjectRole,
@@ -54,6 +56,28 @@ def add_user(
     db.commit()
     db.refresh(user)
     return user
+
+
+def signup_credits(db: Session) -> list[tuple[uuid.UUID, int]]:
+    """The user id and amount of every ``SIGNUP`` ledger entry."""
+    rows = db.execute(
+        select(LedgerEntry.user_id, LedgerEntry.amount).where(
+            LedgerEntry.kind == LedgerKind.SIGNUP
+        )
+    )
+    return [(user_id, amount) for user_id, amount in rows]
+
+
+def lose_username_race(db: Session, username: str) -> None:
+    """Take ``username`` right before the session's next flush writes its rows."""
+
+    @event.listens_for(db, "before_flush", once=True)
+    def _take(session: Session, *_: object) -> None:
+        session.execute(
+            insert(User).values(
+                username=username, role=UserRole.MEMBER, status=UserStatus.ACTIVE
+            )
+        )
 
 
 def add_admin(db: Session, name: str = "admin") -> User:
