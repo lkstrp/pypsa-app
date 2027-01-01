@@ -175,6 +175,7 @@ def test_send_with_smtp_off_raises_not_configured(
 
 
 VERIFY_LINK = "http://app.test/verify?token=abc123&next=home"
+RESET_LINK = "http://app.test/reset-password#token=abc123"
 
 
 def test_render_verification_asks_for_the_sign_up_password(smtp_config: None) -> None:
@@ -217,6 +218,13 @@ def test_render_verification_asks_for_the_sign_up_password(smtp_config: None) ->
             "Sign in",
             "http://app.test/login",
             id="signup-attempt",
+        ),
+        pytest.param(
+            lambda: email_module.render_password_reset(RESET_LINK),
+            "Choose a new password",
+            "Choose a new password",
+            RESET_LINK,
+            id="password-reset",
         ),
     ],
 )

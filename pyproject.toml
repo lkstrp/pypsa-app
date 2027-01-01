@@ -82,6 +82,8 @@ dependencies = [
     # Pinned exactly: the `kvm` CI job gates every bump of this pin.
     "microsandbox==0.8.7",
     "tldextract>=5.3,<6",
+    # Reads a child's resident memory alike on Linux and macOS.
+    "psutil>=7.2,<8",
 ]
 
 [project.optional-dependencies]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Final
 
@@ -24,6 +25,7 @@ from pypsa_app.backend.services.charts.encoding import (
     check_facet_column,
     fold_series,
     table_data,
+    unlimited_notes,
 )
 from pypsa_app.backend.services.charts.limits import (
     MAX_PANELS,
@@ -56,6 +58,9 @@ __all__ = ["SOURCE", "CompareSource", "waterfall_crosses_zero"]
 
 NETWORK: Final = "network"
 CHANGE: Final = "change"
+# the member a row is compared for, as the reference has rows of its own for each
+_PAIR: Final = "_pair"
+_TOTAL: Final = "_total"
 PERCENT: Final = "%"
 CROSSES_ZERO: Final = "the bridge would cross zero; drawn as stacked change"
 CHANGE_MODES: Final = ("change", "percent_change")
@@ -154,11 +159,53 @@ def _unit(members: Sequence[Member], measured: Sequence[Measured]) -> str | None
     return next(iter(units.values()), None)
 
 
-def _notes(measured: Sequence[Measured]) -> list[str]:
-    """Return what each member says of itself, then the engine's notes once."""
+def _notes(members: Sequence[Member], measured: Sequence[Measured]) -> list[str]:
+    """Return the members' own notes, the unlimited carriers, then the engine's."""
     own = (n for x in measured for n in x.notes)
     engine = (n for x in measured for n in x.engine_notes)
-    return list(dict.fromkeys([*own, *engine]))
+    unlimited = unlimited_notes(
+        {m.id: x.unlimited_carriers for m, x in zip(members, measured, strict=True)}
+    )
+    return list(dict.fromkeys([*own, *unlimited, *engine]))
+
+
+def _without_unlimited(
+    measured: Sequence[Measured], pair: Sequence[Measured]
+) -> list[Measured]:
+    """Return `measured` without the carriers unlimited in either member of `pair`.
+
+    Their finite value in the other member would otherwise read as a change from 0.
+    What the pair still has is then compared in full, so a member without rows is
+    0 there. A pair left with nothing keeps its `unlimited` rows and gets no zero.
+    """
+    keys = ["carrier", "bus_carrier"]
+    left_out = pd.concat([x.unlimited for x in pair], ignore_index=True)
+    pairs = pd.MultiIndex.from_frame(left_out[keys])
+    if pairs.empty:
+        return list(measured)
+
+    def limited(rows: pd.DataFrame) -> pd.DataFrame:
+        if rows.empty:
+            return rows
+        kept = ~pd.MultiIndex.from_frame(rows[keys]).isin(pairs)
+        return rows[kept].reset_index(drop=True)
+
+    comparable = any(not limited(x.rows).empty for x in pair)
+
+    def unlimited(x: Measured) -> pd.DataFrame:
+        if comparable:
+            return x.unlimited.iloc[:0]
+        return left_out if len(limited(x.rows)) < len(x.rows) else x.unlimited
+
+    return [
+        dataclasses.replace(
+            x,
+            rows=limited(x.rows),
+            zero_rows=limited(x.zero_rows),
+            unlimited=unlimited(x),
+        )
+        for x in measured
+    ]
 
 
 # Stacked, delta and dots.
@@ -170,10 +217,16 @@ def _grouped(
     query = definition.query
     measured = [measure_query(m, query) for m in members]
     unit = _unit(members, measured)
-    notes = _notes(measured)
     group = None if query.by == "none" else query.by
     facet = definition.facet
-    frame = _long(members, measured, group, facet, query.metric)
+    changes = definition.form == "delta" or query.relative in CHANGE_MODES
+    if not changes and "carrier" not in (group, facet):
+        measured = [x.with_limited_assets() for x in measured]
+    notes = _notes(members, measured)
+    if changes:
+        frame = _pairs(members, measured, group, facet, query.metric, reference)
+    else:
+        frame = _long(members, measured, group, facet, query.metric)
     fold = definition.fold
     too_many = group is not None and frame[group].nunique() > MAX_SERIES
     if (
@@ -189,7 +242,7 @@ def _grouped(
             frame,
             group,
             fold,
-            rank_within=NETWORK,
+            rank_within=[_PAIR, NETWORK] if changes else [NETWORK],
             drop_rest=definition.form == "dots" or not METRICS[query.metric].additive,
         )
         notes.extend([folded] if folded else [])
@@ -197,7 +250,7 @@ def _grouped(
     ids = [m.id for m in members]
     if form == "stacked":
         frame, unit = _stacked(frame, query.relative, unit, notes)
-    elif form == "delta" or query.relative in CHANGE_MODES:
+    elif changes:
         frame = _changes(frame, group, facet, reference, query.relative)
         if (
             form == "delta"
@@ -227,6 +280,27 @@ def _grouped(
         notes=notes,
         carriers=carrier_styles([m.record for m in members], used),
     )
+
+
+def _pairs(
+    members: Sequence[Member],
+    measured: Sequence[Measured],
+    group: str | None,
+    facet: str | None,
+    metric: Metric,
+    reference: str,
+) -> pd.DataFrame:
+    """Return the rows of `_long` for the reference and each other member, by pair."""
+    by_id = dict(zip((m.id for m in members), measured, strict=True))
+    parts = []
+    for member, x in by_id.items():
+        if member == reference:
+            continue
+        limited = _without_unlimited(measured, [by_id[reference], x])
+        frame = _long(members, limited, group, facet, metric)
+        kept = frame[frame[NETWORK].isin([reference, member])]
+        parts.append(kept.assign(**{_PAIR: member}))
+    return pd.concat(parts, ignore_index=True)
 
 
 def _long(
@@ -282,7 +356,8 @@ def _with_zero_members(
     """Add a zero in every group for each member that measured no rows.
 
     The groups are those the other members draw. When every member is zero they
-    are the groups of the members' own zero rows.
+    are the groups of the members' own zero rows. A group that holds one of the
+    member's unlimited carriers gets no zero, as its value is not 0.
     """
     zero = [
         (m, x)
@@ -300,12 +375,23 @@ def _with_zero_members(
         template = own
     cells = template[groups].drop_duplicates() if groups else pd.DataFrame(index=[0])
     parts = [] if frame.empty else [frame]
-    for member, _ in zero:
-        zeros = cells.assign(**{NETWORK: member.id, VALUE: 0.0})
+    for member, x in zero:
+        zeros = _limited_cells(cells, x).assign(**{NETWORK: member.id, VALUE: 0.0})
         if facet == "horizon":
             zeros = zeros.assign(horizon=str(member.horizon))
         parts.append(zeros[frame.columns].drop_duplicates())
     return pd.concat(parts, ignore_index=True)
+
+
+def _limited_cells(cells: pd.DataFrame, x: Measured) -> pd.DataFrame:
+    """Return the groups in `cells` that hold none of `x`'s unlimited carriers."""
+    if x.unlimited.empty:
+        return cells
+    on = [c for c in cells.columns if c in x.unlimited.columns]
+    if not on:
+        return cells.iloc[:0]
+    left_out = pd.MultiIndex.from_frame(x.unlimited[on])
+    return cells[~pd.MultiIndex.from_frame(cells[on]).isin(left_out)]
 
 
 def _stacked(
@@ -330,24 +416,24 @@ def _changes(
     reference: str,
     relative: str,
 ) -> pd.DataFrame:
-    """Each other member's rows with `change` against the reference's."""
+    """Each other member's rows with `change` against the reference's in its pair."""
     rest = [c for c in (group, facet) if c is not None]
     marker = "_all"
     framed = frame if rest else frame.assign(**{marker: ""})
     index = rest or [marker]
-    base = framed[framed[NETWORK] == reference].set_index(index)[VALUE]
-    total = float(base.sum())
     out = []
-    for member in dict.fromkeys(framed[NETWORK]):
-        if member == reference:
+    for member, pair in framed.groupby(_PAIR, sort=False):
+        mine = pair[pair[NETWORK] == member].set_index(index)[VALUE]
+        if mine.empty:
             continue
-        mine = framed[framed[NETWORK] == member].set_index(index)[VALUE]
+        base = pair[pair[NETWORK] == reference].set_index(index)[VALUE]
         keys = mine.index.union(base.index, sort=False)
         change = mine.reindex(keys, fill_value=0.0) - base.reindex(keys, fill_value=0.0)
         part = pd.DataFrame(
             {
                 VALUE: mine.reindex(keys, fill_value=0.0),
                 CHANGE: change,
+                _TOTAL: float(base.sum()),
             }
         ).reset_index()
         part.insert(0, NETWORK, member)
@@ -358,7 +444,8 @@ def _changes(
     noise = _NOISE * max(1.0, float(data[VALUE].abs().max()))
     data[CHANGE] = data[CHANGE].mask(data[CHANGE].abs() < noise, 0.0)
     if relative == "percent_change":
-        data[CHANGE] = data[CHANGE] / abs(total) * 100 if total != 0 else float("nan")
+        total = data[_TOTAL].abs()
+        data[CHANGE] = data[CHANGE] / total.where(total != 0) * 100
     if not rest:
         data = data.drop(columns=marker)
     return data[[NETWORK, *rest, VALUE, CHANGE]]
@@ -482,7 +569,8 @@ def _lines(definition: CompareChart, members: Sequence[Member]) -> ChartPayload:
     parts = []
     for member, x in zip(members, measured, strict=True):
         rows = x.rows
-        if additive and _measured_zero(member, x, query.metric):
+        unlimited = not x.unlimited.empty
+        if additive and not unlimited and _measured_zero(member, x, query.metric):
             rows = zero_series(member, query.window, time)
         if rows.empty:
             continue
@@ -496,7 +584,9 @@ def _lines(definition: CompareChart, members: Sequence[Member]) -> ChartPayload:
         frame = pd.DataFrame({c: [] for c in columns})
     require_within_row_limit(len(frame))
     enc = Encoding(x=time, series=NETWORK, time=not monthly)
-    return ChartPayload(data=table_data(frame, enc), unit=unit, notes=_notes(measured))
+    return ChartPayload(
+        data=table_data(frame, enc), unit=unit, notes=_notes(members, measured)
+    )
 
 
 SOURCE = CompareSource()

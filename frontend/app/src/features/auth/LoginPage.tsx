@@ -2,18 +2,20 @@ import { useState, type FormEvent } from "react"
 import { Link, Navigate, useSearchParams } from "react-router"
 import { Eye, EyeOff } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { IconButton } from "@/components/icon-button"
 import { useSubmit } from "@/components/use-submit"
 import { AuthLayout } from "./AuthLayout"
-import { useLogin, toast } from "@/lib/api/queries"
+import { useLogin } from "@/lib/api/queries"
 import { useDocumentTitle } from "@/lib/document-title"
 import { useAuth } from "@/lib/stores/auth"
 import { safeNext } from "./next"
 
 export default function LoginPage() {
-  const { mode, setupRequired, registrationEnabled } = useAuth()
+  const { mode, setupRequired, registrationEnabled, version } = useAuth()
+  // Undefined until the server answers, which hides both ways to a new password.
+  const resetByMail = version?.auth.password_reset_by_mail
   const [searchParams] = useSearchParams()
   const next = safeNext(searchParams.get("next"))
   const [identifier, setIdentifier] = useState("")
@@ -58,13 +60,14 @@ export default function LoginPage() {
           <Field>
             <div className="flex items-center">
               <FieldLabel htmlFor="password">Password</FieldLabel>
-              <button
-                type="button"
-                onClick={() => toast.error("Password recovery is not available yet.")}
-                className="ml-auto text-xs text-muted-foreground underline underline-offset-2"
-              >
-                Forgot your password?
-              </button>
+              {resetByMail && (
+                <Link
+                  to="/forgot-password"
+                  className="ml-auto text-xs text-muted-foreground underline underline-offset-2"
+                >
+                  Forgot your password?
+                </Link>
+              )}
             </div>
             <div className="relative">
               <Input
@@ -88,6 +91,9 @@ export default function LoginPage() {
                 {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
               </IconButton>
             </div>
+            {resetByMail === false && (
+              <FieldDescription>Ask your administrator for a new password.</FieldDescription>
+            )}
           </Field>
           {error && <FieldError className="-mt-1 text-xs">{error}</FieldError>}
           <Field>

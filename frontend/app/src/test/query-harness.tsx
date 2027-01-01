@@ -144,6 +144,7 @@ export const VERSION: components["schemas"]["VersionResponse"] = {
     registration_enabled: false,
     registration_approval: false,
     registration_verify_email: false,
+    password_reset_by_mail: false,
     setup_required: false,
   },
   sharing: {

@@ -95,6 +95,14 @@ class PinnedView:
     # Where the files of a link root on another filesystem are pinned, by link root.
     spares: dict[Path, Path] = field(default_factory=dict)
 
+    @property
+    def spill(self) -> Path:
+        """Where DuckDB spills while reading the view.
+
+        It is next to the view, as datarecord lists the view's directory.
+        """
+        return self.path.with_name(f"{self.path.name}.spill")
+
     def spare(self, root: Path) -> Path:
         """Return the view's own directory on the filesystem of the link root `root`."""
         if root not in self.spares:
@@ -103,8 +111,8 @@ class PinnedView:
         return self.spares[root]
 
     def remove(self) -> None:
-        """Remove the view, and what it pinned on other filesystems."""
-        for path in (self.path, *self.spares.values()):
+        """Remove the view, its spill and what it pinned on other filesystems."""
+        for path in (self.path, self.spill, *self.spares.values()):
             shutil.rmtree(path, ignore_errors=True)
 
 

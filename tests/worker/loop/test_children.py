@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import itertools
 import os
 import subprocess
 import sys
@@ -780,26 +779,31 @@ async def test_a_second_worker_adopts_a_stopped_workers_run_within_a_claim_inter
         assert run.status_reason is None
 
 
-async def test_the_tick_runs_at_its_own_interval(
-    engine_db, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ticks: list[float] = []
-
+async def test_the_tick_runs_at_its_own_interval(engine_db) -> None:
+    ticks: list[None] = []
+    clock = FakeClock()
     spawner = FakeSpawner()
     worker = _worker(
         spawner,
-        tick_interval=0.2,
-        phases=_reap_only(lambda: ticks.append(time.monotonic())),
+        tick_interval=10.0,
+        timing=replace(TIMING, monotonic=clock.monotonic),
+        phases=_reap_only(lambda: ticks.append(None)),
     )
-    started = time.monotonic()
 
     async with _running(worker):
-        await async_wait_for(
-            lambda: len(ticks) >= 3 or None,
-            timeout=5,
-            interval=0.02,
-            message="three ticks",
-        )
+        await _parked(worker)
+        # The first tick waits out its interval too.
+        for done in range(3):
+            clock.advance(9.0)
+            await _passes(worker)
+            assert len(ticks) == done
+            clock.advance(1.0)
+            await async_wait_for(
+                lambda done=done: len(ticks) == done + 1 or None,
+                timeout=5.0,
+                interval=0.01,
+                message=f"tick {done + 1}",
+            )
         _enqueue("run")
         await async_wait_for(
             lambda: len(spawner.children) == 1 or None,
@@ -807,10 +811,6 @@ async def test_the_tick_runs_at_its_own_interval(
             interval=0.02,
             message="claims continue",
         )
-
-    # The first tick waits out its interval too.
-    gaps = [b - a for a, b in itertools.pairwise([started, *ticks])]
-    assert all(gap >= 0.15 for gap in gaps)
 
 
 async def test_a_raising_reap_fails_the_tick_but_the_worker_keeps_ticking(

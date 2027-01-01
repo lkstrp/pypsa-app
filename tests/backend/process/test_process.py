@@ -6,13 +6,21 @@ Nothing here is faked — a passing suite is a passing subprocess policy.
 from __future__ import annotations
 
 import os
+import signal
+import sys
 import time
 from typing import TYPE_CHECKING
 
 import pytest
 
 from pypsa_app.backend.errors import UnavailableError, UnprocessableError
-from pypsa_app.backend.process.command import run_command, run_git
+from pypsa_app.backend.process.command import (
+    WatchedResult,
+    physical_memory,
+    run_command,
+    run_git,
+    run_watched,
+)
 from tests.support.git import git
 from tests.support.procs import wait_dead
 
@@ -108,6 +116,163 @@ def test_env_overrides_are_layered_over_the_inherited_environment(
     )
 
     assert result.stdout == "from-parent from-override\n"
+
+
+# --- run_watched -------------------------------------------------------
+
+
+def watched(
+    code: str,
+    cwd: Path,
+    *,
+    timeout: float = 30,
+    memory_limit: int = 2**32,
+    stdin: bytes = b"",
+) -> WatchedResult:
+    return run_watched(
+        [sys.executable, "-c", code],
+        cwd=cwd,
+        timeout=timeout,
+        memory_limit=memory_limit,
+        inherit={"PATH", "PYPSA_APP_TEST_KEPT"},
+        stdin=stdin,
+    )
+
+
+def test_run_watched_returns_exit_code_and_stderr(tmp_path: Path) -> None:
+    result = watched("import sys; sys.stderr.write('boom'); sys.exit(3)", tmp_path)
+
+    assert (result.returncode, result.stderr, result.stopped) == (3, "boom", None)
+
+
+def test_run_watched_keeps_only_the_end_of_stderr(tmp_path: Path) -> None:
+    code = "import sys; sys.stderr.write('a' * 10000 + 'b' * 8192)"
+
+    assert watched(code, tmp_path).stderr == "b" * 8192
+
+
+def test_run_watched_passes_only_inherited_variables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PYPSA_APP_TEST_KEPT", "kept")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://secret")
+    code = (
+        "import os, sys; sys.stderr.write("
+        "f\"{os.getenv('PYPSA_APP_TEST_KEPT')} {os.getenv('DATABASE_URL')}\")"
+    )
+
+    assert watched(code, tmp_path).stderr == "kept None"
+
+
+def test_run_watched_raises_unavailable_for_a_missing_command(tmp_path: Path) -> None:
+    with pytest.raises(UnavailableError) as excinfo:
+        run_watched(
+            [str(tmp_path / "pypsa-app-no-such-command")],
+            cwd=tmp_path,
+            timeout=5,
+            memory_limit=2**32,
+            inherit=(),
+            stdin=b"",
+        )
+    # The detail reaches clients, which see no path.
+    assert excinfo.value.detail == "the program could not be started"
+
+
+def test_run_watched_stops_a_child_above_the_memory_limit(tmp_path: Path) -> None:
+    # Written bytes, not zeroed pages, so that they are resident.
+    code = "import time; data = b'x' * (300 << 20); time.sleep(30)"
+
+    result = watched(code, tmp_path, memory_limit=150 << 20)
+
+    assert result.stopped == "memory"
+    assert result.returncode == -signal.SIGKILL
+    assert result.peak_rss > 150 << 20
+
+
+def test_run_watched_stops_a_child_past_the_timeout(tmp_path: Path) -> None:
+    result = watched("import time; time.sleep(30)", tmp_path, timeout=0.5)
+
+    assert result.stopped == "timeout"
+    assert result.returncode == -signal.SIGKILL
+
+
+def test_run_watched_starts_the_child_in_its_own_session(tmp_path: Path) -> None:
+    code = "import os, sys; sys.exit(os.getsid(0) != os.getpid())"
+
+    assert watched(code, tmp_path).returncode == 0
+
+
+def test_run_watched_keeps_stdin_open_while_the_child_runs(tmp_path: Path) -> None:
+    code = (
+        "import select, sys; data = sys.stdin.buffer.raw.read(5); "
+        "ended = bool(select.select([sys.stdin], [], [], 0.5)[0]); "
+        "sys.stderr.write(f'{data!r} {ended}')"
+    )
+
+    assert watched(code, tmp_path, stdin=b"input").stderr == "b'input' False"
+
+
+def test_run_watched_delivers_input_larger_than_a_pipe(tmp_path: Path) -> None:
+    code = "import sys; sys.stderr.write(str(len(sys.stdin.buffer.read(1 << 20))))"
+
+    assert watched(code, tmp_path, stdin=b"x" * (1 << 20)).stderr == str(1 << 20)
+
+
+def test_run_watched_times_out_a_child_that_never_reads(tmp_path: Path) -> None:
+    result = watched(
+        "import time; time.sleep(30)", tmp_path, timeout=0.5, stdin=b"x" * (1 << 20)
+    )
+
+    assert result.stopped == "timeout"
+
+
+def test_run_watched_ignores_a_child_that_ends_without_reading(tmp_path: Path) -> None:
+    result = watched(
+        "import os, time; os.close(0); time.sleep(0.5)",
+        tmp_path,
+        stdin=b"x" * (1 << 20),
+    )
+
+    assert result.returncode == 0
+
+
+def test_run_watched_does_not_block_on_much_output(tmp_path: Path) -> None:
+    code = "import sys; [s.write('x' * (2 << 20)) for s in (sys.stdout, sys.stderr)]"
+
+    result = watched(code, tmp_path)
+
+    assert (result.returncode, result.stopped) == (0, None)
+
+
+class _Interrupted(BaseException):
+    pass
+
+
+def test_run_watched_leaves_no_child_when_the_parent_is_interrupted(
+    tmp_path: Path,
+) -> None:
+    def interrupt(*_: object) -> None:
+        raise _Interrupted
+
+    pidfile = tmp_path / "pid"
+    code = (
+        "import os, signal, time; open('pid', 'w').write(str(os.getpid())); "
+        "time.sleep(0.2); os.kill(os.getppid(), signal.SIGUSR1); time.sleep(30)"
+    )
+    previous = signal.signal(signal.SIGUSR1, interrupt)
+    try:
+        with pytest.raises(_Interrupted):
+            watched(code, tmp_path)
+    finally:
+        signal.signal(signal.SIGUSR1, previous)
+
+    wait_dead(int(pidfile.read_text()), timeout=2)
+
+
+def test_physical_memory_is_the_memory_of_the_machine() -> None:
+    pages = os.sysconf("SC_PHYS_PAGES")
+
+    assert physical_memory() == pages * os.sysconf("SC_PAGE_SIZE")
 
 
 # --- run_git -------------------------------------------------------------

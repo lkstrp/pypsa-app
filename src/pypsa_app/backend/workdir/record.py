@@ -11,12 +11,11 @@ import contextlib
 import json
 import logging
 import re
-import shutil
-import threading
-import uuid
+import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
+import duckdb
 import h5py
 import netCDF4
 import pandas as pd
@@ -30,7 +29,6 @@ from pypsa_app.backend.errors import UnavailableError, UnprocessableError
 from pypsa_app.backend.utils.hdf5 import HDF5_LOCK, require_self_contained
 from pypsa_app.backend.utils.text import cut
 from pypsa_app.backend.workdir.verified import private_copy
-from runner.contentstore import stream_digest
 
 logger = logging.getLogger(__name__)
 
@@ -48,12 +46,11 @@ RECORD_SUFFIX = ".record"
 MANIFEST_FILE = "manifest.json"
 _STAMP_KEY = "pypsa_app"
 
-# Publishing swaps directories by rename, and two conversions of one source can
-# overlap in a single process (the local-mode task queue is a thread pool).
-_publish_lock = threading.Lock()
+TRANSIENT_DETAIL = "the record could not be written"
 
-
-_TRANSIENT_DETAIL = "the record could not be written"
+# Limits of the DuckDB connection that writes a record.
+WRITE_MEMORY = "1GB"
+WRITE_THREADS = 2
 
 
 def source_refusal(name: str) -> str:
@@ -159,33 +156,61 @@ def _conform_custom_columns(n: pypsa.Network) -> None:
             c.static = c.static.rename(columns=renames)
 
 
+def limited_workspace(spill: Path) -> Workspace:
+    """Return a `Workspace` with limited memory and threads, spilling into `spill`."""
+    ws = Workspace()
+    quoted = str(spill).replace("'", "''")
+    ws.con.execute(f"SET memory_limit='{WRITE_MEMORY}'")
+    ws.con.execute(f"SET threads={WRITE_THREADS}")
+    ws.con.execute(f"SET temp_directory='{quoted}'")
+    return ws
+
+
 def write_network_record(
-    n: pypsa.Network, dest: Path, *, stamp: ConversionStamp | None = None
+    n: pypsa.Network,
+    dest: Path,
+    *,
+    stamp: ConversionStamp | None = None,
+    spill: Path | None = None,
 ) -> None:
     """Persist `n` as a standalone record directory at `dest`, carrying `stamp`.
+
+    What does not fit in memory goes to `spill`, by default a temporary directory
+    removed afterwards.
 
     Raises `FileExistsError` if `dest` exists, `UnprocessableError` if refused.
     """
     _require_timestamp_snapshots(n)
     _conform_custom_columns(n)
-    ws = Workspace()
     try:
-        record = PyPSA.to_datarecord(n, ws.con)
-        meta: dict[str, Any] | None = (
-            {_STAMP_KEY: stamp.model_dump()} if stamp else None
-        )
-        ws.write(record, uri=str(dest), meta=meta)
+        with (
+            (
+                contextlib.nullcontext(spill)
+                if spill
+                else tempfile.TemporaryDirectory()
+            ) as spill_dir,
+            contextlib.closing(limited_workspace(Path(spill_dir))) as ws,
+        ):
+            record = PyPSA.to_datarecord(n, ws.con)
+            meta: dict[str, Any] | None = (
+                {_STAMP_KEY: stamp.model_dump()} if stamp else None
+            )
+            ws.write(record, uri=str(dest), meta=meta)
     except FileExistsError:
         raise
     except (UnsupportedRecordError, ValueError) as exc:
         raise UnprocessableError(str(exc)) from exc
-    except OSError as exc:
-        raise UnavailableError(_TRANSIENT_DETAIL) from exc
+    except (OSError, duckdb.IOException) as exc:
+        raise UnavailableError(TRANSIENT_DETAIL) from exc
+    except duckdb.OutOfMemoryException as exc:
+        # DuckDB names this setting when the spill, not the memory, has no room left.
+        if "max_temp_directory_size" in str(exc):
+            raise UnavailableError(TRANSIENT_DETAIL) from exc
+        msg = "the network needs more memory to convert than the app allows"
+        raise UnprocessableError(msg) from exc
     except Exception as exc:
         msg = "the network could not be converted into a record"
         raise UnprocessableError(msg) from exc
-    finally:
-        ws.close()
 
 
 # Bumped when the record a conversion writes changes shape, so older records convert
@@ -215,6 +240,28 @@ class ConversionStamp(BaseModel):
     source_sha256: str | None = None
     run_id: str | None = None
     currency: str | None = None
+
+
+class ConversionRequest(BaseModel):
+    """What a conversion child is told, as one JSON line on its stdin."""
+
+    source: Path
+    display_name: str
+    staged: Path
+    scratch: Path
+    # The child sets the name, which only the loaded network knows.
+    stamp: ConversionStamp
+
+
+# Where in its scratch directory a conversion child leaves its `ConversionResult`.
+RESULT_FILE = "result.json"
+
+
+class ConversionResult(BaseModel):
+    """How a conversion child ended."""
+
+    status: Literal["ok", "refused", "unavailable"]
+    detail: str = ""
 
 
 def _read_manifest(record_dir: Path) -> dict[str, Any] | None:
@@ -262,84 +309,6 @@ def record_version(record_dir: Path) -> str:
     """Return an opaque token that changes whenever the record is rewritten."""
     # A linked manifest points at a store file, all of which carry one mtime.
     return str((record_dir / MANIFEST_FILE).lstat().st_mtime_ns)
-
-
-def convert_to_record(  # noqa: PLR0913
-    source: Path,
-    dest: Path,
-    *,
-    staging_root: Path,
-    origin: Literal["converted", "upload"],
-    source_path: str | None,
-    run_id: uuid.UUID | None,
-    display_name: str,
-    replace: bool,
-    currency: str | None,
-    source_sha256: str | None = None,
-) -> ConversionStamp:
-    """Convert the network file `source` into a stamped record at `dest`.
-
-    The record is published by rename.
-
-    `staging_root` must share a filesystem with `dest`. An existing `dest` is a
-    `FileExistsError`
-    unless `replace`. An `OSError` is an `UnavailableError`, an unloadable source an
-    `UnprocessableError`.
-
-    Without `source_sha256` the source is hashed here, so the record stays current when
-    a store link of another mtime replaces the file.
-    """
-    stat = source.stat()
-    if source_sha256 is None:
-        with source.open("rb") as stream:
-            source_sha256 = stream_digest(stream)
-    n = load_source_network(source, display_name=display_name)
-    stamp = ConversionStamp(
-        format=RECORD_FORMAT,
-        name=network_name(n.name) or Path(display_name).stem,
-        origin=origin,
-        source_path=source_path,
-        source_size=stat.st_size,
-        source_mtime_ns=stat.st_mtime_ns,
-        source_sha256=source_sha256,
-        run_id=str(run_id) if run_id else None,
-        currency=currency,
-    )
-    token = uuid.uuid4().hex
-    staged = staging_root / token
-    aside = staging_root / f"{token}.old"
-    try:
-        staging_root.mkdir(parents=True, exist_ok=True)
-        write_network_record(n, staged, stamp=stamp)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        with _publish_lock:
-            if dest.exists():
-                if not replace:
-                    raise FileExistsError(dest)  # noqa: TRY301  # passed through below
-                # Another process may have moved dest first: nothing to set aside.
-                with contextlib.suppress(FileNotFoundError):
-                    dest.rename(aside)
-            try:
-                staged.rename(dest)
-            except OSError:
-                if dest.exists():
-                    if not replace:
-                        # The caller picked a free name that was taken meanwhile.
-                        raise FileExistsError(dest) from None
-                    # Another process published between the check and the rename.
-                    # Its record stands, and `aside` is dropped below.
-                    return stamp
-                if aside.exists():
-                    aside.rename(dest)
-                raise
-    except FileExistsError:
-        raise
-    except OSError as exc:
-        raise UnavailableError(_TRANSIENT_DETAIL) from exc
-    finally:
-        for leftover in (staged, aside):
-            shutil.rmtree(leftover, ignore_errors=True)
-    return stamp
 
 
 def _has_network_attribute(path: Path) -> bool:

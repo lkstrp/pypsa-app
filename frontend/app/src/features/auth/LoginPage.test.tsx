@@ -20,6 +20,7 @@ import LoginPage from "./LoginPage"
 
 type AuthSettings = {
   registration_enabled?: boolean
+  password_reset_by_mail?: boolean
 }
 
 let http: FetchStub
@@ -135,6 +136,30 @@ describe("LoginPage", () => {
     expect(screen.queryByText(/have an account/)).not.toBeInTheDocument()
     expect(screen.queryByRole("link", { name: /sign up/i })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Sign up" })).not.toBeInTheDocument()
+  })
+
+  it("links to the reset page when the server can send mail", async () => {
+    await setup({ password_reset_by_mail: true })
+    expect(screen.getByRole("link", { name: "Forgot your password?" })).toHaveAttribute(
+      "href",
+      "/forgot-password",
+    )
+    expect(screen.queryByText(/Ask your administrator/)).not.toBeInTheDocument()
+  })
+
+  it("points to the administrator when the server cannot send mail", async () => {
+    await setup({ password_reset_by_mail: false })
+    expect(screen.getByText("Ask your administrator for a new password.")).toBeInTheDocument()
+    expect(screen.queryByText("Forgot your password?")).not.toBeInTheDocument()
+  })
+
+  it("shows neither way to a new password before the server answers", async () => {
+    http.route("/api/v1/version/", () => new Promise(() => {}))
+    http.route("/api/v1/auth/me", { detail: "Not authenticated" }, 401)
+    renderApp(<LoginPage />, { stub: http, route: "/login" })
+    expect(await screen.findByLabelText("Password")).toBeInTheDocument()
+    expect(screen.queryByText("Forgot your password?")).not.toBeInTheDocument()
+    expect(screen.queryByText(/Ask your administrator/)).not.toBeInTheDocument()
   })
 
   it("`/login?error=oidc_failed` shows no error", async () => {

@@ -1,14 +1,17 @@
 """The network listing and the project-scoped access guard over the tools."""
 
 import uuid
+from pathlib import Path
 
 import pytest
 
 from pypsa_app.backend.agent import networks_tools
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.tree import TREE
+from pypsa_app.backend.models import Project
 from pypsa_app.backend.schemas.documents import DocumentListItem
 from pypsa_app.backend.schemas.network import NetworkEntry, ProjectNetworkListResponse
+from pypsa_app.backend.workdir.paths import project_dir
 from tests.support.agent import run_context
 from tests.support.agent_services import stub_service
 
@@ -16,8 +19,12 @@ BASE_RUN = uuid.UUID("0000000a-0000-0000-0000-000000000001")
 
 
 async def test_list_networks_returns_paths_and_states(
-    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+    engine_db, deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    project = engine_db.get(Project, deps.project_id)
+    source = project_dir(project) / "results/base.nc"
+    source.parent.mkdir(parents=True)
+    source.touch()
     listing = stub_service(
         monkeypatch,
         networks_tools,
@@ -65,6 +72,7 @@ async def test_list_networks_returns_paths_and_states(
             "path": "results/base.record",
             "state": "ready",
             "name": "base",
+            "source_path": "results/base.nc",
             "run_id": str(BASE_RUN),
             "ref": ':network{id="results/base.record"}',
         },
@@ -161,8 +169,6 @@ async def test_list_networks_cuts_long_text_but_never_the_path(
 async def test_list_networks_of_a_deleted_project_is_an_error(
     engine_db, deps: TurnDeps
 ) -> None:
-    from pypsa_app.backend.models import Project
-
     engine_db.delete(engine_db.get(Project, deps.project_id))
     engine_db.commit()
 
@@ -171,11 +177,10 @@ async def test_list_networks_of_a_deleted_project_is_an_error(
     assert result == {"error": "Project not found"}
 
 
-def test_networks_family_text_teaches_the_rename_convention() -> None:
+def test_networks_family_text_teaches_no_renaming() -> None:
     networks = TREE.family("networks")
-    assert "`-<Type>` suffix" in networks
-    assert "names never change" in networks
-    assert 'pypsa.Network("' in networks
+    assert "-<Type>" not in networks
+    assert "rename note" not in networks
 
 
 def _board(*, hidden: bool = False):
@@ -276,7 +281,7 @@ async def _described(deps, monkeypatch, board):
         }
     )
     require = stub_service(
-        monkeypatch, networks_tools, "require_network", returns="rec"
+        monkeypatch, networks_tools, "require_network", returns=Path("no-record")
     )
     stub_service(monkeypatch, networks_tools, "network_catalogue", returns=catalogue)
     stub_service(monkeypatch, networks_tools.boards, "board", returns=board)
@@ -303,6 +308,7 @@ async def test_describe_network_gives_entry_ids_and_appended_figures(
     assert returned["query"]["metric"] == "optimal_capacity"
     assert returned["networks"] == ["results/base.record"]
     assert result["profile"]["electricity"] is None
+    assert "source_path" not in result
     assert "address" not in by_slug["a"]
     assert result["board"] == [
         {

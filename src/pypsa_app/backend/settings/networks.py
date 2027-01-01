@@ -19,18 +19,15 @@ class NetworksSettings(BaseModel):
         },
     )
 
-    import_timeout: int = Field(
-        default=1800,
-        ge=60,
+    conversion_memory_mb: int | None = Field(
+        default=None,
+        ge=1,
         description=(
-            "Seconds a network import from a URL may take in total "
-            "before it is abandoned"
+            "Megabytes of memory one conversion of a network file may use. Unset "
+            "means 8192 or half of the machine's memory, whichever is less. Each "
+            "conversion running at the same time has its own limit."
         ),
-        json_schema_extra={
-            "scope": "server",
-            "editable": "live",
-            "category": "Networks",
-        },
+        json_schema_extra={"scope": "both", "editable": "live", "category": "Networks"},
     )
 
     record_cache_size: int = Field(

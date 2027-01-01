@@ -14,7 +14,8 @@ files are drawn from the files in its workdir (see [runs.md](runs.md#input-chart
 - **Statistics**: any statistic over up to eight networks, as bar, stacked bar, line, area,
   duration curve or heatmap. Time, or the first groupby column, is on x and the next dimension is
   the series; more than two dimensions are refused. A chart can be split into small multiples,
-  fold the smallest series into one Other, and, on a duration curve, mark thresholds.
+  fold the smallest series into one Other, and, on a duration curve, mark thresholds. A carrier
+  without a limit, such as a store of unlimited size, is left out of a chart and named in a note.
 - **Compare**: one metric across two to twelve networks, as stacked bars, a delta to the reference,
   dots, lines over time or a scorecard. The first network is the reference unless another is named.
 - **Attribute**: a numeric component attribute of one network, as one bar per component, a line

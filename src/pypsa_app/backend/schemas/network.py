@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, HttpUrl
+from pydantic import BaseModel
 
 from pypsa_app.backend.models import ProjectRole
 from recordstats import Step
@@ -201,9 +201,3 @@ class NetworkDetail(NetworkEntry):
     facets: dict[str, Any] | None = None
     tags: list[str | dict[str, Any]] | None = None
     effective_role: ProjectRole
-
-
-class NetworkUploadUrlRequest(BaseModel):
-    """Add the network file at `url` to the project's `networks/` folder."""
-
-    url: HttpUrl

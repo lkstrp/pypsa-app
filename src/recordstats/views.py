@@ -32,6 +32,7 @@ from recordstats.record import (
     close_datarecord,
     corrupt,
     port_columns,
+    read_error,
     record_name,
 )
 
@@ -821,8 +822,7 @@ class RecordViews:
         try:
             return self.con.execute(sql).fetchdf()
         except Exception as exc:
-            msg = "the record could not be queried"
-            raise RecordReadError(msg) from exc
+            raise read_error(exc, "the record could not be queried") from exc
 
     def _create(self, view: str, sql: str) -> None:
         with corrupt(f"the {view.removeprefix(_INTERNAL_PREFIX)} view"):

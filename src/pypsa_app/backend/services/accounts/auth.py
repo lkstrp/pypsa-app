@@ -49,6 +49,7 @@ from pypsa_app.backend.schemas.auth import (
 )
 from pypsa_app.backend.services.accounts.creation import add_account
 from pypsa_app.backend.services.accounts.email_outbox import (
+    SIGNUP_MAILS,
     address_mail_allowed,
     queue_admin_notice,
     queue_email,
@@ -59,6 +60,7 @@ from pypsa_app.backend.services.accounts.password_attempts import (
     account,
     typed_name,
 )
+from pypsa_app.backend.services.accounts.reset_links import end_reset_links
 from pypsa_app.backend.services.accounts.signup_lock import begin_address_write
 from pypsa_app.backend.services.accounts.tokens import (
     VERIFICATION_TTL,
@@ -278,11 +280,11 @@ def _register_unverified(db: Session, body: RegisterRequest) -> RegisterOutcome:
 
     begin_address_write(db, body.email)
     _delete_expired_signups(db)
-    allowed = address_mail_allowed(db, body.email)
+    allowed = address_mail_allowed(db, body.email, SIGNUP_MAILS)
     account_id = db.scalar(select(User.id).where(email_matches(body.email)))
     if not allowed:
         # The limit may be full of mails waiting out an SMTP outage.
-        wake_address_mails(db, body.email)
+        wake_address_mails(db, body.email, SIGNUP_MAILS)
     elif account_id is not None:
         queue_email(db, EmailTemplate.SIGNUP_ATTEMPT, recipient=body.email)
     else:
@@ -512,8 +514,8 @@ def change_password(
 ) -> str:
     """Change the user's password, end all their sign-ins and open a new one.
 
-    Returns the new sign-in's secret. 403 on a wrong current password, 429 after
-    too many of them.
+    Open password reset links end as well. Returns the new sign-in's secret. 403 on a
+    wrong current password, 429 after too many of them.
     """
     checked_hash = user.password_hash
     if checked_hash is None or not attempts.verify(
@@ -535,6 +537,7 @@ def change_password(
     db.flush()
     # Built before the commit, which expires the row.
     changed = {"user_id": str(locked.id), "ended": end_user_sign_ins(db, locked.id)}
+    end_reset_links(db, locked.id)
     secret = _sign_in_written_user(db, locked)
     db.commit()
     logger.info("Password changed", extra=changed)

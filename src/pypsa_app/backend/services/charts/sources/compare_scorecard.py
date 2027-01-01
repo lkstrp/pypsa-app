@@ -9,7 +9,11 @@ import pandas as pd
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.charts import ChartPayload, Encoding
 from pypsa_app.backend.services.charts.currency import letter_currency
-from pypsa_app.backend.services.charts.encoding import VALUE, table_data
+from pypsa_app.backend.services.charts.encoding import (
+    VALUE,
+    table_data,
+    unlimited_notes,
+)
 from pypsa_app.backend.services.charts.quantity import scale_for
 from pypsa_app.backend.services.charts.sectors import sector_of
 from pypsa_app.backend.services.charts.sources.compare_measure import (
@@ -71,17 +75,33 @@ def inflow_carriers(record: Path) -> set[str]:
 
 
 class _Reading:
-    """One member's indicator: a number and its unit, or None when unmeasured."""
+    """One member's indicator: a number and its unit, or None when unmeasured.
 
-    def __init__(self, value: float | None, unit: str | None = None) -> None:
+    `unlimited` are the carriers left out of the number for having no limit.
+    """
+
+    def __init__(
+        self,
+        value: float | None,
+        unit: str | None = None,
+        unlimited: Sequence[str] = (),
+    ) -> None:
         self.value = value
         self.unit = unit
+        self.unlimited = unlimited
 
 
 def _total(measured: Measured, *, empty: float | None = None) -> _Reading:
-    if measured.rows.empty:
-        return _Reading(empty, measured.unit)
-    return _Reading(float(measured.rows[VALUE].sum()), measured.unit)
+    """Return the sum of the rows, `empty` without any.
+
+    A member with nothing but unlimited carriers has no value, not `empty`.
+    """
+    unlimited = measured.unlimited_carriers
+    if not measured.rows.empty:
+        value = float(measured.rows[VALUE].sum())
+    else:
+        value = None if unlimited else empty
+    return _Reading(value, measured.unit, unlimited)
 
 
 def _electricity(member: Member) -> str | None:
@@ -165,7 +185,9 @@ def _storage(member: Member) -> _Reading:
         return _Reading(None)
     measured = measure(member, "optimal_capacity", storage=True, components=held)
     measured.rows = measured.rows[measured.rows["sector"] != "Carbon"]
-    return _total(measured, empty=0.0)
+    unlimited = measured.unlimited
+    measured.unlimited = unlimited[unlimited["sector"] != "Carbon"]
+    return _total(measured.with_limited_assets(), empty=0.0)
 
 
 def _hydrogen(member: Member) -> _Reading:
@@ -180,7 +202,8 @@ def _hydrogen(member: Member) -> _Reading:
 def _curtailment(member: Member) -> _Reading:
     if "Generator" not in member.profile.components:
         return _Reading(None)
-    return _total(measure(member, "curtailment"), empty=0.0)
+    measured = measure(member, "curtailment", components=["Generator"])
+    return _total(measured, empty=0.0)
 
 
 _READERS: Final[dict[str, Callable[[Member], _Reading]]] = {
@@ -206,6 +229,14 @@ def scorecard(members: Sequence[Member], reference: str) -> ChartPayload:
     for key, label, better in INDICATORS:
         readings = {m.id: _READERS[key](m) for m in members}
         measured = {k: r for k, r in readings.items() if r.value is not None}
+        unlimited = unlimited_notes(
+            {
+                k: r.unlimited
+                for k, r in readings.items()
+                if k in measured or r.unlimited
+            }
+        )
+        notes.extend(f"{label}: {note}" for note in unlimited)
         if len(measured) < 2:  # noqa: PLR2004 a comparison needs two members
             notes.append(f"{label} dropped: measured on fewer than two members")
             continue
@@ -233,11 +264,16 @@ def _rows(
     )
     divisor, shown = scale_for(max(abs(v) for v in values.values()), unit)
     base = values.get(reference)
+    # totals that leave out different carriers do not compare
+    left_out = {k: set(r.unlimited) for k, r in measured.items()}
     out: list[dict[str, object]] = []
     for member, value in values.items():
         change = (
             None
-            if member == reference or base is None or base == 0
+            if member == reference
+            or base is None
+            or base == 0
+            or left_out[member] != left_out[reference]
             else (value - base) / abs(base) * 100
         )
         out.append(

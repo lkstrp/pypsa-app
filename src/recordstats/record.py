@@ -25,12 +25,15 @@ from datarecord.tools.pypsa import PyPSA
 from pypsa.components.types import all_components
 
 from recordstats.confine import require_plain_file_names
-from recordstats.errors import CorruptRecordError
+from recordstats.errors import CorruptRecordError, RecordReadError
+from recordstats.limits import READ_MEMORY, READ_THREADS
 from recordstats.pin import pin_record
 
 if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
+
+    from recordstats.pin import PinnedView
 
 # A column such as `p1` or `efficiency2`: a per-port stem and its port.
 _PORT_SUFFIX = re.compile(r"(.+?)(\d+)")
@@ -56,6 +59,19 @@ _missing: weakref.WeakKeyDictionary[Workspace, list[Path]] = weakref.WeakKeyDict
 _ONE_PORT = frozenset({"controllable_one_port", "passive_one_port"})
 
 
+def read_error(
+    exc: Exception, msg: str, kind: type[RecordReadError] = RecordReadError
+) -> RecordReadError:
+    """Return the `kind` saying `msg` for the read that failed with `exc`.
+
+    Running out of memory says nothing about the record, so it gets its own message.
+    """
+    if isinstance(exc, duckdb.OutOfMemoryException):
+        msg = "this needs more memory than the app gives one network"
+        return RecordReadError(msg)
+    return kind(msg)
+
+
 @contextmanager
 def corrupt(fact: str) -> Generator[None]:
     """Translate a DuckDB failure on a malformed record into `CorruptRecordError`.
@@ -67,7 +83,16 @@ def corrupt(fact: str) -> Generator[None]:
         yield
     except duckdb.Error as exc:
         msg = f"the stored record is malformed: {fact} could not be read"
-        raise CorruptRecordError(msg) from exc
+        raise read_error(exc, msg, CorruptRecordError) from exc
+
+
+def _limit(workspace: Workspace, pinned: PinnedView) -> None:
+    """Bound what the workspace's connection may use, before it is locked."""
+    con = workspace.con
+    spill = str(pinned.spill).replace("'", "''")
+    con.execute(f"SET memory_limit='{READ_MEMORY}'")
+    con.execute(f"SET threads=least({READ_THREADS}, current_setting('threads'))")
+    con.execute(f"SET temp_directory='{spill}'")
 
 
 def _as_dict(value: object) -> dict[str, Any]:
@@ -95,6 +120,7 @@ def open_datarecord(path: Path) -> Record:
     _unpin[workspace] = weakref.finalize(workspace, pinned.remove)
     _missing[workspace] = pinned.missing
     try:
+        _limit(workspace, pinned)
         for statement in _LOCKDOWN:
             workspace.con.execute(statement)
         return workspace.at(str(view))
@@ -144,7 +170,7 @@ def load_network(path: Path) -> pypsa.Network:
         return PyPSA.build(record)
     except Exception as exc:
         msg = "the stored network could not be read"
-        raise CorruptRecordError(msg) from exc
+        raise read_error(exc, msg, CorruptRecordError) from exc
     finally:
         close_datarecord(record)
 

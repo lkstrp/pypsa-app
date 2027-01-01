@@ -18,6 +18,8 @@ class AuthCapabilities(BaseModel):
     registration_approval: bool
     # True when a self-registered account must confirm its email first.
     registration_verify_email: bool
+    # True when a forgotten password can be reset through a mailed link.
+    password_reset_by_mail: bool
     # True only while auth is on and no user has a password, i.e. first-run bootstrap.
     setup_required: bool
 

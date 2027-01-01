@@ -163,17 +163,18 @@ describe("useDeleteNetwork", () => {
 
 describe("useUploadNetwork", () => {
   const UPLOADED = { path: "networks/grid.nc", state: "converting", name: "grid", origin: "upload" }
-  const UPLOAD_URL = "/api/v1/projects/p9/networks/upload-url"
+  const UPLOAD = "/api/v1/projects/p9/networks/upload"
+  const FILE = new File(["netcdf"], "grid.nc")
 
   it("invalidates the listing once after the POST, reports it as received and does not navigate", async () => {
     const http = stubFetch()
-    http.route(UPLOAD_URL, UPLOADED, 202)
+    http.route(UPLOAD, UPLOADED, 202)
     const { result, client } = renderAppHook(
       () => ({ hook: useUploadNetwork(), location: useLocation() }),
       { stub: http },
     )
     const invalidated = recordInvalidations(client)
-    result.current.hook.mutate({ url: "https://example.org/grid.nc", projectId: "p9" })
+    result.current.hook.mutate({ file: FILE, projectId: "p9" })
 
     await waitFor(() => expect(result.current.hook.isSuccess).toBe(true))
     expect(keys(invalidated)).toEqual([`["project-networks","p9"]`])
@@ -192,9 +193,9 @@ describe("useUploadNetwork", () => {
     // The whole non-blocking design rests on this: hook-level callbacks outlive
     // the observer, so closing the dialog mid-upload cannot swallow the result.
     const http = stubFetch()
-    http.route(UPLOAD_URL, UPLOADED, 202)
+    http.route(UPLOAD, UPLOADED, 202)
     const { result, unmount } = renderAppHook(() => useUploadNetwork(), { stub: http })
-    result.current.mutate({ url: "https://example.org/grid.nc", projectId: "p9" })
+    result.current.mutate({ file: FILE, projectId: "p9" })
     unmount()
     await waitFor(() =>
       expect(toasts()).toEqual([

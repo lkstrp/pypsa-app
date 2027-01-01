@@ -1,6 +1,6 @@
 """Every way a network enters a project, through the one conversion path.
 
-Uploads (file and URL) land only a record in the project's `networks/` folder,
+Uploads land only a record in the project's `networks/` folder,
 a single file opened from disk becomes a project of its own, and a filled
 workflow converts the network files it brings. All of it is driven over the
 project HTTP API and read back from the listing and the disk.
@@ -10,14 +10,11 @@ from __future__ import annotations
 
 import shutil
 import uuid
-from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import h5py
-import httpx
 import pytest
-import respx
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -71,8 +68,7 @@ from tests.support.users import (
 from tests.support.workdir import add_live_run
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-
+    import httpx
     import pypsa
     from fastapi import APIRouter, FastAPI
     from sqlalchemy.orm import Session
@@ -104,14 +100,6 @@ def corrupt_nc(tmp_path: Path) -> Path:
     return path
 
 
-@contextmanager
-def mocked_http() -> Iterator[respx.MockRouter]:
-    """respx, with calls to the local machine left alone."""
-    with respx.mock as mock:
-        mock.route(host__in=("127.0.0.1", "localhost")).pass_through()
-        yield mock
-
-
 def workdir_of(project_id: str | uuid.UUID) -> Path:
     return project_dir(Project(id=uuid.UUID(str(project_id)), name="p"))
 
@@ -125,10 +113,6 @@ def uploaded(
     """Upload `source`, run the reconcile job, and return the settled ready entry."""
     upload(client, source, str(project_id))
     return settled(client, project_id, record, "ready")
-
-
-def upload_url(client: TestClient, project_id: str, url: str) -> httpx.Response:
-    return client.post(f"/projects/{project_id}/networks/upload-url", json={"url": url})
 
 
 def assert_networks_dir(root: Path, *names: str) -> None:
@@ -353,69 +337,15 @@ def test_an_upload_into_an_unknown_project_is_404(
     assert res.status_code == 404
 
 
-# --- URL upload -----------------------------------------------------------
-
-
-@pytest.fixture
-def public_urls(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Skip the DNS-resolving SSRF probe, so the mocked hosts need no network."""
-    monkeypatch.setattr(ingest, "validate_external_url", lambda _url: None)
-
-
-@pytest.mark.usefixtures("public_urls")
-def test_a_url_upload_keeps_its_record_and_source_side_by_side(
-    app: FastAPI, sources: dict[str, Path], db: Session
-) -> None:
-    suffix = ".nc"
-    client = TestClient(app)
-    project = add_project(db, admin_user(db))
-    url = f"https://example.com/data/grid{suffix}"
-
-    with mocked_http() as mock:
-        mock.get(url).mock(
-            return_value=httpx.Response(200, content=sources[suffix].read_bytes())
-        )
-        res = upload_url(client, str(project.id), url)
-        assert res.status_code == 202, res.text
-        assert res.json()["state"] == "converting"
-        settled(client, project.id, "networks/grid.record", "ready")
-
-    assert_networks_dir(workdir_of(project.id), "grid.record", f"grid{suffix}")
-    assert listing(client, project.id)["networks/grid.record"]["origin"] == "upload"
-
-
-def test_a_url_of_an_unsupported_type_is_refused(app: FastAPI, db: Session) -> None:
+def test_there_is_no_route_that_takes_an_address(app: FastAPI, db: Session) -> None:
     project = add_project(db, admin_user(db))
 
-    res = upload_url(TestClient(app), str(project.id), "https://example.com/grid.zip")
+    res = TestClient(app).post(
+        f"/projects/{project.id}/networks/upload-url",
+        json={"url": "https://example.com/grid.nc"},
+    )
 
-    assert res.status_code == 422
-    assert res.json()["detail"] == "Only .nc files are accepted"
-    assert not list_staged_uploads(project)
-
-
-@pytest.mark.usefixtures("public_urls")
-def test_a_failing_remote_server_lists_its_status(app: FastAPI, db: Session) -> None:
-    client = TestClient(app)
-    project = add_project(db, admin_user(db))
-    url = "https://example.com/grid.nc"
-
-    with mocked_http() as mock:
-        mock.get(url).mock(return_value=httpx.Response(404))
-        res = upload_url(client, str(project.id), url)
-        entry = settled(client, project.id, res.json()["path"], "failed")
-
-    assert entry["error"] == "The remote server answered 404"
-    assert not list_staged_uploads(project)
-
-
-def test_a_url_to_a_private_address_is_refused(app: FastAPI, db: Session) -> None:
-    project = add_project(db, admin_user(db))
-
-    res = upload_url(TestClient(app), str(project.id), "http://127.0.0.1/grid.nc")
-
-    assert res.status_code == 422
-    assert not list_staged_uploads(project)
+    assert res.status_code == 404, res.text
 
 
 # --- the shared gates -----------------------------------------------------
@@ -452,7 +382,6 @@ REFUSALS = {
 }
 
 
-@pytest.mark.usefixtures("public_urls")
 @pytest.mark.parametrize("name", REFUSALS)
 def test_an_upload_in_another_format_shows_how_to_convert_it(
     app: FastAPI, db: Session, name: str
@@ -460,12 +389,10 @@ def test_an_upload_in_another_format_shows_how_to_convert_it(
     client = TestClient(app)
     project = add_project(db, admin_user(db))
 
-    for res in (
-        post_file(client, str(project.id), name),
-        upload_url(client, str(project.id), f"https://example.com/data/{name}?v=1"),
-    ):
-        assert res.status_code == 422, res.text
-        assert res.json()["detail"] == REFUSALS[name]
+    res = post_file(client, str(project.id), name)
+
+    assert res.status_code == 422, res.text
+    assert res.json()["detail"] == REFUSALS[name]
     assert not list_staged_uploads(project)
 
 
@@ -660,14 +587,14 @@ def post_file(client: TestClient, project_id: str, filename: str) -> httpx.Respo
 
 
 @pytest.mark.parametrize("filename", [".grid.nc", "a" * 201 + ".nc", "é" * 100 + ".nc"])
-def test_an_unusable_file_name_is_a_422_on_both_routes(
+def test_an_unusable_file_name_is_a_422(
     app: FastAPI, db: Session, filename: str
 ) -> None:
     client = TestClient(app)
     project = add_project(db, admin_user(db))
 
-    assert post_file(client, str(project.id), filename).status_code == 422
-    res = upload_url(client, str(project.id), f"https://example.com/{filename}")
+    res = post_file(client, str(project.id), filename)
+
     assert res.status_code == 422, res.text
     assert not list_staged_uploads(project)
 

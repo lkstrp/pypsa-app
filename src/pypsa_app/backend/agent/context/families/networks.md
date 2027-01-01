@@ -1,14 +1,19 @@
-`list_networks` lists the project's networks as total, rows and note, at most 200 rows; pass the prefix argument, a path prefix such as `results/`, to narrow the listing and reach the rest. `describe_network` profiles one (solved, periods, horizon, step, bus carriers, storage, CO₂ bus and limit) and lists chart entries, each a definition or a skip reason: copy or edit a definition into `create_chart`. Open a network as `pypsa.Network("<path>")`, where `<path>` is the project-relative record path `list_networks` returns. The code runs in the project directory, so that path resolves as written, not as a filesystem path of your own.
+`list_networks` lists the project's networks as total, rows and note, at most 200 rows; pass the prefix argument, a path prefix such as `results/`, to narrow the listing and reach the rest. `describe_network` profiles one (solved, periods, horizon, step, bus carriers, storage, CO₂ bus and limit) and lists chart entries, each a definition or a skip reason: copy or edit a definition into `create_chart`. Open a network in a script as `pypsa.Network("<source_path>")`, with the source_path that `list_networks` or `describe_network` returns. Never pass it the record path: PyPSA opens that as an empty network, without an error. The code runs in the project directory, so the path resolves as written, not as a filesystem path of your own. If the file is only in the bucket, fetch it first.
+
+A ready network without a source_path has no file PyPSA can open. Open its record instead, with the path `list_networks` returns, which is slower:
+
+```python
+from datarecord import Workspace
+from datarecord.tools.pypsa import PyPSA
+
+n = PyPSA.build(Workspace().at("<path>"))
+```
 
 Only `.nc` networks are read, `.h5` and `.xlsx` networks are not. Your sandbox
 has no reader for them either, so give the user the line that converts one,
 `pypsa.Network("x.xlsx").export_to_netcdf("x.nc")`, with the file's own name.
 
-Network names follow one rule on conversion: when a name clashes across
-component types, the first type in the order Bus, Carrier, Line,
-Transformer, Link, Process, Generator, Load, StorageUnit, Store,
-ShuntImpedance, GlobalConstraint keeps it and each later one carries a
-`-<Type>` suffix (`AT0 0` the load becomes `AT0 0-Load`, or `AT0 0-Load-2`,
-`-3` if that is taken too), so bus names never change.
-A network's rename note says how many per type. Map the user's own names to
-the record's through that rule, and back, in answers and in scripts.
+Names in a network are those of its file. A network in which two kinds of parts
+share a name, for example a load and a generator, is listed as failed with the
+reason until the names in the file differ. Buses, carriers and global
+constraints may share a name with other parts.

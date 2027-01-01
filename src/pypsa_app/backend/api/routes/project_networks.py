@@ -34,7 +34,6 @@ from pypsa_app.backend.schemas.network import (
     MapTarget,
     NetworkDetail,
     NetworkEntry,
-    NetworkUploadUrlRequest,
     ProjectNetworkListResponse,
     SourceValuesResponse,
 )
@@ -46,7 +45,6 @@ from pypsa_app.backend.services.map.values import network_source_values
 from pypsa_app.backend.services.networks.export import export_response
 from pypsa_app.backend.services.networks.ingest import (
     stage_upload_file,
-    stage_upload_url,
 )
 from pypsa_app.backend.services.networks.records import (
     delete_network,
@@ -82,16 +80,6 @@ async def upload_network(
         file.filename or "",
         iter_upload_file(file),
     )
-
-
-@router.post("/{project_id}/networks/upload-url", status_code=202)
-async def upload_network_from_url(
-    auth: Annotated[Authorized[Project], Depends(require_project)],
-    db: Annotated[Session, Depends(get_db)],
-    body: NetworkUploadUrlRequest,
-) -> NetworkEntry:
-    """Stage a network file URL for download and conversion."""
-    return await run_in_threadpool(stage_upload_url, db, auth.access, str(body.url))
 
 
 @router.get("/{project_id}/networks/detail")
