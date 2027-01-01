@@ -34,7 +34,7 @@ from tests.support.mail import FakeSmtp, outbox
 from tests.support.races import at_the_first_rollback
 from tests.support.settings import settings_override
 from tests.support.sign_ins import is_signed_in, sign_in
-from tests.support.users import GOOD_PASSWORD, add_user, admin_user
+from tests.support.users import GOOD_PASSWORD, add_admin, add_user, admin_user
 
 _ADDRESS = "alice@example.com"
 _NEW_PASSWORD = "chosen-through-the-mail"
@@ -146,6 +146,7 @@ def test_sign_up_tries_do_not_block_a_reset(db: Session, smtp: FakeSmtp) -> None
 
 
 def test_reset_mails_do_not_block_a_sign_up_mail(db: Session) -> None:
+    add_admin(db)
     for _ in range(3):
         request_password_reset(db, _ADDRESS)
 
