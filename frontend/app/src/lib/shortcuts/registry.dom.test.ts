@@ -145,6 +145,15 @@ describe("the default set", () => {
     for (const id of SHORTCUT_IDS) expect(conflictFor(defaults, id, defaults[id])).toBeUndefined()
   })
 
+  it("opens a new group on a German Windows and a Mac press, but not on AltGr+G", () => {
+    const binding = DEFS["group.new"].binding
+    expect(matches(binding, key({ key: "g", code: "KeyG", altKey: true }))).toBe(true)
+    expect(matches(binding, key({ key: "©", code: "KeyG", altKey: true }))).toBe(true)
+    expect(matches(binding, key({ key: "g", code: "KeyG", ctrlKey: true, altKey: true }))).toBe(
+      false,
+    )
+  })
+
   it("uses no reserved binding", () => {
     for (const id of SHORTCUT_IDS) expect(RESERVED.has(DEFS[id].binding)).toBe(false)
   })

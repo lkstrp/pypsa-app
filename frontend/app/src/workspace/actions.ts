@@ -89,7 +89,7 @@ export function openInNewGroup(desc: TabDescriptor, of?: string): void {
   if (after === before) openTab(desc, { groupId: of })
 }
 
-/** Gate of Mod+\ and the command, where only a split needs a free group. */
+/** Gate of Alt+G and the command, where only a split needs a free group. */
 export function canNewGroup(): boolean {
   const s = useLayoutStore.getState()
   const layout = activeSlice(s)?.history.present
