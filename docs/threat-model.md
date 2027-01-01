@@ -167,6 +167,12 @@ open job meters the run later. A project delete records the same sample for ever
 removes anything, and one failed sample refuses it. An admin force delete, and a run whose backend
 is inactive or gone, lose that sample with a logged warning.
 
+With budgets on, the balance is checked before each model call of an answer and of its helpers.
+Nothing is reserved, so a wallet can be overrun by one call per open answer and one per helper
+working at that moment. A call whose ledger row could not be written is logged and not counted.
+Chat titles and summaries are not checked on their own and only run after an answer that ended
+well.
+
 ## Availability
 
 In server mode, project write access trusts content but not capacity. Every path whose work scales
