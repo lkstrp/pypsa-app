@@ -7,7 +7,6 @@ import {
   frameIndex,
   frameValues,
   requestFor,
-  tickLayout,
   type Axis,
 } from "./axis"
 
@@ -263,31 +262,5 @@ describe("frameValues", () => {
       ],
     }
     expect(frameValues(values, 1)).toEqual([3, 4])
-  })
-})
-
-describe("tickLayout", () => {
-  const a: Axis = {
-    datetime: false,
-    snapshots: [],
-    start: 0,
-    end: 1000,
-    buckets: { M: [], W: [], D: [] },
-    offered: [],
-  }
-
-  it("gives ticks when width/n is not below BAND_PX", () => {
-    const times = Array.from({ length: 200 }, (_, i) => i * 5)
-    expect(tickLayout(times, a, 600).kind).toBe("ticks")
-  })
-
-  it("gives a band at the exact threshold width/n < 3", () => {
-    const times = Array.from({ length: 300 }, (_, i) => i * 3)
-    expect(tickLayout(times, a, 600)).toEqual({ kind: "band" })
-  })
-
-  it("clamps x for a time before the horizon start", () => {
-    const result = tickLayout([-500, 500], a, 600)
-    expect(result).toEqual({ kind: "ticks", x: [0, 0.5] })
   })
 })

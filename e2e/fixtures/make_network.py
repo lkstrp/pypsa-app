@@ -1,4 +1,4 @@
-"""Regenerate `network.nc` and `network-solved.nc`, the networks e2e journeys upload."""
+"""Regenerate the `network*.nc` fixtures, the networks e2e journeys upload."""
 
 import logging
 from pathlib import Path
@@ -12,16 +12,22 @@ logger = logging.getLogger(__name__)
 OUTPUT = Path(__file__).parent / "network.nc"
 # The same network after a solve, for journeys whose Results board needs figures.
 SOLVED_OUTPUT = Path(__file__).parent / "network-solved.nc"
+# Solved over one year, for the map's time strip.
+YEAR_OUTPUT = Path(__file__).parent / "network-year.nc"
 
 # Kept minimal so the committed file stays a few kilobytes and the import finishes fast.
 SNAPSHOTS = pd.date_range("2030-01-01", periods=3, freq="h")
+# Two a month, since the server offers the Month step only when snapshots are
+# less than 720 h apart.
+YEAR_SNAPSHOTS = pd.date_range("2030-01-01", periods=24, freq="SMS")
 
 
-def build() -> pypsa.Network:
-    """Assemble the fixture network."""
+def build(snapshots: pd.DatetimeIndex = SNAPSHOTS) -> pypsa.Network:
+    """Assemble the fixture network, its profiles repeated over `snapshots`."""
+    repeats = len(snapshots) // 3
     n = pypsa.Network()
     n.name = "e2e fixture network"
-    n.set_snapshots(SNAPSHOTS)
+    n.set_snapshots(snapshots)
 
     n.add("Carrier", "wind", color="#4682b4", nice_name="Wind")
     n.add("Carrier", "gas", color="#b8860b", nice_name="Gas")
@@ -41,7 +47,7 @@ def build() -> pypsa.Network:
         carrier="wind",
         p_nom=300.0,
         marginal_cost=0.0,
-        p_max_pu=[0.8, 0.5, 0.9],
+        p_max_pu=[0.8, 0.5, 0.9] * repeats,
     )
     n.add(
         "Generator",
@@ -52,7 +58,7 @@ def build() -> pypsa.Network:
         marginal_cost=50.0,
     )
 
-    n.add("Load", "east demand", bus="east", p_set=[250.0, 300.0, 275.0])
+    n.add("Load", "east demand", bus="east", p_set=[250.0, 300.0, 275.0] * repeats)
     return n
 
 
@@ -64,14 +70,20 @@ def write(n: pypsa.Network, output: Path) -> None:
     logger.info("wrote %s (%d bytes)", output, output.stat().st_size)
 
 
-def main() -> None:
-    """Write the unsolved and the solved fixture."""
-    n = build()
-    write(n, OUTPUT)
+def solve(n: pypsa.Network) -> pypsa.Network:
+    """Solve `n` in place and return it."""
     # The solve stamps lines with carrier AC, a record refuses an undeclared one.
     n.add("Carrier", "AC")
     n.optimize(solver_name="highs")
-    write(n, SOLVED_OUTPUT)
+    return n
+
+
+def main() -> None:
+    """Write the unsolved fixture and the two solved ones."""
+    n = build()
+    write(n, OUTPUT)
+    write(solve(n), SOLVED_OUTPUT)
+    write(solve(build(YEAR_SNAPSHOTS)), YEAR_OUTPUT)
 
 
 if __name__ == "__main__":

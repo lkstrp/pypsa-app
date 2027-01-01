@@ -3,77 +3,22 @@
  * props only, no query wiring - the host owns the axis and selection state
  * and drives it through onChange/onCommit.
  */
-import { useLayoutEffect, useRef, useState, type JSX } from "react"
+import { useEffect, useRef, type ComponentProps, type JSX, type KeyboardEvent } from "react"
 import { Pause, Play } from "lucide-react"
 import { IconButton } from "@/components/icon-button"
+import { Slider } from "@/components/ui/slider"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   bucketLabel,
   bucketStarts,
   STEP_LABEL,
-  tickLayout,
   type Axis,
   type Step,
-  type TickLayout,
   type TimeSelection,
 } from "./axis"
 
-/** Fallback track width when the container hasn't been measured yet (e.g. jsdom, whose `clientWidth` is always 0). */
-const FALLBACK_WIDTH = 600
-const TRACK_HEIGHT = 32
-const BASELINE_Y = TRACK_HEIGHT / 2
-const TICK_LEN = 10
-
-function clamp(value: number, lo: number, hi: number): number {
-  return Math.min(Math.max(value, lo), hi)
-}
-
-/** The fraction (0-1) along the axis for a single position, clamped to the axis span. */
-function fracOf(time: number, axis: Axis): number {
-  return clamp((time - axis.start) / (axis.end - axis.start), 0, 1)
-}
-
-/** One tick/band layer, individual ticks above (`bucket`) or below (`snapshot`) the baseline, or a single density band once ticks would sit too close together. */
-function TickLayer({
-  layout,
-  kind,
-  width,
-}: {
-  layout: TickLayout
-  kind: "bucket" | "snapshot"
-  width: number
-}) {
-  const above = kind === "bucket"
-  const y1 = above ? BASELINE_Y - TICK_LEN : BASELINE_Y
-  const y2 = above ? BASELINE_Y : BASELINE_Y + TICK_LEN
-  if (layout.kind === "band") {
-    return (
-      <rect
-        data-band={kind}
-        x={0}
-        y={y1}
-        width={width}
-        height={TICK_LEN}
-        className="fill-muted-foreground/20"
-      />
-    )
-  }
-  return (
-    <>
-      {layout.x.map((f, i) => (
-        <line
-          key={i}
-          data-tick={kind}
-          x1={f * width}
-          x2={f * width}
-          y1={y1}
-          y2={y2}
-          className="stroke-muted-foreground/40"
-        />
-      ))}
-    </>
-  )
-}
+/** How long after the last keyed step it is saved while the key stays down, longer than the gap between key repeats. */
+const COMMIT_DELAY_MS = 500
 
 export function TimeStrip({
   axis,
@@ -87,31 +32,36 @@ export function TimeStrip({
   value: TimeSelection
   /** Live, on every drag move, arrow key, toggle change. */
   onChange: (sel: TimeSelection) => void
-  /** Drag end, key release, pause, toggle change. */
+  /** Drag end, key release or a pause while a key is held, playback pause, toggle change. */
   onCommit: (sel: TimeSelection) => void
   /** The owner runs playback (`useClock`); the strip only shows and toggles it. */
   playing: boolean
   onPlayingChange: (playing: boolean) => void
 }): JSX.Element | null {
-  const [width, setWidth] = useState(FALLBACK_WIDTH)
-  const containerRef = useRef<HTMLDivElement>(null)
+  // The commit handlers read the newest index, step and callback from here,
+  // since a delayed commit can outlive the render that scheduled it.
+  const latest = useRef({ index: value.index, step: value.step, onCommit })
+  latest.current = { index: value.index, step: value.step, onCommit }
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // Keyed on the axis gating the no-axis early return below, since
-  // the container only mounts past them. A ResizeObserver, not a window
-  // listener, also catches container-only size changes.
-  useLayoutEffect(() => {
-    const el = containerRef.current
-    if (!el) return
-    const measure = () => setWidth(el.clientWidth || FALLBACK_WIDTH)
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [axis])
+  const cancelPending = () => {
+    if (timer.current !== null) clearTimeout(timer.current)
+    timer.current = null
+  }
+  useEffect(() => cancelPending, [])
 
-  // The keyboard/pointer commit handlers read the latest pending index from here.
-  const pendingIndexRef = useRef(value.index)
-  pendingIndexRef.current = value.index
+  const commitNow = () => {
+    cancelPending()
+    const { step, index } = latest.current
+    latest.current.onCommit({ step, index })
+  }
+  const commitSoon = () => {
+    cancelPending()
+    timer.current = setTimeout(commitNow, COMMIT_DELAY_MS)
+  }
+  const flushPending = () => {
+    if (timer.current !== null) commitNow()
+  }
 
   const starts = axis ? bucketStarts(axis, value.step) : []
   const n = starts.length
@@ -121,58 +71,48 @@ export function TimeStrip({
   const onToggleChange = (values: string[]) => {
     const step = values[0] as Step | undefined
     if (!step) return
+    cancelPending()
     setPlaying(false)
     const next: TimeSelection = { step, index: 0 }
-    pendingIndexRef.current = 0
     onChange(next)
     onCommit(next)
   }
 
-  const onSliderChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const onSliderChange = (index: number) => {
     setPlaying(false)
-    const index = Number(e.currentTarget.value)
-    pendingIndexRef.current = index
+    latest.current.index = index
     onChange({ step: value.step, index })
   }
 
-  const onSliderKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return
-    let delta = 0
-    if (e.key === "ArrowRight" || e.key === "ArrowUp") delta = 1
-    else if (e.key === "ArrowLeft" || e.key === "ArrowDown") delta = -1
-    else return
-    e.preventDefault()
-    setPlaying(false)
-    const index = clamp(value.index + delta, 0, n - 1)
-    pendingIndexRef.current = index
-    onChange({ step: value.step, index })
-  }
-
-  const commitPending = () => {
-    onCommit({ step: value.step, index: pendingIndexRef.current })
-  }
-
-  /** Commits on release of the arrow keys `onSliderKeyDown` handles - a Tab
-   * landing focus on the slider must not commit a selection nobody chose. */
-  const onSliderKeyUp = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (
-      e.key === "ArrowRight" ||
-      e.key === "ArrowUp" ||
-      e.key === "ArrowLeft" ||
-      e.key === "ArrowDown"
-    ) {
-      commitPending()
+  // Base UI commits on every key repeat, so keyed steps are saved together
+  // rather than each written to the tab and the map document.
+  const onSliderCommitted: ComponentProps<typeof Slider>["onValueCommitted"] = (_, { reason }) => {
+    if (reason === "track-press" || reason === "drag") {
+      commitNow()
+      return
     }
+    commitSoon()
+  }
+
+  // Base UI has one large step for PageUp, PageDown and Shift+arrow, so the
+  // page keys are handled here, and preventing the event keeps Base UI out.
+  const onPageKey = (event: KeyboardEvent) => {
+    if (event.key !== "PageUp" && event.key !== "PageDown") return
+    if (event.ctrlKey || event.altKey || event.metaKey) return
+    event.preventDefault()
+    const jump = Math.max(1, Math.round((n - 1) / 10))
+    const target = latest.current.index + (event.key === "PageUp" ? jump : -jump)
+    const index = Math.min(n - 1, Math.max(0, target))
+    if (index === latest.current.index) return
+    onSliderChange(index)
+    commitSoon()
   }
 
   const label = bucketLabel(value.step, starts[value.index] ?? axis.start, axis.datetime)
   const showsBuckets = value.step !== "all"
-  const bucketLayout = showsBuckets ? tickLayout(starts, axis, width) : null
-  const snapshotLayout = tickLayout(axis.snapshots, axis, width)
-  const currentX = showsBuckets ? fracOf(starts[value.index] ?? axis.start, axis) * width : 0
 
   return (
-    <div className="flex shrink-0 flex-col border-t bg-background">
+    <div data-slot="time-strip" className="flex shrink-0 flex-col border-t bg-background">
       <div className="flex flex-wrap items-center gap-3 px-3 pt-2 text-xs">
         <ToggleGroup
           variant="outline"
@@ -202,16 +142,15 @@ export function TimeStrip({
           onClick={() => {
             if (playing) {
               setPlaying(false)
-              commitPending()
+              commitNow()
               return
             }
+            cancelPending()
             // Starting from the last bucket has nowhere to advance to - wrap
             // to the first one instead of ticking once and immediately
             // stopping again.
-            if (pendingIndexRef.current >= n - 1) {
-              const next: TimeSelection = { step: value.step, index: 0 }
-              pendingIndexRef.current = 0
-              onChange(next)
+            if (latest.current.index >= n - 1) {
+              onChange({ step: value.step, index: 0 })
             }
             setPlaying(true)
           }}
@@ -219,52 +158,24 @@ export function TimeStrip({
         >
           {playing ? <Pause /> : <Play />}
         </IconButton>
-        <div ref={containerRef} className="group/time relative h-8 min-w-32 flex-1 rounded-sm">
-          <svg
-            data-slot="time-track"
-            width={width}
-            height={TRACK_HEIGHT}
-            className="absolute inset-0 overflow-visible"
-          >
-            {bucketLayout && <TickLayer layout={bucketLayout} kind="bucket" width={width} />}
-            <TickLayer layout={snapshotLayout} kind="snapshot" width={width} />
-            <line x1={0} x2={width} y1={BASELINE_Y} y2={BASELINE_Y} className="stroke-border" />
-            {showsBuckets && (
-              <>
-                <line
-                  x1={0}
-                  x2={currentX}
-                  y1={BASELINE_Y}
-                  y2={BASELINE_Y}
-                  className="stroke-primary"
-                  strokeWidth={2}
-                />
-                <circle data-current cx={currentX} cy={BASELINE_Y} r={5} className="fill-primary" />
-                {/* The range input is invisible, so its focus ring sits on the thumb. */}
-                <circle
-                  cx={currentX}
-                  cy={BASELINE_Y}
-                  r={8}
-                  className="fill-none stroke-ring opacity-0 group-has-focus-visible/time:opacity-100"
-                  strokeWidth={2}
-                />
-              </>
-            )}
-          </svg>
+        <div className="flex h-8 min-w-32 flex-1 items-center px-2">
           {showsBuckets && (
-            <input
-              type="range"
-              min={0}
-              max={n - 1}
-              step={1}
-              value={value.index}
+            <Slider
               aria-label="Time"
-              aria-valuetext={label}
-              className="absolute inset-0 z-raised h-full w-full cursor-pointer opacity-0"
-              onChange={onSliderChange}
-              onKeyDown={onSliderKeyDown}
-              onKeyUp={onSliderKeyUp}
-              onPointerUp={commitPending}
+              valueText={label}
+              min={0}
+              // Base UI warns when min and max are equal.
+              max={Math.max(1, n - 1)}
+              step={1}
+              // Shift+arrow moves by this, 10 by default. `onPageKey` has the page keys.
+              largeStep={1}
+              value={value.index}
+              disabled={n <= 1}
+              onValueChange={(index) => onSliderChange(index as number)}
+              onValueCommitted={onSliderCommitted}
+              onKeyDownCapture={onPageKey}
+              onKeyUp={flushPending}
+              onBlur={flushPending}
             />
           )}
         </div>

@@ -67,7 +67,9 @@ other layer with time stay on the same moment.
 
 The time strip docks under the map and picks one point on the clock's axis at a time: a step, a
 slider, a play button and a readout. The steps are the resolutions the axis supports (All, Month,
-Week, Day, Snapshot); Play steps through them. The axis is the merged timestamps of all visible
+Week, Day, Snapshot); Play steps through them. The slider spaces the steps evenly, so a short month
+takes as much room as a long one. Holding an arrow key moves the map at once and saves the time when
+the key is released or shortly after the last step. The axis is the merged timestamps of all visible
 time-varying layers, so hiding a layer takes it out of the axis. The strip only shows while a
 visible layer varies in time.
 
