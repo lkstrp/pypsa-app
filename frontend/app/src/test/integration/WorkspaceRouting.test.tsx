@@ -23,6 +23,7 @@ import { activeSlice, refOf, useLayoutStore } from "@/workspace/layout/store"
 import { stageKeys } from "@/workspace/layout/test-support"
 import type { RunSummary } from "@/lib/api/types"
 import {
+  ME,
   editorTabStrip,
   EMPTY_CONTENTS,
   EMPTY_MAP_GEO,
@@ -36,6 +37,7 @@ import {
   stubFetch,
   type FetchStub,
 } from "@/test/query-harness"
+import { bindUser } from "@/lib/user-storage"
 import { AppShell } from "@/shell/AppShell"
 import { isMac } from "@/lib/keys"
 import { ShortcutHost } from "@/lib/shortcuts/dispatch"
@@ -87,6 +89,7 @@ let fetchStub: FetchStub
 let runsEnabled = true
 
 beforeEach(() => {
+  bindUser(ME.id)
   runsEnabled = true
   fetchStub = stubFetch()
   routeProject(
@@ -511,7 +514,7 @@ describe("workspace page routing", () => {
     expect(link.className).toContain("underline")
     expect(screen.getByText(/not found/i)).toBeInTheDocument()
     await waitFor(() => expect(useLayoutStore.getState().projects.Z).toBeUndefined())
-    expect(localStorage.getItem("pypsa-layout") ?? "").not.toContain('"Z"')
+    expect(localStorage.getItem(`pypsa-layout:${ME.id}`)).not.toContain('"Z"')
     expect(screen.getByRole("heading", { name: "Page not found" })).toBeInTheDocument()
     expect(screen.getByRole("navigation", { name: "Rail" })).toBeInTheDocument()
   })

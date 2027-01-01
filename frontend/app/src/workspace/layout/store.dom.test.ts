@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest"
+import { ME } from "@/test/query-harness"
 import "../kinds"
 import * as H from "./history"
 import type { TabDescriptor } from "../kinds"
@@ -6,7 +7,6 @@ import { refKey, type Layout, type SurfaceRef } from "./model"
 import { DEFAULT_FRAME, parseFrame } from "./persistence"
 import {
   LAYOUT_STORAGE_KEY,
-  LEGACY_STORAGE_KEY,
   canRedo,
   canUndo,
   focusedGroup,
@@ -17,6 +17,7 @@ import {
   refOf,
   useLayoutStore,
 } from "./store"
+import { bindUser } from "@/lib/user-storage"
 
 const P = "p1"
 const net = (path: string): TabDescriptor => ({
@@ -60,6 +61,7 @@ const groupsLayout = (...cols: TabDescriptor[][]): Layout => ({
 
 beforeEach(() => {
   localStorage.clear()
+  bindUser(ME.id)
   useLayoutStore.setState(useLayoutStore.getInitialState(), true)
   s().setActiveProject(P)
 })
@@ -325,7 +327,7 @@ describe("maxGroups", () => {
 
   it("is not persisted", () => {
     s().setMaxGroups(2)
-    const stored = JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY)!).state
+    const stored = JSON.parse(localStorage.getItem(`${LAYOUT_STORAGE_KEY}:${ME.id}`)!).state
     expect(stored.frame).toEqual({ sizes: {}, chatHidden: false })
   })
 })
@@ -442,7 +444,7 @@ describe("a fold that comes back", () => {
 
   it("is not persisted", () => {
     cap(2)
-    const stored = JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY)!).state
+    const stored = JSON.parse(localStorage.getItem(`${LAYOUT_STORAGE_KEY}:${ME.id}`)!).state
     expect(Object.keys(stored.projects[P])).toEqual(["layout", "viewState", "recent"])
   })
 })
@@ -696,7 +698,7 @@ describe("view state", () => {
 })
 
 describe("inspector flag", () => {
-  const stored = () => JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY)!).state
+  const stored = () => JSON.parse(localStorage.getItem(`${LAYOUT_STORAGE_KEY}:${ME.id}`)!).state
   const open = () => inspectorOpen(s(), refOf(A))
 
   it("opens and closes without leaving a flag, and is no undo step", () => {
@@ -736,7 +738,7 @@ describe("projects", () => {
 })
 
 describe("persistence", () => {
-  const stored = () => JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY)!).state
+  const stored = () => JSON.parse(localStorage.getItem(`${LAYOUT_STORAGE_KEY}:${ME.id}`)!).state
 
   it("writes the layout, flags and view state, but no undo history", () => {
     s().open(A, { fields: { section: "map" } })
@@ -796,13 +798,6 @@ describe("persistence", () => {
     })
     expect(parsed.projects.p1.history.present.groups).toHaveLength(3)
   })
-
-  it("deletes the old two-group key on load without migrating it", async () => {
-    localStorage.setItem(LEGACY_STORAGE_KEY, JSON.stringify({ state: { projects: { p1: {} } } }))
-    const { dropLegacyWorkspace } = await import("./store")
-    dropLegacyWorkspace()
-    expect(localStorage.getItem(LEGACY_STORAGE_KEY)).toBeNull()
-  })
 })
 
 const frame = () => s().frame
@@ -849,7 +844,8 @@ describe("frame", () => {
     it("round trips through parseStored", () => {
       s().setChatHidden(true)
       expect(
-        parseStored(JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY)!).state).frame.chatHidden,
+        parseStored(JSON.parse(localStorage.getItem(`${LAYOUT_STORAGE_KEY}:${ME.id}`)!).state).frame
+          .chatHidden,
       ).toBe(true)
     })
 
@@ -869,7 +865,7 @@ describe("frame", () => {
   it("writes sizes, never mobileView", () => {
     s().setMobileView("chat")
     s().setSizes("shell", [25, 75])
-    const written = JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY)!)
+    const written = JSON.parse(localStorage.getItem(`${LAYOUT_STORAGE_KEY}:${ME.id}`)!)
     expect(written.state.frame).toEqual({
       sizes: { shell: [25, 75] },
       chatHidden: false,
@@ -908,7 +904,7 @@ describe("recent", () => {
   })
   it("persists", () => {
     s().open(A)
-    const stored = JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY)!).state
+    const stored = JSON.parse(localStorage.getItem(`${LAYOUT_STORAGE_KEY}:${ME.id}`)!).state
     expect(parseStored(stored).projects[P].recent).toEqual([refOf(A)])
   })
 })

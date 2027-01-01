@@ -7,7 +7,7 @@
 import { useShallow } from "zustand/react/shallow"
 import type { AgentSessionView, LayoutPart, StageSurface } from "@/lib/api/types"
 import { isRecord } from "@/lib/persisted"
-import { readJson, writeJson } from "@/lib/storage"
+import { readUserJson, writeUserJson } from "@/lib/user-storage"
 import {
   applyAdds,
   mergeSwitch,
@@ -24,7 +24,7 @@ import { addressTab, reveal } from "../reveal"
 import { hasRoomBeside } from "../window-fit"
 import { fromWireSurface } from "./wire"
 
-/** Session id to message id to the turn's ledger, and a session missing here was never watched. */
+/** Kept per user. Session id to message id to the turn's ledger, and a session missing here was never watched. */
 export const TURNS_KEY = "pypsa-assistant-turns"
 /** Ledgers kept per session, newest last. */
 const MESSAGES_PER_SESSION = 50
@@ -63,13 +63,13 @@ const isLedger = (v: unknown): v is TurnLedger =>
 const isTurns = (v: unknown): v is Turns =>
   isRecord(v) && Object.values(v).every((s) => isRecord(s) && Object.values(s).every(isLedger))
 
-const readTurns = (): Turns => readJson(TURNS_KEY, isTurns) ?? {}
+const readTurns = (): Turns => readUserJson(TURNS_KEY, isTurns) ?? {}
 
 function writeLedger(sessionId: string, messageId: string, ledger: TurnLedger) {
   const all = readTurns()
   const { [messageId]: _old, ...rest } = all[sessionId] ?? {}
   const kept = Object.entries({ ...rest, [messageId]: ledger }).slice(-MESSAGES_PER_SESSION)
-  writeJson(TURNS_KEY, { ...all, [sessionId]: Object.fromEntries(kept) })
+  writeUserJson(TURNS_KEY, { ...all, [sessionId]: Object.fromEntries(kept) })
 }
 
 const emptyLedger = (): TurnLedger => ({
@@ -123,7 +123,7 @@ function warnDropped(messageId: string, reason: string) {
 /** Marks a session as watched by this browser, so its snapshots deliver layouts. */
 export function watchSession(sessionId: string) {
   const all = readTurns()
-  if (all[sessionId] === undefined) writeJson(TURNS_KEY, { ...all, [sessionId]: {} })
+  if (all[sessionId] === undefined) writeUserJson(TURNS_KEY, { ...all, [sessionId]: {} })
 }
 
 /** A view transition for the change, unless the browser has none or the user wants less motion. */

@@ -4,6 +4,7 @@ import { create } from "zustand"
 import { persist } from "zustand/middleware"
 import { isRecord, persisted } from "@/lib/persisted"
 import { useAuth } from "@/lib/stores/auth"
+import { LOCAL_USER } from "@/lib/user-storage"
 import {
   conflictFor,
   formatBinding,
@@ -28,9 +29,6 @@ interface ShortcutState {
 }
 
 const IDS: ReadonlySet<string> = new Set(SHORTCUT_IDS)
-
-/** The user key when auth is off. */
-const LOCAL_USER = "local"
 
 function parseOverrides(raw: unknown): Partial<ShortcutState> {
   if (!isRecord(raw) || !isRecord(raw.overrides)) return {}

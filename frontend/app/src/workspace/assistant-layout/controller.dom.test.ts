@@ -1,5 +1,6 @@
 /** The controller on its own: layout parts and snapshots in, the stage and the turn's ledger out. The stream in front of it is `live.test.tsx`. */
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest"
+import { ME } from "@/test/query-harness"
 import "../kinds"
 import type {
   AgentMessageResponse,
@@ -16,6 +17,7 @@ import { refOf, useLayoutStore } from "../layout/store"
 import { itemDesc, resetLayoutStore } from "../layout/test-support"
 import { openItemTab } from "../actions"
 import { TURNS_KEY, layoutCallbacks, resetController, turnLedger, watchSession } from "./controller"
+import { bindUser } from "@/lib/user-storage"
 
 vi.mock("../focus", async (orig) => {
   const actual = await orig<typeof import("../focus")>()
@@ -102,7 +104,7 @@ const store = () => useLayoutStore.getState()
 const slice = () => store().projects[PROJECT]
 const tabs = () => slice().history.present.groups.map((g) => g.tabs.map((t) => t.ref.id).join(","))
 const marks = () => slice().history.past.filter((e) => e.kind === "turn").length
-const ledgers = () => JSON.parse(localStorage.getItem(TURNS_KEY) ?? "{}")[SESSION]
+const ledgers = () => JSON.parse(localStorage.getItem(`${TURNS_KEY}:${ME.id}`) ?? "{}")[SESSION]
 /** The ledger of a turn that applied `n` steps and nothing else. */
 const applied = (n: number) => ({
   applied: n,
@@ -114,7 +116,7 @@ const applied = (n: number) => ({
 })
 /** What this browser knows of the session: null when it never watched it. */
 const watched = (turns: Record<string, unknown> | null) =>
-  localStorage.setItem(TURNS_KEY, JSON.stringify(turns ? { [SESSION]: turns } : {}))
+  localStorage.setItem(`${TURNS_KEY}:${ME.id}`, JSON.stringify(turns ? { [SESSION]: turns } : {}))
 
 const send = (messageId: string, ...adds: Add[]) =>
   layoutCallbacks(PROJECT, SESSION).onLayoutPart(messageId, part(...adds))
@@ -126,6 +128,7 @@ const warnings = () => warn.mock.calls.map((c) => String(c[0]))
 
 beforeEach(() => {
   localStorage.clear()
+  bindUser(ME.id)
   resetController()
   seedStage(one())
   watched({})

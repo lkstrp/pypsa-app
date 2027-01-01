@@ -12,7 +12,8 @@ import type {
   MessagePart,
   WireFrame,
 } from "@/lib/api/types"
-import { renderAppHook, stubFetch, testQueryClient, type FetchStub } from "@/test/query-harness"
+import { bindUser } from "@/lib/user-storage"
+import { ME, renderAppHook, stubFetch, testQueryClient, type FetchStub } from "@/test/query-harness"
 import { ScriptedEventSource } from "@/test/scripted-event-source"
 import { createHistory } from "../layout/history"
 import { refKey, type Layout } from "../layout/model"
@@ -133,6 +134,7 @@ const partFrame = (messageId: string, index: number, part: MessagePart): WireFra
 
 beforeEach(() => {
   localStorage.clear()
+  bindUser(ME.id)
   resetController()
   http = stubFetch()
   ScriptedEventSource.reset()
@@ -140,7 +142,7 @@ beforeEach(() => {
   client = testQueryClient()
   seedStage(oneGroup())
   // A session this browser already watches.
-  localStorage.setItem("pypsa-assistant-turns", JSON.stringify({ [SESSION]: {} }))
+  localStorage.setItem(`pypsa-assistant-turns:${ME.id}`, JSON.stringify({ [SESSION]: {} }))
 })
 afterEach(() => {
   vi.unstubAllGlobals()

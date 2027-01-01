@@ -71,17 +71,27 @@ explain most of the shell.
 | `src/lib/api/` | `client.ts` is the HTTP boundary, `queries/` the cached reads and writes (barrel `index.ts`, one file per domain, each `lib/api/queries/<domain>.ts` exports its own key factory, `shared.ts`) |
 | `src/lib/registry/` | Static PyPSA knowledge: component specs, carrier colours |
 
-Four stores persist, each under its own key: `workspace/layout/store.ts` as `pypsa-layout`,
-`shell/store.ts` as `pypsa-sidebar`, the file chooser (`features/projects`) as `pypsa-file-chooser`,
-`lib/theme.ts` as `pypsa-theme`. The orphaned `pypsa-workspace-layout` key is no longer read, and the old `pypsa-workspace` key is deleted on load. There are no versions and no migrations: a stored blob is parsed and what does
-not validate is dropped (`workspace/layout/persistence.ts`). Alpha users lose their open tabs and layout
-once; the old `pypsa-editor-tabs` key is no longer read.
+What a user leaves in the browser is stored per user. `lib/user-storage.ts` suffixes the key with the id of
+the user the document is bound to (`pypsa-layout:<user id>`, or `local` when auth is off). `AuthProvider` binds
+it before anything renders as signed in and reloads the document when the signed-in user changes,
+in this tab or another (`pypsa-signed-in-user` tells the other tabs). If the user cancels that reload, a notice
+covers the page and no write goes out until `/auth/me` confirms the bound user. Before the bind, reads give null and writes do nothing.
+
+| Stored | Keys |
+|---|---|
+| Per user, stores | `pypsa-layout` (`workspace/layout/store.ts`), `pypsa-sidebar` (`shell/store.ts`), `pypsa-assistant-sessions` (`features/assistant/sessions.ts`), `pypsa-file-chooser` (`features/projects/file-chooser.ts`) |
+| Per user, raw | `pypsa-assistant-turns`, `pypsa-feedback-draft-sent:<draft id>` |
+| Per user inside one blob | `pypsa-shortcuts` |
+| Per device | `pypsa-signed-in-user`, `pypsa-theme`, `pypsa-basemap`, `pypsa-version-cache`, `pypsa-cols-*` (one per table, suffixed by the caller's own storage key) |
+
+A new store that holds user data uses `persistedPerUser` and calls `rehydrateOnBind` right after its creation.
+There are no versions and no migrations: a stored blob is parsed and what does not validate is dropped
+(`workspace/layout/persistence.ts`). The unsuffixed keys from before are deleted at the bind and never read.
 
 `lib/storage.ts` is the one sanctioned direct-`localStorage` path (`readString`/`writeString`/
 `readJson`/`writeJson`): raw `localStorage` throws in a private window or on a full quota, so these
-helpers catch that and degrade to `null` / a no-op; zustand's `persist` is the other sanctioned path.
-The raw keys of `lib/storage.ts` are `pypsa-dev-banner-dismissed`, `pypsa-version-cache` and `pypsa-cols-*` (one per
-table, suffixed by the caller's own storage key).
+helpers catch that and degrade to `null` / a no-op. User data goes through their `readUser*`/`writeUser*`
+counterparts in `lib/user-storage.ts`; zustand's `persist` is the other sanctioned path, for per-device stores.
 
 `features/networks/map` and `features/networks/tables` are the two sections of a network tab, declared in
 `features/networks/kind.ts`, rendered by `features/networks/sections.tsx` and `workspace/TabPage.tsx`,

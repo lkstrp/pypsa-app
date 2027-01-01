@@ -2,7 +2,8 @@
  * The app version, the signed-in user, and the auth flows: login, register,
  * setup, logout, the password change and the reset of a forgotten password.
  */
-import { queryOptions, useMutation, useQuery } from "@tanstack/react-query"
+import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { announceSignOut } from "@/lib/user-storage"
 import { api, unwrap, unwrapVoid } from "../client"
 import type {
   ForgotPasswordRequest,
@@ -52,11 +53,20 @@ export function useMe(opts?: ReadOptions) {
   return useQuery({ ...meQuery(), ...opts })
 }
 
-/** POST the logout (204 either way), then land on the login screen. */
+/**
+ * POST the logout (204 either way), then drop the loaded data, here and in the browser's other
+ * tabs, and land on the login screen, in place of the page that signed out so that Back does not
+ * return to it.
+ */
 export function useLogout() {
+  const qc = useQueryClient()
   return useMutation({
     mutationFn: async () => unwrapVoid(await api.POST("/api/v1/auth/logout")),
-    onSettled: () => window.location.assign("/login"),
+    onSettled: () => {
+      qc.clear()
+      announceSignOut()
+      window.location.replace("/login")
+    },
   })
 }
 

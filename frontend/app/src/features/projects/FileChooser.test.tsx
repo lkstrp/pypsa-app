@@ -2,7 +2,7 @@
 import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { apiRequests, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
+import { ME, apiRequests, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import { useFileChooserStore } from "./file-chooser"
 import { FileChooser } from "./FileChooser"
 
@@ -88,7 +88,7 @@ describe("FileChooser", () => {
 
     await waitFor(() => expect(askedPaths()).toContain(ALPHA))
     await waitFor(() => expect(useFileChooserStore.getState().lastDir).toBe(ALPHA))
-    const stored = JSON.parse(localStorage.getItem("pypsa-file-chooser")!)
+    const stored = JSON.parse(localStorage.getItem(`pypsa-file-chooser:${ME.id}`)!)
     expect(stored.state).toEqual({ lastDir: ALPHA })
     expect(onConfirm).not.toHaveBeenCalled()
   })

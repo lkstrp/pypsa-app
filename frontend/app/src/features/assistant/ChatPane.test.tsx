@@ -2,7 +2,7 @@ import { act, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChangeCardPart } from "@/lib/api/types"
-import { PROJECT, type RecordedRequest } from "@/test/query-harness"
+import { ME, PROJECT, type RecordedRequest } from "@/test/query-harness"
 import { ScriptedEventSource, settledFrame } from "@/test/scripted-event-source"
 import { refOf, useLayoutStore, type TabDescriptor } from "@/workspace"
 import { TURNS_KEY } from "@/workspace/assistant-layout/controller"
@@ -235,7 +235,7 @@ describe("ChatPane regenerate and versions", () => {
     http.route(
       REGENERATE,
       () => {
-        watchedAtPost = localStorage.getItem(TURNS_KEY)
+        watchedAtPost = localStorage.getItem(`${TURNS_KEY}:${ME.id}`)
         return { message_id: "a3" }
       },
       200,
@@ -428,7 +428,7 @@ describe("ChatPane turn card undo", () => {
   /** A ledger whose turn a1 opened `tab` in group 0 beside `mate`. */
   function turnOpenedBeside(tab: TabDescriptor, mate: TabDescriptor) {
     localStorage.setItem(
-      TURNS_KEY,
+      `${TURNS_KEY}:${ME.id}`,
       JSON.stringify({
         s1: {
           a1: {

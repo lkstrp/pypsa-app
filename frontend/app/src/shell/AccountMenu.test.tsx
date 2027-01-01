@@ -251,4 +251,24 @@ describe("AccountMenu", SLOW, () => {
     expect(screen.queryByRole("menuitem", { name: "Admin" })).not.toBeInTheDocument()
     expect(screen.getByRole("menuitem", { name: "Sign out" })).toBeInTheDocument()
   })
+
+  it.each([
+    ["the server confirms", 204],
+    ["the server fails", 500],
+  ])("drops the loaded data and leaves for the login page when %s", async (_when, status) => {
+    http.route("/api/v1/auth/logout", status === 204 ? null : { detail: "boom" }, status)
+    const replace = vi.fn()
+    vi.stubGlobal("location", { ...window.location, replace })
+    const { client } = renderMenu()
+    await userEvent.click(await account())
+    client.setQueryData(["projects", "secret"], { name: "Secret" })
+    expect(localStorage.getItem("pypsa-signed-in-user")).not.toBeNull()
+
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Sign out" }))
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/login"))
+    expect(replace).toHaveBeenCalledTimes(1)
+    expect(client.getQueryData(["projects", "secret"])).toBeUndefined()
+    expect(client.getQueryData(["auth", "me"])).toBeUndefined()
+    expect(localStorage.getItem("pypsa-signed-in-user")).toBeNull()
+  })
 })

@@ -1,7 +1,8 @@
-/** The shell's state, persisted as one record under `pypsa-sidebar` except the palette flag. */
+/** The shell's state, persisted per user as one record under `pypsa-sidebar` except the palette flag. */
 import { create } from "zustand"
 import { persist } from "zustand/middleware"
-import { isRecord, persisted } from "@/lib/persisted"
+import { isRecord } from "@/lib/persisted"
+import { persistedPerUser, rehydrateOnBind } from "@/lib/user-storage"
 
 /** Recent-project list length. */
 export const RECENTS_CAP = 5
@@ -103,10 +104,12 @@ export const useShellStore = create<ShellState>()(
               },
         ),
     }),
-    persisted<ShellState, ShellData>("pypsa-sidebar", parseShellState, (s) => ({
+    persistedPerUser<ShellState, ShellData>("pypsa-sidebar", parseShellState, (s) => ({
       recentProjects: s.recentProjects,
       views: s.views,
       lastViews: s.lastViews,
     })),
   ),
 )
+
+rehydrateOnBind(useShellStore)

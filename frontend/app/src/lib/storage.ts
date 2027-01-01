@@ -29,6 +29,14 @@ export function removeString(key: string): void {
   }
 }
 
+export function storedKeys(): string[] {
+  try {
+    return Object.keys(localStorage)
+  } catch {
+    return []
+  }
+}
+
 export function readJson<T>(key: string, validate: (v: unknown) => v is T): T | null {
   const raw = readString(key)
   if (raw === null) return null

@@ -2,6 +2,7 @@ import "./animation-event"
 import "@testing-library/jest-dom/vitest"
 import { cleanup, configure } from "@testing-library/react"
 import { afterEach, vi } from "vitest"
+import { resetUserStorage } from "@/lib/user-storage"
 import { resetToasts, type ToastOptions } from "./toast-spy"
 
 // A loaded CI runner runs the suite several times slower than a laptop, and
@@ -185,6 +186,7 @@ globalThis.Request = class extends NodeRequest {
 afterEach(() => {
   cleanup()
   resetToasts()
+  resetUserStorage()
   localStorage.clear()
   vi.useRealTimers()
 })
