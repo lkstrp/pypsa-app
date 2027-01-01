@@ -44,9 +44,6 @@ export interface Axis {
 /** Bucket count per fine-resolution request window (`D`/`snapshot`). */
 const WINDOW_BUCKETS = 48
 
-/** Below this pixels-per-tick ratio the strip draws a density band instead of individual ticks. */
-const BAND_PX = 3
-
 const MONTH_FORMAT = new Intl.DateTimeFormat("en-GB", {
   month: "short",
   year: "numeric",
@@ -64,10 +61,6 @@ const TIME_FORMAT = new Intl.DateTimeFormat("en-GB", {
   hour12: false,
   timeZone: "UTC",
 })
-
-function clamp(value: number, lo: number, hi: number): number {
-  return Math.min(Math.max(value, lo), hi)
-}
 
 /** An ISO string's epoch millis, treating an offset-less value as UTC - the server's naive-timestamp axis, never local time. */
 export function epochOf(value: string): number {
@@ -154,13 +147,4 @@ export function frameIndex(steps: MapSteps, start: number, datetime: boolean): n
 /** One value per member at frame `k`, row 0 for a payload with `steps: null`. */
 export function frameValues(values: SourceValuesResponse, k: number): (number | null)[] {
   return values.steps === null ? values.values[0]! : values.values[k]!
-}
-
-export type TickLayout = { kind: "band" } | { kind: "ticks"; x: number[] }
-
-/** The strip's tick layout for a set of axis positions - a density band once ticks would sit closer than `BAND_PX` apart. */
-export function tickLayout(times: number[], axis: Axis, widthPx: number): TickLayout {
-  if (widthPx / times.length < BAND_PX) return { kind: "band" }
-  const span = axis.end - axis.start
-  return { kind: "ticks", x: times.map((t) => clamp((t - axis.start) / span, 0, 1)) }
 }

@@ -333,9 +333,7 @@ function TextBody({ q, values, live, setPick, sole, sendSole }: BodyProps<TextQ>
 function NumberBody({ q, values, live, setPick, sole, sendSole }: BodyProps<NumberQ>) {
   const baseId = useId()
   const fields = q.fields ?? []
-  const unit = q.unit ? (
-    <span className="shrink-0 text-xs whitespace-nowrap text-muted-foreground">{q.unit}</span>
-  ) : null
+  const unit = q.unit ? <span className="text-xs text-muted-foreground">{q.unit}</span> : null
   // Typed text is kept as typed, only numbers reach the pick.
   const [typed, setTyped] = useState<Record<string, string>>({})
   const slots = fields.length > 0 ? fields.map((f) => f.name) : [""]
@@ -392,11 +390,11 @@ function NumberBody({ q, values, live, setPick, sole, sendSole }: BodyProps<Numb
         <FreeRow on={complete && !presetPicked} multiple={false}>
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
             {(fields.length > 0 ? fields : [{ name: "", label: q.question }]).map((f) => (
-              <div key={f.name} className="flex items-center gap-2 text-sm">
+              <div key={f.name} className="flex items-center gap-1.5 text-sm">
                 {fields.length > 0 && (
                   <Label
                     htmlFor={`${baseId}-${f.name}`}
-                    className="w-20 shrink-0 text-muted-foreground"
+                    className="max-w-24 flex-1 leading-snug text-muted-foreground"
                   >
                     {f.label}
                   </Label>
@@ -406,7 +404,7 @@ function NumberBody({ q, values, live, setPick, sole, sendSole }: BodyProps<Numb
                   type="number"
                   inputMode="decimal"
                   aria-label={fields.length > 0 ? undefined : f.label}
-                  className="max-w-32 flex-1 max-md:h-11 data-kept:disabled:opacity-100"
+                  className="max-w-32 min-w-19 flex-1 max-md:h-11 data-kept:disabled:opacity-100"
                   data-kept={kept(presetPicked ? "" : valueOf(f.name))}
                   disabled={!live}
                   value={presetPicked ? "" : valueOf(f.name)}

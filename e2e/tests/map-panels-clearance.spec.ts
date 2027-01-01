@@ -40,7 +40,7 @@ test("a second click on Layers closes the drawer above the time strip", async ({
     await test.step(`${width}x${height}`, async () => {
       await page.setViewportSize({ width, height })
       await page.goto(`/projects/${projectId}/maps/${mapId}`)
-      await expect(page.locator('[data-slot="time-track"]')).toBeVisible({ timeout: 45_000 })
+      await expect(page.locator('[data-slot="time-strip"]')).toBeVisible({ timeout: 45_000 })
       if (explorer) await page.getByRole("button", { name: "Explorer", exact: true }).click()
 
       const toggle = page.getByRole("button", { name: "Layers", exact: true })
