@@ -9474,23 +9474,6 @@
     "title": "NetworkEntry",
     "type": "object"
    },
-   "NetworkUploadUrlRequest": {
-    "description": "Add the network file at `url` to the project's `networks/` folder.",
-    "properties": {
-     "url": {
-      "format": "uri",
-      "maxLength": 2083,
-      "minLength": 1,
-      "title": "Url",
-      "type": "string"
-     }
-    },
-    "required": [
-     "url"
-    ],
-    "title": "NetworkUploadUrlRequest",
-    "type": "object"
-   },
    "NumberField": {
     "properties": {
      "default": {
@@ -21834,62 +21817,6 @@
      }
     },
     "summary": "Upload Network",
-    "tags": [
-     "projects"
-    ]
-   }
-  },
-  "/api/v1/projects/{project_id}/networks/upload-url": {
-   "post": {
-    "description": "Stage a network file URL for download and conversion.",
-    "operationId": "upload_network_from_url_api_v1_projects__project_id__networks_upload_url_post",
-    "parameters": [
-     {
-      "description": "Project UUID",
-      "in": "path",
-      "name": "project_id",
-      "required": true,
-      "schema": {
-       "description": "Project UUID",
-       "format": "uuid",
-       "title": "Project Id",
-       "type": "string"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/NetworkUploadUrlRequest"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "202": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/NetworkEntry"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Upload Network From Url",
     "tags": [
      "projects"
     ]

@@ -5,8 +5,6 @@ from __future__ import annotations
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
-import httpx
-
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import ProjectRole, SourceOrigin, VerdictKind
 from pypsa_app.backend.schemas.network import NetworkEntry
@@ -18,7 +16,6 @@ from pypsa_app.backend.utils.uploads import (
     max_upload_bytes,
     stream_to_file_with_limit,
 )
-from pypsa_app.backend.utils.validation import validate_external_url
 from pypsa_app.backend.workdir import networks as workdir_networks
 from pypsa_app.backend.workdir import uploads as workdir_uploads
 from pypsa_app.backend.workdir.record import (
@@ -44,16 +41,6 @@ def check_source_suffix(filename: str) -> str:
     if suffix not in SUPPORTED_SOURCE_SUFFIXES:
         raise UnprocessableError(source_refusal(filename))
     return suffix
-
-
-def check_source_url(scheme: str, path: str | None) -> str:
-    """Refuse a non-http(s) scheme or an unknown suffix, return the URL's file name."""
-    if scheme not in {"http", "https"}:
-        msg = "URL must use http or https"
-        raise UnprocessableError(msg)
-    name = PurePosixPath(path or "").name
-    check_source_suffix(name)
-    return workdir_uploads.check_ingest_name(name)
 
 
 def _converting(name: str) -> NetworkEntry:
@@ -101,28 +88,6 @@ def stage_upload_file(
             chunks, workdir_uploads.partial_upload_path(path), max_upload_bytes()
         )
         workdir_uploads.finish_staged_upload(path)
-        enqueue_reconcile(db, project.id)
-        db.commit()
-    except Exception:
-        workdir_uploads.drop_staged_upload(project, upload_id)
-        raise
-    return _converting(name)
-
-
-def stage_upload_url(db: Session, access: Access, url: str) -> NetworkEntry:
-    """Open a staging for the file `url` names."""
-    require(access, ProjectRole.EDITOR)
-    project = access.project
-    try:
-        validate_external_url(url)
-    except ValueError as exc:
-        raise UnprocessableError(str(exc)) from exc
-    parsed = httpx.URL(url)
-    name = check_source_url(parsed.scheme, parsed.path)
-    require_workdir_writable(db, project)
-    _forget_failed_upload(db, project, name)
-    upload_id, _path = workdir_uploads.stage_upload(project, name, url=url)
-    try:
         enqueue_reconcile(db, project.id)
         db.commit()
     except Exception:

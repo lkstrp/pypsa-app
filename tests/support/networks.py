@@ -561,12 +561,11 @@ def skip_unless_case_sensitive(folder: Path) -> None:
         pytest.skip("needs a case-sensitive filesystem")
 
 
-def staged(project: Project, filename: str, *, url: str | None = None) -> str:
-    """Stage an upload, finished with a stub body unless it is a URL upload."""
-    upload_id, path = stage_upload(project, filename, url=url)
-    if url is None:
-        partial_upload_path(path).write_bytes(b"x")
-        finish_staged_upload(path)
+def staged(project: Project, filename: str) -> str:
+    """Stage an upload, finished with a stub body."""
+    upload_id, path = stage_upload(project, filename)
+    partial_upload_path(path).write_bytes(b"x")
+    finish_staged_upload(path)
     return upload_id
 
 

@@ -165,7 +165,6 @@ TABLE: dict[Route, str] = {
     ("GET", "/api/v1/projects/{project_id}/networks/map/sources"): "expensive",
     ("GET", "/api/v1/projects/{project_id}/networks/map/values"): "expensive",
     ("POST", "/api/v1/projects/{project_id}/networks/upload"): "default",
-    ("POST", "/api/v1/projects/{project_id}/networks/upload-url"): "default",
     ("GET", "/api/v1/projects/{project_id}/run-file"): "default",
     ("GET", "/api/v1/projects/{project_id}/uses"): "default",
     ("POST", "/api/v1/projects/{project_id}/workdir/files"): "default",

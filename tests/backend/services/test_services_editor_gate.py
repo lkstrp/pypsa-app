@@ -227,10 +227,6 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
         lambda s, a: ingest.stage_upload_file(s.db, a, "a.nc", iter([b"x"])),
         EDITOR,
     ),
-    "ingest.stage_upload_url": (
-        lambda s, a: ingest.stage_upload_url(s.db, a, "http://127.0.0.1/a.nc"),
-        EDITOR,
-    ),
     "records.delete_network": (
         lambda _s, a: records.delete_network(a, "n.record"),
         EDITOR,

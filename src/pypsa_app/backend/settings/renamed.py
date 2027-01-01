@@ -45,7 +45,6 @@ RENAMED_ENV: Mapping[str, str] = MappingProxyType(
         "AUTH_REGISTRATION_APPROVAL": "auth.registration_approval",
         "AUTH_REGISTRATION_VERIFY_EMAIL": "auth.registration_verify_email",
         "MAX_UPLOAD_SIZE_MB": "networks.max_upload_size_mb",
-        "NETWORK_IMPORT_TIMEOUT": "networks.import_timeout",
         "RECORD_CACHE_SIZE": "networks.record_cache_size",
         "WORKER_KINDS": "runs.worker_kinds",
         "WORKER_RUNS": "runs.worker_runs",

@@ -23,7 +23,6 @@ if TYPE_CHECKING:
     from pypsa_app.backend.models import Project
 
 _STAGED_UPLOADS_DIR = "uploads"
-_URL_MARKER = ".url"
 _PARTIAL_PREFIX = ".part-"
 # A partial file written this recently is still being received.
 _RECEIVING_GRACE_SECONDS = 3600
@@ -36,7 +35,6 @@ class StagedUpload:
     upload_id: str
     filename: str
     staged_at: float
-    url: str | None = None
 
 
 # Room kept under the 255-byte name limit for `-N.record`.
@@ -170,24 +168,18 @@ def _staged_dir(project: Project, upload_id: str) -> Path:
     return app_dir(project) / _STAGED_UPLOADS_DIR / upload_id
 
 
-def stage_upload(
-    project: Project, filename: str, *, url: str | None = None
-) -> tuple[str, Path]:
+def stage_upload(project: Project, filename: str) -> tuple[str, Path]:
     """Make a staging dir for an incoming file and return its id and file path.
 
-    Without a `url` the caller streams into `partial_upload_path(path)` and publishes
-    with `finish_staged_upload`, so a scan never sees a half-written file.
+    The caller streams into `partial_upload_path(path)` and publishes with
+    `finish_staged_upload`, so a scan never sees a half-written file.
     """
     name = PurePosixPath(filename).name
     upload_id = uuid.uuid4().hex
     directory = _staged_dir(project, upload_id)
     directory.mkdir(parents=True)
     path = directory / name
-    if url is not None:
-        (directory / _URL_MARKER).write_text(url, encoding="utf-8")
-        path.touch()
-    else:
-        partial_upload_path(path).touch()
+    partial_upload_path(path).touch()
     return upload_id, path
 
 
@@ -245,22 +237,8 @@ def list_staged_uploads(project: Project) -> list[StagedUpload]:
             staged_at = path.stat().st_mtime
         except FileNotFoundError:
             continue
-        found.append(
-            StagedUpload(directory.name, path.name, staged_at, _staged_url(directory))
-        )
+        found.append(StagedUpload(directory.name, path.name, staged_at))
     return found
-
-
-def _staged_url(directory: Path) -> str | None:
-    try:
-        return (directory / _URL_MARKER).read_text(encoding="utf-8") or None
-    except FileNotFoundError:
-        return None
-
-
-def is_receiving_upload(project: Project, upload_id: str) -> bool:
-    """Whether upload `upload_id` still has a recently written partial file."""
-    return _is_receiving(_staged_dir(project, upload_id))
 
 
 def _is_receiving(directory: Path) -> bool:
