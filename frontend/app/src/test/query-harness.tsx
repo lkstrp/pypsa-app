@@ -148,7 +148,6 @@ export const VERSION: components["schemas"]["VersionResponse"] = {
   },
   sharing: {
     instance_visible: true,
-    member_lookup: true,
   },
   map_style_url: "",
   map_style_url_dark: "",

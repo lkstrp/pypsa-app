@@ -151,18 +151,3 @@ class AuthSettings(BaseModel):
             "category": "Sharing",
         },
     )
-
-    sharing_member_lookup_enabled: bool = Field(
-        default=True,
-        description=(
-            "Allow substring matching when a project owner searches for a user "
-            "to add as a member. Off restricts a search to an exact username or "
-            "email match."
-        ),
-        json_schema_extra={
-            "restricts": True,
-            "scope": "server",
-            "editable": "live",
-            "category": "Sharing",
-        },
-    )

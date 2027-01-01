@@ -5634,6 +5634,26 @@
     "title": "FileWindow",
     "type": "object"
    },
+   "FindMemberResponse": {
+    "description": "The user an owner can add, null when nobody matches.",
+    "properties": {
+     "user": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FoundMember"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "user"
+    ],
+    "title": "FindMemberResponse",
+    "type": "object"
+   },
    "Fix": {
     "additionalProperties": false,
     "description": "A config change a subagent applied.",
@@ -5667,6 +5687,48 @@
      "why"
     ],
     "title": "Fix",
+    "type": "object"
+   },
+   "FoundMember": {
+    "description": "A looked-up user, with the address only when it was the address typed.",
+    "properties": {
+     "avatar_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Avatar Url"
+     },
+     "email": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Email"
+     },
+     "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+     },
+     "username": {
+      "title": "Username",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "username"
+    ],
+    "title": "FoundMember",
     "type": "object"
    },
    "GeoData": {
@@ -8750,23 +8812,6 @@
     "title": "MeWalletResponse",
     "type": "object"
    },
-   "MemberLookupResponse": {
-    "description": "Users an owner's search box can offer to add.",
-    "properties": {
-     "data": {
-      "items": {
-       "$ref": "#/components/schemas/UserPublicResponse"
-      },
-      "title": "Data",
-      "type": "array"
-     }
-    },
-    "required": [
-     "data"
-    ],
-    "title": "MemberLookupResponse",
-    "type": "object"
-   },
    "MessageContext": {
     "description": "The stage the user had on screen when sending a message.",
     "properties": {
@@ -10850,8 +10895,9 @@
       "type": "string"
      },
      "username": {
-      "maxLength": 255,
+      "maxLength": 64,
       "minLength": 1,
+      "pattern": "^[A-Za-z0-9._-]+$",
       "title": "Username",
       "type": "string"
      }
@@ -13154,8 +13200,9 @@
       "type": "string"
      },
      "username": {
-      "maxLength": 255,
+      "maxLength": 64,
       "minLength": 1,
+      "pattern": "^[A-Za-z0-9._-]+$",
       "title": "Username",
       "type": "string"
      }
@@ -13169,20 +13216,15 @@
     "type": "object"
    },
    "SharingCapabilities": {
-    "description": "Which sharing settings are on, so the client knows which UI to offer.\n\nLocal mode reports both false: there is only one user, so neither\ninstance-wide visibility nor a member search means anything there.",
+    "description": "Which sharing settings are on, all false in single-user local mode.",
     "properties": {
      "instance_visible": {
       "title": "Instance Visible",
       "type": "boolean"
-     },
-     "member_lookup": {
-      "title": "Member Lookup",
-      "type": "boolean"
      }
     },
     "required": [
-     "instance_visible",
-     "member_lookup"
+     "instance_visible"
     ],
     "title": "SharingCapabilities",
     "type": "object"
@@ -15828,8 +15870,9 @@
       "default": "member"
      },
      "username": {
-      "maxLength": 255,
+      "maxLength": 64,
       "minLength": 1,
+      "pattern": "^[A-Za-z0-9._-]+$",
       "title": "Username",
       "type": "string"
      }
@@ -20845,8 +20888,8 @@
   },
   "/api/v1/projects/{project_id}/members/lookup": {
    "get": {
-    "description": "Search active users by username or email, to add as a member.\n\nSubstring matching is gated behind `settings.sharing_member_lookup_enabled`;\noff, only an exact username or email match returns.",
-    "operationId": "lookup_project_members_api_v1_projects__project_id__members_lookup_get",
+    "description": "Find a user to add as a member by their full name or address.",
+    "operationId": "lookup_project_member_api_v1_projects__project_id__members_lookup_get",
     "parameters": [
      {
       "description": "Project UUID",
@@ -20865,6 +20908,7 @@
       "name": "q",
       "required": true,
       "schema": {
+       "maxLength": 255,
        "minLength": 1,
        "title": "Q",
        "type": "string"
@@ -20876,7 +20920,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/MemberLookupResponse"
+         "$ref": "#/components/schemas/FindMemberResponse"
         }
        }
       },
@@ -20893,7 +20937,7 @@
       "description": "Validation Error"
      }
     },
-    "summary": "Lookup Project Members",
+    "summary": "Lookup Project Member",
     "tags": [
      "projects"
     ]

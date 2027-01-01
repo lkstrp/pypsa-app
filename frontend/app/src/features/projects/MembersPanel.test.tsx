@@ -1,8 +1,4 @@
-/**
- * The membership panel: an owner sees per-row controls and an add row, anyone
- * else sees a read-only list. The add row itself has two shapes, since it must
- * still work with the substring lookup switched off instance-wide.
- */
+/** The membership panel, with its owner controls and two-step add flow. */
 import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
@@ -42,11 +38,11 @@ beforeEach(() => {
   http = stubFetch()
 })
 
-const renderPanel = (project: ProjectResponse = PROJECT, memberLookup = true) => {
+const renderPanel = (project: ProjectResponse = PROJECT) => {
   http.route(`/api/v1/projects/${PROJECT_ID}/members`, MEMBERS)
   renderApp(<MembersPanel project={project} />, {
     stub: http,
-    auth: { me: ME, version: { sharing: { instance_visible: true, member_lookup: memberLookup } } },
+    auth: { me: ME, version: { sharing: { instance_visible: true } } },
   })
 }
 
@@ -59,6 +55,8 @@ describe("MembersPanel roles", () => {
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /remove/i })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Add member" })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText("Full username or email")).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Find" })).not.toBeInTheDocument()
 
     // ME is alice (u1), whose row carries the owner role.
     const alice = screen.getByText("alice").closest("li")!
@@ -100,100 +98,162 @@ describe("MembersPanel roles", () => {
   })
 })
 
-describe("MembersPanel add flow with lookup on", () => {
-  it("searches past two characters, and adding a picked user POSTs user_id and role", async () => {
-    http.route(`/api/v1/projects/${PROJECT_ID}/members/lookup`, (request) => {
-      const q = new URL(request.url).searchParams.get("q") ?? ""
-      return { data: q.length >= 2 ? [CAROL] : [] }
-    })
-    renderPanel(PROJECT, true)
+describe("MembersPanel add flow", () => {
+  const LOOKUP = `/api/v1/projects/${PROJECT_ID}/members/lookup`
+  const ADD = `/api/v1/projects/${PROJECT_ID}/members`
+  const NOBODY = "Nobody found with this name or address."
+  const FOUND_CAROL = { user: { ...CAROL, email: null } }
+
+  const lookups = () => apiRequests(http).filter((r) => r.path === LOOKUP)
+  const posts = () => apiRequests(http).filter((r) => r.method === "POST" && r.path === ADD)
+  const field = () => screen.getByLabelText("Full username or email")
+
+  const find = async (text: string) => {
+    await screen.findByText("alice")
+    await userEvent.type(field(), text)
+    await userEvent.click(screen.getByRole("button", { name: "Find" }))
+  }
+
+  it("asks nothing while typing, and Find sends the trimmed text once", async () => {
+    http.route(LOOKUP, FOUND_CAROL)
+    renderPanel()
     await screen.findByText("alice")
 
-    await userEvent.click(screen.getByRole("combobox", { name: "Add member" }))
-    const search = await screen.findByPlaceholderText("Search…")
-    await userEvent.type(search, "ca")
+    await userEvent.type(field(), "  carol ")
+    expect(lookups()).toHaveLength(0)
 
-    await waitFor(() => {
-      const lookup = apiRequests(http).find(
-        (r) => r.method === "GET" && r.path === `/api/v1/projects/${PROJECT_ID}/members/lookup`,
-      )
-      expect(lookup && new URL(lookup.url).searchParams.get("q")).toBe("ca")
-    })
-
-    await userEvent.click(await screen.findByRole("option", { name: "carol" }))
-    await userEvent.click(screen.getByRole("button", { name: "Add member" }))
-
-    await waitFor(() => {
-      const post = apiRequests(http).find(
-        (r) => r.method === "POST" && r.path === `/api/v1/projects/${PROJECT_ID}/members`,
-      )
-      expect(post?.body).toEqual({ user_id: "u3", role: "viewer" })
-    })
-  })
-})
-
-describe("MembersPanel add flow with lookup off", () => {
-  it("resolves the exact text on Add and posts the single match", async () => {
-    http.route(`/api/v1/projects/${PROJECT_ID}/members/lookup`, { data: [CAROL] })
-    renderPanel(PROJECT, false)
-    await screen.findByText("alice")
-
-    const input = screen.getByLabelText("Username or email")
-    await userEvent.type(input, "carol")
-    await userEvent.click(screen.getByRole("button", { name: "Add member" }))
-
-    await waitFor(() => {
-      const lookups = apiRequests(http).filter(
-        (r) => r.method === "GET" && r.path === `/api/v1/projects/${PROJECT_ID}/members/lookup`,
-      )
-      expect(lookups).toHaveLength(1)
-      expect(new URL(lookups[0]!.url).searchParams.get("q")).toBe("carol")
-    })
-    await waitFor(() => {
-      const post = apiRequests(http).find(
-        (r) => r.method === "POST" && r.path === `/api/v1/projects/${PROJECT_ID}/members`,
-      )
-      expect(post?.body).toEqual({ user_id: "u3", role: "viewer" })
-    })
+    await userEvent.click(screen.getByRole("button", { name: "Find" }))
+    await screen.findByText("carol")
+    expect(lookups()).toHaveLength(1)
+    expect(new URL(lookups()[0]!.url).searchParams.get("q")).toBe("carol")
   })
 
-  it("toasts an API error and posts nothing when the exact lookup request fails", async () => {
-    http.route(`/api/v1/projects/${PROJECT_ID}/members/lookup`, { detail: "Boom" }, 500)
-    renderPanel(PROJECT, false)
+  it("finds on Enter and holds the input while the request runs", async () => {
+    let answer: (body: unknown) => void = () => {}
+    http.route(LOOKUP, () => new Promise((resolve) => (answer = resolve)))
+    renderPanel()
     await screen.findByText("alice")
 
-    const input = screen.getByLabelText("Username or email")
-    await userEvent.type(input, "carol")
+    await userEvent.type(field(), "carol{Enter}")
+    await waitFor(() => expect(field()).toBeDisabled())
+    answer(FOUND_CAROL)
+
+    await screen.findByRole("button", { name: "Add member" })
+    expect(field()).toBeEnabled()
+  })
+
+  it("shows who was found before any POST, then adds them with the chosen role", async () => {
+    http.route(LOOKUP, FOUND_CAROL)
+    renderPanel()
+    await find("carol")
+
+    expect(await screen.findByText("carol")).toBeInTheDocument()
+    expect(screen.getByRole("combobox", { name: "Role to add" })).toHaveTextContent("Viewer")
+    expect(posts()).toHaveLength(0)
+
+    await userEvent.click(screen.getByRole("combobox", { name: "Role to add" }))
+    await userEvent.click(await screen.findByRole("option", { name: "Editor" }))
+    http.route(ADD, (request) =>
+      request.method === "POST"
+        ? { created_at: "2026-01-03T00:00:00Z", role: "editor", user: CAROL }
+        : MEMBERS,
+    )
     await userEvent.click(screen.getByRole("button", { name: "Add member" }))
+
+    await waitFor(() => expect(posts()[0]?.body).toEqual({ user_id: "u3", role: "editor" }))
+    await waitFor(() => expect(field()).toHaveValue(""))
+    expect(screen.queryByRole("button", { name: "Add member" })).not.toBeInTheDocument()
+    await userEvent.type(field(), "carol{Enter}")
+    expect(await screen.findByRole("combobox", { name: "Role to add" })).toHaveTextContent("Viewer")
+  })
+
+  it("starts every newly found person as Viewer, whatever was chosen before", async () => {
+    let user = CAROL
+    http.route(LOOKUP, () => ({ user: { ...user, email: null } }))
+    renderPanel()
+    await find("carol")
+    const role = () => screen.findByRole("combobox", { name: "Role to add" })
+    const chooseOwner = async () => {
+      await userEvent.click(await role())
+      await userEvent.click(await screen.findByRole("option", { name: "Owner" }))
+      expect(await role()).toHaveTextContent("Owner")
+    }
+
+    await chooseOwner()
+    await userEvent.clear(field())
+    user = { ...CAROL, id: "u4", username: "dave" }
+    await userEvent.type(field(), "dave{Enter}")
+    await screen.findByText("dave")
+    expect(await role()).toHaveTextContent("Viewer")
+
+    // The same text can name someone else by the next Find.
+    await chooseOwner()
+    user = { ...CAROL, id: "u5", username: "erin" }
+    await userEvent.click(screen.getByRole("button", { name: "Find" }))
+    await screen.findByText("erin")
+    expect(await role()).toHaveTextContent("Viewer")
+  })
+
+  it("shows the address only when the answer has it", async () => {
+    http.route(LOOKUP, (request) => {
+      const byAddress = new URL(request.url).searchParams.get("q")!.includes("@")
+      return { user: { ...CAROL, email: byAddress ? "carol@example.org" : null } }
+    })
+    renderPanel()
+    await find("carol")
+    await screen.findByText("carol")
+    expect(screen.queryByText("carol@example.org")).not.toBeInTheDocument()
+
+    await userEvent.clear(field())
+    await userEvent.type(field(), "carol@example.org{Enter}")
+    expect(await screen.findByText("carol@example.org")).toBeInTheDocument()
+  })
+
+  it("says so inline when nobody is found, until the text is edited", async () => {
+    http.route(LOOKUP, { user: null })
+    renderPanel()
+    await find("car")
+
+    const sentence = await screen.findByText(NOBODY)
+    expect(sentence).toHaveAttribute("role", "status")
+    expect(screen.queryByRole("button", { name: "Add member" })).not.toBeInTheDocument()
+    expect(toasts()).toEqual([])
+
+    await userEvent.type(field(), "o")
+    expect(screen.queryByText(NOBODY)).not.toBeInTheDocument()
+  })
+
+  it("drops the found person as soon as the text is edited", async () => {
+    http.route(LOOKUP, FOUND_CAROL)
+    renderPanel()
+    await find("carol")
+    await screen.findByRole("button", { name: "Add member" })
+
+    await userEvent.type(field(), "x")
+    expect(screen.queryByText("carol")).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Add member" })).not.toBeInTheDocument()
+  })
+
+  it("offers no way to add someone who is already a member", async () => {
+    http.route(LOOKUP, { user: { ...BOB, email: null } })
+    renderPanel()
+    await find("bob")
+
+    expect(await screen.findByText("Already a member")).toBeInTheDocument()
+    expect(screen.queryByRole("combobox", { name: "Role to add" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Add member" })).not.toBeInTheDocument()
+  })
+
+  it("toasts an API error and posts nothing when the lookup fails", async () => {
+    http.route(LOOKUP, { detail: "Boom" }, 500)
+    renderPanel()
+    await find("carol")
 
     await waitFor(() =>
       expect(toasts()).toContainEqual(expect.objectContaining({ kind: "error", message: "Boom" })),
     )
-    expect(
-      apiRequests(http).some(
-        (r) => r.method === "POST" && r.path === `/api/v1/projects/${PROJECT_ID}/members`,
-      ),
-    ).toBe(false)
-  })
-
-  it("toasts and posts nothing when the exact lookup finds no one", async () => {
-    http.route(`/api/v1/projects/${PROJECT_ID}/members/lookup`, { data: [] })
-    renderPanel(PROJECT, false)
-    await screen.findByText("alice")
-
-    const input = screen.getByLabelText("Username or email")
-    await userEvent.type(input, "nobody")
-    await userEvent.click(screen.getByRole("button", { name: "Add member" }))
-
-    await waitFor(() =>
-      expect(toasts()).toContainEqual(
-        expect.objectContaining({ kind: "error", message: "No user with that name or email" }),
-      ),
-    )
-    expect(
-      apiRequests(http).some(
-        (r) => r.method === "POST" && r.path === `/api/v1/projects/${PROJECT_ID}/members`,
-      ),
-    ).toBe(false)
+    expect(screen.queryByText(NOBODY)).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Add member" })).not.toBeInTheDocument()
+    expect(posts()).toHaveLength(0)
   })
 })

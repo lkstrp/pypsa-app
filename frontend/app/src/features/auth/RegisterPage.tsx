@@ -6,9 +6,9 @@ import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field
 import { Input } from "@/components/ui/input"
 import { PasswordField } from "@/components/password-input"
 import { isValidPassword } from "@/components/password-rule"
+import { UsernameField } from "@/components/username-field"
 import { useSubmit } from "@/components/use-submit"
 import { AuthLayout } from "./AuthLayout"
-import { USERNAME_RULE, hasForbiddenUsernameChar } from "./username-rule"
 import { useRegister } from "@/lib/api/queries"
 import { useDocumentTitle } from "@/lib/document-title"
 import { useAuth } from "@/lib/stores/auth"
@@ -44,8 +44,7 @@ export default function RegisterPage() {
   // Registration can be off even when auth is on; the route stays, the form does not.
   if (!registrationEnabled) return <Navigate to="/login" replace />
 
-  const usernameInvalid = hasForbiddenUsernameChar(username)
-  const valid = username.trim() && !usernameInvalid && email.trim() && isValidPassword(password)
+  const valid = username.trim() && email.trim() && isValidPassword(password)
 
   const send = () => void submit({ username, email, password })
 
@@ -109,19 +108,13 @@ export default function RegisterPage() {
     >
       <form onSubmit={onSubmit} className="flex flex-col gap-4">
         <FieldGroup className="gap-3">
-          <Field>
-            <FieldLabel htmlFor="username">Username</FieldLabel>
-            <Input
-              size="lg"
-              id="username"
-              autoComplete="username"
-              required
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              aria-invalid={usernameInvalid}
-            />
-            {usernameInvalid && <FieldError>{USERNAME_RULE}</FieldError>}
-          </Field>
+          <UsernameField
+            id="username"
+            autoComplete="username"
+            value={username}
+            onChange={setUsername}
+            size="lg"
+          />
           <Field>
             <FieldLabel htmlFor="email">Email</FieldLabel>
             <Input

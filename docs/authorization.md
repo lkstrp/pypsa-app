@@ -41,14 +41,15 @@ old password while a reset ran is refused.
 
 ### Usernames
 
-A username is trimmed of surrounding whitespace and may not contain whitespace,
-control characters or `@`. It keeps the case it was typed in, but uniqueness ignores
+A new username has 1 to 64 characters out of `A-Z a-z 0-9 . _ -`, after surrounding
+whitespace is trimmed. It keeps the case it was typed in, but uniqueness ignores
 case: with `Alice` registered, `alice`, `ALICE` and `alice ` are all the same name.
 Setup, registration and admin user creation refuse a name already taken in any case
-with 409, and a blank or invalid name with 422. Login accepts the username in
-any case and with surrounding whitespace. The database enforces the rule with a unique index on
-`lower(username)`. SQLite's `lower()` folds ASCII only, so on SQLite non-ASCII case
-variants count as different names.
+with 409, and a blank or invalid name with 422. Names made before this rule stay as
+they are and remain valid for sign-in and lookup. Login accepts the username in
+any case and with surrounding whitespace. The database enforces uniqueness with a unique
+index on `lower(username)`. SQLite's `lower()` folds ASCII only, so on SQLite case
+variants of an older non-ASCII name count as different names.
 
 ### Wrong passwords
 
@@ -190,8 +191,7 @@ lower row on is listed with the role `owner`.
 
 ## Sharing settings
 
-Two settings, both server-only and both on by default, gate the two sharing
-mechanisms this phase ships:
+One server-only setting, on by default, gates instance-wide visibility:
 
 - `sharing_instance_visible_enabled` (`PYPSA_APP_AUTH_SHARING_INSTANCE_VISIBLE_ENABLED`) — whether a
   project owner can turn on `instance_visible` at all. Off refuses the flag
@@ -201,14 +201,13 @@ mechanisms this phase ships:
   from before the setting was flipped, and every response reports
   `instance_visible=False` regardless of what the row holds. Turning the flag *off*
   on a project is never refused.
-- `sharing_member_lookup_enabled` (`PYPSA_APP_AUTH_SHARING_MEMBER_LOOKUP_ENABLED`) — whether
-  `GET /api/v1/projects/{project_id}/members/lookup` does substring matching on
-  username or email. Off restricts it to an exact (case-insensitive) match on either
-  field; a project owner can still add anyone by exact username or email, they just
-  lose autocomplete-as-you-type. An exact username match returns one account, because
-  usernames are unique regardless of case. An address finds an account only when it is
-  confirmed (the account was made by an admin or through the emailed link, or is the first
-  admin); the username finds it either way.
+
+An owner finds a person to add only by the full username or the full email address, in
+any case. There is no match on parts and no setting for it. Text with `@` is compared
+only to addresses, other text only to usernames, so an older username that looks like an
+address is not found by name. An address finds an account only when it is confirmed (the
+account was made by an admin or through the emailed link, or is the first admin); the
+username finds it either way. Only active accounts are found.
 
 ## Membership management
 
@@ -221,7 +220,7 @@ all mounted under `/api/v1/projects/{project_id}`:
 | `POST /members` | owner | Add a user at a given role. |
 | `PATCH /members/{user_id}` | owner | Change a member's role. |
 | `DELETE /members/{user_id}` | owner | Remove a member. |
-| `GET /members/lookup?q=` | owner | Search active users by username/email to add. An exact username or confirmed email match returns one account. |
+| `GET /members/lookup?q=` | owner | Find the active user to add by full username or confirmed email address. Answers `{"user": …}`, `null` for nobody, with the email only when it was searched by. |
 
 An owner may act on their own membership row — change their own role, remove
 themselves — subject to the same rules as acting on anyone else. Refusals:

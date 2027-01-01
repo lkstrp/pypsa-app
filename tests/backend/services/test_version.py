@@ -27,8 +27,7 @@ def test_local_mode_reports_version_mode_and_closed_capabilities(db: Session) ->
     assert response.auth_enabled is False
     assert response.auth.enabled is False
     assert response.auth.setup_required is False
-    assert response.sharing.instance_visible is False
-    assert response.sharing.member_lookup is False
+    assert response.sharing.model_dump() == {"instance_visible": False}
     assert response.agent == "unconfigured"
     assert response.agent_models == []
     assert response.node_models == {}
@@ -37,10 +36,7 @@ def test_local_mode_reports_version_mode_and_closed_capabilities(db: Session) ->
 def test_server_mode_reports_auth_and_sharing_settings(db: Session) -> None:
     settings_override(
         mode="server",
-        auth={
-            "sharing_instance_visible_enabled": True,
-            "sharing_member_lookup_enabled": False,
-        },
+        auth={"sharing_instance_visible_enabled": True},
     )
     seed_agent_models(db, "m1")
 
@@ -49,8 +45,7 @@ def test_server_mode_reports_auth_and_sharing_settings(db: Session) -> None:
     assert response.mode == "server"
     assert response.auth_enabled is True
     assert response.auth.enabled is True
-    assert response.sharing.instance_visible is True
-    assert response.sharing.member_lookup is False
+    assert response.sharing.model_dump() == {"instance_visible": True}
     assert response.agent == "ready"
     assert response.agent_models == ["m1"]
     assert response.node_models == dict.fromkeys(

@@ -208,7 +208,7 @@ describe("AuthProvider version payload", () => {
         feedback_enabled: true,
         model_management: "settings_page",
         pixi_available: false,
-        sharing: { instance_visible: true, member_lookup: false },
+        sharing: { instance_visible: true },
         auth: {
           enabled: true,
           registration_enabled: false,
@@ -228,7 +228,7 @@ describe("AuthProvider version payload", () => {
       modelManagement: "settings_page",
       canConfigureModels: true,
       pixiAvailable: false,
-      sharing: { instanceVisible: true, memberLookup: false },
+      sharing: { instanceVisible: true },
     })
   })
 
@@ -246,7 +246,7 @@ describe("AuthProvider version payload", () => {
       modelManagement: null,
       canConfigureModels: false,
       pixiAvailable: true,
-      sharing: { instanceVisible: false, memberLookup: false },
+      sharing: { instanceVisible: false },
     })
   })
 })

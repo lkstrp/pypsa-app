@@ -212,7 +212,7 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
         lambda s, a: members.remove_member(s.db, a, user_id=_id()),
         OWNER,
     ),
-    "members.lookup_users": (lambda s, a: members.lookup_users(s.db, a, "x"), OWNER),
+    "members.lookup_user": (lambda s, a: members.lookup_user(s.db, a, "x"), OWNER),
     "project.update_project": (
         lambda s, a: project_service.update_project(
             s.db, a, ProjectUpdate(name="renamed")

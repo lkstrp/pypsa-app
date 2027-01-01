@@ -20,6 +20,7 @@ import { Switch } from "@/components/ui/switch"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { PasswordField } from "@/components/password-input"
 import { isValidPassword } from "@/components/password-rule"
+import { UsernameField } from "@/components/username-field"
 import type { UserRole } from "@/lib/api/types"
 import { formatMoney, humanize } from "@/lib/format"
 import {
@@ -65,15 +66,12 @@ export function CreateUserDialog({ onOpenChange }: DialogProps<"create-user">) {
           <DialogDescription>An active account with a password.</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="flex flex-col gap-4">
-          <Field>
-            <FieldLabel htmlFor="create-user-username">Username</FieldLabel>
-            <Input
-              id="create-user-username"
-              autoFocus
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-            />
-          </Field>
+          <UsernameField
+            id="create-user-username"
+            autoFocus
+            value={username}
+            onChange={setUsername}
+          />
           <Field>
             <FieldLabel htmlFor="create-user-email">
               Email <span className="font-normal text-muted-foreground">(optional)</span>

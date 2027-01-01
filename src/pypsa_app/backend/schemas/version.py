@@ -23,14 +23,9 @@ class AuthCapabilities(BaseModel):
 
 
 class SharingCapabilities(BaseModel):
-    """Which sharing settings are on, so the client knows which UI to offer.
-
-    Local mode reports both false: there is only one user, so neither
-    instance-wide visibility nor a member search means anything there.
-    """
+    """Which sharing settings are on, all false in single-user local mode."""
 
     instance_visible: bool
-    member_lookup: bool
 
 
 class VersionResponse(BaseModel):

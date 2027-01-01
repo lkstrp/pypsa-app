@@ -240,6 +240,11 @@ def test_a_bad_name_or_a_short_password_is_422_on_every_route(
         "al\x07ice",
         "al\u200bice",
         "al@ice",
+        "J\u00f6rg",
+        "\u0430lice",
+        "al/ice",
+        "al:ice",
+        "x" * 65,
     )
     short = "x" * 14
     requests = [
@@ -654,7 +659,7 @@ def test_sign_up_by_mail_from_start_to_finish(
     found = project_owner.get(
         f"/projects/{project_id}/members/lookup", params={"q": "n@example.com"}
     )
-    assert [u["username"] for u in found.json()["data"]] == ["ada"]
+    assert found.json()["user"]["username"] == "ada"
 
     smtp.sent.clear()
     answers = []
@@ -730,6 +735,21 @@ def test_login_takes_the_name_or_email_in_any_case_and_padding(
         assert res.json()["username"] == "Alice"
         assert res.json()["last_login"] is not None
         assert SESSION_COOKIE_NAME in res.cookies
+
+
+def test_a_name_from_before_the_name_rule_still_signs_in(
+    build_app: Callable[..., FastAPI],
+) -> None:
+    client = TestClient(build_app())
+    seed_user(username="J\u00f6rg/Old:1", password=GOOD_PASSWORD)
+
+    res = client.post(
+        "/auth/login",
+        json={"identifier": "J\u00f6rg/Old:1", "password": GOOD_PASSWORD},
+    )
+
+    assert res.status_code == 200, res.text
+    assert client.get("/auth/me").json()["username"] == "J\u00f6rg/Old:1"
 
 
 # --- logout -----------------------------------------------------------------

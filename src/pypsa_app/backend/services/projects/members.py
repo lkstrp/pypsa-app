@@ -1,4 +1,4 @@
-"""Project-membership service: add, promote/demote, remove and search members.
+"""Project-membership service: add, promote/demote, remove and look up members.
 
 Ownership lives only in ``project_members`` rows (no per-project creator
 column), so the only invariant here, no owner-less project, is enforced by
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, select
 from sqlalchemy.orm import joinedload
 
 from pypsa_app.backend.errors import ConflictError, NotFoundError
@@ -20,16 +20,17 @@ from pypsa_app.backend.models import (
     ProjectRole,
     User,
     UserStatus,
+    email_matches,
+    username_matches,
 )
-from pypsa_app.backend.schemas.auth import UserPublicResponse
 from pypsa_app.backend.schemas.project import (
-    MemberLookupResponse,
+    FindMemberResponse,
+    FoundMember,
     ProjectMemberListResponse,
     ProjectMemberResponse,
 )
 from pypsa_app.backend.services.access.audit import audit_event
 from pypsa_app.backend.services.access.policy import ROLE_RANK, require
-from pypsa_app.backend.settings import settings
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -37,14 +38,6 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.services.access.policy import Access
-
-# Below this length, lookup only matches a query exactly, no substring scan.
-_MIN_AUTOCOMPLETE_QUERY_LEN = 2
-
-
-def _escape_like(value: str) -> str:
-    r"""Escape SQL LIKE wildcards, backslash the escape char (set in `escape=`)."""
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _get_member(db: Session, project: Project, user_id: UUID) -> ProjectMember | None:
@@ -190,37 +183,34 @@ def remove_member(db: Session, access: Access, *, user_id: UUID) -> None:
     )
 
 
-def lookup_users(db: Session, access: Access, q: str) -> MemberLookupResponse:
-    """Active users an owner can add, matched by username or email, capped at 10."""
+def lookup_user(db: Session, access: Access, q: str) -> FindMemberResponse:
+    """Find the one active user whose full name or confirmed address is `q`."""
     require(access, ProjectRole.OWNER)
     q = q.strip()
     if not q:
-        return MemberLookupResponse(data=[])
+        return FindMemberResponse(user=None)
 
-    exact = _escape_like(q)
+    # A name that looks like an address must not be offered in its owner's place.
+    by_address = "@" in q
     # An unconfirmed address may be someone else's, so it finds nobody.
-    conditions = [
-        User.username.ilike(exact, escape="\\"),
-        and_(User.email_confirmed, User.email.ilike(exact, escape="\\")),
-    ]
-    if (
-        settings.auth.sharing_member_lookup_enabled
-        and len(q) >= _MIN_AUTOCOMPLETE_QUERY_LEN
-    ):
-        substring = f"%{_escape_like(q)}%"
-        conditions += [
-            User.username.ilike(substring, escape="\\"),
-            and_(User.email_confirmed, User.email.ilike(substring, escape="\\")),
-        ]
+    match = (
+        and_(User.email_confirmed, email_matches(q))
+        if by_address
+        else username_matches(q)
+    )
+    user = db.scalars(
+        select(User).where(User.status == UserStatus.ACTIVE, match)
+    ).first()
+    if user is None:
+        return FindMemberResponse(user=None)
 
-    users = db.scalars(
-        select(User)
-        .where(User.status == UserStatus.ACTIVE, or_(*conditions))
-        .order_by(User.username)
-        .limit(10)
-    ).all()
-    return MemberLookupResponse(
-        data=[UserPublicResponse.model_validate(u) for u in users]
+    return FindMemberResponse(
+        user=FoundMember(
+            id=user.id,
+            username=user.username,
+            avatar_url=user.avatar_url,
+            email=user.email if by_address else None,
+        )
     )
 
 
@@ -228,6 +218,6 @@ __all__ = [
     "add_member",
     "change_role",
     "list_members",
-    "lookup_users",
+    "lookup_user",
     "remove_member",
 ]

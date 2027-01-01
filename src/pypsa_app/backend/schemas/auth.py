@@ -1,6 +1,5 @@
 """Authentication request and response schemas."""
 
-import unicodedata
 from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
@@ -22,19 +21,18 @@ from pypsa_app.backend.schemas.limits import NAME_MAX, PathText
 NormalizedEmail = Annotated[EmailStr, Field(max_length=254), AfterValidator(str.lower)]
 
 
-def _check_username(value: str) -> str:
-    for char in value:
-        if char.isspace() or char == "@" or unicodedata.category(char) in ("Cc", "Cf"):
-            msg = "Username cannot contain whitespace, control characters or '@'"
-            raise ValueError(msg)
-    return value
-
+USERNAME_MAX = 64
 
 # Trimmed and case-preserving. Uniqueness is case-insensitive, enforced in SQL.
+# For new names only, since stored ones may predate the rule.
 Username = Annotated[
     str,
-    StringConstraints(strip_whitespace=True, min_length=1, max_length=NAME_MAX),
-    AfterValidator(_check_username),
+    StringConstraints(
+        strip_whitespace=True,
+        min_length=1,
+        max_length=USERNAME_MAX,
+        pattern=r"^[A-Za-z0-9._-]+$",
+    ),
 ]
 
 # Server-side floor, no complexity rules.

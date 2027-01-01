@@ -76,8 +76,8 @@ describe("EditProjectDialog", () => {
         ...VERSION,
         auth: { ...VERSION.auth, enabled: false },
         runs_enabled: true,
-        // The real backend always answers both sharing flags false without auth.
-        sharing: { instance_visible: false, member_lookup: false },
+        // The real backend always answers the sharing flag false without auth.
+        sharing: { instance_visible: false },
       },
     })
     http.route(`/api/v1/projects/${PROJECT_ID}`, {

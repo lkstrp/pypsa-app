@@ -15,13 +15,12 @@ import { ROLE_LABEL } from "@/lib/roles"
 import type { paths } from "../schema"
 import { api, unwrap, unwrapVoid } from "../client"
 import type {
-  MemberLookupResponse,
+  FoundMember,
   ProjectCreate,
   ProjectMemberListResponse,
   ProjectMemberResponse,
   ProjectRegisterRequest,
   ProjectUpdate,
-  UserPublicResponse,
 } from "../types"
 import { agentKeys } from "./agent"
 import { networkKeys, projectNetworksQuery } from "./networks"
@@ -47,9 +46,6 @@ export const projectKeys = {
   /** The whole workdir tree of one project, every directory at once. */
   workdirRoot: (projectId: string) => ["project", projectId, "workdir"] as const,
   members: (id: string | undefined) => ["project", id, "members"] as const,
-  /** One search's results, nested under the member list its own invalidation also covers. */
-  memberLookup: (id: string | undefined, q: string) =>
-    ["project", id, "members", "lookup", q] as const,
   fsBrowse: (path: string | undefined) => ["fs-browse", path] as const,
 }
 
@@ -365,7 +361,6 @@ export function useDeleteProject() {
 // ---------- Membership ----------
 
 const invalidateMembership = (qc: ReturnType<typeof useQueryClient>, projectId: string) => {
-  // members is a prefix of every memberLookup key, so this also drops cached searches.
   qc.invalidateQueries({ queryKey: projectKeys.members(projectId) })
   qc.invalidateQueries({ queryKey: projectKeys.detail(projectId) })
 }
@@ -448,38 +443,15 @@ export function useRemoveMember(projectId: string) {
   })
 }
 
-async function lookupMemberResponse(projectId: string, q: string): Promise<MemberLookupResponse> {
-  return unwrap(
-    await api.GET("/api/v1/projects/{project_id}/members/lookup", {
-      params: { path: { project_id: projectId }, query: { q } },
-    }),
-  )
-}
-
-const memberLookupQuery = (projectId: string | undefined, q: string) =>
-  queryOptions({
-    queryKey: projectKeys.memberLookup(projectId, q),
-    queryFn: async (): Promise<MemberLookupResponse> => lookupMemberResponse(projectId!, q),
-    enabled: !!projectId && q.length >= 2,
-    staleTime: 30_000,
+/** Finds the one user with this full username or email, or null. */
+export function useLookupMember(projectId: string) {
+  return useMutation({
+    mutationFn: async (q: string): Promise<FoundMember | null> =>
+      unwrap(
+        await api.GET("/api/v1/projects/{project_id}/members/lookup", {
+          params: { path: { project_id: projectId }, query: { q } },
+        }),
+      ).user,
+    onError: showApiError,
   })
-
-/**
- * Users an owner's search box can offer to add. The substring-vs-exact behaviour
- * behind `q` is a settings-gated backend concern (`sharing.memberLookup`); this
- * hook just calls the endpoint the schema exposes either way and only fires past
- * two characters, so a single keystroke doesn't round-trip.
- */
-export function useMemberLookup(projectId: string | undefined, q: string, opts?: ReadOptions) {
-  const query = memberLookupQuery(projectId, q.trim())
-  return useQuery({ ...query, ...gated(query, opts) })
-}
-
-/**
- * Plain async lookup for the exact-entry path: a caller typing a full username or
- * email and pressing enter, which must resolve even when `sharing.memberLookup` is
- * off and the substring search behind the hook above never fires.
- */
-export async function lookupMember(projectId: string, q: string): Promise<UserPublicResponse[]> {
-  return (await lookupMemberResponse(projectId, q)).data
 }

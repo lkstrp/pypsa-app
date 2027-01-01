@@ -53,8 +53,8 @@ export interface AuthState {
   canAdminister: boolean
   /** May change the assistant's models: derived from `modelManagement`. */
   canConfigureModels: boolean
-  /** Which sharing settings are on, from `version.sharing`. Both false in local mode, where neither means anything. */
-  sharing: { instanceVisible: boolean; memberLookup: boolean }
+  /** The sharing settings from `version.sharing`, all false in local mode. */
+  sharing: { instanceVisible: boolean }
 }
 
 export const AuthContext = createContext<AuthState>({
@@ -75,7 +75,7 @@ export const AuthContext = createContext<AuthState>({
   registrationEnabled: false,
   canAdminister: false,
   canConfigureModels: false,
-  sharing: { instanceVisible: false, memberLookup: false },
+  sharing: { instanceVisible: false },
 })
 
 /**

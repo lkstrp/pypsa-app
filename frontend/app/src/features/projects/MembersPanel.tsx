@@ -3,118 +3,30 @@
  * controls to add, promote/demote or remove someone. Everyone else sees the
  * same list with the role read off as a badge, no controls.
  */
-import { useState } from "react"
 import { Trash2 } from "lucide-react"
 import { IconButton } from "@/components/icon-button"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
-import type { ProjectResponse, UserPublicResponse } from "@/lib/api/types"
-import {
-  useAddMember,
-  useChangeMemberRole,
-  useProjectMembers,
-  useRemoveMember,
-} from "@/lib/api/queries"
-import { canOwn, ROLE_LABEL, type ProjectRole } from "@/lib/roles"
+import type { ProjectResponse } from "@/lib/api/types"
+import { useChangeMemberRole, useProjectMembers, useRemoveMember } from "@/lib/api/queries"
+import { canOwn, ROLE_LABEL } from "@/lib/roles"
 import { useAuth } from "@/lib/stores/auth"
-import { MemberPicker } from "./MemberPicker"
-
-const ROLES: ProjectRole[] = ["viewer", "editor", "owner"]
-
-function RoleSelect({
-  value,
-  onChange,
-  "aria-label": ariaLabel,
-}: {
-  value: ProjectRole
-  onChange: (role: ProjectRole) => void
-  "aria-label": string
-}) {
-  return (
-    <Select value={value} onValueChange={(v) => v && onChange(v as ProjectRole)}>
-      <SelectTrigger aria-label={ariaLabel} size="sm">
-        {/* A controlled value whose item never registered (select never
-            opened) would render the raw enum, so resolve the label here. */}
-        <SelectValue>{(v: ProjectRole | null) => (v ? ROLE_LABEL[v] : undefined)}</SelectValue>
-      </SelectTrigger>
-      <SelectContent>
-        {ROLES.map((r) => (
-          <SelectItem key={r} value={r}>
-            {ROLE_LABEL[r]}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  )
-}
+import { AddMemberForm } from "./AddMemberForm"
+import { RoleSelect } from "./RoleSelect"
 
 export function MembersPanel({ project }: { project: ProjectResponse }) {
-  const { sharing, user } = useAuth()
+  const { user } = useAuth()
   const isOwner = canOwn(project.effective_role)
   const { data, isLoading } = useProjectMembers(project.id)
-  const addMember = useAddMember(project.id)
   const changeRole = useChangeMemberRole(project.id)
   const removeMember = useRemoveMember(project.id)
 
-  const [role, setRole] = useState<ProjectRole>("viewer")
-  const [picked, setPicked] = useState<UserPublicResponse | null>(null)
-  // Remounts the picker after a successful add, clearing its query/selection
-  // rather than leaving a stale pick or search term behind.
-  const [pickerKey, setPickerKey] = useState(0)
-
   const members = data?.data ?? []
-
-  const addUser = (user: UserPublicResponse) => {
-    addMember.mutate(
-      { user_id: user.id, role },
-      {
-        onSuccess: () => {
-          setPicked(null)
-          setPickerKey((k) => k + 1)
-        },
-      },
-    )
-  }
-
-  const roleSelect = <RoleSelect value={role} onChange={setRole} aria-label="Role to add" />
 
   return (
     <div className="flex flex-col gap-4">
-      {isOwner && (
-        <div className="flex flex-wrap items-center gap-2">
-          {/* min-w forces the picker onto its own full line when the select and
-              button don't fit beside it (phone-width dialogs). */}
-          <div className="min-w-48 flex-1">
-            <MemberPicker
-              key={pickerKey}
-              projectId={project.id}
-              disabled={addMember.isPending}
-              onPick={sharing.memberLookup ? setPicked : addUser}
-              beforeAdd={sharing.memberLookup ? undefined : roleSelect}
-            />
-          </div>
-          {sharing.memberLookup && roleSelect}
-          {sharing.memberLookup && (
-            <Button
-              type="button"
-              variant="outline"
-              disabled={!picked || addMember.isPending}
-              onClick={() => picked && addUser(picked)}
-            >
-              Add member
-            </Button>
-          )}
-        </div>
-      )}
+      {isOwner && <AddMemberForm projectId={project.id} members={members} />}
       {isLoading ? (
         <Spinner className="py-4" />
       ) : (

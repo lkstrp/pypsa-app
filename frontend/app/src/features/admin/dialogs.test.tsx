@@ -39,6 +39,39 @@ describe("CreateUserDialog", () => {
       role: "admin",
     })
   })
+
+  const open = () =>
+    renderApp(<CreateUserDialog request={{ kind: "create-user" }} onOpenChange={vi.fn()} />, {
+      stub: http,
+    })
+
+  it("shows the username rule before anything is typed", () => {
+    open()
+    expect(screen.getByLabelText("Username")).toHaveAccessibleDescription(
+      "1 to 64 letters (A to Z), digits, dots, dashes and underscores.",
+    )
+  })
+
+  it("refuses a name with an umlaut in the browser and sends nothing", async () => {
+    open()
+    await userEvent.type(screen.getByLabelText("Username"), "j\u00f6rg")
+    await userEvent.type(screen.getByLabelText("Password"), "a few plain words")
+    await userEvent.click(screen.getByRole("button", { name: "Create user" }))
+
+    expect(screen.getByLabelText("Username")).toBeInvalid()
+    expect(posted()).toBeUndefined()
+  })
+
+  it("sends a name with dots, dashes, underscores and outer spaces, trimmed", async () => {
+    http.route("/api/v1/admin/users", { id: "u9", username: "ada.b-c_1" }, 201)
+    open()
+    await userEvent.type(screen.getByLabelText("Username"), " ada.b-c_1 ")
+    expect(screen.getByLabelText("Username")).toBeValid()
+    await userEvent.type(screen.getByLabelText("Password"), "a few plain words")
+    await userEvent.click(screen.getByRole("button", { name: "Create user" }))
+
+    await waitFor(() => expect(posted()?.body).toMatchObject({ username: "ada.b-c_1" }))
+  })
 })
 
 describe("ResetPasswordDialog", () => {
