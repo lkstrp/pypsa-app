@@ -27,6 +27,11 @@ BUDGETS: dict[str, float] = {
     "open.hit.small": 0.02,
     "open.first_views.scale": 2.8,
     "open.first_views.small": 1.7,
+    # First list of figures (test_catalogue.py). Derived, not measured on the M1 Pro:
+    # small is 3 x 3.5 s, the slowest of 16 samples on a 4-core Linux host, scale is
+    # 3 x 18.4 s, the 4.6 s measured at 2,190 steps taken linearly to 8,760.
+    "catalogue.first.scale": 56,
+    "catalogue.first.small": 11,
     # Map services (tests/benchmarks/test_map.py)
     "map.geo.scale": 2.4,
     "map.geo.small": 1.3,

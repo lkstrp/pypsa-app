@@ -278,6 +278,13 @@ def test_empty_frame_refused() -> None:
         assign_encoding(*synthetic(frame, groupby=["carrier"]))
 
 
+def test_empty_frame_that_keeps_zeros_is_refused_without_the_zero_hint() -> None:
+    frame = pd.DataFrame({"carrier": pd.Series([], dtype="string"), "value": []})
+    with pytest.raises(UnprocessableError, match="has no values") as raised:
+        assign_encoding(*synthetic(frame, groupby=["carrier"], drop_zero=False))
+    assert "drop_zero" not in raised.value.detail
+
+
 def test_too_many_series_refused_naming_dimension() -> None:
     n = MAX_SERIES + 1
     frame = pd.DataFrame(

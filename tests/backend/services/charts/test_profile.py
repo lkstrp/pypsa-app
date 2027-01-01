@@ -3,25 +3,31 @@
 from __future__ import annotations
 
 import os
+import sys
 from typing import TYPE_CHECKING
 
 import pandas as pd
 import pypsa
 import pytest
 
+from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.services.charts.profile import (
     network_catalogue,
     record_profile,
 )
 from pypsa_app.backend.services.charts.registry import render_definition
 from pypsa_app.backend.workdir.record import write_network_record
+from recordstats import engine
 from tests.backend.services.charts.helpers import bound_over
 from tests.recordstats.fixtures import group_of
 from tests.support.catalogue import catalogue
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
+    from types import FrameType
 
+    from pypsa_app.backend.schemas.charts import ChartDefinition, ChartPayload
     from tests.recordstats.fixtures import FixtureStore
 
 _MANIFEST = "manifest.json"
@@ -87,10 +93,11 @@ def test_stochastic_flag(stats_fixtures: FixtureStore) -> None:
     assert record_profile(member.record).stochastic is True
 
 
-@pytest.mark.parametrize("sector_load", [False, True])
-def test_price_duration_checks_actual_ac_withdrawals(
-    tmp_path: Path, *, sector_load: bool
-) -> None:
+def _solved_record(path: Path, *, sector_load: bool) -> Path:
+    """Write a solved network with one generator on an AC bus.
+
+    `sector_load` adds a demand behind a distribution grid.
+    """
     n = pypsa.Network()
     n.set_snapshots(pd.date_range("2024-01-01", periods=2, freq="h"))
     n.add("Bus", "grid", carrier="AC")
@@ -100,17 +107,68 @@ def test_price_duration_checks_actual_ac_withdrawals(
         n.add("Link", "distribution", bus0="grid", bus1="local", p_nom=10)
         n.add("Load", "demand", bus="local", p_set=1)
     assert n.optimize(solver_name="highs", log_to_console=False) == ("ok", "optimal")
-    record = tmp_path / "n.record"
-    write_network_record(n, record)
+    write_network_record(n, path)
+    return path
 
-    result = network_catalogue(record, "n")
-    entry = next(e for e in result.entries if e.slug == "price-duration")
-    if not sector_load:
-        assert entry.definition is None
-        assert entry.skipped == "NO_LOAD"
-        return
+
+def _price_duration(record: Path) -> ChartDefinition:
+    entries = network_catalogue(record, "n").entries
+    entry = next(e for e in entries if e.slug == "price-duration")
+    assert entry.skipped is None
     assert entry.definition is not None
-    payload = render_definition(entry.definition, bound_over("records", {"n": record}))
-    data = payload.model_dump()["data"]
+    return entry.definition
+
+
+def _draw(definition: ChartDefinition, record: Path) -> ChartPayload:
+    return render_definition(definition, bound_over("records", {"n": record}))
+
+
+def _engine_calls(fn: Callable[[], object]) -> int:
+    """Count the statistics the engine computes while `fn` runs."""
+    calls = 0
+
+    def profiler(frame: FrameType, event: str, _arg: object) -> None:
+        nonlocal calls
+        code = frame.f_code
+        if (
+            event == "call"
+            and code.co_filename == engine.__file__
+            and code.co_name in {"compute_on_reader", "compute_statistics"}
+        ):
+            calls += 1
+
+    previous = sys.getprofile()
+    sys.setprofile(profiler)
+    try:
+        fn()
+    finally:
+        sys.setprofile(previous)
+    return calls
+
+
+def test_price_duration_draws_demand_behind_a_distribution_grid(
+    tmp_path: Path,
+) -> None:
+    record = _solved_record(tmp_path / "n.record", sector_load=True)
+    data = _draw(_price_duration(record), record).model_dump()["data"]
     value = data["columns"].index("value")
     assert sorted(row[value] for row in data["rows"]) == [0.0, 20.0]
+
+
+def test_price_duration_without_withdrawals_is_offered_and_refused_on_draw(
+    tmp_path: Path,
+) -> None:
+    record = _solved_record(tmp_path / "n.record", sector_load=False)
+    definition = _price_duration(record)
+    with pytest.raises(UnprocessableError) as raised:
+        _draw(definition, record)
+    assert "has no values" in raised.value.detail
+
+
+def test_listing_the_figures_runs_no_statistic(tmp_path: Path) -> None:
+    # A fresh path, so the profile cache is cold.
+    record = _solved_record(tmp_path / "n.record", sector_load=True)
+    assert _engine_calls(lambda: network_catalogue(record, "n")) == 0
+    definition = _price_duration(record)
+    # The counter sees the engine when a figure is drawn.
+    assert _engine_calls(lambda: _draw(definition, record)) >= 1

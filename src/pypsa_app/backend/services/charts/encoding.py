@@ -28,6 +28,7 @@ __all__ = [
     "assign_encoding",
     "cell",
     "check_facet_column",
+    "empty_statistic",
     "fold_series",
     "table_data",
     "without_zero_series",
@@ -40,9 +41,16 @@ TIME_COLUMNS = ("snapshot", "step")
 _STRUCTURAL = ("network", "period", "scenario")
 VALUE = "value"
 _NOISE_RELATIVE = 1e-9
-EMPTY_STATISTIC = (
-    "the statistic is empty for this query; widen filters or set drop_zero=false"
-)
+
+
+def empty_statistic(query: StatisticsQuery) -> str:
+    """Say why an empty result is refused and what the query can still change."""
+    if query.drop_zero:
+        return (
+            "the statistic is empty for this query; "
+            "widen filters or set drop_zero=false"
+        )
+    return "the statistic has no values for this query; widen the filters"
 
 
 def check_facet_column(facet: str | None) -> None:
@@ -73,7 +81,7 @@ def assign_encoding(
     """
     data = frame.frame
     if data.empty:
-        raise UnprocessableError(EMPTY_STATISTIC)
+        raise UnprocessableError(empty_statistic(query))
     data = collapse_component(data, query)
 
     columns = [c for c in data.columns if c != VALUE]
