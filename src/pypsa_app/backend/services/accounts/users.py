@@ -23,7 +23,6 @@ from pypsa_app.backend.models import (
     AgentSession,
     ComputeBackendRow,
     EmailTemplate,
-    FederatedIdentity,
     LedgerEntry,
     ProjectMember,
     ProjectRole,
@@ -46,7 +45,6 @@ from pypsa_app.backend.schemas.common import (
 )
 from pypsa_app.backend.services.access.audit import audit_backend_event
 from pypsa_app.backend.services.access.policy import is_admin
-from pypsa_app.backend.services.accounts.auth import password_login_enabled
 from pypsa_app.backend.services.accounts.email_outbox import queue_email
 from pypsa_app.backend.services.documents import service as documents
 from pypsa_app.backend.services.metering import balances
@@ -66,8 +64,7 @@ _USER_FIELD_MAP: FieldMap = {
 def _lock_is_last_admin(db: Session, user: User) -> bool:
     """Lock every admin until commit, then say if only ``user`` can still act as one.
 
-    An admin counts while active and able to sign in, by an identity linked to the
-    configured OIDC issuer or, unless `oidc_only` is set, by password.
+    An admin counts while active and able to sign in, which needs a password.
     Refreshes ``user``, and raises 404 when it was deleted in the meantime.
     """
     # key_share keeps inserts that reference an admin, such as a new run, from waiting.
@@ -83,17 +80,12 @@ def _lock_is_last_admin(db: Session, user: User) -> bool:
     if not is_admin(user) or user.status != UserStatus.ACTIVE:
         return False
 
-    others = [a for a in admins if a.id != user.id and a.status == UserStatus.ACTIVE]
-    if password_login_enabled() and any(a.password_hash is not None for a in others):
-        return False
-    issuer = current().auth.oidc_issuer_url
-    if not current().oidc_enabled or issuer is None:
-        return True
-    linked = exists().where(
-        FederatedIdentity.user_id.in_([a.id for a in others]),
-        FederatedIdentity.issuer == issuer.rstrip("/"),
+    return not any(
+        a.id != user.id
+        and a.status == UserStatus.ACTIVE
+        and a.password_hash is not None
+        for a in admins
     )
-    return not db.scalar(select(linked))
 
 
 def user_response(user: User) -> UserResponse:

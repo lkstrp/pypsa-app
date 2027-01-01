@@ -32,8 +32,7 @@ untouched. `POST /api/v1/admin/users/{user_id}/disable` refuses the caller's own
 and revokes every session for the target through the session store.
 
 Demoting, disabling and deleting an account all refuse the last remaining admin with 409. Only
-active admins who can sign in count as remaining: by an identity linked to the configured OIDC
-issuer, or by password unless `auth.oidc_only` is set.
+active admins with a password count as remaining, since no one can sign in without one.
 
 The gate every route sits behind 401s an
 anonymous caller and 403s a pending or disabled one before any project role is even
