@@ -1,6 +1,7 @@
 """SQLAlchemy tables, their enums and the declarative base, one module per domain."""
 
 from pypsa_app.backend.models.accounts import (
+    PasswordResetLink,
     PendingSignup,
     SignIn,
     User,
@@ -104,6 +105,7 @@ __all__ = [
     "Meter",
     "MonitorState",
     "NetworkSourceVerdict",
+    "PasswordResetLink",
     "PendingSignup",
     "Project",
     "ProjectMember",

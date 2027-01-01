@@ -19,8 +19,10 @@ from pypsa_app.backend.api.deps import get_current_user_optional, get_db
 from pypsa_app.backend.api.ratelimit import password_attempts, rate_limit_login
 from pypsa_app.backend.models import User
 from pypsa_app.backend.schemas.auth import (
+    ForgotPasswordRequest,
     LoginRequest,
     PasswordChangeRequest,
+    RedeemResetRequest,
     RegisterRequest,
     RegisterResponse,
     SetupRequest,
@@ -29,6 +31,7 @@ from pypsa_app.backend.schemas.auth import (
     VerifyResponse,
 )
 from pypsa_app.backend.services.accounts import auth as auth_service
+from pypsa_app.backend.services.accounts import password_reset
 from pypsa_app.backend.services.accounts.password_attempts import PasswordAttempts
 from pypsa_app.backend.services.accounts.users import user_response
 
@@ -85,6 +88,32 @@ def verify(
         attach_session_cookie(response, result.secret)
 
     return result.response
+
+
+@router.post(
+    "/forgot-password", status_code=204, dependencies=[Depends(rate_limit_login)]
+)
+def forgot_password(
+    body: ForgotPasswordRequest, db: Annotated[Session, Depends(get_db)]
+) -> None:
+    """Email a link to set a new password, if the address may have one.
+
+    204 whether or not it does. 503 on a server that cannot send email.
+    """
+    password_reset.request_password_reset(db, body.email)
+
+
+@router.post(
+    "/reset-password", status_code=204, dependencies=[Depends(rate_limit_login)]
+)
+def reset_password(
+    body: RedeemResetRequest, db: Annotated[Session, Depends(get_db)]
+) -> None:
+    """Set a new password with the emailed token and end every sign-in.
+
+    Signs nobody in. 422 on a link that is used, expired or unknown.
+    """
+    password_reset.redeem_password_reset(db, body.token, body.password)
 
 
 @router.post("/login", dependencies=[Depends(rate_limit_login)])

@@ -83,7 +83,8 @@ def test_main_has_no_module_level_app() -> None:
 
     assert isinstance(app, FastAPI)
     networks = f"{API_V1_PREFIX}/projects/{{project_id}}/networks"
-    assert {f"{networks}/upload", f"{networks}/upload-url"} <= paths(app)
+    assert f"{networks}/upload" in paths(app)
+    assert f"{networks}/upload-url" not in paths(app)
     assert f"{API_V1_PREFIX}/networks/" not in paths(app)
 
 

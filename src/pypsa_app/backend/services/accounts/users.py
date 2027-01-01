@@ -48,6 +48,7 @@ from pypsa_app.backend.services.access.audit import audit_backend_event
 from pypsa_app.backend.services.access.policy import is_admin
 from pypsa_app.backend.services.accounts.creation import add_account
 from pypsa_app.backend.services.accounts.email_outbox import queue_email
+from pypsa_app.backend.services.accounts.reset_links import end_reset_links
 from pypsa_app.backend.services.documents import service as documents
 from pypsa_app.backend.services.metering.queries import balances, no_limit_users
 from pypsa_app.backend.services.runs.backends import backend_response
@@ -210,7 +211,7 @@ def approve_user(db: Session, user: User, *, actor: User) -> User:
 
 
 def reset_password(db: Session, user: User, password: str, *, actor: User) -> None:
-    """Set a user's password and end their sign-ins, in one transaction.
+    """Set a user's password, end their sign-ins and reset links, in one transaction.
 
     No current password needed, this is an admin act.
     """
@@ -218,13 +219,14 @@ def reset_password(db: Session, user: User, password: str, *, actor: User) -> No
     locked = _lock_user_or_raise(db, user.id)
     locked.password_hash = password_hash
     end_user_sign_ins(db, locked.id)
+    end_reset_links(db, locked.id)
     db.commit()
 
     logger.info("Password reset for %s by %s", locked.username, actor.username)
 
 
 def disable_user(db: Session, user: User, *, actor: User) -> User:
-    """Block a user's login and end their sign-ins, in one transaction.
+    """Block a user's login, end their sign-ins and reset links, in one transaction.
 
     Also serves as reject.
     """
@@ -239,6 +241,7 @@ def disable_user(db: Session, user: User, *, actor: User) -> User:
 
     locked.status = UserStatus.DISABLED
     end_user_sign_ins(db, locked.id)
+    end_reset_links(db, locked.id)
     db.commit()
     db.refresh(locked)
 

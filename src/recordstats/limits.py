@@ -9,6 +9,9 @@ MAX_FILTER_VALUES = 500
 # Callers name every bus carrier of a network, which can be one per zone.
 MAX_BUS_CARRIERS = 10_000
 MAX_OPTION_VALUES = 100
+# What the DuckDB connection reading one record may use.
+READ_MEMORY = "3GB"
+READ_THREADS = 8
 
 
 def require_within_cell_budget(members: int, steps: int) -> None:

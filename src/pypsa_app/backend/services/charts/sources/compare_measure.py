@@ -14,6 +14,7 @@ from pypsa_app.backend.services.charts.aggregate import named
 from pypsa_app.backend.services.charts.currency import letter_currency
 from pypsa_app.backend.services.charts.encoding import (
     VALUE,
+    split_unlimited,
     without_zero_series,
     zero_noise,
 )
@@ -75,6 +76,8 @@ class Measured:
     """One member's measure: tidy rows, the engine's unit and notes.
 
     `zero_rows` are the rows of a summed total that `rows` leaves out as 0.
+    `unlimited` are the rows of an additive metric whose value is infinite, which
+    `rows` leaves out. Their value is the sum of the assets that have a limit.
     `ran` is False when the member holds nothing to measure.
     """
 
@@ -84,6 +87,32 @@ class Measured:
     ran: bool = True
     engine_notes: list[str] = dataclasses.field(default_factory=list)
     zero_rows: pd.DataFrame = dataclasses.field(default_factory=pd.DataFrame)
+    unlimited: pd.DataFrame = dataclasses.field(
+        default_factory=lambda: _empty(cost_type=False, time="total")
+    )
+
+    @property
+    def unlimited_carriers(self) -> list[str]:
+        """The distinct carriers of `unlimited`, in row order."""
+        return list(self.unlimited["carrier"].unique())
+
+    def with_limited_assets(self) -> Measured:
+        """Return the measure for a sum over carriers.
+
+        `rows` then holds the assets with a limit of an unlimited carrier too, and
+        `unlimited` names that carrier as left out in part.
+        """
+        part = self.unlimited[VALUE] != 0
+        if not part.any():
+            return self
+        carrier = self.unlimited["carrier"]
+        return dataclasses.replace(
+            self,
+            rows=pd.concat([self.rows, self.unlimited[part]], ignore_index=True),
+            unlimited=self.unlimited.assign(
+                carrier=carrier.mask(part, "part of " + carrier.astype(str))
+            ),
+        )
 
 
 def members_of(
@@ -214,10 +243,11 @@ def measure(  # noqa: PLR0913 one engine call's knobs, all keyword-only
     )
     frames: list[pd.DataFrame] = []
     zero_frames: list[pd.DataFrame] = []
+    unlimited_frames: list[pd.DataFrame] = []
     unit: str | None = None
     engine_notes: list[str] = []
     for engine_metric, label in calls:
-        frame, zeros, unit, more = _call(
+        frame, zeros, infinite, unit, more = _call(
             member,
             engine_metric,
             StatisticsFilters(
@@ -234,16 +264,20 @@ def measure(  # noqa: PLR0913 one engine call's knobs, all keyword-only
         if label is not None:
             frame = frame.assign(cost_type=label)
             zeros = zeros.assign(cost_type=label)
+            infinite = infinite.assign(cost_type=label)
         frames.append(frame)
         zero_frames.append(zeros)
+        unlimited_frames.append(infinite)
     rows = pd.concat(frames, ignore_index=True)
     zero_rows = pd.concat(zero_frames, ignore_index=True)
+    unlimited = pd.concat(unlimited_frames, ignore_index=True)
     if unit is None and metric in ("supply", "withdrawal") and asked:
         units = {b.unit for b in member.profile.bus_carriers if b.name in asked}
         unit = units.pop() if len(units) == 1 else None
     if sector is not None:
         rows = rows[rows[SECTOR].isin(sector)].reset_index(drop=True)
         zero_rows = zero_rows[zero_rows[SECTOR].isin(sector)].reset_index(drop=True)
+        unlimited = unlimited[unlimited[SECTOR].isin(sector)].reset_index(drop=True)
     ran = not rows.empty or window is None or not _steps(member, window).empty
     if not ran:
         notes.append(f"{member.id} has no snapshots in the window")
@@ -256,6 +290,7 @@ def measure(  # noqa: PLR0913 one engine call's knobs, all keyword-only
         ran=ran,
         engine_notes=list(dict.fromkeys(engine_notes)),
         zero_rows=zero_rows,
+        unlimited=unlimited,
     )
 
 
@@ -312,8 +347,11 @@ def _call(
     storage: bool,
     window: SnapshotWindow | None,
     time: Time,
-) -> tuple[pd.DataFrame, pd.DataFrame, str | None, list[str]]:
-    """Return one member's rows and zero rows over all components, unit and notes."""
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, str | None, list[str]]:
+    """Return one member's rows, zero rows, infinite rows, unit and notes.
+
+    The rows are over all components.
+    """
     options: dict[str, Any] = {}
     if time == "snapshot":
         options["groupby_time"] = "none"
@@ -333,7 +371,12 @@ def _call(
         **options,
     )
     result = compute_statistics(query, [member.record])
-    data = zero_noise(result.frame)
+    data, unlimited = result.frame, result.frame.iloc[:0]
+    if METRICS[metric].additive:
+        data, unlimited = split_unlimited(data)
+    if not unlimited.empty:
+        unlimited = _limited_sums(unlimited, query, member.record)
+    data = zero_noise(data)
     nonzero = data[VALUE].notna() & (data[VALUE] != 0)
     # the zeros a snapshot series keeps are summed away before anything is drawn
     require_within_row_limit(int(nonzero.sum()))
@@ -351,15 +394,31 @@ def _call(
     if member.period is not None and "period" in data.columns:
         data = data[data["period"] == member.period]
         zeros = zeros[zeros["period"] == member.period]
+        unlimited = unlimited[unlimited["period"] == member.period]
     bus = filters.bus_carrier if isinstance(filters.bus_carrier, str) else None
     if bus is None and isinstance(filters.bus_carrier, list):
         bus = filters.bus_carrier[0] if len(filters.bus_carrier) == 1 else None
     return (
         _tidy(data, metric, time, bus),
         _tidy(zeros, metric, time, bus),
+        _tidy(unlimited, metric, time, bus),
         result.unit,
         list(result.notes),
     )
+
+
+def _limited_sums(
+    unlimited: pd.DataFrame, query: StatisticsQuery, record: Path
+) -> pd.DataFrame:
+    """Return the infinite rows with the sum of their finite assets as value."""
+    groupby = ["name", *(query.groupby or ())]
+    by_asset = compute_statistics(
+        query.model_copy(update={"groupby": groupby}), [record]
+    ).frame
+    finite, _ = split_unlimited(by_asset)
+    keys = [c for c in unlimited.columns if c != VALUE]
+    sums = finite.groupby(keys, as_index=False, dropna=False)[VALUE].sum()
+    return unlimited[keys].merge(sums, on=keys, how="left").fillna({VALUE: 0.0})
 
 
 def _tidy(data: pd.DataFrame, metric: str, time: Time, bus: str | None) -> pd.DataFrame:

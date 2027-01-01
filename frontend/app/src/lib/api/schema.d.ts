@@ -674,6 +674,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/forgot-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Forgot Password
+         * @description Email a link to set a new password, if the address may have one.
+         *
+         *     204 whether or not it does. 503 on a server that cannot send email.
+         */
+        post: operations["forgot_password_api_v1_auth_forgot_password_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/login": {
         parameters: {
             query?: never;
@@ -773,6 +795,28 @@ export interface paths {
          * @description Register an account, or email a verification link if required.
          */
         post: operations["register_api_v1_auth_register_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/reset-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset Password
+         * @description Set a new password with the emailed token and end every sign-in.
+         *
+         *     Signs nobody in. 422 on a link that is used, expired or unknown.
+         */
+        post: operations["reset_password_api_v1_auth_reset_password_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1742,26 +1786,6 @@ export interface paths {
          * @description Accept a network file (`.nc`) and stage it for conversion.
          */
         post: operations["upload_network_api_v1_projects__project_id__networks_upload_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{project_id}/networks/upload-url": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Upload Network From Url
-         * @description Stage a network file URL for download and conversion.
-         */
-        post: operations["upload_network_from_url_api_v1_projects__project_id__networks_upload_url_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3001,6 +3025,8 @@ export interface components {
         AuthCapabilities: {
             /** Enabled */
             enabled: boolean;
+            /** Password Reset By Mail */
+            password_reset_by_mail: boolean;
             /** Registration Approval */
             registration_approval: boolean;
             /** Registration Enabled */
@@ -4625,6 +4651,17 @@ export interface components {
             why: string;
         };
         /**
+         * ForgotPasswordRequest
+         * @description Body for asking for a password reset link.
+         */
+        ForgotPasswordRequest: {
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
+        };
+        /**
          * GeoData
          * @description Pies on a map; the client picks the outline under them from the pies' bounds.
          */
@@ -6019,17 +6056,6 @@ export interface components {
             /** Version */
             version?: string | null;
         };
-        /**
-         * NetworkUploadUrlRequest
-         * @description Add the network file at `url` to the project's `networks/` folder.
-         */
-        NetworkUploadUrlRequest: {
-            /**
-             * Url
-             * Format: uri
-             */
-            url: string;
-        };
         /** NumberField */
         NumberField: {
             /** Default */
@@ -6523,6 +6549,16 @@ export interface components {
             storage_carriers: string[];
             /** Weighted Hours */
             weighted_hours: number;
+        };
+        /**
+         * RedeemResetRequest
+         * @description Body for setting a new password with the emailed token.
+         */
+        RedeemResetRequest: {
+            /** Password */
+            password: string;
+            /** Token */
+            token: string;
         };
         /** RedisStatsResponse */
         RedisStatsResponse: {
@@ -9857,6 +9893,37 @@ export interface operations {
             };
         };
     };
+    forgot_password_api_v1_auth_forgot_password_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForgotPasswordRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     login_api_v1_auth_login_post: {
         parameters: {
             query?: never;
@@ -9980,6 +10047,37 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RegisterResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_password_api_v1_auth_reset_password_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RedeemResetRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -11769,42 +11867,6 @@ export interface operations {
         requestBody: {
             content: {
                 "multipart/form-data": components["schemas"]["Body_upload_network_api_v1_projects__project_id__networks_upload_post"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NetworkEntry"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    upload_network_from_url_api_v1_projects__project_id__networks_upload_url_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Project UUID */
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NetworkUploadUrlRequest"];
             };
         };
         responses: {

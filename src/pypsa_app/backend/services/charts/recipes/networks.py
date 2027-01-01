@@ -141,10 +141,10 @@ NETWORKS: tuple[Recipe, ...] = (
     _recipe(
         "compare-curtailment",
         "Curtailment",
-        "the energy each scenario curtails, by carrier",
+        "the energy each scenario's generators curtail, by carrier",
         "compare",
         "stacked",
-        {"metric": "curtailment", "by": "carrier"},
+        {"metric": "curtailment", "by": "carrier", "components": ["Generator"]},
     ),
     _recipe(
         "compare-price-duration",

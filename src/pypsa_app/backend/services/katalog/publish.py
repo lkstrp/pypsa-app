@@ -28,8 +28,8 @@ from pypsa_app.backend.schemas.katalog import (
     parse_index,
     parse_source_entry,
 )
+from pypsa_app.backend.workdir.conversion import convert_to_record
 from pypsa_app.backend.workdir.networks import record_rel_for
-from pypsa_app.backend.workdir.record import convert_to_record
 from pypsa_app.backend.workflows.profile import get_profile, knowledge_for
 from runner.plugin.pypsa_app_snapshot import hash_file
 

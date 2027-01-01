@@ -184,33 +184,25 @@ export function useDeleteNetwork() {
   })
 }
 
-/** The source of an upload, a file or a URL, both scoped to a project. */
-export type UploadSource = { file: File; projectId: string } | { url: string; projectId: string }
+/** The file to upload and the project it lands in. */
+export type UploadSource = { file: File; projectId: string }
 
 /**
- * A file and a URL are two sources for one operation: the POST answers 202 with
- * the converting entry, and the listing's converting poll carries it from there.
+ * The POST answers 202 with the converting entry, and the listing's converting
+ * poll carries it from there.
  */
 export function useUploadNetwork() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async (source: UploadSource): Promise<NetworkEntry> => {
-      if ("file" in source) {
-        const form = new FormData()
-        form.append("file", source.file)
-        return unwrap(
-          // The generated type describes the multipart field, not the FormData
-          // carrying it; openapi-fetch passes a FormData body through untouched.
-          await api.POST("/api/v1/projects/{project_id}/networks/upload", {
-            params: { path: { project_id: source.projectId } },
-            body: form as unknown as { file: string },
-          }),
-        )
-      }
+      const form = new FormData()
+      form.append("file", source.file)
       return unwrap(
-        await api.POST("/api/v1/projects/{project_id}/networks/upload-url", {
+        // The generated type describes the multipart field, not the FormData
+        // carrying it; openapi-fetch passes a FormData body through untouched.
+        await api.POST("/api/v1/projects/{project_id}/networks/upload", {
           params: { path: { project_id: source.projectId } },
-          body: { url: source.url },
+          body: form as unknown as { file: string },
         }),
       )
     },

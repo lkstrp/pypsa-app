@@ -67,10 +67,10 @@ GRANDFATHERED: dict[str, int] = {
     "pypsa_app.backend.services.charts.osm": 1,
     "pypsa_app.backend.services.llm.probe": 1,  # structural: reply deadline
     "pypsa_app.backend.services.networks.export": 1,  # structural: response cleanup
-    "pypsa_app.backend.services.networks.reconcile": 1,  # structural: download deadline
     # structural: blob presence pool
     "pypsa_app.backend.services.projects.file_links": 1,
     "pypsa_app.backend.services.runs.compute.adapter": 1,  # structural: shell start
+    "pypsa_app.backend.workdir.conversion_child": 1,  # structural: parent death watch
     "pypsa_app.cli": 1,  # structural: browser opener
     "pypsa_app.worker.__main__": 2,  # structural: heartbeat, settings watch
     # structural: console segment cut, settled before the monitor returns

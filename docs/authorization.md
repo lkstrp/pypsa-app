@@ -41,8 +41,9 @@ considered.
 ### Sign-ins
 
 A sign-in ends after `PYPSA_APP_AUTH_SESSION_TTL` without use (7 days by default) and 30 days
-after signing in in any case. Changing the password, an admin's reset and disabling the account
-end the user's sign-ins in the same transaction, so either both happen or neither. A password
+after signing in in any case. Changing the password, a reset by mail, an admin's reset and
+disabling the account end the user's sign-ins in the same transaction, so either both happen or
+neither. A password
 change ends the one that made it too and gives that browser a new one. A login that checked the
 old password while a reset ran is refused.
 
@@ -85,6 +86,24 @@ the link mailed to its address is used.
 With the setting off, addresses are not checked. The account exists at once, sign-up shows
 whether an address has an account, and the search for project members does not find the new
 account by its address, only by name.
+
+### Forgotten password
+
+With a mail server configured, the login page links to a form that mails a link to choose a new
+password. Without one it says to ask an administrator, who sets the password by hand.
+
+- Only an active account with a confirmed address gets a mail. Waiting, disabled and
+  unconfirmed ones get none, and neither does an address without an account. The answer is
+  always the same, as the request never looks at the accounts and the mail job decides.
+- One address gets at most three such mails in an hour, counted apart from the sign-up mails.
+  Above the limit nothing new is sent and the answer is the same.
+- A link is valid for one hour from sending and works once. Opening it does not use it up, and
+  a newer link leaves the older ones valid. Only the hash of its token is stored.
+- Using a link ends every sign-in and every other link of the account in the same transaction
+  and signs nobody in.
+- Changing the password, an admin's reset, disabling the account and a changed address end its
+  links too. Enabling the account again does not bring them back.
+- The wait after ten [wrong passwords](#wrong-passwords) still applies after a reset.
 
 ## Project roles and the action matrix
 

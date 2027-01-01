@@ -24,24 +24,29 @@ from pypsa_app.backend.services.accounts.email import (
     RenderedEmail,
     render_account_approved,
     render_new_user_pending,
+    render_password_reset,
     render_signup_attempt,
     render_verification,
     scrub_error,
     send,
 )
+from pypsa_app.backend.services.accounts.reset_links import mint_reset_link
 from pypsa_app.backend.services.accounts.tokens import (
     VERIFICATION_TTL,
     digest,
+    password_reset_link,
     verification_link,
 )
 from pypsa_app.backend.settings import settings
 
 logger = logging.getLogger(__name__)
 
-# Mails with a link or a sign-up notice that one address gets within the window.
+# Mails of one group below that one address gets within the window.
 ADDRESS_MAIL_LIMIT = 3
 ADDRESS_MAIL_WINDOW = timedelta(hours=1)
-_ADDRESS_MAILS = (EmailTemplate.VERIFICATION, EmailTemplate.SIGNUP_ATTEMPT)
+# Each group is counted on its own, so sign-up tries by a stranger block no reset.
+SIGNUP_MAILS = (EmailTemplate.VERIFICATION, EmailTemplate.SIGNUP_ATTEMPT)
+RESET_MAILS = (EmailTemplate.PASSWORD_RESET,)
 
 
 def queue_email(
@@ -64,15 +69,17 @@ def queue_email(
     return row
 
 
-def address_mail_allowed(db: Session, address: str) -> bool:
-    """Whether another sign-up mail may go to ``address``, locked by the caller."""
+def address_mail_allowed(
+    db: Session, address: str, group: tuple[EmailTemplate, ...]
+) -> bool:
+    """Whether another mail of ``group`` may go to ``address``, locked by the caller."""
     since = utcnow() - ADDRESS_MAIL_WINDOW
     counted = db.scalar(
         select(func.count())
         .select_from(Email)
         .where(
             Email.recipient == address,
-            Email.template.in_(_ADDRESS_MAILS),
+            Email.template.in_(group),
             # Unsent mails count at any age, or they pile up during an SMTP outage.
             or_(
                 Email.created_at > since,
@@ -84,11 +91,13 @@ def address_mail_allowed(db: Session, address: str) -> bool:
     return (counted or 0) < ADDRESS_MAIL_LIMIT
 
 
-def wake_address_mails(db: Session, address: str) -> None:
-    """Retry the unsent sign-up mails of ``address`` now. The caller commits."""
+def wake_address_mails(
+    db: Session, address: str, group: tuple[EmailTemplate, ...]
+) -> None:
+    """Retry the unsent mails of ``group`` to ``address`` now. The caller commits."""
     unsent = select(Email.id).where(
         Email.recipient == address,
-        Email.template.in_(_ADDRESS_MAILS),
+        Email.template.in_(group),
         Email.sent_at.is_(None),
         Email.failed_at.is_(None),
     )
@@ -148,6 +157,17 @@ def _verification(db: Session, ref_id: uuid.UUID | None) -> _Prepared:
     return [pending.email], mail
 
 
+def _password_reset(db: Session, address: str | None) -> _Prepared:
+    """Make a link per attempt, so a retry never breaks one that did arrive."""
+    if address is None:
+        return "no recipient"
+    minted = mint_reset_link(db, address)
+    if minted is None:
+        return "no account to reset"
+    email, token = minted
+    return [email], render_password_reset(password_reset_link(token))
+
+
 def _about_user(db: Session, row: Email) -> _Prepared:
     user = db.get(User, row.ref_id) if row.ref_id else None
     if user is None:
@@ -177,6 +197,8 @@ def _recipients_and_mail(db: Session, row: Email) -> _Prepared:
         return [row.recipient], render_signup_attempt(row.recipient)
     if row.template is EmailTemplate.VERIFICATION:
         return _verification(db, row.ref_id)
+    if row.template is EmailTemplate.PASSWORD_RESET:
+        return _password_reset(db, row.recipient)
     return _about_user(db, row)
 
 
@@ -199,7 +221,7 @@ def deliver_email(email_id: uuid.UUID) -> bool:
     """Render and send one outbox email. True when the job should retry.
 
     Delivery is at-least-once: a crash after the SMTP send and before ``sent_at``
-    sends again, and for verification with a new link.
+    sends again, and for verification and password reset with a new link.
     """
     with new_session() as db:
         row = db.get(Email, email_id)

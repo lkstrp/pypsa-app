@@ -29,8 +29,10 @@ from pypsa_app.backend.models import (
     Instance,
     Job,
     MessageStatus,
+    PasswordResetLink,
     Project,
     SignIn,
+    utcnow,
 )
 from pypsa_app.backend.services.assistant.status import TURN_BACKSTOP_SLACK
 from pypsa_app.worker import reaper
@@ -295,6 +297,26 @@ def test_deletes_sign_ins_past_either_limit_and_keeps_the_rest(
     assert engine_db.scalars(select(SignIn.secret_hash)).all() == [hashes["live"]]
 
 
+def test_deletes_expired_reset_links_and_keeps_the_rest(engine_db: Session) -> None:
+    user = add_user(engine_db, email="u@example.com")
+    for name, minutes in {"expired": -1, "live": 1}.items():
+        engine_db.add(
+            PasswordResetLink(
+                token_hash=name,
+                user_id=user.id,
+                email="u@example.com",
+                expires_at=utcnow() + timedelta(minutes=minutes),
+            )
+        )
+    engine_db.commit()
+
+    result = reaper.reap()
+
+    assert result.reset_links == result.total == 1
+    engine_db.expire_all()
+    assert engine_db.scalars(select(PasswordResetLink.token_hash)).all() == ["live"]
+
+
 class TestBootInLocalMode:
     """create_app boots in local mode; server mode needs valkey for its rate limits."""
 
@@ -393,7 +415,7 @@ def test_concurrent_reap_returns_zeros_while_the_lock_is_held(
 
 
 def test_the_total_counts_every_kind() -> None:
-    assert reaper.ReapResult(1, 2, 4, 8).total == 15
+    assert reaper.ReapResult(1, 2, 4, 8, 16, 32).total == 63
 
 
 def test_the_pass_prunes_done_jobs_and_sent_emails_older_than_a_day(

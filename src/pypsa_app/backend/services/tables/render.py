@@ -22,11 +22,11 @@ from pypsa_app.backend.services.charts.bind import bind, materialize
 from pypsa_app.backend.services.charts.cache import cached_payload
 from pypsa_app.backend.services.charts.currency import letter_currency, letter_notes
 from pypsa_app.backend.services.charts.encoding import (
-    EMPTY_STATISTIC,
     TIME_COLUMNS,
     VALUE,
     cell,
     collapse_component,
+    empty_statistic,
 )
 from pypsa_app.backend.services.charts.inputs.kinds import NETCDF
 from pypsa_app.backend.services.charts.inputs.readers import (
@@ -129,7 +129,7 @@ def _statistics(definition: StatisticsTable, bound: Bound) -> TableRenderRespons
     records = list(bound.locals.values())
     query, result = query_statistics(params, records, list(bound.locals))
     if result.frame.empty:
-        raise UnprocessableError(EMPTY_STATISTIC)
+        raise UnprocessableError(empty_statistic(query))
     frame = collapse_component(result.frame, query, strict=False)
     if len(records) == 1:
         frame = frame.drop(columns="network", errors="ignore")

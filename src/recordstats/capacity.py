@@ -89,10 +89,16 @@ def optimal_capacity(ctx: Computation) -> pd.DataFrame:
 
 
 def expanded_capacity(ctx: Computation) -> pd.DataFrame:
-    """`optimal - installed` per group where `|optimal| > |installed|`, else 0."""
+    """`optimal - installed` per group where `|optimal| > |installed|`, else 0.
+
+    An asset installed without a limit cannot expand and counts as 0 on both sides,
+    so it does not hide the expansion of the others in its group.
+    """
     keys = dimension_columns(ctx)
-    optimal = group_sql(ctx, capacity_values(ctx, optimal=True))
-    installed = group_sql(ctx, capacity_values(ctx, optimal=False))
+    optimal, installed = (
+        group_sql(ctx, capacity_values(ctx, optimal=side, unlimited_as_zero=True))
+        for side in (True, False)
+    )
     on = ", ".join(keys)
     return ctx.reader.query(
         f"SELECT {', '.join(f'o.{k}' for k in keys)}, "  # noqa: S608
@@ -127,8 +133,13 @@ def scenario_input(
     return f"COALESCE({alias}.value, {fallback})", join
 
 
-def capacity_values(ctx: Computation, *, optimal: bool) -> str:
-    """Per-port capacity values as a relation of `PORT_COLUMNS` and `value`."""
+def capacity_values(
+    ctx: Computation, *, optimal: bool, unlimited_as_zero: bool = False
+) -> str:
+    """Per-port capacity values as a relation of `PORT_COLUMNS` and `value`.
+
+    `unlimited_as_zero` reads an asset whose installed capacity is infinite as 0.
+    """
     reader = ctx.reader
     storage = ctx.query.storage
     nominal = []
@@ -143,6 +154,9 @@ def capacity_values(ctx: Computation, *, optimal: bool) -> str:
         if storage and c == "StorageUnit" and "max_hours" in columns:
             hours, join = scenario_input(reader, "max_hours", scenario, "h")
             joins.append(join)
+        if unlimited_as_zero or not optimal:
+            installed, join = scenario_input(reader, attr, scenario, "v")
+            joins.append(join)
         if optimal:
             solution = reader.output_view(f"{attr}_opt")
             joins.append(
@@ -151,8 +165,9 @@ def capacity_values(ctx: Computation, *, optimal: bool) -> str:
             )
             value = "COALESCE(o.value, 0.0)"
         else:
-            value, join = scenario_input(reader, attr, scenario, "v")
-            joins.append(join)
+            value = installed
+        if unlimited_as_zero:
+            value = f"CASE WHEN isinf({installed}) THEN 0.0 ELSE {value} END"
         nominal.append(
             f"SELECT {lit(c)} AS component, s.name AS name, {scenario} AS scenario, "  # noqa: S608
             f"{value} * {hours} AS nom "

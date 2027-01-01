@@ -701,9 +701,11 @@ def test_signing_up_is_403_when_registration_is_disabled(
     [
         ("/auth/register", _SIGNUP),
         ("/auth/verify", {"token": "x", "password": GOOD_PASSWORD}),
+        ("/auth/forgot-password", {"email": "n@example.com"}),
+        ("/auth/reset-password", {"token": "x", "password": GOOD_PASSWORD}),
     ],
 )
-def test_verification_routes_are_rate_limited(
+def test_mail_routes_are_rate_limited(
     build_app: Callable[..., FastAPI], smtp: FakeSmtp, path: str, body: dict
 ) -> None:
     app = _verifying_app(build_app, infra={"ratelimit_login": "2/minute"})
@@ -778,6 +780,88 @@ def test_a_signup_link_opened_before_the_setup_works_after_it(
         assert s.scalar(select(func.count()).select_from(PendingSignup)) == 1
     assert client.post("/auth/setup", json=_SETUP_BODY).status_code == 201
     assert client.post("/auth/verify", json=body).status_code == 200
+
+
+# --- forgotten password -----------------------------------------------------
+
+
+def test_every_address_gets_the_same_answer_and_only_an_eligible_one_a_mail(
+    build_app: Callable[..., FastAPI], smtp: FakeSmtp
+) -> None:
+    client = TestClient(_verifying_app(build_app))
+    accounts = {
+        "waiting": (UserStatus.PENDING, True),
+        "disabled": (UserStatus.DISABLED, True),
+        "unconfirmed": (UserStatus.ACTIVE, False),
+        "active": (UserStatus.ACTIVE, True),
+    }
+    for name, (status, confirmed) in accounts.items():
+        seed_user(
+            username=name,
+            email=f"{name}@example.com",
+            status=status,
+            email_confirmed=confirmed,
+        )
+
+    answers = [
+        client.post("/auth/forgot-password", json={"email": f"{name}@example.com"})
+        for name in ["unknown", *accounts]
+        for _ in range(4)
+    ]
+
+    assert {(a.status_code, a.content) for a in answers} == {(204, b"")}
+    assert not any("set-cookie" in a.headers for a in answers)
+    smtp.drain()
+    assert [m["To"] for m in smtp.sent] == ["active@example.com"] * 3
+
+
+def test_asking_without_a_mail_server_is_503(
+    build_app: Callable[..., FastAPI],
+) -> None:
+    client = TestClient(build_app())
+
+    res = client.post("/auth/forgot-password", json={"email": "n@example.com"})
+
+    assert res.status_code == 503
+
+
+def test_reset_a_forgotten_password_from_start_to_finish(
+    build_app: Callable[..., FastAPI], smtp: FakeSmtp
+) -> None:
+    app = _verifying_app(build_app)
+    seed_user(
+        username="alice",
+        email="alice@example.com",
+        password=GOOD_PASSWORD,
+        email_confirmed=True,
+    )
+    signed_in, visitor = TestClient(app), TestClient(app)
+    assert signed_in.post("/auth/login", json=_LOGIN).status_code == 200
+    links = []
+    for _ in range(2):
+        res = visitor.post("/auth/forgot-password", json={"email": "Alice@Example.com"})
+        assert res.status_code == 204
+        links.append(smtp.deliver_token())
+
+    def _reset(token: str, password: str) -> httpx.Response:
+        return visitor.post(
+            "/auth/reset-password", json={"token": token, "password": password}
+        )
+
+    new_password = "chosen-through-the-mail"
+    assert _reset(links[0], "x" * 14).status_code == 422
+    assert signed_in.get("/auth/me").status_code == 200
+    res = _reset(links[0], new_password)
+
+    assert (res.status_code, res.content) == (204, b"")
+    assert "set-cookie" not in res.headers
+    assert signed_in.get("/auth/me").status_code == 401
+    assert visitor.post("/auth/login", json=_LOGIN).status_code == 401
+    late = _reset(links[1], "another-new-password")
+    assert late.status_code == 422
+    assert late.json()["code"] == "password_reset_token_invalid"
+    login = _LOGIN | {"password": new_password}
+    assert visitor.post("/auth/login", json=login).status_code == 200
 
 
 # --- login ------------------------------------------------------------------
@@ -1169,6 +1253,7 @@ def test_version_auth_disabled_is_all_false(
         "registration_enabled": False,
         "registration_approval": False,
         "registration_verify_email": False,
+        "password_reset_by_mail": False,
         "setup_required": False,
     }
 
@@ -1183,6 +1268,7 @@ def test_version_auth_disabled_is_all_false(
                 "registration_enabled": True,
                 "registration_approval": True,
                 "registration_verify_email": False,
+                "password_reset_by_mail": False,
                 "setup_required": True,
             },
         ),
@@ -1197,6 +1283,7 @@ def test_version_auth_disabled_is_all_false(
                 "registration_enabled": True,
                 "registration_approval": False,
                 "registration_verify_email": True,
+                "password_reset_by_mail": True,
                 "setup_required": False,
             },
         ),

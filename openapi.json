@@ -1586,6 +1586,10 @@
       "title": "Enabled",
       "type": "boolean"
      },
+     "password_reset_by_mail": {
+      "title": "Password Reset By Mail",
+      "type": "boolean"
+     },
      "registration_approval": {
       "title": "Registration Approval",
       "type": "boolean"
@@ -1608,6 +1612,7 @@
      "registration_enabled",
      "registration_approval",
      "registration_verify_email",
+     "password_reset_by_mail",
      "setup_required"
     ],
     "title": "AuthCapabilities",
@@ -5669,6 +5674,22 @@
     "title": "Fix",
     "type": "object"
    },
+   "ForgotPasswordRequest": {
+    "description": "Body for asking for a password reset link.",
+    "properties": {
+     "email": {
+      "format": "email",
+      "maxLength": 254,
+      "title": "Email",
+      "type": "string"
+     }
+    },
+    "required": [
+     "email"
+    ],
+    "title": "ForgotPasswordRequest",
+    "type": "object"
+   },
    "GeoData": {
     "description": "Pies on a map; the client picks the outline under them from the pies' bounds.",
     "properties": {
@@ -9474,23 +9495,6 @@
     "title": "NetworkEntry",
     "type": "object"
    },
-   "NetworkUploadUrlRequest": {
-    "description": "Add the network file at `url` to the project's `networks/` folder.",
-    "properties": {
-     "url": {
-      "format": "uri",
-      "maxLength": 2083,
-      "minLength": 1,
-      "title": "Url",
-      "type": "string"
-     }
-    },
-    "required": [
-     "url"
-    ],
-    "title": "NetworkUploadUrlRequest",
-    "type": "object"
-   },
    "NumberField": {
     "properties": {
      "default": {
@@ -10718,6 +10722,29 @@
      "electricity"
     ],
     "title": "RecordProfile",
+    "type": "object"
+   },
+   "RedeemResetRequest": {
+    "description": "Body for setting a new password with the emailed token.",
+    "properties": {
+     "password": {
+      "maxLength": 128,
+      "minLength": 15,
+      "title": "Password",
+      "type": "string"
+     },
+     "token": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Token",
+      "type": "string"
+     }
+    },
+    "required": [
+     "token",
+     "password"
+    ],
+    "title": "RedeemResetRequest",
     "type": "object"
    },
    "RedisStatsResponse": {
@@ -18483,6 +18510,41 @@
     ]
    }
   },
+  "/api/v1/auth/forgot-password": {
+   "post": {
+    "description": "Email a link to set a new password, if the address may have one.\n\n204 whether or not it does. 503 on a server that cannot send email.",
+    "operationId": "forgot_password_api_v1_auth_forgot_password_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ForgotPasswordRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Forgot Password",
+    "tags": [
+     "auth"
+    ]
+   }
+  },
   "/api/v1/auth/login": {
    "post": {
     "description": "Sign in by username or email.\n\n401 on bad creds, 403 for a pending user, 429 after too many wrong passwords.",
@@ -18634,6 +18696,41 @@
      }
     },
     "summary": "Register",
+    "tags": [
+     "auth"
+    ]
+   }
+  },
+  "/api/v1/auth/reset-password": {
+   "post": {
+    "description": "Set a new password with the emailed token and end every sign-in.\n\nSigns nobody in. 422 on a link that is used, expired or unknown.",
+    "operationId": "reset_password_api_v1_auth_reset_password_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RedeemResetRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Reset Password",
     "tags": [
      "auth"
     ]
@@ -21834,62 +21931,6 @@
      }
     },
     "summary": "Upload Network",
-    "tags": [
-     "projects"
-    ]
-   }
-  },
-  "/api/v1/projects/{project_id}/networks/upload-url": {
-   "post": {
-    "description": "Stage a network file URL for download and conversion.",
-    "operationId": "upload_network_from_url_api_v1_projects__project_id__networks_upload_url_post",
-    "parameters": [
-     {
-      "description": "Project UUID",
-      "in": "path",
-      "name": "project_id",
-      "required": true,
-      "schema": {
-       "description": "Project UUID",
-       "format": "uuid",
-       "title": "Project Id",
-       "type": "string"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/NetworkUploadUrlRequest"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "202": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/NetworkEntry"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Upload Network From Url",
     "tags": [
      "projects"
     ]

@@ -27,7 +27,10 @@ from pypsa_app.backend.services.charts.encoding import (
     VALUE,
     assign_encoding,
     check_facet_column,
+    split_unlimited,
     table_data,
+    unlimited_notes,
+    unlimited_subject,
     without_zero_series,
     zero_noise,
 )
@@ -87,16 +90,21 @@ def query_statistics(
     under `drop_zero`, dropped with the exact zeros; carriers are named. For a
     `duration` curve `drop_zero` drops only the series that are 0 throughout, as
     every hour of the others counts, and undefined prices are left out.
+
+    An infinite value of an additive metric is left out with a note on its
+    carrier, and refused when nothing else is left.
     """
     query = StatisticsQuery(
         networks=list(network_ids), **params.model_dump(exclude_unset=True)
     )
     drop_zero_rows = query.drop_zero and not duration
     drop_zero_series = query.drop_zero and duration
-    result = compute_statistics(
-        query.model_copy(update={"drop_zero": drop_zero_rows}), records
-    )
-    data = result.frame
+    engine_query = query.model_copy(update={"drop_zero": drop_zero_rows})
+    result = compute_statistics(engine_query, records)
+    data, notes = result.frame, result.notes
+    unlimited = data.iloc[:0]
+    if METRICS[query.metric].additive:
+        data, unlimited = _without_unlimited(data, engine_query, records)
     if duration and query.metric == "prices":
         data = data[np.isfinite(data[VALUE])]
     snapped = zero_noise(data)
@@ -104,9 +112,69 @@ def query_statistics(
         snapped = snapped[snapped[VALUE] != 0].reset_index(drop=True)
     elif drop_zero_series:
         snapped = without_zero_series(snapped)
+    if not unlimited.empty:
+        names = _unlimited_names(unlimited, network_ids)
+        if not snapped[VALUE].notna().any():
+            distinct = list(dict.fromkeys(n for own in names.values() for n in own))
+            msg = f"{unlimited_subject(distinct)}; there is nothing else to draw"
+            raise UnprocessableError(msg)
+        notes = (*notes, *unlimited_notes(names))
     if "carrier" in snapped.columns:
         snapped = snapped.assign(carrier=snapped["carrier"].map(named))
-    return query, dataclasses.replace(result, frame=snapped)
+    return query, dataclasses.replace(result, frame=snapped, notes=notes)
+
+
+def _without_unlimited(
+    data: pd.DataFrame, query: StatisticsQuery, records: Sequence[Path]
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Split the infinite rows off `data`, the engine's answer to `query`.
+
+    One infinite asset makes its whole group infinite, so a group without the
+    carrier is measured again by asset and keeps the sum of its finite ones. A
+    carrier that keeps some of its assets is named as left out in part.
+    """
+    finite, unlimited = split_unlimited(data)
+    if unlimited.empty or query.groupby is False:
+        return finite, unlimited
+    if "carrier" in data.columns:
+        return finite, _part_named(unlimited, finite)
+    groupby = list(dict.fromkeys([*(query.groupby or ()), "carrier", "name"]))
+    by_asset = compute_statistics(
+        query.model_copy(update={"groupby": groupby}), records
+    ).frame
+    rest, unlimited = split_unlimited(by_asset)
+    keys = [c for c in data.columns if c != VALUE]
+    sums = rest.groupby(keys, sort=False, as_index=False, observed=True, dropna=False)[
+        VALUE
+    ].sum(min_count=1)
+    resummed = data[keys].merge(sums, on=keys, how="left")[VALUE]
+    infinite = np.isinf(data[VALUE])
+    kept = data.assign(**{VALUE: data[VALUE].mask(infinite, resummed)})
+    kept = kept[~infinite | kept[VALUE].notna()]
+    return kept.reset_index(drop=True), _part_named(unlimited, rest)
+
+
+def _part_named(unlimited: pd.DataFrame, rest: pd.DataFrame) -> pd.DataFrame:
+    """Return `unlimited` with "part of" before each carrier `rest` has a value of."""
+    keys = [c for c in ("network", "carrier") if c in unlimited.columns]
+    drawn = pd.MultiIndex.from_frame(rest.loc[rest[VALUE].fillna(0) != 0, keys])
+    part = pd.MultiIndex.from_frame(unlimited[keys]).isin(drawn)
+    carrier = unlimited["carrier"].map(named).astype(object)
+    return unlimited.assign(carrier=carrier.mask(part, "part of " + carrier))
+
+
+def _unlimited_names(
+    unlimited: pd.DataFrame, network_ids: Sequence[str]
+) -> dict[str, list[str]]:
+    """Return the carriers of the infinite rows by network, or their assets."""
+    column = "carrier" if "carrier" in unlimited.columns else "name"
+    labels = unlimited[column].map(named)
+    if "network" not in unlimited.columns:
+        return {network_ids[0]: list(labels.unique())}
+    return {
+        network: list(labels[unlimited["network"] == network].unique())
+        for network in network_ids
+    }
 
 
 def compute_encoded(

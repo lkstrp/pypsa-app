@@ -2,9 +2,10 @@
 
 `run_command` owns the policy every call site used to reimplement on its own:
 timeout, environment overrides layered over the inherited environment, and one
-error family. `spawn_service` starts the one long-running child (the local
-agent) and hands it back. `run_git` layers git's fixed commit identity and
-terminal-prompt suppression on top of it, for the read-only diff machinery.
+error family. `run_watched` runs a child under a memory and time limit.
+`spawn_service` starts the one long-running child (the local agent) and hands it
+back. `run_git` layers git's fixed commit identity and terminal-prompt
+suppression on top of it, for the read-only diff machinery.
 
 `src/runner` is the one exception: it owns its own runner at its own process
 boundary.
@@ -13,11 +14,15 @@ boundary.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import subprocess
 import tempfile
+import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, BinaryIO
+from typing import IO, TYPE_CHECKING, BinaryIO, Literal, cast
+
+import psutil
 
 from pypsa_app.backend.errors import UnavailableError, UnprocessableError
 from runner import GIT_ENV_NAMES, hardened_env
@@ -54,6 +59,11 @@ _ISOLATED_ARGS = (
     "-c",
     "i18n.commitEncoding=UTF-8",
 )
+
+
+# How often a watched child's memory is read, in seconds.
+_WATCH_STEP = 0.1
+_STDERR_TAIL = 8 * 1024
 
 
 @dataclass(frozen=True)
@@ -150,6 +160,104 @@ def run_command(  # noqa: PLR0913  # keyword-only options of one subprocess
     )
 
 
+@dataclass(frozen=True)
+class WatchedResult:
+    """A watched subprocess that ended, by itself or stopped at a limit."""
+
+    returncode: int
+    stopped: Literal["memory", "timeout"] | None
+    peak_rss: int
+    stderr: str
+
+
+def run_watched(
+    argv: Sequence[str],
+    *,
+    cwd: Path,
+    timeout: float,
+    memory_limit: int,
+    inherit: Collection[str],
+    stdin: bytes,
+) -> WatchedResult:
+    """Run `argv` in `cwd`, killing it above `memory_limit` or past `timeout`.
+
+    The limit is on resident memory in bytes. The child's stdin stays open until it
+    ends, so an end of file there means the parent died. A command that cannot be
+    started raises `UnavailableError`.
+    """
+    env = {k: v for k, v in os.environ.items() if k in inherit}
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            child = subprocess.Popen(  # noqa: S603
+                argv,
+                cwd=cwd,
+                env=env,
+                stdin=subprocess.PIPE,
+                stdout=out,
+                stderr=err,
+                # A Ctrl-C in the terminal then reaches this process alone.
+                start_new_session=True,
+                bufsize=0,
+            )
+        except OSError as exc:
+            msg = "the program could not be started"
+            raise UnavailableError(msg) from exc
+        pipe = cast("IO[bytes]", child.stdin)
+        try:
+            stopped, peak_rss = _watch(child, pipe, stdin, timeout, memory_limit)
+        finally:
+            child.kill()
+            child.wait()
+            pipe.close()
+        err.seek(max(0, err.seek(0, os.SEEK_END) - _STDERR_TAIL))
+        stderr = err.read().decode(errors="replace")
+    return WatchedResult(
+        returncode=child.returncode,
+        stopped=stopped,
+        peak_rss=peak_rss,
+        stderr=stderr,
+    )
+
+
+def _watch(
+    child: subprocess.Popen[bytes],
+    pipe: IO[bytes],
+    stdin: bytes,
+    timeout: float,
+    memory_limit: int,
+) -> tuple[Literal["memory", "timeout"] | None, int]:
+    """Feed `child` until it ends, and return the limit it broke and its peak RSS."""
+    deadline = time.monotonic() + timeout
+    process = psutil.Process(child.pid)
+    pending = memoryview(stdin)
+    # A blocking write to a child that does not read would stop the watching.
+    os.set_blocking(pipe.fileno(), False)
+    peak_rss = 0
+    while child.poll() is None:
+        if pending:
+            try:
+                # `write` returns None when the pipe is full.
+                pending = pending[pipe.write(pending) or 0 :]
+            except BrokenPipeError:
+                pending = pending[:0]
+        # A child that just ended has no memory left to read.
+        with contextlib.suppress(psutil.NoSuchProcess):
+            rss = process.memory_info().rss
+            peak_rss = max(peak_rss, rss)
+            if rss > memory_limit:
+                return "memory", peak_rss
+        if time.monotonic() >= deadline:
+            return "timeout", peak_rss
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            child.wait(_WATCH_STEP)
+    return None, peak_rss
+
+
+def physical_memory() -> int:
+    """Return the memory of the machine in bytes, not the limit of a container."""
+    return psutil.virtual_memory().total
+
+
 def run_git(  # noqa: PLR0913  # keyword-only options of one subprocess
     args: Sequence[str],
     *,
@@ -203,7 +311,10 @@ async def spawn_service(
 __all__ = [
     "GIT_TIMEOUT",
     "CommandResult",
+    "WatchedResult",
+    "physical_memory",
     "run_command",
     "run_git",
+    "run_watched",
     "spawn_service",
 ]

@@ -75,7 +75,7 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 | Variable | Description | Default | Mode | Editable |
 |----------|-------------|---------|------|----------|
 | `PYPSA_APP_NETWORKS_MAX_UPLOAD_SIZE_MB` | Maximum network file upload size in megabytes | `2000` | server | live |
-| `PYPSA_APP_NETWORKS_IMPORT_TIMEOUT` | Seconds a network import from a URL may take in total before it is abandoned | `1800` | server | live |
+| `PYPSA_APP_NETWORKS_CONVERSION_MEMORY_MB` | Megabytes of memory one conversion of a network file may use. Unset means 8192 or half of the machine's memory, whichever is less. Each conversion running at the same time has its own limit. | - | both | live |
 | `PYPSA_APP_NETWORKS_RECORD_CACHE_SIZE` | Open network records kept per process; eviction drops the least recently opened one, closing it once idle. | `8` | both | boot |
 
 ## Katalog

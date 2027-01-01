@@ -2,23 +2,29 @@
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import json
 import os
 import shutil
+import tempfile
 from pathlib import Path
 
+import duckdb
 import pandas as pd
 import pypsa
 import pytest
+from datarecord.tools.pypsa import PyPSA
 
-from pypsa_app.backend.errors import UnprocessableError
+from pypsa_app.backend.errors import UnavailableError, UnprocessableError
 from pypsa_app.backend.services.networks.scan import _is_stale_record, display_name
+from pypsa_app.backend.workdir.conversion import convert_to_record
 from pypsa_app.backend.workdir.networks import ScannedRecord, ScannedSource
 from pypsa_app.backend.workdir.record import (
     RECORD_FORMAT,
     ConversionStamp,
-    convert_to_record,
     is_record_dir,
+    limited_workspace,
     read_stamp,
     record_version,
     write_network_record,
@@ -147,6 +153,82 @@ def test_write_refuses_non_timestamp_snapshots(
     with pytest.raises(UnprocessableError, match="timestamp snapshots"):
         write_network_record(n, tmp_path / "out.record")
     assert not (tmp_path / "out.record").exists()
+
+
+def _limits(con: duckdb.DuckDBPyConnection) -> tuple[object, ...]:
+    query = (
+        "SELECT current_setting('memory_limit'), current_setting('threads'), "
+        "current_setting('temp_directory')"
+    )
+    row = con.execute(query).fetchone()
+    assert row is not None
+    return row
+
+
+def test_the_writing_connection_is_limited(tmp_path: Path) -> None:
+    with contextlib.closing(limited_workspace(tmp_path / "it's spill")) as ws:
+        # DuckDB reads 1GB back in binary units.
+        assert _limits(ws.con) == ("953.6 MiB", 2, str(tmp_path / "it's spill"))
+
+
+@pytest.mark.parametrize("own", ["spill", None], ids=["given", "temporary"])
+def test_a_write_out_of_memory_is_refused_on_a_limited_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, own: str | None
+) -> None:
+    seen: list[tuple[object, ...]] = []
+
+    def exhaust(n: pypsa.Network, con: duckdb.DuckDBPyConnection) -> None:
+        seen.append(_limits(con))
+        raise duckdb.OutOfMemoryException("Out of Memory Error")
+
+    monkeypatch.setattr(PyPSA, "to_datarecord", exhaust)
+    spill = tmp_path / own if own else None
+    with pytest.raises(UnprocessableError) as refused:
+        write_network_record(_network("net"), tmp_path / "out.record", spill=spill)
+    assert refused.value.detail == (
+        "the network needs more memory to convert than the app allows"
+    )
+    [(memory, threads, directory)] = seen
+    assert (memory, threads) == ("953.6 MiB", 2)
+    if spill:
+        assert directory == str(spill)
+    else:
+        assert not Path(str(directory)).exists()
+        assert Path(str(directory)).parent == Path(tempfile.gettempdir())
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        OSError(errno.ENOSPC, "No space left on device"),
+        duckdb.IOException("IO Error: Async write failed"),
+    ],
+    ids=["os", "duckdb"],
+)
+def test_a_failed_disk_write_is_transient(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    def fail(n: pypsa.Network, con: duckdb.DuckDBPyConnection) -> None:
+        raise error
+
+    monkeypatch.setattr(PyPSA, "to_datarecord", fail)
+    with pytest.raises(UnavailableError):
+        write_network_record(_network("net"), tmp_path / "out.record")
+
+
+def test_a_spill_without_disk_space_is_transient(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def overflow(n: pypsa.Network, con: duckdb.DuckDBPyConnection) -> None:
+        # DuckDB itself fails, as its message tells a full disk from too little memory.
+        con.execute("SET memory_limit='20MB'")
+        con.execute("SET max_temp_directory_size='1MB'")
+        con.execute("CREATE TABLE t AS SELECT random() FROM range(10000000)")
+
+    monkeypatch.setattr(PyPSA, "to_datarecord", overflow)
+    with pytest.raises(UnavailableError) as failed:
+        write_network_record(_network("net"), tmp_path / "out.record")
+    assert isinstance(failed.value.__cause__, duckdb.OutOfMemoryException)
 
 
 def test_write_joins_the_words_of_a_custom_column_name(tmp_path: Path) -> None:

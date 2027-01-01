@@ -48,7 +48,7 @@ from pypsa_app.backend.services.accounts.password_attempts import PasswordAttemp
 from pypsa_app.backend.services.accounts.tokens import digest
 from pypsa_app.backend.services.projects import members as members_service
 from tests.support.mail import FakeSmtp, outbox
-from tests.support.races import meet_at_the_flush
+from tests.support.races import at_the_first_rollback, meet_at_the_flush
 from tests.support.settings import settings_override
 from tests.support.sign_ins import is_signed_in, sign_in
 from tests.support.users import (
@@ -736,18 +736,6 @@ def test_a_name_taken_in_parallel_ends_only_the_signups_of_that_name(
     assert db.scalar(select(User).where(email_matches("n@example.com"))) is None
 
 
-def _after_the_password_check(session: Session, act: Callable[[], object]) -> None:
-    """Run ``act`` once at the first rollback of ``session``, after hashing."""
-    ran: list[bool] = []
-
-    def _once(_: Session) -> None:
-        if not ran:
-            ran.append(True)
-            act()
-
-    event.listen(session, "after_rollback", _once)
-
-
 def test_two_parallel_confirmations_of_one_address_make_one_account(
     db: Session,
 ) -> None:
@@ -765,7 +753,7 @@ def test_two_parallel_confirmations_of_one_address_make_one_account(
 
     def _confirm(name: str) -> None:
         with new_session() as session:
-            _after_the_password_check(session, lambda: _meet_after_the_check(name))
+            at_the_first_rollback(session, lambda: _meet_after_the_check(name))
             # Without the address lock both get there before either commits.
             meet_at_the_flush(session, flushing)
             auth_service.confirm_signup(
@@ -942,7 +930,12 @@ def test_which_mails_count_towards_the_limit(
         )
     db.commit()
 
-    assert email_outbox.address_mail_allowed(db, "n@example.com") is not counts
+    assert (
+        email_outbox.address_mail_allowed(
+            db, "n@example.com", email_outbox.SIGNUP_MAILS
+        )
+        is not counts
+    )
 
 
 def test_admin_notices_and_approval_mails_do_not_count(db: Session) -> None:
@@ -951,7 +944,9 @@ def test_admin_notices_and_approval_mails_do_not_count(db: Session) -> None:
             db.add(Email(template=template, recipient="n@example.com"))
     db.commit()
 
-    assert email_outbox.address_mail_allowed(db, "n@example.com")
+    assert email_outbox.address_mail_allowed(
+        db, "n@example.com", email_outbox.SIGNUP_MAILS
+    )
 
 
 def test_parallel_signups_of_one_address_end_with_three_rows(db: Session) -> None:
@@ -969,7 +964,7 @@ def test_parallel_signups_of_one_address_end_with_three_rows(db: Session) -> Non
 
     def _register(number: int) -> str:
         with new_session() as session:
-            _after_the_password_check(session, lambda: _meet_before_the_lock(number))
+            at_the_first_rollback(session, lambda: _meet_before_the_lock(number))
             # Without the address lock all count no mail and get there together.
             meet_at_the_flush(session, flushing)
             return _signup(session, username=f"newbie{number}").kind

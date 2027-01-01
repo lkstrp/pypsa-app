@@ -10,10 +10,10 @@ import pytest
 from pypsa_app.backend.schemas.charts import ChartPayload
 from pypsa_app.backend.services.charts.currency import letter_currency, letter_notes
 from pypsa_app.backend.services.charts.registry import SOURCES
+from pypsa_app.backend.workdir.conversion import convert_to_record
 from pypsa_app.backend.workdir.record import (
     RECORD_FORMAT,
     ConversionStamp,
-    convert_to_record,
 )
 from tests.backend.services.charts.helpers import render_payload
 from tests.recordstats.fixtures import group_of

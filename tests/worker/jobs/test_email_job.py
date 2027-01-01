@@ -22,6 +22,7 @@ from pypsa_app.backend.models import (
     Email,
     EmailTemplate,
     Job,
+    PasswordResetLink,
     PendingSignup,
     User,
     UserRole,
@@ -238,12 +239,16 @@ def test_only_the_admin_notice_holds_the_chosen_name(smtp: FakeSmtp) -> None:
         user_id = add_user(
             db, username=name, status=UserStatus.PENDING, email="u@example.com"
         ).id
+        add_user(
+            db, username=f"{name}.org", email="r@example.com", email_confirmed=True
+        )
         (notice,) = [row.id for row in queue_admin_notice(db, user_id)]
         db.commit()
     unproven = [
         _queued(EmailTemplate.VERIFICATION, ref_id=pending_id),
         _queued(EmailTemplate.SIGNUP_ATTEMPT, recipient="u@example.com"),
         _queued(EmailTemplate.ACCOUNT_APPROVED, ref_id=user_id),
+        _reset_mail("r@example.com"),
     ]
 
     for email_id in [notice, *unproven]:
@@ -310,3 +315,76 @@ def test_smtp_turned_off_since_the_write_fails_the_row(
     assert row.last_error == "SMTP not configured"
     assert row.failed_at is not None
     assert job is None
+
+
+def _reset_mail(address: str = "u@example.com") -> uuid.UUID:
+    return _queued(EmailTemplate.PASSWORD_RESET, recipient=address)
+
+
+def _link_hashes() -> set[str]:
+    with new_session() as db:
+        return set(db.scalars(select(PasswordResetLink.token_hash)))
+
+
+@pytest.mark.parametrize("stored", ["u@example.com", "U@Example.com"])
+def test_a_reset_mail_goes_to_the_stored_address_with_a_link_for_an_hour(
+    smtp: FakeSmtp, stored: str
+) -> None:
+    with new_session() as db:
+        user_id = add_user(db, email=stored, email_confirmed=True).id
+
+    _run(_reset_mail())
+
+    assert [m["To"] for m in smtp.sent] == [stored]
+    with new_session() as db:
+        link = db.scalars(select(PasswordResetLink)).one()
+    assert link.token_hash == digest(smtp.token())
+    assert (link.user_id, link.email) == (user_id, stored)
+    left = link.expires_at - utcnow()
+    assert timedelta(minutes=59) < left <= timedelta(hours=1)
+
+
+@pytest.mark.parametrize(
+    "account",
+    [
+        None,
+        {"status": UserStatus.PENDING, "email_confirmed": True},
+        {"status": UserStatus.DISABLED, "email_confirmed": True},
+        {"email_confirmed": False},
+    ],
+    ids=["unknown", "waiting", "disabled", "unconfirmed"],
+)
+def test_an_address_that_may_not_reset_gets_no_mail_and_no_link(
+    smtp: FakeSmtp, account: dict[str, object] | None
+) -> None:
+    if account is not None:
+        with new_session() as db:
+            add_user(db, email="u@example.com", **account)
+    email_id = _reset_mail()
+
+    _run(email_id)
+
+    row, job = _state(email_id)
+    assert row.last_error == "no account to reset"
+    assert row.failed_at is not None
+    assert job is None
+    assert smtp.sent == []
+    assert _link_hashes() == set()
+
+
+def test_a_retried_reset_mail_keeps_the_link_of_the_failed_attempt(
+    smtp: FakeSmtp,
+) -> None:
+    """The server may have accepted a mail whose send still raised."""
+    with new_session() as db:
+        add_user(db, email="u@example.com", email_confirmed=True)
+    email_id = _reset_mail()
+    smtp.failure = OSError("down")
+    _run(email_id)
+    (first,) = _link_hashes()
+    smtp.failure = None
+
+    _run(email_id, attempts=2)
+
+    assert _link_hashes() == {first, digest(smtp.token())}
+    assert first != digest(smtp.token())
