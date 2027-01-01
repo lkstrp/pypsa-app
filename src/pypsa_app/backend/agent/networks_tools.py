@@ -13,10 +13,15 @@ from pypsa_app.backend.agent.output import capped, cut
 from pypsa_app.backend.schemas.boards import Board, BoardFigure
 from pypsa_app.backend.schemas.catalogue import NetworkCatalogue
 from pypsa_app.backend.schemas.directive import network_ref
+from pypsa_app.backend.schemas.network import NetworkEntry
 from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.access.policy import Access
 from pypsa_app.backend.services.charts.profile import network_catalogue
-from pypsa_app.backend.services.networks.records import require_network
+from pypsa_app.backend.services.networks.records import (
+    record_source,
+    require_network,
+    script_source,
+)
 from pypsa_app.backend.services.networks.scan import (
     list_networks as list_project_networks,
 )
@@ -41,28 +46,33 @@ async def list_networks(ctx: RunContext[TurnDeps], prefix: str = "") -> dict[str
     """List the project's networks: path, name and conversion state.
 
     A network is identified by its project-relative record `path`; every
-    network tool takes that path. Only `ready` entries can be queried, plotted
-    or cited (they carry a `ref`). A `converting` entry is still being
-    converted, a `failed` one carries its `error`. `run_id` names the run
-    that produced it, when known. `run_folder` names the run folder of a solved
-    result of the model; `place_charts` takes it as `inputs` for that run's
-    Inputs board.
+    network tool takes that path. `source_path` is the file a script opens with
+    `pypsa.Network`, absent when there is none. Only `ready` entries can be
+    queried, plotted or cited (they carry a `ref`). A `converting` entry is
+    still being converted, a `failed` one carries its `error`. `run_id` names
+    the run that produced it, when known. `run_folder` names the run folder of
+    a solved result of the model; `place_charts` takes it as `inputs` for that
+    run's Inputs board.
 
     Returns `total`, `rows` and `note`: at most 200 rows, and a note when some
     are left out. `prefix` keeps only the paths that start with it, such as
     `results/`, and `total` counts those. A long `name` or `error` is cut.
     """
+
+    def read(db: Session, access: Access) -> list[NetworkEntry]:
+        return [
+            entry.model_copy(
+                update={"source_path": script_source(access.project, entry.source_path)}
+            )
+            for entry in list_project_networks(db, access.project).data
+            if entry.path.startswith(prefix)
+        ]
+
     try:
-        listing = await calls.call(
-            ctx.deps,
-            lambda db, access: list_project_networks(db, access.project),
-            action="list_networks",
-            write=False,
-        )
+        listing = await calls.call(ctx.deps, read, action="list_networks", write=False)
     except CallError as e:
         return await calls.error_result(ctx.deps, e)
-    body = listing.model_dump(mode="json")
-    entries = [e for e in body["data"] if e["path"].startswith(prefix)]
+    entries = [entry.model_dump(mode="json") for entry in listing]
     shown = capped(
         entries,
         NETWORKS_CAP,
@@ -72,7 +82,7 @@ async def list_networks(ctx: RunContext[TurnDeps], prefix: str = "") -> dict[str
     rows: list[dict[str, Any]] = []
     for entry in shown.rows:
         item = {k: entry[k] for k in ("path", "state", "name") if k in entry}
-        for key in ("error", "run_id", "run_folder"):
+        for key in ("source_path", "error", "run_id", "run_folder"):
             if entry.get(key) is not None:
                 item[key] = entry[key]
         for key in ("name", "error"):
@@ -99,17 +109,20 @@ async def describe_network(ctx: RunContext[TurnDeps], path: str) -> dict[str, An
     is what a `place_charts` entry item takes (`hidden: true` marks a chart the
     user removed from the board; its `entry_id` is then the slug, and placing it
     restores it). `board` lists the figures placed beyond the catalogue.
+    `source_path` is the file a script opens with `pypsa.Network`, absent when
+    there is none.
     """
 
-    def read(db: Session, access: Access) -> tuple[NetworkCatalogue, Board]:
+    def read(db: Session, access: Access) -> tuple[NetworkCatalogue, Board, str | None]:
         record = require_network(access.project, path)
         return (
             network_catalogue(record, path),
             boards.board(db, access, "results", path),
+            record_source(access.project, record),
         )
 
     try:
-        catalogue, board = await calls.call(
+        catalogue, board, source_path = await calls.call(
             ctx.deps, read, action="describe_network", write=False
         )
     except CallError as e:
@@ -137,7 +150,7 @@ async def describe_network(ctx: RunContext[TurnDeps], path: str) -> dict[str, An
                     mode="json", exclude_none=True
                 )
         entries.append(item)
-    return {
+    result: dict[str, Any] = {
         "profile": catalogue.profile.model_dump(mode="json"),
         "entries": entries,
         "board": [
@@ -151,3 +164,6 @@ async def describe_network(ctx: RunContext[TurnDeps], path: str) -> dict[str, An
             if f.slug is None
         ],
     }
+    if source_path is not None:
+        result["source_path"] = source_path
+    return result
