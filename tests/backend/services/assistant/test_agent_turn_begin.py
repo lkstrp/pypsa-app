@@ -30,7 +30,13 @@ from tests.support.agent import seed_turn
 from tests.support.agent_llm import seed_agent_models
 from tests.support.jobs import drain_jobs
 from tests.support.settings import override_sign_up, settings_override
-from tests.support.users import GOOD_PASSWORD, add_member, add_project, add_user
+from tests.support.users import (
+    GOOD_PASSWORD,
+    add_admin,
+    add_member,
+    add_project,
+    add_user,
+)
 
 
 def _ready(db: Session) -> None:
@@ -235,6 +241,7 @@ def _first_turn_after_sign_up(
         auth={"registration_verify_email": False},
         billing={"enabled": True, "default_monthly_credit": default_credit},
     )
+    add_admin(db)
     body = RegisterRequest(
         username="newcomer", email="newcomer@example.com", password=GOOD_PASSWORD
     )
