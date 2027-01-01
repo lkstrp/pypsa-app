@@ -17,22 +17,23 @@ methods:
     user asks for a market run; never mix resolutions between the with and without
     cases
 - id: multi-scenario
-  role: the guideline's scenario dimension — repeat the with/without pair across demand/CO2
-    variants with harmonised collection to show the case holds beyond one future
+  role: the guideline's scenario dimension — repeat the with/without pair for each
+    demand/CO2 variant, one run per case, compared in the app, to show the case holds
+    beyond one future
 - id: pathway-myopic
   role: the timing dimension — does the benefit persist across horizons as the system
     decarbonises around the asset
 defaults:
 - aspect: one-horizon
-  is: 'one target year, all capacity decided at once; the pair inherits the reference''s
-    foresight and year (a Katalog run such as nwe-power-50 is one 2030 step)'
+  is: one target year, all capacity decided at once; the pair inherits the reference's
+    foresight and year (a Katalog run such as nwe-power-50 is one 2030 step)
   note: reach for a pathway method only when timing is the question — a single-horizon
     benefit does not need one.
 - aspect: transmission-expansion
   is: the shipped config co-optimises line/link expansion under transmission_limit,
     so the rest of the grid adapts around the assessed asset unless the reference
-    holds it fixed (nwe-power-50 does, with transmission_limit v1.0); the asset enters at
-    its fixed size, not extendable
+    holds it fixed (nwe-power-50 does, with transmission_limit v1.0); the asset enters
+    at its fixed size, not extendable
   note: a strict fixed-reference-grid reading wants expansion frozen — see the transmission-expansion-projects
     carrier card for the levers.
 ---

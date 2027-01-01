@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import subprocess
 import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -36,7 +35,7 @@ from pypsa_app.backend.workdir.paths import (
     read_project_identity,
     rebuild_marker,
 )
-from tests.support.git import add_worktree, checkout_state, history_ref_of
+from tests.support.git import add_worktree, checkout_state, git, history_ref_of
 from tests.support.settings import settings_override
 from tests.support.users import add_user
 
@@ -288,13 +287,7 @@ def test_copy_project_takes_only_the_named_versions_of_unlisted_documents(
 
 
 def _git(cwd: Path, *args: str) -> str:
-    return subprocess.run(
-        ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
-        cwd=cwd,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
+    return git(*args, cwd=cwd)
 
 
 def test_copy_project_files_and_isolation(db: Session, tmp_path: Path) -> None:
@@ -459,8 +452,10 @@ def test_a_commit_made_during_a_copy_leaves_no_ref_without_its_object(
 
 
 def test_a_fork_of_a_linked_git_dir_leaves_the_source_alone(
-    db: Session, tmp_path: Path
+    db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    trace = tmp_path / "trace"
+    monkeypatch.setenv("GIT_TRACE", str(trace))
     owner, source = _source(db, tmp_path)
     source.path = str(tmp_path / "mine")
     db.commit()
@@ -473,6 +468,8 @@ def test_a_fork_of_a_linked_git_dir_leaves_the_source_alone(
     _git(src_dir, "commit", "-qm", "pin")
     (src_dir / ".git").rename(store)
     (src_dir / ".git").symlink_to(store)
+    # Detached maintenance would drop its lock file between the two snapshots.
+    assert "maintenance run" not in trace.read_text()
     before = _checkout_bytes(store)
     # A lock a git command of the source holds while the copy runs.
     (store / "index.lock").write_text("")

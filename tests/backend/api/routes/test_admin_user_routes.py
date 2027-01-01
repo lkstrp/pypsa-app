@@ -431,6 +431,33 @@ def test_reading_a_wallet_creates_it_with_the_default_credit(
     }
 
 
+def test_a_new_account_holds_its_credit_and_is_deletable_until_used(
+    app: FastAPI, db: Session
+) -> None:
+    settings_override(
+        mode="server",
+        billing={"enabled": True, "signup_credit": 10, "default_monthly_credit": 5},
+    )
+    client = TestClient(app)
+    unused, used = (
+        client.post(
+            "/admin/users", json={"username": name, "password": GOOD_PASSWORD}
+        ).json()["id"]
+        for name in ("unused", "used")
+    )
+    db.add(LedgerEntry(user_id=uuid.UUID(used), kind=LedgerKind.USAGE, amount=-1))
+    db.commit()
+
+    wallet = client.get(f"/admin/users/{unused}/wallet")
+
+    assert wallet.json()["balance"] == 10_000_000
+    assert client.delete(f"/admin/users/{unused}").status_code == 200
+    assert client.get(f"/admin/users/{unused}").status_code == 404
+    refused = client.delete(f"/admin/users/{used}")
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "User has usage history and cannot be deleted"
+
+
 def test_patching_a_wallet_sets_and_clears_credit_and_switch_independently(
     app: FastAPI, db: Session
 ) -> None:

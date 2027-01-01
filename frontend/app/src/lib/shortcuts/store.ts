@@ -5,6 +5,7 @@ import { persist } from "zustand/middleware"
 import { isRecord, persisted } from "@/lib/persisted"
 import { useAuth } from "@/lib/stores/auth"
 import {
+  conflictFor,
   formatBinding,
   DEFS,
   isValidBinding,
@@ -81,13 +82,20 @@ export const useShortcutStore = create<ShortcutState>()(
   ),
 )
 
+/** A user's own key wins over another shortcut's default, which then has no key. */
 function merge(overrides: Overrides | undefined): Record<ShortcutId, string> {
-  const out = {} as Record<ShortcutId, string>
-  for (const id of SHORTCUT_IDS) out[id] = overrides?.[id] ?? DEFS[id].binding
+  const own = {} as Record<ShortcutId, string>
+  for (const id of SHORTCUT_IDS) own[id] = overrides?.[id] ?? UNBOUND
+  const out = { ...own }
+  for (const id of SHORTCUT_IDS) {
+    if (overrides?.[id] !== undefined) continue
+    const { binding } = DEFS[id]
+    out[id] = conflictFor(own, id, binding) ? UNBOUND : binding
+  }
   return out
 }
 
-/** The defaults with this user's overrides on top. */
+/** This user's own bindings, and the defaults that none of them takes. */
 export function effectiveBindings(user: string): Record<ShortcutId, string> {
   return merge(useShortcutStore.getState().overrides[user])
 }

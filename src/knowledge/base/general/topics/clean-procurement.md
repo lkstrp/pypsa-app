@@ -7,8 +7,7 @@ question: 'How can a large electricity consumer — a data centre, a hyperscale 
   is it to run a data centre on hourly-matched 98%-clean electricity than on an annual-matched
   100% renewable PPA, and which mix of wind, solar, batteries, long-duration storage
   and clean firm capacity does each rule buy. The RFNBO hourly-matching rule for green
-  hydrogen is the sibling case — the same constraint algebra at a different grouping,
-  and the only one either model ships machinery for.
+  hydrogen is the sibling case — the same constraint algebra at a different grouping.
 
   '
 when_to_use:
@@ -40,22 +39,24 @@ deliverables:
 - id: price_duration
   kind: figure
   title: Price duration curve
-  shows: 'who pays: the duration curve per matching regime, the result Schumm 2025
-    leads with'
+  shows: 'who pays: the price duration curve of the run with the consumer beside the
+    one without'
   quantities:
   - electricity-price
   recipe: bus-price-duration
 - id: dispatch_weeks
   kind: figure
   title: Hourly balance
-  shows: 'what the rule buys: the hourly balance in the weeks where matching binds'
+  shows: 'what serves the consumer: the hourly balance in selected weeks, with and
+    without the consumer'
   quantities:
   - energy-balance
   recipe: dispatch-weeks
 - id: compare_system_cost
   kind: figure
   title: System cost by carrier
-  shows: 'what the rule costs the system: system cost by carrier, one bar per regime'
+  shows: 'what serving the consumer costs the system: system cost by carrier, one
+    bar for the run with the consumer and one for the run without'
   quantities:
   - system-cost
   recipe: compare-system-cost

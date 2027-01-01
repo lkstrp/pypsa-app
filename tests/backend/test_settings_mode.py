@@ -78,6 +78,7 @@ EXPECTED_SERVER_ONLY = {
     "auth.sharing_member_lookup_enabled",
     "billing.enabled",
     "billing.default_monthly_credit",
+    "billing.signup_credit",
 }
 
 

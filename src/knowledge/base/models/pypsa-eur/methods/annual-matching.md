@@ -154,6 +154,8 @@ success_metric:
 
 ## What
 
+**Does not run in the app**; the nearest thing that does is a run with the consumer's load and no matching rule, the comparison case and not a matching result. The scripts and the Snakemake rule file this card names are not shipped with the app: tell the user so, and write no config, no bundle and no rule file for this method. That run gives the cost of serving the consumer from the grid. The load is added by the entry "a large constant consumer at one place" of the carrier card electricity-load, which edits the workflow's files, so it needs a study that can edit them. What follows describes the method.
+
 The volumetric procurement rules a data centre or electrolyser is held to before hourly matching: contracted generation over the whole year (Riepin et al. 2024, Eq. 1 — the "100 % renewable PPA") or per calendar month (the RFNBO transitional regime until end-2029) must cover a share x of the consumer's demand. Same consumer, palette and payload as hourly-matching, one constraint row per window instead of one per snapshot, so annual, monthly and hourly premiums sit side by side in one run set. Storage discharge is NOT credited under the annual rule: a fossil-charged battery would satisfy it.
 
 ## Notes

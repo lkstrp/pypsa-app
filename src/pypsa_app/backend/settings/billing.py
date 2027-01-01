@@ -93,3 +93,21 @@ class BillingSettings(BaseModel):
             "editable": "live",
         },
     )
+
+    signup_credit: float | None = Field(
+        default=None,
+        ge=0,
+        # MAX_MICROS of schemas/wallets.py in currency units.
+        le=10**9,
+        description=(
+            "Credit in the billing currency given once to each account made while "
+            "`billing.enabled` is on. Unset or 0 gives nothing. A change does not "
+            "touch existing accounts. Without email confirmation and without "
+            "approval of sign-ups, anybody can make many accounts with credit."
+        ),
+        json_schema_extra={
+            "scope": "server",
+            "category": "Billing",
+            "editable": "live",
+        },
+    )

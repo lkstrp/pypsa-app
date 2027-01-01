@@ -77,6 +77,32 @@ describe("shortcut store", () => {
     expect(other).toHaveBeenCalledTimes(1)
   })
 
+  it("gives a user's own key precedence over another shortcut's default until it is reset", () => {
+    const s = useShortcutStore.getState()
+    s.setBinding("u1", "inspector.toggle", "Mod+J")
+    expect(effectiveBindings("u1")["inspector.toggle"]).toBe("Mod+J")
+    expect(effectiveBindings("u1")["chat.toggle"]).toBe(UNBOUND)
+    expect(effectiveBindings("u2")["chat.toggle"]).toBe("Mod+J")
+    expect(effectiveBindings("u2")["inspector.toggle"]).toBe("Mod+I")
+    s.reset("u1", "inspector.toggle")
+    expect(effectiveBindings("u1")["chat.toggle"]).toBe("Mod+J")
+  })
+
+  it("keeps a stored Mod+\\ on group.new through a reload", () => {
+    localStorage.setItem(
+      "pypsa-shortcuts",
+      JSON.stringify({ state: { overrides: { u1: { "group.new": "Mod+\\" } } }, version: 0 }),
+    )
+    void useShortcutStore.persist.rehydrate()
+    expect(effectiveBindings("u1")["group.new"]).toBe("Mod+\\")
+  })
+
+  it("leaves Alt+G on the shortcut a user gave it to", () => {
+    useShortcutStore.getState().setBinding("u1", "chat.toggle", "Alt+G")
+    expect(effectiveBindings("u1")["chat.toggle"]).toBe("Alt+G")
+    expect(effectiveBindings("u1")["group.new"]).toBe(UNBOUND)
+  })
+
   it("persists only the overrides", () => {
     useShortcutStore.getState().setRecording(true)
     useShortcutStore.getState().setBinding("u1", "chat.toggle", "Mod+Shift+J")

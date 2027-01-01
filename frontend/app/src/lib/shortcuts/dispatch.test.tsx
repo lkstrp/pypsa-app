@@ -92,12 +92,22 @@ describe("ShortcutHost", () => {
         <textarea data-testid="ta" />
       </>,
     )
-    press(getByTestId("ta"), { key: "\\", ...mod })
+    press(getByTestId("ta"), { key: "g", altKey: true })
     expect(outside).not.toHaveBeenCalled()
     press(getByTestId("ta"), { key: "j", ...mod })
     expect(global).toHaveBeenCalledTimes(1)
-    press(window, { key: "\\", ...mod })
+    press(window, { key: "g", altKey: true })
     expect(outside).toHaveBeenCalledTimes(1)
+  })
+
+  it("runs Alt+G on the Mac's © press outside a field and leaves it to a textarea", () => {
+    const h = vi.fn()
+    const { getByTestId } = setup("group.new", h)
+    const typed = press(getByTestId("ta"), { key: "©", code: "KeyG", altKey: true })
+    expect(h).not.toHaveBeenCalled()
+    expect(typed.defaultPrevented).toBe(false)
+    press(window, { key: "©", code: "KeyG", altKey: true })
+    expect(h).toHaveBeenCalledTimes(1)
   })
 
   it("lets a text field keep Mod+I in a plain input but not in the composer", () => {
@@ -236,7 +246,7 @@ describe("the default shortcuts", () => {
     ["chat.new", { key: "O", shiftKey: true, ...mod }, ALL],
     ["composer.focus", { key: "Escape", shiftKey: true }, ALL],
     ["composer.focusSlash", { key: "/" }, OUTSIDE],
-    ["group.new", { key: "\\", ...mod }, OUTSIDE],
+    ["group.new", { key: "g", altKey: true }, OUTSIDE],
     ["tab.close", { key: "w", altKey: true }, OUTSIDE],
     ["tab.prev", { key: "ArrowLeft", altKey: true, ...mod }, ALL],
     ["tab.next", { key: "ArrowRight", altKey: true, ...mod }, ALL],

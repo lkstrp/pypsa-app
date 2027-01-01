@@ -1,4 +1,4 @@
-/** Journey 7: Mod+Backslash on a single tab, edge drops up to the group cap. */
+/** Journey 7: Alt+G on a single tab, edge drops up to the group cap. */
 import { randomUUID } from "node:crypto"
 import { expect, test, type Page } from "@playwright/test"
 
@@ -18,10 +18,7 @@ async function groups(page: Page): Promise<string[][]> {
   )
 }
 
-test("mod+backslash on a single tab opens the Explorer and adds no group", async ({
-  page,
-  request,
-}) => {
+test("Alt+G on a single tab opens the Explorer and adds no group", async ({ page, request }) => {
   const suffix = randomUUID().slice(0, 8)
   const project = await request.post("/api/v1/projects/", {
     data: { name: `e2e-groups-${suffix}` },
@@ -41,7 +38,7 @@ test("mod+backslash on a single tab opens the Explorer and adds no group", async
 
   // No text field has focus, so the shortcut reaches the workspace.
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-  await page.keyboard.press("ControlOrMeta+Backslash")
+  await page.keyboard.press("Alt+KeyG")
 
   await expect(explorer).toBeVisible()
   await expect(page.locator("[data-group-id]")).toHaveCount(1)

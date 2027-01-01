@@ -13,14 +13,33 @@ is 0.
 Usage is booked while budgets are off too. A wallet without a monthly credit can therefore start
 below zero.
 
+## Sign-up credit
+
+`PYPSA_APP_BILLING_SIGNUP_CREDIT` is given once, when the account is made. It goes only to
+accounts made while budgets are on and the amount is set. Other accounts do not get it later, and
+a changed amount does not touch existing accounts. An admin can grant credit by hand.
+
+An account that only holds credit can be deleted, one that has used something cannot. See
+[Deleting a user](authorization.md#deleting-a-user).
+
 ## Default credit
 
 `PYPSA_APP_BILLING_DEFAULT_MONTHLY_CREDIT` sets the monthly credit of a new wallet. A wallet is
 created when it is first needed, for example at an account's first answer or run. It keeps its
 credit when you change the default later.
 
-Unset or 0 means no credit. New accounts are then refused until an admin gives them credit. It
-never means no limit.
+Unset or 0 means no monthly credit. New accounts without a sign-up credit are then refused until
+an admin gives them credit. It never means no limit.
+
+The two amounts together, for a new account:
+
+| Sign-up credit | Monthly credit | A new account |
+|----------------|----------------|---------------|
+| empty | empty | has nothing and is refused at its first question |
+| 10 | empty | starts at 10 and gets nothing more |
+| empty | 5 | starts at 5, filled up to 5 each month |
+| 10 | 5 | starts at 10, filled up to 5 from the next month on |
+| 3 | 5 | starts at 5, filled up to 5 each month |
 
 ## Top-ups and grants
 
@@ -61,3 +80,13 @@ Below zero, the worker also cancels the user's unfinished runs, queued ones incl
 this when it records the usage of one of those runs.
 
 Admins are treated the same as everyone else.
+
+## Many accounts, one person
+
+Each new account gets the credit, so a person with several email addresses gets it several
+times. With `PYPSA_APP_AUTH_REGISTRATION_VERIFY_EMAIL` on, each account needs a working
+mailbox. With `PYPSA_APP_AUTH_REGISTRATION_APPROVAL` on, an admin approves each one. With both
+off, anybody can make many accounts with credit.
+
+The app does not limit the total cost of all accounts. Set that limit in the gateway in front
+of the models.

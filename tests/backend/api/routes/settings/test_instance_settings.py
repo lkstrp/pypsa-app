@@ -189,12 +189,15 @@ class TestWrite:
         assert res.status_code == 200, res.text
         assert res.json()["value"] == value
 
-    def test_default_monthly_credit_over_the_cap_is_refused(
-        self, app: FastAPI, client: TestClient
+    @pytest.mark.parametrize(
+        "name", ["billing.default_monthly_credit", "billing.signup_credit"]
+    )
+    def test_a_credit_over_the_cap_is_refused(
+        self, app: FastAPI, client: TestClient, name: str
     ) -> None:
         res = TestClient(
             app, base_url=LOCAL_BASE_URL, raise_server_exceptions=False
-        ).put(f"{URL}/billing.default_monthly_credit", json={"value": 10**30})
+        ).put(f"{URL}/{name}", json={"value": 10**30})
 
         assert res.status_code == 422
         assert "less than or equal" in res.json()["detail"]
