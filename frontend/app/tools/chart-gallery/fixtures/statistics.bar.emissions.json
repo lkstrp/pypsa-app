@@ -67,7 +67,7 @@
   "notes": [
    "1 kt CO\u2082 emitted in total",
    "the network caps CO2 at 1 kt CO\u2082",
-   "emissions: carrier emission factors \u00d7 generator primary energy"
+   "emissions: carrier emission factors \u00d7 generator primary energy, plus \u00d7 net energy drawn from stores and storage units"
   ],
   "panels": 1,
   "points": 1,
@@ -88,7 +88,7 @@
  "notes": [
   "1 kt CO\u2082 emitted in total",
   "the network caps CO2 at 1 kt CO\u2082",
-  "emissions: carrier emission factors \u00d7 generator primary energy"
+  "emissions: carrier emission factors \u00d7 generator primary energy, plus \u00d7 net energy drawn from stores and storage units"
  ],
  "ordinal": false,
  "reference": null,

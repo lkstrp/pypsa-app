@@ -3,7 +3,7 @@ Answer an analysis question with `run_python`. Use `n.statistics` for capacities
 A number computed in a script and a chart of the same query agree, except in these cases, where neither number is wrong:
 
 - Curtailment: the app counts only assets with a p_max_pu series. PyPSA also counts the unused capacity of the others, such as a gas plant.
-- A network with several investment periods: the app gives prices per period, PyPSA one mean over all periods. The app also weights system_cost, fom and overnight_cost by period, while PyPSA does not weight the fixed and overnight part.
+- A network with several investment periods: the app gives prices per period, PyPSA one mean over all periods. The app also weights system_cost and fom by period, while PyPSA does not weight the fixed part.
 
 This gives the app's curtailment in a script:
 

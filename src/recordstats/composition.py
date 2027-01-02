@@ -36,7 +36,7 @@ class BusCarrierSummary:
 
     `carriers` are the sorted carriers of the assets with a port on one of its
     buses. `load` is the Load withdrawal over the horizon, weighted by the
-    objective snapshot weighting: results `p` when solved, `p_set` otherwise.
+    `generators` snapshot weighting: results `p` when solved, `p_set` otherwise.
     """
 
     name: str
@@ -117,7 +117,7 @@ def _asset_components(reader: RecordReader) -> list[str]:
 
 
 def _loads(reader: RecordReader) -> pd.DataFrame:
-    """`bus, load` per Load: the objective-weighted withdrawal over the horizon."""
+    """`bus, load` per Load: the withdrawal over the horizon, weighted for energy."""
     if "Load" not in reader.components or "Load" not in reader.connected:
         return pd.DataFrame({"bus": [], "load": []})
     solved = reader.has_results and "p" in reader.outputs
@@ -129,12 +129,12 @@ def _loads(reader: RecordReader) -> pd.DataFrame:
                    FROM {static}),
         v AS (SELECT name, snapshot, period, AVG(value) AS value FROM {view}
               WHERE name IN (SELECT name FROM m) GROUP BY name, snapshot, period),
-        w AS (SELECT period, snapshot, objective FROM {reader.snapshot_weightings}),
-        total AS (SELECT COALESCE(SUM(objective), 0.0) AS weight FROM w),
+        w AS (SELECT period, snapshot, generators FROM {reader.snapshot_weightings}),
+        total AS (SELECT COALESCE(SUM(generators), 0.0) AS weight FROM w),
         per AS (SELECT v.name AS name,
-                       SUM(v.value * w.objective
+                       SUM(v.value * w.generators
                            ORDER BY w.period, w.snapshot) AS weighted,
-                       SUM(w.objective ORDER BY w.period, w.snapshot) AS weight
+                       SUM(w.generators ORDER BY w.period, w.snapshot) AS weight
                 FROM v JOIN w ON v.snapshot = w.snapshot
                     AND v.period IS NOT DISTINCT FROM w.period
                 WHERE v.value IS NOT NULL GROUP BY v.name),
@@ -224,7 +224,7 @@ def asset_carriers(
 def snapshot_summary(reader: RecordReader) -> SnapshotSummary:
     """Return the snapshot count, span, step and weighted hours."""
     weights = reader.weightings()
-    weighted = float(weights["objective"].sum()) if not weights.empty else 0.0
+    weighted = float(weights["generators"].sum()) if not weights.empty else 0.0
     count = reader.snapshot_count
     if not reader.snapshot_is_timestamp or weights.empty:
         return SnapshotSummary(count, None, None, None, weighted)

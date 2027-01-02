@@ -90,6 +90,11 @@ def _costed() -> pypsa.Network:
     )
     n.carriers.loc["AC", "co2_emissions"] = 0.2
     n.carriers.loc["wind", "co2_emissions"] = 0.1
+    n.carriers.loc["hydrogen storage", "co2_emissions"] = 0.3
+    n.stores.loc["store1", "e_initial"] = 6.0
+    n.stores_t.e["store1"] = 5.0 - ranks / 3
+    falls = -n.stores_t.e["store1"].diff().fillna(-1.0)
+    n.stores_t.p["store1"] = falls / n.snapshot_weightings["stores"]
     n.generators.loc["wind1", "efficiency"] = 0.8
     n.generators_t.efficiency = pd.DataFrame({"gas1": 0.4 + ranks / 20}, index=index)
     n.generators_t.p_max_pu = pd.DataFrame({"wind1": 0.5 + ranks / 20}, index=index)
@@ -191,6 +196,23 @@ def test_varying_efficiency_divides_each_snapshot(
     np.testing.assert_allclose(got["gas1"], 0.2 * gas.sum(), rtol=1e-12)
     wind = p["wind1"] / 0.8 * weights
     np.testing.assert_allclose(got["wind1"], 0.1 * wind.sum(), rtol=1e-12)
+
+
+def test_the_fall_of_a_store_is_kept_beside_the_generators(
+    cache: RecordCache, records: dict[str, Path]
+) -> None:
+    query = statistics_query("emissions", groupby=["name"])
+    for _ in range(2):
+        frame = statistics_frame(cache, records["costed"], query)
+
+    # From 6 MWh down to 5 - 5/3.
+    np.testing.assert_allclose(
+        frame.set_index("name").value["store1"], 0.3 * (1.0 + 5 / 3), rtol=1e-12
+    )
+    assert table_builds(cache, records["costed"], "product_") == {
+        "product_factor_energy": 1,
+        "product_stored_energy": 1,
+    }
 
 
 def test_the_three_revenue_directions_cause_one_build(

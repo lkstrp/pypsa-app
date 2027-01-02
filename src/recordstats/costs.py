@@ -18,8 +18,9 @@ objective snapshot weights. Start-up and shut-down costs weigh every snapshot 1
 and count committable assets only, stand-by costs weigh the commitment status.
 `system_cost` is capex + fom + opex under the same filters.
 
-On a multi-period record every value is multiplied by its period's objective
-weight, which pypsa skips for `fom` and `overnight_cost` (registered divergences).
+On a multi-period record every value but `overnight_cost`, a one-off sum, is
+multiplied by its period's objective weight, which pypsa skips for `fom` (a
+registered divergence).
 A static metric gets one row per period an asset is active in, as capacity does.
 """
 
@@ -198,7 +199,7 @@ def fom(ctx: Computation) -> pd.DataFrame:
 
 
 def overnight_cost(ctx: Computation) -> pd.DataFrame:
-    """`<nom>_opt * overnight cost`, period-weighted."""
+    """`<nom>_opt * overnight cost`, a one-off sum no period weighs."""
     return group_ports(ctx, _static_values(ctx, "overnight"))
 
 
@@ -354,7 +355,8 @@ def _static_values(ctx: Computation, quantity: Quantity) -> str:
             "NULL::VARCHAR AS scenario, NULL::DOUBLE AS v WHERE FALSE"
         )
     period, expand = period_expansion(reader)
-    weight = " * pw.objective" if reader.meta.multi_period else ""
+    weighted = reader.meta.multi_period and quantity != "overnight"
+    weight = " * pw.objective" if weighted else ""
     return (
         "SELECT p.component, p.scenario, "  # noqa: S608
         f"{period} AS period, p.name, p.bus, p.bus_carrier, p.carrier, "

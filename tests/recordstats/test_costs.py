@@ -53,6 +53,29 @@ def test_system_cost_over_the_periods_is_the_objective(
     assert set(result.frame["period"]) == {2030, 2035, 2040}
 
 
+@group_of("multi_period")
+def test_the_overnight_cost_is_the_same_in_every_active_period(
+    stats_fixtures: FixtureStore,
+) -> None:
+    fixture = stats_fixtures.get("multi_period")
+    n = fixture.members[0].network
+    weights = n.investment_period_weightings["objective"]
+    assert weights.tolist() == [1.0, 0.8, 0.6]
+    plants = n.generators.query("overnight_cost > 0 and p_nom_opt > 0")
+    through = plants[plants["build_year"] + plants["lifetime"] > 2040]
+    assert not through.empty
+    query = StatisticsQuery(
+        metric="overnight_cost",
+        networks=fixture.networks,
+        groupby=["name"],
+        filters=StatisticsFilters(components=["Generator"]),
+    )
+    values = compute_statistics(query, fixture.records).frame.set_index("name")["value"]
+    for name, plant in through.iterrows():
+        once = plant["p_nom_opt"] * plant["overnight_cost"]
+        assert values[[name]].tolist() == pytest.approx([once] * 3)
+
+
 @group_of("carbon_management")
 def test_expanded_capex_is_deterministic(stats_fixtures: FixtureStore) -> None:
     """Unexpanded assets cancel to exactly 0, not to run-to-run float noise."""

@@ -703,7 +703,10 @@ def test_a_metric_note_reaches_the_payload_notes(stats_fixtures: FixtureStore) -
         "comparison",
         {"metric": "emissions", "groupby_time": "none"},
     )
-    note = "emissions: carrier emission factors \u00d7 generator primary energy"
+    note = (
+        "emissions: carrier emission factors \u00d7 generator primary energy, plus "
+        "\u00d7 net energy drawn from stores and storage units"
+    )
     assert payload["notes"].count(note) == 1
     assert payload["unit"] == "t_co2"
 

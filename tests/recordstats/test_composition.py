@@ -8,11 +8,16 @@ import pandas as pd
 import pypsa
 import pytest
 
-from recordstats import atmosphere_carrier, is_mass_unit
+from recordstats import StatisticsQuery, atmosphere_carrier, is_mass_unit
 from recordstats.cache import open_record
 from recordstats.composition import BusCarrierSummary, _loads, bus_carrier_summaries
 from tests.recordstats.fixtures import FixtureStore, group_of
-from tests.recordstats.networks import timed_network, write_record_dir
+from tests.recordstats.networks import (
+    exportable,
+    solved,
+    timed_network,
+    write_record_dir,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -83,7 +88,7 @@ def test_ac_dc_meshed_facts(stats_fixtures: FixtureStore) -> None:
 def test_load_matches_the_network(stats_fixtures: FixtureStore) -> None:
     fixture = stats_fixtures.get("ac_dc_meshed")
     n = fixture.members[0].network
-    weights = n.snapshot_weightings["objective"]
+    weights = n.snapshot_weightings["generators"]
     expected = float((n.c.loads.dynamic.p.mul(weights, axis=0)).sum().sum())
     total = sum(
         s.load for s in _reader(stats_fixtures, "ac_dc_meshed").bus_carrier_summaries()
@@ -126,7 +131,7 @@ def test_multi_period_snapshot_summary(stats_fixtures: FixtureStore) -> None:
     assert summary.count == len(n.snapshots)
     assert summary.step == stamps.to_series().diff().dropna().median()
     assert summary.weighted_hours == pytest.approx(
-        float(n.snapshot_weightings["objective"].sum())
+        float(n.snapshot_weightings["generators"].sum())
     )
     assert summary.start is not None
     assert summary.end is not None
@@ -176,10 +181,11 @@ def _load_network(*, periods: bool) -> pypsa.Network:
             )
         )
         n.investment_periods = [2030, 2040]
-        n.snapshot_weightings.loc[:, "objective"] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+        n.snapshot_weightings["generators"] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     else:
         n.set_snapshots(pd.date_range("2024-01-01", periods=3, freq="h"))
-        n.snapshot_weightings.loc[:, "objective"] = [1.0, 2.0, 3.0]
+        n.snapshot_weightings["generators"] = [1.0, 2.0, 3.0]
+    n.snapshot_weightings["objective"] = 52.0
     n.add("Bus", ["a", "b", "c", "d"])
     n.add("Load", "static", bus="a", p_set=10.0)
     n.add("Load", "varying", bus="b", p_set=0.0)
@@ -199,3 +205,40 @@ def test_load_totals_by_bus(tmp_path: Path, *, periods: bool) -> None:
     assert totals["b"] == pytest.approx(varying)
     assert totals["c"] == pytest.approx(5.0 * weight_sum)
     assert totals["d"] == pytest.approx(0.0)
+
+
+def _costly_week() -> pypsa.Network:
+    """40 MWh of load in snapshots that count 52 times in the cost only."""
+    n = pypsa.Network()
+    n.set_snapshots(pd.date_range("2024-01-01", periods=4, freq="h"))
+    n.snapshot_weightings["objective"] = 52.0
+    n.add("Carrier", ["AC", "demand"])
+    n.add("Bus", "bus", carrier="AC")
+    n.add("Generator", "gen", bus="bus", carrier="AC", p_nom=50.0, marginal_cost=1.0)
+    n.add("Load", "load", bus="bus", carrier="demand", p_set=[5.0, 15.0, 10.0, 10.0])
+    return n
+
+
+@pytest.mark.parametrize("solve", [False, True], ids=["unsolved", "solved"])
+def test_the_described_load_and_hours_are_weighted_for_energy(
+    tmp_path: Path, *, solve: bool
+) -> None:
+    n = _costly_week()
+    if solve:
+        n = exportable(solved(n))
+    write_record_dir(n, tmp_path / "record")
+    with open_record(tmp_path / "record") as reader:
+        (summary,) = reader.bus_carrier_summaries()
+        hours = reader.snapshot_summary().weighted_hours
+        withdrawn = reader.statistics(
+            StatisticsQuery(
+                metric="withdrawal",
+                networks=["n"],
+                filters={"components": ["Load"]},
+            )
+        ).frame["value"]
+
+    assert summary.load == pytest.approx(40.0)
+    assert hours == pytest.approx(4.0)
+    if solve:
+        assert summary.load == pytest.approx(withdrawn.sum())

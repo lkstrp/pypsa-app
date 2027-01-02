@@ -358,7 +358,7 @@ def _system_cost_fom(slug: str, query: dict[str, Any]) -> Divergence:
     )
 
 
-# Multi-period cases where the fixture has no fom or overnight cost to weight
+# Multi-period cases where the fixture has no fom to weight
 # (carrier ccgt) or both sides refuse (no `country` column) agree with pypsa.
 _UNWEIGHTED_AGREES = {"carrier-exact", "carrier-regex", "groupby-country"}
 
@@ -745,9 +745,8 @@ DIVERGENCES: list[Divergence] = [
     *_regex_divergences(),
     *_price_divergences(),
     *(
-        _period_weighting(m, slug, query)
-        for m in ("fom", "overnight_cost")
-        for slug, query in _multi_period_queries(m).items()
+        _period_weighting("fom", slug, query)
+        for slug, query in _multi_period_queries("fom").items()
     ),
     *(
         _system_cost_fom(slug, q)
