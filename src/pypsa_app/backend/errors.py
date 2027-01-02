@@ -1,4 +1,4 @@
-"""The nine error kinds every client-facing refusal is expressed through."""
+"""The twelve error kinds every client-facing refusal is expressed through."""
 
 import uuid
 from enum import StrEnum
@@ -37,6 +37,7 @@ __all__ = [
     "UnauthenticatedError",
     "UnavailableError",
     "UnprocessableError",
+    "UnsupportedMediaTypeError",
     "recordstats_status",
 ]
 
@@ -65,7 +66,7 @@ class ErrorCode(StrEnum):
 
 
 class DomainError(Exception):
-    """A refusal the client should see, one of the ten kinds below.
+    """A refusal the client should see, one of the twelve kinds below.
 
     A kind fixes `status_code`. A subclass sets `code` where a client branches
     on the refusal and overrides `extras()` to add keys to the body.
@@ -144,9 +145,15 @@ class PaymentRequiredError(DomainError):
 
 
 class PayloadTooLargeError(DomainError):
-    """A streamed upload exceeded the configured size limit."""
+    """A request body or an uploaded file exceeded its size limit."""
 
     status_code = 413
+
+
+class UnsupportedMediaTypeError(DomainError):
+    """The body is in a format or charset the server does not read."""
+
+    status_code = 415
 
 
 class UnprocessableError(DomainError):
@@ -188,6 +195,7 @@ KINDS: tuple[type[DomainError], ...] = (
     GoneError,
     PaymentRequiredError,
     PayloadTooLargeError,
+    UnsupportedMediaTypeError,
     UnprocessableError,
     TooManyRequestsError,
     UnavailableError,

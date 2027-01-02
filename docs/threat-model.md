@@ -177,9 +177,20 @@ well.
 
 In server mode, project write access trusts content but not capacity. Every path whose work scales
 with project data or caller input (editor uploads, records, run tokens, chart and map requests) is
-linear or has a bound that is checked before it allocates, and a request over a bound gets a 422.
+linear or has a bound that is checked before it allocates. A request over a bound gets a 422, and a
+body over its size limit a 413.
 A viewer's own browser tab gets linear algorithms and a depth cap but no budget. Local mode is
 single-user and accepted as is.
+
+The api counts a body while it reads it and stops at the limit, before any route code runs. The
+limit is 1 MiB, with four larger groups: the two file uploads take the configured
+`PYPSA_APP_NETWORKS_MAX_UPLOAD_SIZE_MB` plus 1 MiB for the form around the file, feedback reports 16
+MiB, document writes 4 MiB, and the store's pointer and snapshot writes 128 MiB. A body in a larger
+group is read only once the caller is known to be an active user or, for the store, a run. The
+project role is checked after the read. Multipart text must be UTF-8, and a request that names
+another charset gets a 415, since some codecs are slow enough to block the process.
+
+The exec host checks its secret before it reads a body, and reads at most 16 MiB.
 
 ## Project files
 

@@ -14,6 +14,7 @@ _RUNNER_SRC = _ROOT / "src" / "runner"
 
 _DOORS = [
     "runner",
+    "runner.bodylimit",
     "runner.calls",
     "runner.contentstore",
     "runner.plugin.pypsa_app_snapshot",

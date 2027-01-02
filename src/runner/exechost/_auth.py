@@ -1,33 +1,67 @@
-"""Bearer-secret auth and the runtime guard for every exec-host route but `/health`."""
+"""The secret check, the body limit and the runtime guard of the exec host."""
 
 import secrets
 from collections.abc import Callable
-from typing import Annotated
 
-from fastapi import Header, Request
+from fastapi import Request
+from starlette.datastructures import Headers
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from runner._errors import RuntimeUnavailableError
-from runner.exechost._wire import RUNTIME_HEADER
+from runner.bodylimit import limit_body
+from runner.exechost._wire import RUNTIME_HEADER, ErrorBody
+
+MAX_BODY_BYTES = 16 * 1024 * 1024
+_OPEN_PATH = "/health"
+
+_UNAUTHORIZED = JSONResponse(
+    ErrorBody(
+        error="UnauthorizedError", detail="missing or invalid bearer secret"
+    ).model_dump(),
+    status_code=401,
+    headers={"WWW-Authenticate": "Bearer"},
+)
+_TOO_LARGE = JSONResponse(
+    ErrorBody(
+        error="ExecutorError",
+        detail=f"Request body too large. Maximum: {MAX_BODY_BYTES // 1024**2} MB",
+    ).model_dump(),
+    status_code=413,
+)
 
 
-class UnauthorizedError(Exception):
-    """The request carried no bearer secret, or the wrong one."""
+class GuardMiddleware:
+    """Checks the secret, then caps the body.
 
+    Pure ASGI, since FastAPI reads a body before it runs any dependency.
+    """
 
-def bearer_dependency(secret: str) -> Callable[[str | None], None]:
-    expected = secret.encode()
+    def __init__(self, app: ASGIApp, secret: str) -> None:
+        self.app = app
+        self._secret = secret.encode()
 
-    def require_bearer(
-        authorization: Annotated[str | None, Header()] = None,
-    ) -> None:
-        scheme, _, token = (authorization or "").partition(" ")
-        if scheme.lower() != "bearer" or not secrets.compare_digest(
-            token.encode(), expected
-        ):
-            msg = "missing or invalid bearer secret"
-            raise UnauthorizedError(msg)
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+        elif scope["path"] != _OPEN_PATH and not self._authorized(scope):
+            await _UNAUTHORIZED(scope, receive, send)
+        else:
+            await limit_body(
+                self.app,
+                scope,
+                receive,
+                send,
+                limit=MAX_BODY_BYTES,
+                refuse=_TOO_LARGE,
+            )
 
-    return require_bearer
+    def _authorized(self, scope: Scope) -> bool:
+        authorization = Headers(scope=scope).get("authorization", "")
+        scheme, _, token = authorization.partition(" ")
+        return scheme.lower() == "bearer" and secrets.compare_digest(
+            token.encode(), self._secret
+        )
 
 
 def runtime_dependency(runtime: str) -> Callable[[Request], None]:

@@ -178,7 +178,7 @@ def test_a_recordstats_refusal_maps_to_its_status(exc: Exception, status: int) -
     assert recordstats_status(exc) == status
 
 
-_STATUS = [401, 403, 404, 409, 410, 402, 413, 422, 429, 503, 502]
+_STATUS = [401, 403, 404, 409, 410, 402, 413, 415, 422, 429, 503, 502]
 
 
 @pytest.mark.parametrize("index", range(len(KINDS)))
@@ -314,7 +314,7 @@ def _import_everything() -> None:
             importlib.import_module(info.name)
 
 
-def test_the_error_class_tree_is_the_ten_kinds_plus_the_survivors() -> None:
+def test_the_error_class_tree_is_the_kinds_plus_the_survivors() -> None:
     _import_everything()
     classes = [
         c for c in _all_subclasses(DomainError) if c.__module__.startswith("pypsa_app.")

@@ -15,6 +15,7 @@ from starlette.responses import Response
 
 from pypsa_app.backend import boot, local_instance, spa
 from pypsa_app.backend.__version__ import __description__, __version__
+from pypsa_app.backend.api.body_limit import BodyLimitMiddleware
 from pypsa_app.backend.api.cross_site import CrossSiteMiddleware
 from pypsa_app.backend.api.error_handlers import install_exception_handlers
 from pypsa_app.backend.api.framing import FramingMiddleware
@@ -69,7 +70,9 @@ logger = logging.getLogger(__name__)
 
 def _add_middleware(app: FastAPI, settings: Settings, token: str | None) -> None:
     """Middleware, outermost last, since Starlette runs the last one added first."""
-    # Innermost, so the host check, CORS preflights and response headers go first.
+    # Innermost, so the refusals below come first and its own carry their headers.
+    app.add_middleware(BodyLimitMiddleware, settings=settings)
+    # Inside the host check, CORS preflights and response headers, so those go first.
     if token is not None:
         redact_access_log()
         app.add_middleware(

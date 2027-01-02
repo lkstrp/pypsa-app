@@ -39,11 +39,7 @@ from runner.calls import (
     ExecRuntime,
     build_runtime,
 )
-from runner.exechost._auth import (
-    UnauthorizedError,
-    bearer_dependency,
-    runtime_dependency,
-)
+from runner.exechost._auth import GuardMiddleware, runtime_dependency
 from runner.exechost._settings import ExecHostSettings
 from runner.exechost._sweep import running_sweep
 from runner.exechost._wire import (
@@ -127,12 +123,6 @@ async def _handle_runner_error(_request: Request, exc: Exception) -> JSONRespons
     if mapped[0] >= _SERVER_ERROR:
         logger.warning("exec-host request failed: %s", mapped[1].error, exc_info=exc)
     return _json(*mapped)
-
-
-async def _handle_unauthorized(_request: Request, exc: Exception) -> JSONResponse:
-    response = _json(401, ErrorBody(error="UnauthorizedError", detail=str(exc)))
-    response.headers["WWW-Authenticate"] = "Bearer"
-    return response
 
 
 async def _handle_client_gone(_request: Request, _exc: Exception) -> Response:
@@ -326,7 +316,7 @@ def _call_routes(secured: APIRouter, guard: params.Depends) -> None:
 
 
 def _secured_router(settings: ExecHostSettings) -> APIRouter:
-    secured = APIRouter(dependencies=[Depends(bearer_dependency(settings.secret))])
+    secured = APIRouter()
     # Only work-starting routes refuse a runtime mismatch, reads and cleanup stay open.
     guard = Depends(runtime_dependency(settings.runtime))
     _job_routes(secured, guard)
@@ -381,9 +371,9 @@ def create_app(
                 await host.stop()
 
     app = FastAPI(title="pypsa-app exec host", lifespan=lifespan)
+    app.add_middleware(GuardMiddleware, secret=settings.secret)
     for cls in ERROR_STATUS:
         app.add_exception_handler(cls, _handle_runner_error)
-    app.add_exception_handler(UnauthorizedError, _handle_unauthorized)
     app.add_exception_handler(ClientGoneError, _handle_client_gone)
 
     @app.get("/health")
