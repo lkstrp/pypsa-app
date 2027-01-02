@@ -15,10 +15,10 @@ from runner.exechost._app import ClientGoneError, _until_disconnect, create_app
 from runner.exechost._wire import STREAM_NO_RESULT
 from runner.pixi import ENV_READY_FILE
 from tests.runner.exechost.helpers import (
-    AUTH,
     SECRET,
     backend,
     backend_with_envs,
+    disconnect_mid_request,
     env_store,
     project_with_lock,
     settings,
@@ -143,40 +143,10 @@ async def test_disconnect_cancels_the_stream_task(
         settings(tmp_path), shell=backend(), runtime=ExecutorRuntime(executor)
     )
     payload = json.dumps(_body(project, ["true"])).encode()
-    inbox: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
-    inbox.put_nowait({"type": "http.request", "body": payload, "more_body": False})
-    sent: list[dict[str, Any]] = []
-
-    async def receive() -> dict[str, Any]:
-        return await inbox.get()
-
-    async def send(message: dict[str, Any]) -> None:
-        sent.append(message)
-
-    scope = {
-        "type": "http",
-        "asgi": {"version": "3.0"},
-        "http_version": "1.1",
-        "method": "POST",
-        "scheme": "http",
-        "path": "/calls/stream",
-        "raw_path": b"/calls/stream",
-        "query_string": b"",
-        "root_path": "",
-        "headers": [
-            (b"content-type", b"application/json"),
-            (b"content-length", str(len(payload)).encode()),
-            (b"authorization", AUTH["Authorization"].encode()),
-        ],
-        "server": ("exec-host", 80),
-        "client": ("test", 1),
-    }
-    async with app.router.lifespan_context(app):
-        request = asyncio.create_task(app(scope, receive, send))
-        await asyncio.wait_for(executor.started.wait(), 5)
-        inbox.put_nowait({"type": "http.disconnect"})
-        await asyncio.wait_for(executor.cancelled.wait(), 5)
-        await asyncio.wait_for(request, 5)
+    await disconnect_mid_request(
+        app, "POST", "/calls/stream", payload, executor.started
+    )
+    await asyncio.wait_for(executor.cancelled.wait(), 5)
 
     assert executor.cancelled.is_set()
 

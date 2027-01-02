@@ -4,8 +4,8 @@
 UPDATE so exactly one writer wins. A terminal status also closes
 the run's open ``jobs`` row and queues a ``settle`` job for a bundle run, unless the
 caller defers it to the job that later brings the run's files to the hub.
-``apply_backend_status`` copies the backend's git fields and moves QUEUED to RUNNING
-through it, and never writes a terminal.
+``apply_backend_status`` moves QUEUED to RUNNING through it, and never writes a
+terminal.
 """
 
 import uuid
@@ -142,12 +142,9 @@ def transition(  # noqa: PLR0913 every terminal writer shares this one guarded w
 def apply_backend_status(db: Session, run: Run, status: JobStatusResponse) -> None:
     """Apply a backend ``JobStatusResponse`` onto a Run row, never writing a terminal.
 
-    Copies the commit and moves QUEUED to RUNNING on a ``running`` or ``exited``
-    report. The caller commits.
+    Moves QUEUED to RUNNING on a ``running`` or ``exited`` report. The caller
+    commits.
     """
-    if status.git_sha is not None:
-        run.git_sha = status.git_sha
-
     if status.state in ("running", "exited") and run.status is RunStatus.QUEUED:
         transition(db, run.id, RunStatus.RUNNING)
         return

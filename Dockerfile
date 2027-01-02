@@ -75,7 +75,8 @@ FROM python:3.13-slim@sha256:09a17cad02668ae61ece136b4fd36ac3849e14f670ebedb637e
 WORKDIR /app
 
 # openssh-client and rsync are the binaries the slurm-ssh compute backend
-# (services/runs/compute/slurm_ssh.py, ssh.py) shells out to.
+# (services/runs/compute/slurm_ssh.py, ssh.py) shells out to. Under
+# unsafe-process runs are found and stopped with procps' ps and pkill.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     git \
@@ -83,6 +84,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libhdf5-310 \
     libnetcdf22 \
     openssh-client \
+    procps \
     rsync \
     && rm -rf /var/lib/apt/lists/*
 

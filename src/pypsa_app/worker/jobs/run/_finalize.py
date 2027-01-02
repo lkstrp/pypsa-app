@@ -90,6 +90,20 @@ async def finalize(
     return settled
 
 
+async def _stop_only(spec: RunSpec, backend: ComputeBackend, timing: Timing) -> None:
+    """Stop the job of a row that is settled or gone, and leave the rest alone."""
+    stopped = await _best_effort_cancel(spec, backend)
+    with stop_deferred(), new_session() as db:
+        run = db.get(Run, spec.run_id)
+        if run is None:
+            return
+        if stopped:
+            _stamp_stop(db, run, timing)
+        else:
+            _hand_over_stop(db, spec.run_id)
+        db.commit()
+
+
 async def _epilogue(
     spec: RunSpec,
     backend: ComputeBackend,
@@ -103,6 +117,8 @@ async def _epilogue(
     The stop runs before outputs settle since `ComputeBackend.cancel` blocks until the
     job is terminal.
     """
+    if outcome.ending is _Ending.STOP_ONLY:
+        await _stop_only(follow_folder(spec), backend, timing)
     if outcome.ending is not _Ending.SETTLE:
         return None
     spec = follow_folder(spec)

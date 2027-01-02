@@ -150,6 +150,9 @@ class FakeTransport(Transport):
         }
         return sorted(names)
 
+    async def holds(self, job_id: str, workdir: str) -> bool:
+        return job_id in self.alive_jobs
+
     async def is_alive(self, job_id: str, workdir: str) -> bool:
         return job_id in self.alive_jobs
 

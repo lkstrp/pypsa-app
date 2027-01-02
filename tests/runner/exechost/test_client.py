@@ -457,6 +457,37 @@ async def test_read_timeout_is_bounded_on_jobs_and_health_but_not_on_calls() -> 
     assert seen["/calls/stream"] is None
 
 
+async def test_only_create_waits_120_seconds_among_the_job_calls() -> None:
+    seen: dict[tuple[str, str], float] = {}
+
+    def record(request: httpx.Request) -> httpx.Response:
+        seen[request.method, request.url.path] = request.extensions["timeout"]["read"]
+        raise httpx.ReadTimeout("stalled", request=request)
+
+    client = ExecHostClient("http://x", SECRET, transport=httpx.MockTransport(record))
+    calls = [
+        client.create("j", JobCreate(workdir_path="/w")),
+        client.status("j", "/w"),
+        client.tail("j", "/w", "console", 0, 1),
+        client.usage("j", "/w"),
+        client.cancel("j", "/w"),
+        client.delete("j", "/w"),
+    ]
+    for call in calls:
+        with pytest.raises(TransportError):
+            await call
+    await client.stop()
+
+    assert seen == {
+        ("PUT", "/jobs/j"): 120.0,
+        ("GET", "/jobs/j"): 30.0,
+        ("GET", "/jobs/j/tail"): 30.0,
+        ("GET", "/jobs/j/usage"): 30.0,
+        ("POST", "/jobs/j/cancel"): 30.0,
+        ("DELETE", "/jobs/j"): 30.0,
+    }
+
+
 async def test_ensure_env_round_trips_the_ref(tmp_path: Path) -> None:
     root = tmp_path / "root"
     root.mkdir()

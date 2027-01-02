@@ -9,18 +9,23 @@ from typing import TYPE_CHECKING
 
 import pytest
 import yaml
-from sqlalchemy import select
+from sqlalchemy import delete as sql_delete
+from sqlalchemy import event, select
 
+from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import (
     ConflictError,
     DeliveryPendingError,
+    NotFoundError,
     UnavailableError,
     UnprocessableError,
 )
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     AgentMessage,
+    Job,
     MessageStatus,
+    Project,
     Run,
     RunDelivery,
     RunInput,
@@ -69,11 +74,12 @@ from tests.support.turns import add_prompt, add_reply, own_paths
 from tests.support.users import add_user, editor_access
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
-    from sqlalchemy.orm import Session
+    from sqlalchemy.orm import ORMExecuteState, Session
 
-    from pypsa_app.backend.models import Project, User
+    from pypsa_app.backend.models import User
 
 
 async def test_a_dispatched_run_carries_the_acting_user(
@@ -388,6 +394,49 @@ async def test_a_run_left_unpublished_meanwhile_refuses_before_the_run_commit(
 
     assert not (repo / "runs").exists()
     assert history.tip(project) == git("rev-parse", "HEAD", cwd=repo)
+
+
+def _delete_when_the_insert_locks(db: Session, delete: Callable[..., None]) -> None:
+    # The delete wins while the insert waits for the project row lock.
+    def on_select(state: ORMExecuteState) -> None:
+        if state.is_select and state.statement._for_update_arg is not None:
+            delete()
+
+    event.listen(db, "do_orm_execute", on_select)
+
+
+def _delete_during_the_run_commit(db: Session, delete: Callable[..., None]) -> None:
+    # The run commit first asks for unpublished runs, then ends its transaction.
+    def on_select(state: ORMExecuteState) -> None:
+        if state.is_select and "delivery_note" in str(state.statement):
+            event.listen(db, "after_commit", delete, once=True)
+
+    event.listen(db, "do_orm_execute", on_select)
+
+
+@pytest.mark.parametrize(
+    "arrange",
+    [_delete_when_the_insert_locks, _delete_during_the_run_commit],
+    ids=["at-the-row-lock", "before-the-insert"],
+)
+async def test_a_dispatch_into_a_project_deleted_meanwhile_is_not_found(
+    db: Session, tmp_path: Path, arrange: Callable[..., None]
+) -> None:
+    user, project, _ = _registered(db, tmp_path)
+    pid = project.id
+
+    def delete(*_: object) -> None:
+        with new_session() as other:
+            other.execute(sql_delete(Project).where(Project.id == pid))
+            other.commit()
+
+    arrange(db, delete)
+
+    with pytest.raises(NotFoundError, match="Project not found"):
+        await _dispatch(db, user, project)
+
+    assert db.scalars(select(Run)).all() == []
+    assert db.scalars(select(Job).where(Job.kind == "run")).all() == []
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")

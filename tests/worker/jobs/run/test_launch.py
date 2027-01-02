@@ -117,13 +117,13 @@ async def test_walks_queued_running_completed_with_console_and_job_rows(
     event_tick_2 = jsonl(job_finished(1, ts=TS + timedelta(seconds=5)), progress(1, 1))
     fake = FakeComputeBackend(
         statuses=[
-            JobStatusResponse(job_id="x", state="queued"),
-            JobStatusResponse(job_id="x", state="running", git_sha="abc123"),
+            JobStatusResponse(job_id="x", state="queued", git_sha="abc123"),
+            JobStatusResponse(job_id="x", state="running", git_sha="f" * 40),
             JobStatusResponse(
                 job_id="x",
                 state="exited",
                 exit_code=0,
-                git_sha="abc123",
+                git_sha="f" * 40,
             ),
         ],
         console=["line one\n", "line two\n"],
@@ -262,6 +262,48 @@ async def test_a_hash_is_kept_unless_the_backend_reports_no_job(
     assert fake.created[0][1].store_token is None
     db.expire_all()
     assert db.get(Run, run.id).store_token_hash == "a" * 64
+
+
+async def test_an_adopted_job_does_not_set_the_commit(
+    db: Session, run_world: RunWorld
+) -> None:
+    project, backend_row = run_world
+    run = _queued_run(db, project, backend_row, git_sha="a" * 40)
+    fake = FakeComputeBackend(
+        statuses=[
+            JobStatusResponse(job_id="x", state="running", git_sha="f" * 40),
+            JobStatusResponse(job_id="x", state="exited", exit_code=0),
+        ],
+    )
+    fake.adopts = True
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    db.expire_all()
+    assert db.get(Run, run.id).git_sha == "a" * 40
+
+
+async def test_a_lost_create_reply_still_records_the_launched_commit(
+    db: Session, run_world: RunWorld
+) -> None:
+    project, backend_row = run_world
+    sha = _commit_checkout(project)
+    run = _queued_run(db, project, backend_row, git_sha="a" * 40)
+    fake = FakeComputeBackend(
+        [
+            UnavailableError("reply lost"),
+            JobStatusResponse(job_id="x", state="exited", exit_code=0),
+        ]
+    )
+    fake.adopts = True
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    assert _handed(fake) == [sha, sha]
+    db.expire_all()
+    assert db.get(Run, run.id).git_sha == sha
 
 
 async def test_a_replaced_hash_follows_the_token_of_an_adopted_job(

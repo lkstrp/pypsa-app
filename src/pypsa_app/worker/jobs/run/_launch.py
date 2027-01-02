@@ -181,6 +181,7 @@ async def launch(
     retries = 0
     launched_at: datetime | None = None
     commit: str | None = None
+    reply_lost = False
     # Ahead of any failure, as delivery and the stop job read it off the row.
     await asyncio.to_thread(_record_transfer, spec.run_id, spec.transfer)
     while True:
@@ -200,6 +201,7 @@ async def launch(
         except BackendBusyError as exc:
             # Nothing was launched, so the next attempt commits and reads again too.
             launched_at = None
+            reply_lost = False
             _raise_if_stopped(spec.run_id, exc)
             await timing.sleep(timing.busy_poll_seconds)
         except UnavailableError as exc:
@@ -207,6 +209,8 @@ async def launch(
             if retries >= LAUNCH_ATTEMPTS:
                 raise
             retries += 1
+            # Without a stamp `create` was never called.
+            reply_lost = launched_at is not None
             logger.warning(
                 "Launch of run %s failed transiently, retry %d/%d",
                 spec.run_id,
@@ -231,6 +235,11 @@ async def launch(
         if status.vm_cpus is not None:
             run.vm_cpus = status.vm_cpus
             run.launched_at = run.launched_at or launched_at
+        # A job handed back after a lost reply runs the commit handed over then. One
+        # from an earlier worker may run an older commit, so the row stays as it is.
+        launched_commit = status.git_sha if created else commit if reply_lost else None
+        if launched_commit is not None:
+            run.git_sha = launched_commit
         apply_backend_status(db, run, status)
         if run.status is RunStatus.QUEUED:
             transition(db, run.id, RunStatus.RUNNING)

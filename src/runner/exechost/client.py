@@ -31,8 +31,11 @@ from runner.exechost._wire import (
 
 __all__ = ["ExecHostClient"]
 
-# Job-surface calls answer at once; a stalled host must not wedge their callers.
+# A stalled host must not wedge the callers of job calls other than create.
 _JOB_TIMEOUT = httpx.Timeout(10.0, read=30.0)
+# The host undoes a create its caller abandons, so a short one would fail a slow
+# launch on every retry.
+_CREATE_TIMEOUT = httpx.Timeout(10.0, read=120.0)
 # A call holds its response open for as long as the command runs.
 _CALL_TIMEOUT = httpx.Timeout(10.0, read=None)
 _HTTP_ERROR = 400
@@ -170,7 +173,10 @@ class ExecHostClient:
     ) -> tuple[JobStatusResponse, bool]:
         await self._require_verified()
         response = await self._request(
-            "PUT", f"/jobs/{job_id}", json=spec.model_dump(mode="json")
+            "PUT",
+            f"/jobs/{job_id}",
+            json=spec.model_dump(mode="json"),
+            limits=_CREATE_TIMEOUT,
         )
         return JobStatusResponse.model_validate(response.json()), (
             response.status_code == 201  # noqa: PLR2004 HTTP Created

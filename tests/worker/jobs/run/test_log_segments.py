@@ -10,11 +10,12 @@ import pytest
 
 from pypsa_app.backend.bucket import client as bucket_client
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.models import Project, Run, RunStatus
+from pypsa_app.backend.models import Project, Run, RunJob, RunStatus
 from pypsa_app.backend.services.runs import console
 from pypsa_app.worker.jobs.run._monitor import CUT_TASK_PREFIX
 from runner._models import JobStatusResponse
 from tests.support.bucket import FailingBucket, WrappedBucket
+from tests.support.events import job_info, jsonl, workflow_started
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.hubstore import hub_bucket
 from tests.support.log_segments import segment_rows
@@ -193,16 +194,17 @@ async def test_a_failed_cut_waits_for_new_output_before_the_size_trigger(
 
 
 class _RecordingBucket(WrappedBucket):
-    """The world's bucket recording the run's `git_sha` at each segment upload."""
+    """The world's bucket recording the committed job rows at each segment upload."""
 
     def __init__(self, real: Bucket) -> None:
         super().__init__(real)
         self.run_id: uuid.UUID | None = None
-        self.seen: list[str | None] = []
+        self.seen: list[int] = []
 
     def presign_put(self, digest: str, *a: object, **k: object) -> str:
         with new_session() as s:
-            self.seen.append(s.get_one(Run, self.run_id).git_sha)
+            rows = s.query(RunJob).filter_by(run_id=self.run_id)
+            self.seen.append(rows.count())
         return self._real.presign_put(digest, *a, **k)
 
 
@@ -211,13 +213,12 @@ async def test_the_cut_runs_after_the_tick_commits_the_status(world) -> None:
     settings_override(mode="server", runs={"log_segment_seconds": 5})
     recording = _RecordingBucket(bkt)
     bucket_client.install(recording)
-    statuses = [
-        JobStatusResponse(job_id="x", state="running", git_sha=f"sha{i}")
-        for i in range(3)
-    ]
     install_fake_backend(
         FakeComputeBackend(
-            [*statuses, EXITED], console=["a\n", "b\n"], shares_storage=False
+            [*[RUNNING] * 3, EXITED],
+            console=["a\n", "b\n"],
+            events=[jsonl(workflow_started(), job_info(1)), jsonl(job_info(2))],
+            shares_storage=False,
         )
     )
     run = _queued_run(db, project, _backend(db))
@@ -225,8 +226,8 @@ async def test_the_cut_runs_after_the_tick_commits_the_status(world) -> None:
 
     await _execute(run, _timing())
 
-    # Launch polls sha0, the first tick sha1 is too early to cut, the second cuts.
-    assert recording.seen[0] == "sha2"
+    # The first tick is too early to cut, the second cuts after it committed its job.
+    assert recording.seen[0] == 2
 
 
 class _StallingBucket(WrappedBucket):

@@ -316,6 +316,32 @@ async def test_cancel_on_a_sleeping_run_leaves_no_sandbox_and_a_retry_succeeds(
         await backend.stop()
 
 
+async def test_cancel_ends_the_vm_of_a_guest_that_deleted_its_run_script(
+    workdir: Path, guest_image: str, tmp_path: Path
+) -> None:
+    script = f".pypsa-app/runs/{JOB_ID}/run.sh"
+    pixi = _shim_pixi(workdir, f"    rm {script}\n    sleep 300")
+    backend = await _backend(workdir, pixi, guest_image, tmp_path)
+    await backend.start()
+    try:
+        await backend.create(JOB_ID, JobCreate(workdir_path=str(workdir)))
+        run_script = _control_dir(workdir) / control.RUN_SCRIPT
+        await async_wait_for(
+            lambda: True if not run_script.exists() else None,
+            timeout=LAUNCH_TIMEOUT,
+            interval=0.5,
+            message="the guest did not delete run.sh",
+        )
+
+        result = await backend.cancel(JOB_ID, str(workdir))
+
+        assert result.state == "exited"
+        page = await Sandbox.list_with(labels={LABEL_KIND: "run"})
+        assert vm_name(JOB_ID) not in {h.name for h in page.sandboxes}
+    finally:
+        await backend.stop()
+
+
 async def test_cancel_right_after_create_leaves_no_sandbox_and_a_retry_succeeds(
     workdir: Path, guest_image: str, tmp_path: Path
 ) -> None:

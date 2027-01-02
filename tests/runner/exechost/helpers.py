@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import asyncio
+from typing import TYPE_CHECKING, Any
 
 from runner._backend import ShellBackend
 from runner._config import RunnerConfig
@@ -20,6 +21,8 @@ from tests.support.pixi import write_fake_pixi
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from fastapi import FastAPI
 
     from runner.exechost._settings import ExecHostSettings
 
@@ -71,3 +74,38 @@ def backend_with_envs(envs: EnvStore) -> ShellBackend:
         RunnerConfig(local_runtime="unsafe-process"),
         envs,
     )
+
+
+async def disconnect_mid_request(
+    app: FastAPI, method: str, path: str, payload: bytes, started: asyncio.Event
+) -> None:
+    """Send an authorised JSON request over raw ASGI, then hang up once `started`."""
+    inbox: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+    inbox.put_nowait({"type": "http.request", "body": payload, "more_body": False})
+
+    async def send(message: dict[str, Any]) -> None:
+        pass
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": method,
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [
+            (b"content-type", b"application/json"),
+            (b"content-length", str(len(payload)).encode()),
+            (b"authorization", AUTH["Authorization"].encode()),
+        ],
+        "server": ("exec-host", 80),
+        "client": ("test", 1),
+    }
+    async with app.router.lifespan_context(app):
+        request = asyncio.create_task(app(scope, inbox.get, send))
+        await asyncio.wait_for(started.wait(), 5)
+        inbox.put_nowait({"type": "http.disconnect"})
+        await asyncio.wait_for(request, 5)

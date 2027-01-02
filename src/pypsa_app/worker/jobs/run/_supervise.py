@@ -43,6 +43,8 @@ from pypsa_app.worker.jobs._runspec import RunNotFoundError, RunSpec, _resolve_b
 from pypsa_app.worker.jobs._stopping import (
     _convert_stop,
     _gate,
+    _read_stop_request,
+    _StopRequest,
     request_stop,
     stop_deferred,
 )
@@ -59,6 +61,7 @@ from pypsa_app.worker.jobs.run._monitor import monitor
 from pypsa_app.worker.jobs.run._outcome import (
     CommitFailedError,
     WorkflowFailedError,
+    _Ending,
     _Outcome,
     _outcome_for,
     _Phase,
@@ -91,9 +94,9 @@ async def _supervise(
     It is a fresh launch or a monitor resumed over a job a dead worker created.
 
     The ending is computed once as an `_Outcome` and `_epilogue` carries it out once,
-    `WorkerStopping` skipping it. Returns the row's settled status, None when nothing
-    was written, and raises `WorkflowFailedError` when the row settles FAILED or
-    CRASHED.
+    `WorkerStopping` on a live row skipping it. Returns the row's settled status, None
+    when nothing was written, and raises `WorkflowFailedError` when the row settles
+    FAILED or CRASHED.
     """
     phase = _Phase.MONITOR if adoption else _Phase.PREPARE
     exc: BaseException | None = None
@@ -129,6 +132,13 @@ async def _supervise(
     except BaseException as caught:  # noqa: BLE001 the ending is computed and re-raised below, after the epilogue
         exc = _convert_stop(caught)
         outcome = _outcome_for(exc, phase=phase, adoption=adoption)
+        # Only a live row has an adopter to hand the job to.
+        if (
+            outcome.ending is _Ending.SKIP_RELEASED
+            and phase is not _Phase.PREPARE
+            and _read_stop_request(spec.run_id) is _StopRequest.SETTLED
+        ):
+            outcome = dataclasses.replace(outcome, ending=_Ending.STOP_ONLY)
     settled = await _epilogue(spec, backend, outcome, timing)
 
     if exc is not None:

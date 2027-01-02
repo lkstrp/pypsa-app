@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import os
 import shutil
+import stat
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -22,6 +24,23 @@ from runner._transport import CommandResult, Transport
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+
+# No file at the path, or nothing there a read may follow or open.
+# A guest can also take the permissions off its own control directory.
+_MISSING_ERRNOS = frozenset(
+    {errno.ENOENT, errno.ENOTDIR, errno.ELOOP, errno.ENXIO, errno.EACCES}
+)
+
+
+def _regular(path: str) -> os.stat_result | None:
+    """`lstat` of `path` if it is a regular file, else `None`."""
+    try:
+        info = os.lstat(path)
+    except OSError as exc:
+        if exc.errno in _MISSING_ERRNOS:
+            return None
+        raise
+    return info if stat.S_ISREG(info.st_mode) else None
 
 
 class LocalFiles(Transport):
@@ -95,21 +114,28 @@ class LocalFiles(Transport):
 
     async def read_range(self, path: str, offset: int, limit: int) -> bytes:
         def _read() -> bytes:
-            p = Path(path)
-            if not p.exists():
-                return b""
-            with p.open("rb") as f:
-                f.seek(offset)
-                return f.read(limit)
+            # A guest writes here, so never follow a link or block on a FIFO.
+            try:
+                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            except OSError as exc:
+                if exc.errno in _MISSING_ERRNOS:
+                    return b""
+                raise
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    return b""
+                os.lseek(fd, offset, os.SEEK_SET)
+                with os.fdopen(fd, "rb", closefd=False) as f:
+                    return f.read(limit)
+            finally:
+                os.close(fd)
 
         return await asyncio.to_thread(_read)
 
     async def file_size(self, path: str) -> int | None:
         def _size() -> int | None:
-            p = Path(path)
-            if not p.exists():
-                return None
-            return p.stat().st_size
+            info = _regular(path)
+            return None if info is None else info.st_size
 
         return await asyncio.to_thread(_size)
 
@@ -124,10 +150,8 @@ class LocalFiles(Transport):
 
     async def age(self, path: str) -> float | None:
         def _age() -> float | None:
-            try:
-                return time.time() - Path(path).stat().st_mtime
-            except FileNotFoundError:
-                return None
+            info = _regular(path)
+            return None if info is None else time.time() - info.st_mtime
 
         return await asyncio.to_thread(_age)
 

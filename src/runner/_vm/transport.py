@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import logging
 import shlex
 import shutil
@@ -28,7 +29,7 @@ from microsandbox import (
 )
 
 from runner import _control as control
-from runner._errors import LaunchError, RunnerBusyError
+from runner._errors import LaunchError, RunnerBusyError, TransportError
 from runner._transports.local_files import LocalFiles
 from runner._vm.host import (
     KIND_RUN,
@@ -55,9 +56,14 @@ def vm_name(job_id: str) -> str:
     return f"{_RUN_PREFIX}{job_id}"
 
 
-def _shadow_root(job_id: str) -> Path:
+def _shadow_root(job_id: str, workdir: str) -> Path:
     """Scratch that shadows this run's `.pypsa-app` mount inside the guest."""
-    return Path(tempfile.gettempdir()) / "runner-shadow" / job_id
+    digest = hashlib.sha256(workdir.encode()).hexdigest()[:8]
+    return Path(tempfile.gettempdir()) / "runner-shadow" / f"{job_id}-{digest}"
+
+
+def _vm_workdir(vm: Vm) -> str | None:
+    return vm.labels.get(LABEL_WORKDIR) or vm.workdir
 
 
 def _launch_failed(
@@ -86,8 +92,9 @@ class MicroVMTransport(LocalFiles):
         super().__init__(config.launch_timeout)
         self._config = config
         self._host = host
-        # Job ids `terminate` saw with no VM yet, so a cancel mid-boot still wins.
-        self._cancelled_during_launch: set[str] = set()
+        # `(job_id, workdir)` that `terminate` saw with no VM yet, so a cancel
+        # mid-boot still wins.
+        self._cancelled_during_launch: set[tuple[str, str]] = set()
 
     async def start(self) -> None:
         """Reconcile every VM this backend already owns.
@@ -99,7 +106,7 @@ class MicroVMTransport(LocalFiles):
 
     def _job_and_workdir(self, vm: Vm) -> tuple[str, str]:
         job_id = vm.labels.get(LABEL_JOB)
-        workdir = vm.labels.get(LABEL_WORKDIR) or vm.workdir
+        workdir = _vm_workdir(vm)
         if job_id is None:
             job_id = vm.name.removeprefix(_RUN_PREFIX)
         if workdir is None:
@@ -147,29 +154,48 @@ class MicroVMTransport(LocalFiles):
     ) -> Vm:
         """Boot the run's VM idle, holding its slot until `detach` or `destroy`.
 
-        The shadow root stays this transport's, `release` removes it.
+        The shadow root stays this transport's, `release` removes it. A cancel
+        waits for the boot to end, since the SDK finishes it either way, and
+        destroys the VM.
         """
         host = self._host
-        return await host.create(
-            name,
-            "run",
-            workdir=workdir,
-            mounts=run_volumes(
-                workdir,
-                job_id,
-                pixi=host.pixi,
-                settings=host.settings,
-                site_tier=self._config.site_tier,
-                shadow_root=shadow_root,
-            ),
-            ephemeral=False,
-            detached=True,
-            labels={LABEL_KIND: KIND_RUN, LABEL_JOB: job_id, LABEL_WORKDIR: workdir},
-            max_duration=max_duration,
-            shadow_root=None,
-            busy=RunnerBusyError,
-            wait=0,
+        boot = asyncio.ensure_future(
+            host.create(
+                name,
+                "run",
+                workdir=workdir,
+                mounts=run_volumes(
+                    workdir,
+                    job_id,
+                    pixi=host.pixi,
+                    settings=host.settings,
+                    site_tier=self._config.site_tier,
+                    shadow_root=shadow_root,
+                ),
+                ephemeral=False,
+                detached=True,
+                labels={
+                    LABEL_KIND: KIND_RUN,
+                    LABEL_JOB: job_id,
+                    LABEL_WORKDIR: workdir,
+                },
+                max_duration=max_duration,
+                shadow_root=None,
+                busy=RunnerBusyError,
+                wait=0,
+            )
         )
+        try:
+            return await asyncio.shield(boot)
+        except asyncio.CancelledError:
+            await asyncio.shield(self._discard_boot(boot, job_id))
+            raise
+
+    async def _discard_boot(self, boot: asyncio.Future[Vm], job_id: str) -> None:
+        """Wait for a cancelled boot to end and destroy what it booted."""
+        await asyncio.wait([boot])
+        if boot.exception() is None:
+            await self._destroy_quietly(boot.result(), job_id, "a cancel during boot")
 
     async def _launch_wrapper(self, vm: Vm, script: str, workdir: str) -> None:
         """Start the run's wrapper as a daemon inside the booted guest.
@@ -191,9 +217,18 @@ class MicroVMTransport(LocalFiles):
         """Handle `SandboxAlreadyExistsError`.
 
         The result is `None` for a relaunch of a live duplicate, else a fresh VM.
+        `LaunchError` for a VM of another workdir, which is left as it is.
         """
         try:
             existing = await self._host.get(name)
+            if existing is not None and _vm_workdir(existing) != workdir:
+                self._cancelled_during_launch.discard((job_id, workdir))
+                logger.warning(
+                    "run VM name is taken by another workdir",
+                    extra={"job_id": job_id, "vm": name},
+                )
+                msg = "The run VM failed to start"
+                raise LaunchError(msg)
             if existing is not None and await existing.live():
                 return None
             if existing is not None:
@@ -203,7 +238,7 @@ class MicroVMTransport(LocalFiles):
             )
         except MicrosandboxError as e:
             # No post-create tombstone check runs, so consume it here.
-            self._cancelled_during_launch.discard(job_id)
+            self._cancelled_during_launch.discard((job_id, workdir))
             raise _launch_failed(e, job_id) from e
 
     async def spawn_detached(
@@ -221,7 +256,7 @@ class MicroVMTransport(LocalFiles):
             )
         except RunnerBusyError:
             # No post-create tombstone check runs, so consume it here.
-            self._cancelled_during_launch.discard(job_id)
+            self._cancelled_during_launch.discard((job_id, workdir))
             raise
 
     async def _destroy_quietly(self, vm: Vm, job_id: str, why: str) -> None:
@@ -247,9 +282,9 @@ class MicroVMTransport(LocalFiles):
         name = vm_name(job_id)
 
         # A stale tombstone from an earlier attempt would self-destruct this spawn.
-        self._cancelled_during_launch.discard(job_id)
+        self._cancelled_during_launch.discard((job_id, workdir))
 
-        shadow_root = _shadow_root(job_id)
+        shadow_root = _shadow_root(job_id, workdir)
         await asyncio.to_thread(_make_run_bind_dirs, shadow_root, self._config)
 
         vm: Vm | None
@@ -263,12 +298,12 @@ class MicroVMTransport(LocalFiles):
                 return
         except MicrosandboxError as e:
             # No post-create tombstone check runs, so consume it here.
-            self._cancelled_during_launch.discard(job_id)
+            self._cancelled_during_launch.discard((job_id, workdir))
             raise _launch_failed(e, job_id) from e
 
-        if job_id in self._cancelled_during_launch:
+        if (job_id, workdir) in self._cancelled_during_launch:
             # `terminate` ran mid-boot and left a tombstone, so the cancel wins.
-            self._cancelled_during_launch.discard(job_id)
+            self._cancelled_during_launch.discard((job_id, workdir))
             await self._destroy_quietly(vm, job_id, "a cancel during launch")
             msg = "The run was cancelled while its VM was starting"
             raise LaunchError(msg)
@@ -290,8 +325,30 @@ class MicroVMTransport(LocalFiles):
             await asyncio.shield(self._destroy_quietly(vm, job_id, "a failed detach"))
             raise
 
-    async def is_alive(self, job_id: str, workdir: str) -> bool:
+    async def _own_vm(self, job_id: str, workdir: str) -> Vm | None:
+        """Return the run's VM, only when it belongs to `workdir`.
+
+        A job id alone is not proof, as a guest can write a run directory naming
+        another project's job.
+        """
         vm = await self._host.get(vm_name(job_id))
+        if vm is not None and _vm_workdir(vm) != workdir:
+            logger.warning(
+                "run VM belongs to another workdir",
+                extra={"job_id": job_id, "vm": vm.name},
+            )
+            return None
+        return vm
+
+    async def holds(self, job_id: str, workdir: str) -> bool:
+        try:
+            return await self._own_vm(job_id, workdir) is not None
+        except MicrosandboxError as e:
+            msg = "The run VM could not be looked up"
+            raise TransportError(msg) from e
+
+    async def is_alive(self, job_id: str, workdir: str) -> bool:
+        vm = await self._own_vm(job_id, workdir)
         if vm is not None and await vm.live():
             return True
         return await self._launching(job_id, workdir)
@@ -299,11 +356,11 @@ class MicroVMTransport(LocalFiles):
     async def terminate(
         self,
         job_id: str,
-        workdir: str,  # noqa: ARG002 part of the transport interface
+        workdir: str,
         *,
         force: bool = False,
     ) -> bool:
-        vm = await self._host.get(vm_name(job_id))
+        vm = await self._own_vm(job_id, workdir)
         if vm is not None:
             try:
                 if force:
@@ -318,31 +375,37 @@ class MicroVMTransport(LocalFiles):
                 pass
             else:
                 return True
-        self._cancelled_during_launch.add(job_id)
+        self._cancelled_during_launch.add((job_id, workdir))
         return False
 
-    async def release(
-        self,
-        job_id: str,
-        workdir: str,  # noqa: ARG002 part of the transport interface
-    ) -> None:
+    async def confirm_stopped(self, job_id: str, workdir: str) -> None:
+        """Destroy the run's VM, if any, `TransportError` unless it is gone."""
+        try:
+            vm = await self._own_vm(job_id, workdir)
+            if vm is None:
+                return
+            with contextlib.suppress(SandboxNotFoundError):
+                await vm.destroy(force=True)
+            left = await self._own_vm(job_id, workdir)
+            alive = left is not None and await left.live()
+        except MicrosandboxError as e:
+            logger.warning(
+                "failed to destroy run VM", exc_info=True, extra={"job_id": job_id}
+            )
+            msg = "The run VM could not be destroyed"
+            raise TransportError(msg) from e
+        if alive:
+            msg = "The run VM is still running after its destroy"
+            raise TransportError(msg)
+
+    async def release(self, job_id: str, workdir: str) -> None:
         """Destroy the run's VM, if any, and drop its shadow scratch.
 
-        Idempotent. A `MicrosandboxError` is logged and left to the next boot's sweep.
-        It also clears any `_cancelled_during_launch` tombstone, which bounds that set.
+        Idempotent. It also clears any `_cancelled_during_launch` tombstone, which
+        bounds that set.
         """
-        self._cancelled_during_launch.discard(job_id)
-        try:
-            vm = await self._host.get(vm_name(job_id))
-            if vm is not None:
-                await vm.destroy(force=True)
-        except MicrosandboxError:
-            logger.warning(
-                "failed to release run VM",
-                exc_info=True,
-                extra={"job_id": job_id},
-            )
-            return
+        self._cancelled_during_launch.discard((job_id, workdir))
+        await self.confirm_stopped(job_id, workdir)
         await asyncio.to_thread(
-            shutil.rmtree, str(_shadow_root(job_id)), ignore_errors=True
+            shutil.rmtree, str(_shadow_root(job_id, workdir)), ignore_errors=True
         )

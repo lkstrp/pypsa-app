@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -153,6 +154,28 @@ class TestTransportUsage:
         with pytest.raises(TransportError, match="sacct failed"):
             await transport.usage("job", str(workdir), final=final)
         assert "job" not in transport._usage_memo
+
+    @pytest.mark.parametrize("removed", ["marker", "control-dir"])
+    async def test_a_run_that_removed_its_files_is_still_metered(
+        self,
+        make_transport: Callable[..., SlurmSshTransport],
+        workdir: Path,
+        shim_dir: Path,
+        removed: str,
+    ) -> None:
+        transport = make_transport()
+        mirror = await self._mirror(transport, workdir)
+        self._answer(shim_dir, f"101|4|60|{mirror}\n")
+        await transport.observe("job", str(workdir))
+        rctl = control.control_dir(mirror, "job")
+        if removed == "marker":
+            Path(rctl / control.RUN_SCRIPT).unlink()
+        else:
+            shutil.rmtree(rctl)
+
+        samples = await transport.usage("job", str(workdir), final=True)
+
+        assert samples == [_sample("101", 4, 60)]
 
     async def test_a_run_without_a_launch_marker_answers_nothing(
         self,

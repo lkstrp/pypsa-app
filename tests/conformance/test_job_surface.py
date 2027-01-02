@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import shutil
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -32,7 +33,6 @@ from tests.support.settings import settings_override
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from runner._protocols import JobSurface
     from runner._transport import Transport
@@ -228,6 +228,25 @@ async def test_cancel_ends_exited_with_no_live_process(
 
     assert result.state == "exited"
     assert not await rig.is_alive()
+
+
+async def test_cancel_stops_a_run_whose_run_script_is_gone(
+    make_rig: Callable[..., Rig],
+) -> None:
+    rig = make_rig(sleep=30)
+    await rig.backend.create(JOB_ID, _spec(rig))
+    await wait_for_state(rig.backend, JOB_ID, rig.workdir, "running", timeout=TIMEOUT)
+    if rig.kind == "local":
+        # `remove_tree` only removes directories here.
+        Path(rig._path(control.RUN_SCRIPT)).unlink()  # noqa: ASYNC240 one local unlink
+    else:
+        # The slurm transport reads the mirror, which `remove_tree` maps to.
+        await rig.transport.remove_tree(rig._path(control.RUN_SCRIPT))
+
+    result = await rig.backend.cancel(JOB_ID, rig.workdir)
+
+    assert result.state == "exited"
+    assert not await rig.transport.holds(JOB_ID, rig.workdir)
 
 
 async def test_cancel_after_exit_is_a_no_op(make_rig: Callable[..., Rig]) -> None:

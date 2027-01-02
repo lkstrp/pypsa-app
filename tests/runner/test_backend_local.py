@@ -9,8 +9,12 @@ Snakemake install.
 
 from __future__ import annotations
 
-import json
+import asyncio
+import contextlib
 import os
+import signal
+import subprocess
+import threading
 from pathlib import Path
 
 import pytest
@@ -29,8 +33,9 @@ from runner.pixi import PixiLayout
 from runner.plugin import LOGGER_PACKAGE, STORAGE_PACKAGE, plugin_files
 from tests.support.git import git
 from tests.support.pixi import write_fake_pixi
+from tests.support.procs import group_alive
 from tests.support.runner import wait_for_exit, wait_for_state
-from tests.support.waiting import async_wait_for
+from tests.support.waiting import async_wait_for, wait_for
 
 JOB_ID = "job-1"
 STATE_TIMEOUT = 15.0
@@ -70,7 +75,7 @@ def pixi_dir(tmp_path: Path) -> Path:
 
 
 class TestCreate:
-    async def test_writes_run_sh_plugin_and_git_json(
+    async def test_writes_run_sh_and_plugin(
         self, workdir: Path, pixi_dir: Path
     ) -> None:
         pixi = write_fake_pixi(pixi_dir, sleep=0.2)
@@ -78,7 +83,7 @@ class TestCreate:
 
         status, created = await backend.create(
             JOB_ID,
-            JobCreate(workdir_path=str(workdir), git_sha="deadbeef"),
+            JobCreate(workdir_path=str(workdir), git_sha="d" * 40),
         )
 
         assert created is True
@@ -92,9 +97,7 @@ class TestCreate:
             for relpath, text in plugin_files(package).items():
                 assert (cdir / subdir / relpath).read_text() == text
 
-        git_data = json.loads((cdir / control.GIT_FILE).read_text())
-        assert git_data == {"sha": "deadbeef"}
-        assert status.git_sha == "deadbeef"
+        assert status.git_sha == "d" * 40
 
     @pytest.mark.parametrize(
         ("defaults", "caller", "flag", "present", "absent"),
@@ -348,6 +351,142 @@ class TestCancelAndDelete:
         pid = int(pid_file.read_text().strip())
         with pytest.raises(ProcessLookupError):
             os.killpg(os.getpgid(pid), 0)
+
+    async def test_a_run_that_deleted_run_sh_is_still_cancelled(
+        self, workdir: Path, pixi_dir: Path
+    ) -> None:
+        backend = _backend(write_fake_pixi(pixi_dir, sleep=30.0))
+        await backend.create(JOB_ID, JobCreate(workdir_path=str(workdir)))
+        await wait_for_state(
+            backend, JOB_ID, str(workdir), "running", timeout=STATE_TIMEOUT
+        )
+        pid = int((_control_dir(workdir) / control.PID_FILE).read_text().strip())
+        (_control_dir(workdir) / control.RUN_SCRIPT).unlink()
+        (_control_dir(workdir) / control.PID_FILE).unlink()
+
+        result = await backend.cancel(JOB_ID, str(workdir))
+
+        assert result.state == "exited"
+        await async_wait_for(
+            lambda: True if not group_alive(pid) else None,
+            timeout=STATE_TIMEOUT,
+            interval=0.05,
+            message="the run's process group is still alive",
+        )
+
+    @pytest.mark.parametrize("max_duration", [None, 600], ids=["plain", "supervised"])
+    async def test_a_cancel_kills_a_child_that_ignores_the_term(
+        self, workdir: Path, max_duration: int | None
+    ) -> None:
+        backend = _backend(workdir)
+        ready = workdir / "ready"
+        script = Path(control.control_file(str(workdir), JOB_ID, control.RUN_SCRIPT))
+        script.parent.mkdir(parents=True)
+        script.write_text(
+            f"echo $$ > {script.parent / control.PID_FILE}\n"
+            f"(trap '' TERM; ps -o pgid= -p $$ > {ready}; exec sleep 30) &\nsleep 30\n"
+        )
+        await backend._transport.spawn_detached(
+            str(script), job_id=JOB_ID, workdir=str(workdir), max_duration=max_duration
+        )
+        pgid = await async_wait_for(
+            lambda: (ready.exists() and ready.read_text().strip()) or None,
+            timeout=STATE_TIMEOUT,
+            message="the child never started",
+        )
+        try:
+            await backend.cancel(JOB_ID, str(workdir))
+
+            assert not group_alive(int(pgid))
+        finally:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(int(pgid), signal.SIGKILL)
+
+    @pytest.mark.parametrize("max_duration", [None, 600], ids=["plain", "supervised"])
+    async def test_a_create_cancelled_during_its_spawn_leaves_no_process(
+        self,
+        workdir: Path,
+        pixi_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        max_duration: int | None,
+    ) -> None:
+        popen = subprocess.Popen
+        started: list[subprocess.Popen] = []
+        spawned, finish = threading.Event(), threading.Event()
+
+        def held_popen(argv: list[str], *args: object, **kwargs: object):
+            runs_script = any(str(arg).endswith(control.RUN_SCRIPT) for arg in argv)
+            if runs_script and max_duration is not None:
+                # A supervisor yet to start its script, which `ps` cannot show.
+                argv = [*argv[:2], "sleep 30", *argv[3:]]
+            proc = popen(argv, *args, **kwargs)
+            if runs_script:
+                started.append(proc)
+                if max_duration is None:
+                    # Bash has opened the script once the script names its pid.
+                    pid_file = _control_dir(workdir) / control.PID_FILE
+                    wait_for(
+                        lambda: True if pid_file.exists() else None,
+                        timeout=STATE_TIMEOUT,
+                        message="the run script never started",
+                    )
+                spawned.set()
+                finish.wait(10)
+            return proc
+
+        monkeypatch.setattr(subprocess, "Popen", held_popen)
+        backend = _backend(write_fake_pixi(pixi_dir, sleep=30.0))
+        spec = JobCreate(workdir_path=str(workdir), max_duration_seconds=max_duration)
+        create = asyncio.create_task(backend.create(JOB_ID, spec))
+        try:
+            assert await asyncio.to_thread(spawned.wait, 10)
+            create.cancel()
+            # The create must not end while its spawn is still going.
+            done, _ = await asyncio.wait([create], timeout=0.2)
+            assert not done
+            finish.set()
+            with pytest.raises(asyncio.CancelledError):
+                await create
+
+            await async_wait_for(
+                lambda: True if not group_alive(started[0].pid) else None,
+                timeout=STATE_TIMEOUT,
+                interval=0.05,
+                message="the spawned process group is still alive",
+            )
+            assert not _control_dir(workdir).exists()
+        finally:
+            finish.set()
+            for proc in started:
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+
+    async def test_a_directory_at_the_exit_path_does_not_block_a_cancel(
+        self, workdir: Path, pixi_dir: Path
+    ) -> None:
+        backend = _backend(write_fake_pixi(pixi_dir, sleep=30.0))
+        await backend.create(JOB_ID, JobCreate(workdir_path=str(workdir)))
+        await wait_for_state(
+            backend, JOB_ID, str(workdir), "running", timeout=STATE_TIMEOUT
+        )
+        pid = int((_control_dir(workdir) / control.PID_FILE).read_text().strip())
+        (_control_dir(workdir) / control.EXIT_FILE).mkdir()
+        (_control_dir(workdir) / control.CANCELLED_FILE).symlink_to(
+            workdir / "victim.txt"
+        )
+        (workdir / "victim.txt").write_text("kept")
+
+        result = await backend.cancel(JOB_ID, str(workdir))
+
+        assert result.state == "exited"
+        assert (workdir / "victim.txt").read_text() == "kept"
+        assert not (_control_dir(workdir) / control.CANCELLED_FILE).is_symlink()
+        await async_wait_for(
+            lambda: True if not group_alive(pid) else None,
+            timeout=STATE_TIMEOUT,
+            interval=0.05,
+            message="the run's process group is still alive",
+        )
 
 
 class TestStoreToken:

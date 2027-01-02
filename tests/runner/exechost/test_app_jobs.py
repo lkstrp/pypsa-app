@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from runner import _control as control
 from runner._errors import RunnerBusyError, TransportError, VmStartError
-from runner.exechost._app import build_surfaces
+from runner.calls._runtime import ProcessRuntime
+from runner.exechost._app import build_surfaces, create_app
 from runner.exechost._wire import ERROR_STATUS, ErrorBody, error_body, exception_for
 from tests.runner.exechost.helpers import (
     SECRET,
     backend,
+    disconnect_mid_request,
     project_with_lock,
     settings,
     workdir,
@@ -40,6 +44,53 @@ async def test_put_twice_is_201_then_200(tmp_path: Path) -> None:
     assert second.status_code == 200
     assert first.json()["job_id"] == "job-1"
     assert first.json()["state"] == "queued"
+
+
+class _HangsFirstSpawn(FakeTransport):
+    """The first spawn starts the job, then never returns."""
+
+    def __init__(self) -> None:
+        super().__init__(live_on_spawn=True)
+        self.started = asyncio.Event()
+
+    async def spawn_detached(
+        self,
+        script: str,
+        *,
+        job_id: str,
+        workdir: str,
+        max_duration: float | None = None,
+    ) -> None:
+        await super().spawn_detached(
+            script, job_id=job_id, workdir=workdir, max_duration=max_duration
+        )
+        if not self.started.is_set():
+            self.started.set()
+            await asyncio.Event().wait()
+
+
+async def test_a_disconnect_mid_create_undoes_the_launch_and_a_retry_launches_once(
+    tmp_path: Path,
+) -> None:
+    wd = workdir(tmp_path)
+    transport = _HangsFirstSpawn()
+    shell = backend(transport)
+    app = create_app(settings(tmp_path), shell=shell, runtime=ProcessRuntime())
+    payload = json.dumps({"workdir_path": wd}).encode()
+
+    await disconnect_mid_request(app, "PUT", "/jobs/job-1", payload, transport.started)
+
+    control_dir = str(control.control_dir(wd, "job-1"))
+    assert transport.alive_jobs == set()
+    assert [path for path in transport.files if path.startswith(control_dir)] == []
+
+    async with exec_host_http(shell, projects_root=tmp_path) as http:
+        retry = await http.put("/jobs/job-1", json={"workdir_path": wd})
+        again = await http.put("/jobs/job-1", json={"workdir_path": wd})
+
+    assert (retry.status_code, again.status_code) == (201, 200)
+    assert len(transport.spawned) == 2  # the abandoned spawn and one retry
+    assert transport.alive_jobs == {"job-1"}
 
 
 async def test_a_run_sees_no_secret_of_the_exec_host(

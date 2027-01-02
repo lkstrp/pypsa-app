@@ -54,6 +54,12 @@ async def async_wait_for[T](
     raise AssertionError(message() if callable(message) else message)
 
 
+async def let_run(turns: int = 50) -> None:
+    """Yield to the loop often enough for ready tasks to reach their next real wait."""
+    for _ in range(turns):
+        await asyncio.sleep(0)
+
+
 def fs_clock_past(stamp_ns: int, probe: Path) -> None:
     """Block until a fresh write to ``probe`` stamps a ctime after ``stamp_ns``.
 

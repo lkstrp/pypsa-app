@@ -213,12 +213,11 @@ async def test_a_run_records_the_handed_commit_without_a_checkout(
     git("commit", "-m", "init", cwd=src)
     _seed(src, api, state, tmp_path)
     assert api.snapshots[PROJECT][0]["bundle_hash"] is not None
-    spec = _spec(workdir, api).model_copy(update={"git_sha": "deadbeef"})
-    await shell.create(JOB_ID, spec)
+    spec = _spec(workdir, api).model_copy(update={"git_sha": "d" * 40})
+    created, _ = await shell.create(JOB_ID, spec)
     await wait_for_state(shell, JOB_ID, str(workdir), "exited", timeout=60.0)
 
-    status = await shell.status(JOB_ID, str(workdir))
-    assert status.git_sha == "deadbeef"
+    assert created.git_sha == "d" * 40
     mirror, _ = await _mirror_ctl(make_transport, workdir)
     assert (mirror / "a.txt").read_bytes() == b"alpha"
     assert not (mirror / ".git").exists()

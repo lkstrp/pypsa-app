@@ -73,6 +73,9 @@ class _Ending(Enum):
     # The worker is stopping, so no cancel, output settling or terminal write and the
     # job stays live for the adopter.
     SKIP_RELEASED = auto()
+    # Nobody adopts a stopping worker's settled or gone row, so its job is stopped
+    # without output settling or a terminal write.
+    STOP_ONLY = auto()
     # A fresh run settled before launch created anything to stop or settle.
     SKIP_NOTHING_CREATED = auto()
 
@@ -185,7 +188,10 @@ def _ending_for(  # noqa: PLR0911 one flat mapping table, one return per ending
             return _Outcome(RunStatus.CANCELLED, stop_job=True)
         return _Outcome(RunStatus.CANCELLED, ending=_Ending.SKIP_NOTHING_CREATED)
     if isinstance(exc, NotFoundError):
-        return _Outcome(RunStatus.CRASHED, reason=REASON_JOB_UNKNOWN)
+        # A missing control file can read as unknown, so the stop is confirmed by id.
+        return _Outcome(
+            RunStatus.CRASHED, reason=REASON_JOB_UNKNOWN, stop_job=may_be_live
+        )
     if isinstance(exc, _BackendUnreachableError):
         # The epilogue cancels before it stamps, so a host still down leaves no cutoff.
         return _Outcome(

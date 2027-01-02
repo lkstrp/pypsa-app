@@ -201,6 +201,7 @@ def test_the_insert_refuses_an_unpublished_run_under_the_project_lock(world) -> 
             db,
             user=_user(db),
             project=project,
+            project_id=project.id,
             backend=backend,
             params=RunCreateParams(workflow="w"),
             run_id=uuid.uuid4(),

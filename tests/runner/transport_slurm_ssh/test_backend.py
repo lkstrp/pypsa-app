@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import shutil
+import uuid
 from typing import TYPE_CHECKING
 
 import pytest
 
+from runner import _control as control
 from runner._backend import ShellBackend
 from runner._config import RunnerConfig
 from runner._errors import WorkdirBusyError
 from runner._models import JobCreate, SiteStore
+from runner._transport import PS_COMMAND
 from tests.runner.transport_slurm_ssh.helpers import JOB_ID, _rctl
 from tests.support.pixi import write_fake_pixi
 from tests.support.runner import wait_for_state
@@ -62,6 +65,26 @@ async def test_create_queues_a_run_with_its_script_in_the_mirrors_control_dir(
     run_sh = _rctl(mirror) / "run.sh"
     assert f"CTL={_rctl(mirror)}" in run_sh.read_text()
     await shell.cancel(JOB_ID, str(workdir))
+
+
+async def test_finished_siblings_share_one_process_list_and_one_queue_read(
+    shell: ShellBackend, workdir: Path, shim_dir: Path
+) -> None:
+    transport = shell._transport
+    for index in range(3):
+        for name, text in (
+            (control.RUN_SCRIPT, ""),
+            (control.EXIT_FILE, "0"),
+            (control.SLURM_RUNS_FILE, f"{uuid.UUID(int=index)}\n"),
+        ):
+            path = control.control_file(str(workdir), f"done-{index}", name)
+            await transport.write_file(str(path), text)
+
+    await shell._check_no_live_siblings(JOB_ID, str(workdir))
+
+    calls = (shim_dir / "calls.log").read_text().splitlines()
+    assert len([c for c in calls if c.startswith("squeue ")]) == 1
+    assert len([c for c in calls if c == f"ssh {PS_COMMAND}"]) == 1
 
 
 async def test_second_create_while_the_first_runs_is_refused(

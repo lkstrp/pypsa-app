@@ -24,8 +24,13 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.services.runs.budget import cancel_for_budget
 from pypsa_app.backend.services.runs.reconcile import sweep_stuck_runs
-from pypsa_app.backend.services.runs.status import REASON_BUDGET, REASON_TIMED_OUT
+from pypsa_app.backend.services.runs.status import (
+    REASON_BUDGET,
+    REASON_JOB_UNKNOWN,
+    REASON_TIMED_OUT,
+)
 from pypsa_app.worker.jobs import stop as job
+from pypsa_app.worker.jobs.run import WorkflowFailedError
 from runner._models import JobStatusResponse, UsageSample
 from tests.support.fakes.compute import (
     FakeComputeBackend,
@@ -35,9 +40,11 @@ from tests.support.fakes.compute import (
 )
 from tests.support.jobs import drain_jobs
 from tests.support.settings import settings_override
+from tests.support.timing import FakeClock, fast_timing
 from tests.support.users import add_user
 from tests.worker.jobs.run.helpers import (
     _backend,
+    _execute,
     _make_checkout_dir,
     _project,
     _queued_run,
@@ -95,6 +102,64 @@ def _unwatched(db: Session, backend: ComputeBackendRow, **kwargs: object) -> Run
     lease.lease_until = db_now(-timedelta(seconds=60))
     db.commit()
     return run
+
+
+async def _monitor_not_found(
+    db: Session, cancel_error: Exception | None
+) -> tuple[Run, list[datetime]]:
+    """Run a microVM run whose monitor is told the job is unknown.
+
+    Return the row and the cancel times.
+    """
+    project = _project(db)
+    _make_checkout_dir(project)
+    backend = _backend(db)
+    backend.type = "local"
+    run = _queued_run(db, project, backend, user_id=add_user(db).id)
+    clock = FakeClock()
+    running = JobStatusResponse(job_id="x", state="running", vm_cpus=4)
+    fake = FakeComputeBackend([running, running, NotFoundError("gone")])
+    cancelled_at: list[datetime] = []
+
+    async def cancel(job_id: str, workdir: str) -> JobStatusResponse:
+        cancelled_at.append(clock.wall)
+        clock.advance(7)
+        if cancel_error is not None:
+            raise cancel_error
+        return JobStatusResponse(job_id=job_id, state="exited")
+
+    fake.cancel = cancel
+    install_fake_backend(fake)
+
+    with pytest.raises(WorkflowFailedError):
+        await _execute(run, fast_timing(clock, monitor_interval=10.0))
+
+    db.expire_all()
+    row = db.get(Run, run.id)
+    assert (row.status, row.status_reason) == (RunStatus.CRASHED, REASON_JOB_UNKNOWN)
+    return row, cancelled_at
+
+
+async def test_a_job_unknown_to_the_monitor_is_cancelled_before_the_stop_stamp(
+    db: Session,
+) -> None:
+    row, cancelled_at = await _monitor_not_found(db, None)
+
+    # The cancel takes 7 s, so the stamp is its confirmation and not its start.
+    assert [row.stopped_at] == [t + timedelta(seconds=7) for t in cancelled_at]
+    assert not _open(row)
+
+
+async def test_an_unconfirmed_cancel_of_an_unknown_job_opens_the_stop_job(
+    db: Session,
+) -> None:
+    row, cancelled_at = await _monitor_not_found(
+        db, UnavailableError("exec host unreachable")
+    )
+
+    assert cancelled_at
+    assert row.stopped_at is None
+    assert _open(row)
 
 
 def _assert_retried_until_confirmed(run: Run) -> None:

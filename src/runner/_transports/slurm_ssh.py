@@ -7,15 +7,18 @@ mirror, `<remote_root>/<project id>`. The
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 import math
+import os
 import posixpath
 import re
 import shlex
 import time
 import uuid
 from dataclasses import dataclass
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 import yaml
@@ -23,7 +26,13 @@ import yaml
 from runner import _control as control
 from runner._errors import TransportError
 from runner._transfer import Site
-from runner._transport import CommandResult, Transport
+from runner._transport import (
+    PS_COMMAND,
+    CommandResult,
+    Transport,
+    finish_spawn,
+    run_groups,
+)
 from runner._transports.sacct import SACCT_FIELDS, parse_sacct
 from runner._transports.site_sweep import parse_report as parse_sweep_report
 from runner._transports.site_sweep import (
@@ -31,6 +40,7 @@ from runner._transports.site_sweep import (
     sweep_command,
 )
 from runner._transports.ssh import DEFAULT_RUN_TIMEOUT, PROBE_TIMEOUT
+from runner.plugin.pypsa_app_snapshot import NOT_THERE, open_parent, open_regular
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -60,6 +70,14 @@ _SQUEUE_FAILED_EXIT = 3
 # a timed-out read fails like any other and leaves the stop to the KILL.
 _SOFT_SQUEUE_TIMEOUT = 2
 _CANCEL_UNCONFIRMED_EXIT = 4
+# `holds`' one queue read, past which the run counts as held.
+_HOLDS_SQUEUE_TIMEOUT = 10.0
+# The Slurm executor names a run's allocations after its run id, a uuid.
+_JOB_NAME = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+_JOB_NAMES_LIMIT = 1 << 16
+# Names kept per run. A stop's script carries them twice and Linux caps one
+# argument at 128 KiB, past which not even the signal would be sent.
+_KEPT_NAMES_MAX = 1000
 
 REASON_PROFILE_MISSING = (
     "Snakemake profile {name!r} not found on {host}: create"
@@ -90,6 +108,8 @@ _SWEEP_PLAN = ".cache/sweep-plan"
 _SINFO_TIMEOUT = 15.0
 # How long a job's `sacct` answer is reused.
 SACCT_INTERVAL = 120.0
+# How far back `sacct` looks for a run that removed its launch marker, 90 days.
+_USAGE_LOOKBACK = 90 * 24 * 3600
 
 _RESOURCE_KEYS = {"slurm_partition": "partition", "slurm_account": "account"}
 _BARE_WORD = re.compile(r"[A-Za-z0-9_.-]+")
@@ -158,6 +178,57 @@ def _project_id(name: str) -> str:
     return name
 
 
+def _names_path(job_id: str) -> str:
+    return str(control.control_file(".", job_id, control.SLURM_RUNS_FILE))
+
+
+def _kept_names(workdir: str, job_id: str) -> set[str]:
+    """Return the allocation names kept on this computer."""
+    try:
+        with (
+            open_parent(Path(workdir), _names_path(job_id)) as (folder, name),
+            open_regular(name, dir_fd=folder) as file,
+        ):
+            return set(filter(_JOB_NAME.fullmatch, file.read().decode().split()))
+    except OSError as exc:
+        if exc.errno not in NOT_THERE:
+            raise
+        return set()
+
+
+def _keep_names(workdir: str, job_id: str, names: list[str]) -> None:
+    """Add `names` to those kept, logging a failure, as the cluster still has them."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW
+    try:
+        with open_parent(Path(workdir), _names_path(job_id), create=True) as (
+            folder,
+            name,
+        ):
+            fd = os.open(name, flags, 0o600, dir_fd=folder)
+            with os.fdopen(fd, "w") as file:
+                file.writelines(f"{entry}\n" for entry in names)
+    except OSError:
+        logger.warning(
+            "Job %s: could not keep its Slurm job names", job_id, exc_info=True
+        )
+
+
+def _drop_names(control_dir: str) -> None:
+    """Remove the names kept for the run of `control_dir`, and its folder if empty."""
+    split = control.split_app_path(control_dir)
+    if split is None:
+        return
+    workdir, rel = split
+    with contextlib.suppress(OSError):
+        with open_parent(Path(workdir), f"{rel}/{control.SLURM_RUNS_FILE}") as (
+            folder,
+            name,
+        ):
+            os.unlink(name, dir_fd=folder)
+        with open_parent(Path(workdir), rel) as (runs, name):
+            os.rmdir(name, dir_fd=runs)
+
+
 class SlurmSshTransport(Transport):
     """Runs, files and signals on one slurm login node, over one `SshSession`."""
 
@@ -180,6 +251,9 @@ class SlurmSshTransport(Transport):
         # The login node's $HOME, fetched once for every ~-rooted path.
         self._home: str | None = None
         self._usage_memo: dict[str, tuple[float, list[UsageSample]]] = {}
+        # Groups `terminate` signalled, by `(job_id, workdir)`, until a stop is
+        # confirmed. The signal ends the script they were found by first.
+        self._signalled: dict[tuple[str, str], list[int]] = {}
 
     @property
     def session(self) -> SshSession:
@@ -257,15 +331,17 @@ class SlurmSshTransport(Transport):
         self,
         script: str,
         *,
-        job_id: str,  # noqa: ARG002 the pid file is this transport's handle
+        job_id: str,  # noqa: ARG002 the script path and pid file identify it
         workdir: str,  # noqa: ARG002 the mirror is the project's
         max_duration: float | None = None,  # noqa: ARG002 slurm enforces its own limits
     ) -> None:
         mirror = await self.mirror()
         remote_script = await self._remote(script)
-        await self._session.run(
-            f"cd {shlex.quote(mirror)} && setsid -f bash "
-            f"{shlex.quote(remote_script)} </dev/null >/dev/null 2>&1"
+        await finish_spawn(
+            self._session.run(
+                f"cd {shlex.quote(mirror)} && setsid -f bash "
+                f"{shlex.quote(remote_script)} </dev/null >/dev/null 2>&1"
+            )
         )
 
     async def write_file(
@@ -319,29 +395,142 @@ class SlurmSshTransport(Transport):
         modified, now = result.stdout.split()
         return float(int(now) - int(modified))
 
-    async def is_alive(self, job_id: str, workdir: str) -> bool:
-        ctl = await self._remote(str(control.control_dir(workdir, job_id)))
-        pid = shlex.quote(f"{ctl}/{control.PID_FILE}")
-        marker = shlex.quote(f"{ctl}/{control.RUN_SCRIPT}")
+    async def holds(self, job_id: str, workdir: str) -> bool:
+        """Whether the run has a process or an allocation left.
+
+        A queue that cannot be read counts as held, so a cancel still signals the
+        processes and a run does not read as exited meanwhile.
+        """
+        return bool(await self.held([job_id], workdir))
+
+    async def held(self, job_ids: Collection[str], workdir: str) -> set[str]:
+        """Answer `holds` for many runs with one process listing and one queue read."""
+        if not job_ids:
+            return set()
+        listing = await self._processes()
+        held = {
+            job_id
+            for job_id in job_ids
+            if await self._groups(job_id, workdir, listing=listing)
+        }
+        names = {
+            job_id: await self._job_names(job_id, workdir)
+            for job_id in job_ids
+            if job_id not in held
+        }
+        named = {job_id for job_id, recorded in names.items() if recorded}
+        if not named:
+            return held
+        try:
+            result = await self._session.run(
+                f"squeue --user={self._user()} --noheader --format='%i %T %j'",
+                timeout=_HOLDS_SQUEUE_TIMEOUT,
+            )
+        except TransportError:
+            logger.warning(
+                "Jobs %s: could not read the queue",
+                ", ".join(sorted(named)),
+                exc_info=True,
+            )
+            return held | named
+        rows = [line.split(None, 2) for line in result.stdout.splitlines()]
+        queued = {
+            row[2]
+            for row in rows
+            if len(row) == 3 and row[1] != "COMPLETING"  # noqa: PLR2004 id, state, name
+        }
+        return held | {job_id for job_id in named if queued.intersection(names[job_id])}
+
+    async def stop_leftovers(self, job_id: str, workdir: str) -> bool:
+        """Cancel the allocations of a run whose controller is gone."""
+        if await self._groups(job_id, workdir):
+            return False
+        await self.confirm_stopped(job_id, workdir)
+        return True
+
+    async def observe(self, job_id: str, workdir: str) -> None:
+        await self._job_names(job_id, workdir)
+
+    async def _job_names(self, job_id: str, workdir: str) -> list[str]:
+        """Return the names of the run's allocations.
+
+        The run records them in its control dir, which it can also remove. Each name
+        read there is kept in the run's folder on this computer, out of its reach.
+        """
+        path = str(control.control_file(workdir, job_id, control.SLURM_RUNS_FILE))
+        remote = shlex.quote(await self._remote(path))
         result = await self._session.run(
-            f"if [ -s {pid} ]; then kill -0 -- -$(cat {pid}) 2>/dev/null; "
-            f"else m=$(stat -c %Y {marker} 2>/dev/null) || exit 1; "
-            f"[ $(( $(date +%s) - m )) -lt {math.ceil(self._launch_timeout)} ]; fi",
-            check=False,
+            f"[ -f {remote} ] && head -c {_JOB_NAMES_LIMIT} {remote}", check=False
         )
+        kept = await asyncio.to_thread(_kept_names, workdir, job_id)
+        found = dict.fromkeys(filter(_JOB_NAME.fullmatch, result.stdout.splitlines()))
+        new = [name for name in found if name not in kept]
+        room = max(0, _KEPT_NAMES_MAX - len(kept))
+        if len(new) > room:
+            logger.warning(
+                "Job %s: recorded over %d Slurm job names, the rest are ignored",
+                job_id,
+                _KEPT_NAMES_MAX,
+            )
+            new = new[:room]
+        if new:
+            await asyncio.to_thread(_keep_names, workdir, job_id, new)
+        return sorted(kept.union(new))
+
+    async def is_alive(self, job_id: str, workdir: str) -> bool:
+        if await self._groups(job_id, workdir):
+            return True
+        pid = await self.read_pid(job_id, workdir)
+        if pid is not None:
+            command = f"kill -0 -- -{pid} 2>/dev/null"
+        else:
+            marker = shlex.quote(
+                await self._remote(
+                    str(control.control_file(workdir, job_id, control.RUN_SCRIPT))
+                )
+            )
+            command = (
+                f"m=$(stat -c %Y {marker} 2>/dev/null) || exit 1; "
+                f"[ $(( $(date +%s) - m )) -lt {math.ceil(self._launch_timeout)} ]"
+            )
+        result = await self._session.run(command, check=False)
         return result.exit_status == 0
+
+    async def _processes(self) -> str:
+        """Return the login node's `PS_COMMAND` output."""
+        result = await self._session.run(PS_COMMAND, check=False)
+        if result.exit_status != 0:
+            msg = f"cannot list processes: {result.stderr.strip()}"
+            raise TransportError(msg)
+        return result.stdout
+
+    async def _groups(
+        self, job_id: str, workdir: str, *, listing: str | None = None
+    ) -> list[int]:
+        """Find the run's live process groups without its files.
+
+        `listing` is a `_processes` answer to look in, a fresh one by default.
+        """
+        script = await self._remote(
+            str(control.control_file(workdir, job_id, control.RUN_SCRIPT))
+        )
+        if listing is None:
+            listing = await self._processes()
+        signalled = self._signalled.get((job_id, workdir), ())
+        return run_groups(listing, script, signalled)
 
     async def terminate(
         self, job_id: str, workdir: str, *, force: bool = False
     ) -> bool:
         """Signal the run's group, then cancel its allocations until none is left.
 
-        The group is signalled first so it stops submitting. Then a readback
+        The group, found by its run script and else by the pid file, is
+        signalled first so it stops submitting. Then a readback
         loop keeps cancelling the allocations named in the run's recorded job
         names until a `squeue` read finds none, so a submission still in flight
         at the first read is cancelled too. A later run in the same mirror
         records its own names and outlives this cancel. A forced call also
-        waits for the group to be gone; a soft one reads once while the group
+        waits for the group to be gone. A soft one reads once while the group
         lives, leaving that wait to the caller's liveness polling.
 
         Raises `TransportError` when `squeue` fails, after a name-scoped
@@ -359,53 +548,60 @@ class SlurmSshTransport(Transport):
         """Cancel the allocations a gone group left behind, until none is left.
 
         A soft `terminate`'s one read may predate a submission still in
-        flight, so once the group is gone the queue is read back again.
+        flight, so once the group is gone the queue is read back again. A group
+        that lives on raises `TransportError`.
         """
         await self._readback(job_id, workdir, signal_name=None)
+        self._signalled.pop((job_id, workdir), None)
 
     async def _readback(
         self, job_id: str, workdir: str, *, signal_name: str | None
     ) -> bool:
         """`terminate`'s script, signalling the group with `signal_name` first."""
-        pid_path = await self._remote(
-            str(control.control_file(workdir, job_id, control.PID_FILE))
-        )
-        runs = await self._slurm_runs(workdir, job_id)
+        # The guest can write the pid file, so the processes are asked first.
+        groups = await self._groups(job_id, workdir)
+        if signal_name and groups:
+            self._signalled[job_id, workdir] = groups
+        elif signal_name:
+            pid = await self.read_pid(job_id, workdir)
+            groups = [] if pid is None else [pid]
+        names = await self._job_names(job_id, workdir)
         user = self._user()
-        force = signal_name == "KILL"
-        signal = (
-            f'[ -n "$pid" ] && kill -{signal_name} -- -"$pid" 2>/dev/null && hit=0; '
+        soft = signal_name == "TERM"
+        signal = "".join(
+            f"kill -{signal_name} -- -{group} 2>/dev/null && hit=0; "
+            for group in groups
             if signal_name
-            else ""
         )
-        # Only the forced call waits out the group. A soft one runs inside the
+        # Every call but the soft one waits out the group. That one runs inside the
         # backend's cancel budget, so it reads once while the group lives and
         # leaves the wait to its `is_alive` polls and the forced readback; a
         # failed read must not keep that caller from escalating to the KILL.
-        group_gone = '[ -z "$live" ] && ' if force else ""
-        soft_stop = '[ -n "$live" ] && break; ' if signal_name == "TERM" else ""
-        bound = f"timeout {_SOFT_SQUEUE_TIMEOUT} " if signal_name == "TERM" else ""
+        group_gone = "" if soft else '[ -z "$live" ] && '
+        soft_stop = '[ -n "$live" ] && break; ' if soft else ""
+        bound = f"timeout {_SOFT_SQUEUE_TIMEOUT} " if soft else ""
         # A sent KILL does not prove the group gone: a member in D state outlives it.
         group_outlived = (
-            '[ -n "$live" ] && { echo process group "$pid" outlived the KILL; '
+            ""
+            if soft
+            else '[ -n "$live" ] && { echo process group $g is still running; '
             f"exit {_CANCEL_UNCONFIRMED_EXIT}; }}; "
-            if force
-            else ""
         )
         result = await self._session.run(
-            f"pid=$(cat {shlex.quote(pid_path)} 2>/dev/null); hit=1; "
+            f"g='{' '.join(map(str, groups))}'; hit=1; "
             f"{signal}"
             # Only the allocations this run named: a later run in the same mirror
             # shares its WorkDir and must outlive a retried stop of this one.
-            f"n=\" $(sort -u {runs} 2>/dev/null | tr '\\n' ' ')\"; i=0; "
+            f"n='{' '.join(names)}'; i=0; "
             "while :; do "
             # A zombie leader still holds its group id, so only live members count.
-            'live=$([ -n "$pid" ] && ps -A -o pgid= -o stat= | '
-            "awk -v g=\"$pid\" '$1==g && $2 !~ /^Z/'); "
+            'live=$([ -n "$g" ] && ps -A -o pgid= -o stat= | '
+            'awk -v g="$g" \'BEGIN { split(g, w, " "); for (j in w) want[w[j]] } '
+            "($1 in want) && $2 !~ /^Z/'); "
             f"out=$({bound}squeue --user={user} --noheader --format='%i %T %j') "
             # Unread, the queue still gets the base's name-scoped cancel request.
-            f"|| {{ {soft_stop}c=$(sort -u {runs} 2>/dev/null | paste -sd, -); "
-            f'[ -n "$c" ] && scancel --user={user} --name="$c"; '
+            f"|| {{ {soft_stop}"
+            f'[ -n "$n" ] && scancel --user={user} --name={",".join(names)}; '
             f"exit {_SQUEUE_FAILED_EXIT}; }}; "
             # The whole name, which may hold spaces, must equal a recorded one;
             # neither the id nor the state ever does. A COMPLETING allocation
@@ -451,19 +647,20 @@ class SlurmSshTransport(Transport):
         now = time.monotonic()
         if not final and memo is not None and now - memo[0] < SACCT_INTERVAL:
             return memo[1]
+        names = await self._job_names(job_id, workdir)
+        if not names:
+            return []
         mirror = await self.mirror()
         marker = await self._remote(
             str(control.control_file(workdir, job_id, control.RUN_SCRIPT))
         )
-        runs = await self._slurm_runs(workdir, job_id)
         user = self._user()
-        # No launch marker or no recorded name means no jobs of this run.
+        # The names are unique to the run, the start only bounds the search.
         result = await self._session.run(
             f"readlink -f {shlex.quote(mirror)}; "
-            f"m=$(stat -c %Y {shlex.quote(marker)} 2>/dev/null) || exit 0; "
-            f"n=$(sort -u {runs} 2>/dev/null | paste -sd, -); "
-            '[ -n "$n" ] || exit 0; '
-            f'sacct --user={user} --name="$n" '
+            f"m=$(stat -c %Y {shlex.quote(marker)} 2>/dev/null) "
+            f"|| m=$(($(date +%s) - {_USAGE_LOOKBACK})); "
+            f"sacct --user={user} --name={','.join(names)} "
             "--starttime=$(date -d @$m +%Y-%m-%dT%H:%M:%S 2>/dev/null "
             "|| date -r $m +%Y-%m-%dT%H:%M:%S) "
             f"-X -n -P -o {SACCT_FIELDS}",
@@ -485,16 +682,12 @@ class SlurmSshTransport(Transport):
         spec_user = self._session.target.user
         return '"$USER"' if spec_user is None else shlex.quote(spec_user)
 
-    async def _slurm_runs(self, workdir: str, job_id: str) -> str:
-        """Return the quoted remote path of the run's recorded Slurm job names."""
-        path = control.control_file(workdir, job_id, control.SLURM_RUNS_FILE)
-        return shlex.quote(await self._remote(str(path)))
-
     async def release(self, job_id: str, workdir: str) -> None:
         """Do nothing: a login-node run holds nothing to release."""
 
     async def remove_tree(self, path: str) -> None:
         await self._session.run(f"rm -rf {shlex.quote(await self._remote(path))}")
+        await asyncio.to_thread(_drop_names, path)
 
     async def probe(self) -> str | None:
         for command, timeout in (("true", PROBE_TIMEOUT), ("sinfo", _SINFO_TIMEOUT)):

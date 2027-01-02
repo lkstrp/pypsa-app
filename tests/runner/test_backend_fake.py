@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -43,6 +42,7 @@ from runner.plugin import LOGGER_PACKAGE, STORAGE_PACKAGE, plugin_files
 from runner.sitetier import storage_prefix_path
 from tests.support.fakes.transport import FakeTransport, make_vm_health
 from tests.support.timing import FakeClock
+from tests.support.waiting import let_run
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -80,10 +80,6 @@ def _heartbeat_path(job_id: str = JOB_ID) -> str:
 
 def _cancelled_path(job_id: str = JOB_ID) -> str:
     return str(control.control_file(WORKDIR, job_id, control.CANCELLED_FILE))
-
-
-def _git_path(job_id: str = JOB_ID) -> str:
-    return str(control.control_file(WORKDIR, job_id, control.GIT_FILE))
 
 
 def _reason_path(job_id: str = JOB_ID) -> str:
@@ -232,6 +228,116 @@ class _CountingSlowToDieTransport(_SlowToDieTransport):
         return await super().terminate(job_id, workdir, force=force)
 
 
+class _StubbornStop(FakeTransport):
+    """The stop of a job cannot be confirmed."""
+
+    async def confirm_stopped(self, job_id: str, workdir: str) -> None:
+        raise TransportError("cannot confirm")
+
+
+class _RecordsStops(FakeTransport):
+    """Records each confirmed stop, and whether the run script was still there."""
+
+    def __init__(self, **kwargs: bool) -> None:
+        super().__init__(**kwargs)
+        self.stops: list[tuple[str, bool]] = []
+
+    async def confirm_stopped(self, job_id: str, workdir: str) -> None:
+        self.stops.append((job_id, _marker(job_id) in self.files))
+
+
+class _UnreadableExit(FakeTransport):
+    """The exit file cannot be read."""
+
+    async def read_range(self, path: str, offset: int, limit: int) -> bytes:
+        if path == _exit_path():
+            raise TransportError("is a directory")
+        return await super().read_range(path, offset, limit)
+
+
+class _UnwritableCancelled(FakeTransport):
+    """The `cancelled` marker cannot be written."""
+
+    async def write_file(
+        self,
+        path: str,
+        content: str,
+        *,
+        executable: bool = False,
+        private: bool = False,
+    ) -> None:
+        if path == _cancelled_path():
+            raise TransportError("is a directory")
+        await super().write_file(path, content, executable=executable, private=private)
+
+
+class _HangsOnSpawn(_RecordsStops):
+    """`spawn_detached` boots the job and never returns."""
+
+    def __init__(self) -> None:
+        super().__init__(live_on_spawn=True)
+        self.reached = asyncio.Event()
+
+    async def spawn_detached(self, script: str, **kwargs: Any) -> None:
+        await super().spawn_detached(script, **kwargs)
+        self.reached.set()
+        await asyncio.Event().wait()
+
+
+class _SpawnsDuringStatus(FakeTransport):
+    """The spawn returns while a `status` call is checking for the run script."""
+
+    def __init__(self) -> None:
+        super().__init__(live_on_spawn=True)
+        self.reached = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def spawn_detached(self, script: str, **kwargs: Any) -> None:
+        await super().spawn_detached(script, **kwargs)
+        self.reached.set()
+        await self.release.wait()
+
+    async def file_size(self, path: str) -> int | None:
+        size = await super().file_size(path)
+        if self.reached.is_set() and not self.release.is_set():
+            self.release.set()
+            await let_run()
+        return size
+
+
+class _SpawnFails(_RecordsStops):
+    """The spawn fails, and so may the confirmation of its stop."""
+
+    def __init__(self, *, stop_fails: bool = False) -> None:
+        super().__init__()
+        self._stop_fails = stop_fails
+
+    async def spawn_detached(self, script: str, **kwargs: Any) -> None:
+        raise LaunchError("spawn boom")
+
+    async def confirm_stopped(self, job_id: str, workdir: str) -> None:
+        await super().confirm_stopped(job_id, workdir)
+        if self._stop_fails:
+            raise TransportError("cannot confirm")
+
+
+class _SlowCleanup(FakeTransport):
+    """The spawn fails and the removal that follows waits for `release_cleanup`."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.cleaning = asyncio.Event()
+        self.release_cleanup = asyncio.Event()
+
+    async def spawn_detached(self, script: str, **kwargs: Any) -> None:
+        raise LaunchError("spawn boom")
+
+    async def remove_tree(self, path: str) -> None:
+        self.cleaning.set()
+        await self.release_cleanup.wait()
+        await super().remove_tree(path)
+
+
 class _FixedEnvs:
     async def ensure_env(self, workdir: str) -> EnvRef:
         return EnvRef(hash="h", manifest_path="/store/h/pixi.toml")
@@ -262,39 +368,33 @@ class TestCreate:
     ) -> None:
         transport = FakeTransport(live_on_spawn=True)
         backend = ShellBackend(transport, _config())
-        spec = JobCreate(workdir_path=str(tmp_path), git_sha="abc123")
+        spec = JobCreate(workdir_path=str(tmp_path), git_sha="a" * 40)
 
         status, created = await backend.create(JOB_ID, spec)
 
         assert created is True
-        assert status.git_sha == "abc123"
-        written = transport.files[
-            str(control.control_file(str(tmp_path), JOB_ID, control.GIT_FILE))
-        ]
-        assert json.loads(written) == {"sha": "abc123"}
+        assert status.git_sha == "a" * 40
         assert not any("git" in c.split() for c in transport.commands)
 
-    async def test_launch_without_a_commit_writes_no_git_file(self) -> None:
+    async def test_launch_without_a_commit_reports_none(self) -> None:
         transport = FakeTransport(live_on_spawn=True)
         backend = ShellBackend(transport, _config())
 
         status, _ = await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
 
-        assert _git_path() not in transport.files
         assert status.git_sha is None
 
-    async def test_writes_the_three_control_files(self) -> None:
+    async def test_writes_the_plugins_and_the_run_script(self) -> None:
         transport = FakeTransport(live_on_spawn=True)
         backend = ShellBackend(transport, _config())
 
         await backend.create(
             JOB_ID,
-            JobCreate(workdir_path=WORKDIR, git_sha="deadbeef"),
+            JobCreate(workdir_path=WORKDIR, git_sha="d" * 40),
         )
 
         cdir = str(control.control_dir(WORKDIR, JOB_ID))
         expected = {
-            f"{cdir}/{control.GIT_FILE}",
             *(
                 f"{cdir}/{subdir}/{relpath}"
                 for package, subdir in (
@@ -311,24 +411,6 @@ class TestCreate:
             f"{cdir}/{control.PID_FILE}",
             f"{cdir}/{control.HEARTBEAT_FILE}",
         }
-
-    async def test_a_retried_create_reports_the_first_commit(self) -> None:
-        transport = FakeTransport(live_on_spawn=True)
-        backend = ShellBackend(transport, _config())
-        await backend.create(
-            JOB_ID,
-            JobCreate(workdir_path=WORKDIR, git_sha="deadbeef"),
-        )
-
-        status, created = await backend.create(
-            JOB_ID,
-            JobCreate(workdir_path=WORKDIR, git_sha="cafecafe"),
-        )
-
-        assert created is False
-        assert len(transport.spawned) == 1
-        assert len(transport.staged) == 1
-        assert status.git_sha == "deadbeef"
 
     async def test_a_handed_back_job_reports_its_own_token_digest(self) -> None:
         transport = FakeTransport(live_on_spawn=True)
@@ -514,11 +596,11 @@ class TestCreateQueued:
 
         status, created = await backend.create(
             JOB_ID,
-            JobCreate(workdir_path=WORKDIR, git_sha="deadbeef"),
+            JobCreate(workdir_path=WORKDIR, git_sha="d" * 40),
         )
 
         assert created is True
-        assert (status.state, status.git_sha) == ("queued", "deadbeef")
+        assert (status.state, status.git_sha) == ("queued", "d" * 40)
         assert transport.released == []
         assert _pid_path() not in [target for _, target in transport.calls]
 
@@ -593,7 +675,7 @@ class TestCreateWorkdirBusyGuard:
         assert SIBLING_ID in transport.released
         assert _marker() in transport.files
 
-    async def test_exited_sibling_scan_reads_no_reason_or_git(self) -> None:
+    async def test_exited_sibling_scan_reads_no_reason(self) -> None:
         transport = _Recording(live_on_spawn=True)
         transport.files[_marker(SIBLING_ID)] = b"#!/bin/bash\n"
         transport.files[_exit_path(SIBLING_ID)] = b"0"
@@ -603,7 +685,6 @@ class TestCreateWorkdirBusyGuard:
 
         paths = [target for _, target in transport.calls]
         assert _reason_path(SIBLING_ID) not in paths
-        assert _git_path(SIBLING_ID) not in paths
         assert paths.count(_marker(SIBLING_ID)) == 1
 
 
@@ -665,27 +746,6 @@ class TestStatus:
         with pytest.raises(JobNotFoundError):
             await backend.status(JOB_ID, WORKDIR)
 
-    async def test_no_git_file_leaves_git_fields_unknown(self) -> None:
-        transport = FakeTransport()
-        transport.files[_marker()] = b"#!/bin/bash\n"
-        transport.files[_exit_path()] = b"0"
-        backend = ShellBackend(transport, _config())
-
-        status = await backend.status(JOB_ID, WORKDIR)
-
-        assert status.git_sha is None
-
-    async def test_reads_a_well_formed_git_file(self) -> None:
-        transport = FakeTransport()
-        transport.files[_marker()] = b"#!/bin/bash\n"
-        transport.files[_exit_path()] = b"0"
-        transport.files[_git_path()] = b'{"sha": "abc123"}'
-        backend = ShellBackend(transport, _config())
-
-        status = await backend.status(JOB_ID, WORKDIR)
-
-        assert status.git_sha == "abc123"
-
     async def test_unreadable_exit_file_is_exited_without_code(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
@@ -705,24 +765,19 @@ class TestStatus:
         assert control.EXIT_FILE in caplog.text
         assert "garbage" not in caplog.text
 
-    @pytest.mark.parametrize("git_bytes", [b'{"sha": "ab', b"[]"])
-    async def test_corrupt_git_file_leaves_git_fields_unknown(
-        self, git_bytes: bytes, caplog: pytest.LogCaptureFixture
+    @pytest.mark.parametrize("forged", [control.CANCELLED_FILE, control.EXIT_FILE])
+    async def test_a_held_job_is_running_whatever_its_end_files_say(
+        self, forged: str
     ) -> None:
         transport = FakeTransport()
-        transport.files[_marker()] = b"#!/bin/bash\n"
-        transport.files[_exit_path()] = b"0"
-        transport.files[_git_path()] = git_bytes
+        transport.mark_running(WORKDIR, JOB_ID)
+        transport.files[str(control.control_file(WORKDIR, JOB_ID, forged))] = b"0"
         backend = ShellBackend(transport, _config())
 
-        with caplog.at_level("WARNING", logger="runner._backend"):
-            status = await backend.status(JOB_ID, WORKDIR)
+        assert (await backend.status(JOB_ID, WORKDIR)).state == "running"
 
-        assert (status.state, status.exit_code) == ("exited", 0)
-        assert status.git_sha is None
-        assert JOB_ID in caplog.text
-        assert control.GIT_FILE in caplog.text
-        assert git_bytes.decode() not in caplog.text
+        transport.alive_jobs.clear()
+        assert (await backend.status(JOB_ID, WORKDIR)).state == "exited"
 
 
 class TestStatusProbeOrder:
@@ -737,7 +792,6 @@ class TestStatusProbeOrder:
         return [
             ("release", JOB_ID),
             ("read_range", _reason_path()),
-            ("read_range", _git_path()),
         ]
 
     async def test_exit_file_skips_cancelled_heartbeat_and_liveness(self) -> None:
@@ -773,7 +827,6 @@ class TestStatusProbeOrder:
             *self._head(),
             ("file_size", _cancelled_path()),
             ("age", _heartbeat_path()),
-            ("read_range", _git_path()),
         ]
 
     async def test_stale_heartbeat_and_alive_probes_liveness_without_release(
@@ -792,7 +845,6 @@ class TestStatusProbeOrder:
             ("file_size", _cancelled_path()),
             ("age", _heartbeat_path()),
             ("is_alive", JOB_ID),
-            ("read_range", _git_path()),
         ]
 
     async def test_no_heartbeat_and_dead_probes_everything(self) -> None:
@@ -1107,6 +1159,245 @@ class TestDelete:
         await backend.delete(JOB_ID, WORKDIR)
 
         assert not any(key.startswith(prefix) for key in transport.files)
+
+
+class TestStopWithoutControlFiles:
+    @pytest.mark.parametrize("verb", ["cancel", "delete"])
+    async def test_a_held_job_without_run_sh_is_terminated(self, verb: str) -> None:
+        transport = FakeTransport()
+        transport.alive_jobs.add(JOB_ID)
+        transport.files[_pid_path()] = b"999"
+        backend = ShellBackend(transport, _config())
+
+        result = await getattr(backend, verb)(JOB_ID, WORKDIR)
+
+        assert transport.terminated[0] == (JOB_ID, False)
+        assert not transport.alive_jobs
+        assert _cancelled_path() not in transport.files
+        if verb == "cancel":
+            assert result.state == "exited"
+        else:
+            assert JOB_ID in transport.released
+            assert _control_files(transport) == []
+
+    async def test_cancel_of_nothing_raises_not_found(self) -> None:
+        backend = ShellBackend(FakeTransport(), _config())
+
+        with pytest.raises(JobNotFoundError):
+            await backend.cancel(JOB_ID, WORKDIR)
+
+    async def test_delete_of_nothing_removes_the_leftovers_and_raises(self) -> None:
+        transport = FakeTransport()
+        transport.files[_pid_path()] = b"999"
+        backend = ShellBackend(transport, _config())
+
+        with pytest.raises(JobNotFoundError):
+            await backend.delete(JOB_ID, WORKDIR)
+
+        assert transport.terminated == []
+        assert transport.released == [JOB_ID]
+        assert _control_files(transport) == []
+
+    @pytest.mark.parametrize("forged", [control.CANCELLED_FILE, control.EXIT_FILE])
+    async def test_a_forged_end_file_does_not_skip_the_stop(self, forged: str) -> None:
+        transport = _RecordsStops()
+        transport.mark_running(WORKDIR, JOB_ID)
+        transport.files[str(control.control_file(WORKDIR, JOB_ID, forged))] = b"0"
+        backend = ShellBackend(transport, _config())
+
+        result = await backend.cancel(JOB_ID, WORKDIR)
+
+        assert result.state == "exited"
+        assert (JOB_ID, False) in transport.terminated
+        assert transport.stops == [(JOB_ID, True)]
+
+    async def test_a_forged_cancelled_file_still_confirms_an_unheld_stop(self) -> None:
+        transport = _RecordsStops()
+        transport.files[_marker()] = b"#!/bin/bash\n"
+        transport.files[_cancelled_path()] = b""
+        backend = ShellBackend(transport, _config())
+
+        await backend.cancel(JOB_ID, WORKDIR)
+
+        assert transport.stops == [(JOB_ID, True)]
+        assert transport.terminated == []
+
+    async def test_a_forced_kill_is_confirmed(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        FakeClock().install(monkeypatch, "runner._backend")
+
+        class _Transport(_SlowToDieTransport):
+            stops = 0
+
+            async def confirm_stopped(self, job_id: str, workdir: str) -> None:
+                self.stops += 1
+
+        transport = _Transport()
+        transport.files[_marker()] = b"#!/bin/bash\n"
+        backend = ShellBackend(transport, _config())
+
+        await backend.cancel(JOB_ID, WORKDIR)
+
+        assert (JOB_ID, True) in transport.terminated
+        assert transport.stops == 1
+
+    @pytest.mark.parametrize("verb", ["cancel", "delete"])
+    async def test_an_unconfirmed_stop_keeps_the_control_dir(self, verb: str) -> None:
+        transport = _StubbornStop()
+        transport.mark_running(WORKDIR, JOB_ID)
+        backend = ShellBackend(transport, _config())
+
+        with pytest.raises(TransportError):
+            await getattr(backend, verb)(JOB_ID, WORKDIR)
+
+        assert _marker() in transport.files
+        assert _cancelled_path() not in transport.files
+
+    async def test_an_unreadable_status_does_not_block_a_cancel(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        transport = _UnreadableExit()
+        transport.mark_running(WORKDIR, JOB_ID)
+        backend = ShellBackend(transport, _config())
+
+        with caplog.at_level(logging.WARNING, logger="runner._backend"):
+            result = await backend.cancel(JOB_ID, WORKDIR)
+
+        assert result.state == "exited"
+        assert not transport.alive_jobs
+        assert any(record.exc_info for record in caplog.records)
+
+    async def test_a_failed_marker_write_does_not_fail_the_cancel(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        transport = _UnwritableCancelled()
+        transport.mark_running(WORKDIR, JOB_ID)
+        backend = ShellBackend(transport, _config())
+
+        with caplog.at_level(logging.WARNING, logger="runner._backend"):
+            result = await backend.cancel(JOB_ID, WORKDIR)
+
+        # The heartbeat is still fresh, so only the confirmed stop says `exited`.
+        assert result.state == "exited"
+        assert any(JOB_ID in record.getMessage() for record in caplog.records)
+
+
+class TestCreateRaces:
+    @pytest.mark.parametrize("hangs_on", [_HangsOnMarkerTransport, _HangsOnSpawn])
+    async def test_a_cancel_during_a_create_leaves_no_job(
+        self, hangs_on: type[FakeTransport]
+    ) -> None:
+        transport = hangs_on()
+        backend = ShellBackend(transport, _config())
+        create = asyncio.create_task(
+            backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
+        )
+        await transport.reached.wait()
+
+        # The create's own cleanup stops what it spawned, so nothing is left.
+        with pytest.raises(JobNotFoundError):
+            await backend.cancel(JOB_ID, WORKDIR)
+
+        with pytest.raises(LaunchError, match="cancelled"):
+            await create
+        assert not transport.alive_jobs
+        assert _control_files(transport) == []
+
+    async def test_a_status_during_an_abandoned_launch_finds_no_job(self) -> None:
+        transport = _HangsOnSpawn()
+        backend = ShellBackend(transport, _config())
+        create = asyncio.create_task(
+            backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
+        )
+        await transport.reached.wait()
+        assert _marker() in transport.files
+
+        status = asyncio.create_task(backend.status(JOB_ID, WORKDIR))
+        await let_run()
+        assert not status.done()
+        create.cancel()
+
+        with pytest.raises(JobNotFoundError):
+            await status
+
+    async def test_a_launch_ending_during_a_status_read_reports_its_job(self) -> None:
+        transport = _SpawnsDuringStatus()
+        backend = ShellBackend(transport, _config())
+        create = asyncio.create_task(
+            backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
+        )
+        await transport.reached.wait()
+
+        status = await backend.status(JOB_ID, WORKDIR)
+
+        assert create.done()
+        assert status.state == "running"
+
+    async def test_two_creates_for_one_id_spawn_once(self) -> None:
+        class _SlowEnvs:
+            async def ensure_env(self, workdir: str) -> EnvRef:
+                await asyncio.sleep(0)
+                return EnvRef(hash="h", manifest_path="/store/h/pixi.toml")
+
+        transport = FakeTransport(live_on_spawn=True)
+        backend = ShellBackend(transport, _config(), _SlowEnvs())
+        spec = JobCreate(workdir_path=WORKDIR)
+
+        results = await asyncio.gather(
+            backend.create(JOB_ID, spec), backend.create(JOB_ID, spec)
+        )
+
+        assert len(transport.spawned) == 1
+        assert sorted(created for _, created in results) == [False, True]
+
+    async def test_a_failed_spawn_is_confirmed_before_its_control_dir_goes(
+        self,
+    ) -> None:
+        transport = _SpawnFails()
+        backend = ShellBackend(transport, _config())
+
+        with pytest.raises(LaunchError, match="spawn boom"):
+            await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
+
+        assert transport.stops == [(JOB_ID, True)]
+        assert _control_files(transport) == []
+
+    async def test_an_unconfirmed_failed_spawn_keeps_the_launch_error(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        transport = _SpawnFails(stop_fails=True)
+        backend = ShellBackend(transport, _config())
+
+        with (
+            caplog.at_level(logging.WARNING, logger="runner._backend"),
+            pytest.raises(LaunchError, match="spawn boom"),
+        ):
+            await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
+
+        assert any(JOB_ID in record.getMessage() for record in caplog.records)
+        assert _control_files(transport) == []
+
+    async def test_a_cancel_does_not_interrupt_the_cleanup_of_a_failed_launch(
+        self,
+    ) -> None:
+        transport = _SlowCleanup()
+        backend = ShellBackend(transport, _config())
+        create = asyncio.create_task(
+            backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
+        )
+        await transport.cleaning.wait()
+
+        cancel = asyncio.create_task(backend.cancel(JOB_ID, WORKDIR))
+        await let_run()
+        assert not cancel.done()
+        transport.release_cleanup.set()
+
+        with pytest.raises(JobNotFoundError):
+            await cancel
+        with pytest.raises(LaunchError):
+            await create
+        assert _control_files(transport) == []
 
 
 class TestLocalRunsDisabled:

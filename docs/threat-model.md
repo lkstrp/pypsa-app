@@ -152,8 +152,11 @@ the workdir, so none of them is billing input. A microVM run's span (`vm_cpus`, 
 `stopped_at`) lives on the run row. The worker stamps `vm_cpus` from the exec host's
 authenticated `create` reply, `launched_at` from its own clock before it calls `create`, and
 `stopped_at` the first time it sees the run exited, with the first write winning. Usage is
-`vm_cpus` times the span from `launched_at` to `stopped_at`, capped at now. As a backstop, a usage
-sample with a negative quantity or without a job name is rejected. A microVM run already active
+`vm_cpus` times the span from `launched_at` to `stopped_at`, capped at now. A stop is stamped
+only after the backend confirms it by run id and workdir, and a missing control file is not such
+a proof. A Slurm run is metered and stopped by the job names it records on the cluster, which the
+hub copies once it sees them, so a run that later removes them stays billed. As a backstop, a
+usage sample with a negative quantity or without a job name is rejected. A microVM run already active
 when the span columns were added has no span, because adoption never launches, so it stays
 unbilled for the rest of its life.
 

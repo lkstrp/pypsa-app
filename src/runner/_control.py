@@ -23,7 +23,6 @@ EXIT_FILE = "exitcode"
 REASON_FILE = "reason"
 CONSOLE_LOG = "stdout.log"
 EVENTS_LOG = "events.jsonl"
-GIT_FILE = "git.json"
 PLUGIN_DIR = "plugin"
 STORAGE_PLUGIN_DIR = "storage-plugin"
 # The run's own TMPDIR: a login node's shared /tmp can run out of inodes.

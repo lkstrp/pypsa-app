@@ -18,6 +18,7 @@ from starlette.concurrency import run_in_threadpool
 
 from pypsa_app.backend.errors import (
     DeliveryPendingError,
+    NotFoundError,
     UnavailableError,
     UnprocessableError,
 )
@@ -165,6 +166,7 @@ def _insert_run(  # noqa: PLR0913 what the dispatch captured for the one row
     *,
     user: User,
     project: Project,
+    project_id: uuid.UUID,
     backend: ComputeBackendRow,
     params: RunCreateParams,
     run_id: uuid.UUID,
@@ -178,8 +180,15 @@ def _insert_run(  # noqa: PLR0913 what the dispatch captured for the one row
 
     It refuses while unpublished under the project row lock.
     """
+    # `project_id` is passed in: reading the expired `project` raises once another
+    # delete removed its row.
+    locked = select(Project.id).where(Project.id == project_id).with_for_update()
+    if db.scalar(locked) is None:
+        # A project delete held the lock and won.
+        db.rollback()
+        msg = "Project not found"
+        raise NotFoundError(msg)
     user_head_sha = history.seen_head(project)
-    db.scalar(select(Project.id).where(Project.id == project.id).with_for_update())
     try:
         refuse_undelivered(db, project)
     except DeliveryPendingError:
@@ -355,6 +364,8 @@ async def dispatch_run(
     """Insert the run row and its job for ``backend`` in one commit."""
     require(access, ProjectRole.EDITOR)
     user, project = access.user, access.project
+    # Kept for `_insert_run`, which gets `project` expired.
+    project_id = project.id
     await run_in_threadpool(admit, db, user)
     # Before any other side effect, so a malformed flag refuses cleanly.
     try:
@@ -418,6 +429,7 @@ async def dispatch_run(
         db,
         user=user,
         project=project,
+        project_id=project_id,
         backend=backend,
         params=params,
         run_id=run_id,

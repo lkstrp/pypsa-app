@@ -10,7 +10,8 @@ import uuid
 from typing import TYPE_CHECKING
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import delete as sql_delete
+from sqlalchemy import event, func, select
 
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import UnavailableError
@@ -54,9 +55,11 @@ from tests.support.study import local_git_repo, registered_project
 from tests.support.users import add_user, editor_access
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
-    from sqlalchemy.orm import Session
+    from sqlalchemy.engine import Result
+    from sqlalchemy.orm import ORMExecuteState, Session
 
 
 def _count(db: Session, model: type, column, value: uuid.UUID) -> int:
@@ -308,6 +311,110 @@ async def test_a_run_launched_during_the_delete_is_billed_too(
 
     assert _ledger(db) == {str(run_id): (30, None) for run_id in (*run_ids, late_id)}
     assert sorted(fake.deleted) == sorted(map(str, (*run_ids, late_id)))
+
+
+def _after_the_last_run_list(
+    db: Session, fake: FakeComputeBackend, runs: int, action: Callable[[], None]
+) -> None:
+    """Run ``action`` once, after the run list that finds every run released."""
+    pending = [action]
+
+    def hooked(state: ORMExecuteState) -> Result | None:
+        listed = state.is_select and [
+            (column["entity"], column["name"])
+            for column in state.statement.column_descriptions
+        ]
+        if not (pending and listed == [(Run, "id")] and len(fake.deleted) == runs):
+            return None
+        rows = state.invoke_statement().freeze()
+        pending.pop()()
+        return rows()
+
+    event.listen(db, "do_orm_execute", hooked)
+
+
+async def test_a_run_inserted_just_before_the_drop_is_billed_too(
+    engine_db: Session, tmp_path: Path
+) -> None:
+    db = engine_db
+    fake = install_fake_backend(FakeComputeBackend(usage_samples=[usage_answer(30)]))
+    project, run_ids = _project_with_runs(db, tmp_path, (RunStatus.COMPLETED,))
+    pid = project.id
+    first = db.get(Run, run_ids[0])
+    assert first is not None
+    late_id = uuid.uuid4()
+    late = Run(
+        id=late_id,
+        project_id=pid,
+        backend_id=first.backend_id,
+        user_id=first.user_id,
+        workflow="wf",
+        status=RunStatus.RUNNING,
+    )
+    db.commit()
+
+    def launch() -> None:
+        with new_session() as other:
+            other.add(late)
+            queue.enqueue(other, "run", late_id, group_key=f"run:{late_id}")
+            other.commit()
+
+    _after_the_last_run_list(db, fake, 1, launch)
+
+    await _delete(db, project)
+
+    assert _ledger(db) == {str(run_id): (30, None) for run_id in (*run_ids, late_id)}
+    assert sorted(fake.deleted) == sorted(map(str, (*run_ids, late_id)))
+    assert _count(db, Project, Project.id, pid) == 0
+
+
+async def test_a_delete_that_lost_to_another_removes_nothing(
+    engine_db: Session, tmp_path: Path
+) -> None:
+    db = engine_db
+    fake = install_fake_backend(FakeComputeBackend(usage_samples=[usage_answer(30)]))
+    project, _ = _project_with_runs(db, tmp_path)
+    pid = project.id
+    root = project_dir(project)
+
+    def other_delete() -> None:
+        with new_session() as other:
+            other.execute(sql_delete(Project).where(Project.id == pid))
+            other.commit()
+
+    _after_the_last_run_list(db, fake, 2, other_delete)
+
+    result = await delete.delete_project(
+        db, editor_access(project, role=ProjectRole.OWNER)
+    )
+
+    assert result.message == "Project deleted"
+    assert root.is_dir()
+
+
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
+async def test_a_folder_moved_during_the_releases_is_the_one_cleaned(
+    engine_db: Session, tmp_path: Path
+) -> None:
+    db = engine_db
+    repo = local_git_repo(tmp_path)
+    project = registered_project(db, add_user(db), repo)
+    moved = tmp_path / "moved"
+    for folder in (repo, moved):
+        (folder / ".pypsa-app").mkdir(parents=True, exist_ok=True)
+
+    def move() -> None:
+        with new_session() as other:
+            other.get_one(Project, project_id).path = str(moved)
+            other.commit()
+
+    project_id = project.id
+    _after_the_last_run_list(db, FakeComputeBackend(), 0, move)
+
+    await _delete(db, project)
+
+    assert (repo / ".pypsa-app").is_dir()
+    assert not (moved / ".pypsa-app").exists()
 
 
 async def test_a_failing_sample_refuses_the_delete_and_removes_nothing(

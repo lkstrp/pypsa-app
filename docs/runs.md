@@ -147,7 +147,7 @@ microsandbox keeps no state outside the `exec-host` container (`/home/appuser/.m
 restarting the `exec-host` container ends every run and call VM (an in-container process restart, the
 dev `watchfiles` reload, reattaches run VMs); restarting
 `worker` ends none. A run VM the exec host cannot reattach is noticed by the
-run job's monitor, which fails that run.
+run job's monitor, which fails that run and stops its job.
 
 ## Shared content store
 

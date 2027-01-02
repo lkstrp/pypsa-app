@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 class WorkerStopping(BaseException):
     """Raised by the child's SIGTERM handler.
 
-    It leaves the run and its job live for the adopting worker, never inside
+    It leaves a live run and its job to the adopting worker, never inside
     ``stop_deferred``.
     """
 
@@ -157,7 +157,9 @@ async def _best_effort_cancel(spec: RunSpec, backend: ComputeBackend) -> bool:
     False when the stop is unconfirmed, the failure logged.
 
     True when the cancel came back, which `ComputeBackend.cancel` does only once the
-    job is terminal, and a job the backend does not know is not running either.
+    job is terminal. A `NotFoundError` from it is confirmed too: `cancel` raises it
+    only when the backend holds nothing under this id and workdir, never for a missing
+    control file alone.
     """
     try:
         await backend.cancel(str(spec.run_id), str(spec.workdir))

@@ -10,21 +10,63 @@ Liveness, termination and release take `(job_id, workdir)` rather than a raw
 pid. The microVM transport resolves a run to a named VM that never maps
 onto a host pid at all, while `ProcessTransport` still reads the pid the
 wrapper wrote into the run's control directory and signals the process group
-it names. `read_pid` is the one piece of that lookup every transport shares,
-so it is concrete here, built only from the file primitives every transport
-already implements.
+it names, after looking for the run's script among the processes. `read_pid` and
+`run_groups` are the pieces of that lookup the process transports share.
 """
 
 from __future__ import annotations
 
+import asyncio
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from runner import _control as control
 
 if TYPE_CHECKING:
+    from collections.abc import Collection, Coroutine
+
     from runner._models import JobCreate, UsageSample, ViewRootStatus
+
+
+# A C locale would print a non-ASCII workdir as `?`. Only the user's own processes,
+# as another account on a login node can run one with the same arguments.
+PS_COMMAND = 'LC_ALL=C.UTF-8 ps -ww -u "$(id -u)" -o pgid= -o stat= -o args='
+
+
+async def finish_spawn(spawn: Coroutine[Any, Any, object]) -> None:
+    """Run `spawn` to its end even when cancelled, then re-raise.
+
+    An abandoned spawn can start its job after the caller's cleanup looked.
+    """
+    task = asyncio.ensure_future(spawn)
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await asyncio.wait([task])
+        if not task.cancelled():
+            task.exception()  # retrieved, the cancellation wins
+        raise
+
+
+def run_groups(
+    ps_output: str, script: str, signalled: Collection[int] = ()
+) -> list[int]:
+    """Process groups running `bash <script>`, from `PS_COMMAND`'s output.
+
+    The arguments must be equal, not contain it, as the command that looks may
+    name the path itself. A group in `signalled` counts while any member lives,
+    since a signal can end the script and leave its children.
+    """
+    wanted = f"bash {script}"
+    groups = set()
+    for line in ps_output.splitlines():
+        pgid, stat, *args = line.split(None, 2)
+        found = args == [wanted] or int(pgid) in signalled
+        if found and not stat.startswith("Z") and int(pgid) > 1:
+            groups.add(int(pgid))
+    return sorted(groups)
 
 
 @dataclass(frozen=True)
@@ -138,19 +180,52 @@ class Transport(ABC):
         """
         ...
 
+    async def holds(
+        self,
+        job_id: str,  # noqa: ARG002 the default holds nothing
+        workdir: str,  # noqa: ARG002 as above
+    ) -> bool:
+        """Whether the backend itself still has this job, control files aside.
+
+        A lookup that fails raises `TransportError`, never `False`.
+        """
+        return False
+
+    async def held(self, job_ids: Collection[str], workdir: str) -> set[str]:
+        """Return those of `job_ids` that `holds` is true for."""
+        return {job_id for job_id in job_ids if await self.holds(job_id, workdir)}
+
+    async def stop_leftovers(
+        self,
+        job_id: str,  # noqa: ARG002 the default leaves a held job alone
+        workdir: str,  # noqa: ARG002 as above
+    ) -> bool:
+        """Stop what a held job left behind once its own process is gone.
+
+        Returns `False`, with nothing stopped, while that process lives. Raises
+        `TransportError` when the stop cannot be confirmed.
+        """
+        return False
+
+    async def observe(self, job_id: str, workdir: str) -> None:  # noqa: B027 deliberately concrete, see `start`
+        """Keep what a later stop needs of a running job, before it can remove it.
+
+        Called on every status read of a running job. A no-op by default.
+        """
+
     async def confirm_stopped(self, job_id: str, workdir: str) -> None:  # noqa: B027 deliberately concrete, see `start`
         """Check, once the run's process is gone, that nothing it started lives on.
 
         Raises `TransportError` when that cannot be confirmed. A no-op by
-        default: only a scheduler-backed transport has work outliving the
-        process, a submission in flight when it was signalled.
+        default, for a transport where the run's process is all there is.
         """
 
     @abstractmethod
     async def release(self, job_id: str, workdir: str) -> None:
         """Free whatever execution resource this run held once it has exited.
 
-        A no-op for `ProcessTransport`. Idempotent.
+        A no-op for `ProcessTransport`. Idempotent. Raises `TransportError` when
+        the resource cannot be confirmed gone.
         """
         ...
 
@@ -211,16 +286,19 @@ class Transport(ABC):
         """Release whatever `start` acquired, a no-op by default."""
 
     async def read_pid(self, job_id: str, workdir: str) -> int | None:
-        """Read the pid the wrapper wrote for this run, or `None` before it has.
+        """Read the pid the wrapper wrote for this run, `None` unless it holds one.
 
-        Built only from `file_size`/`read_range`, so every transport gets it
-        for free. A transport whose runs never map onto a host pid (the
-        microVM one) does not need it and never calls it.
+        A guest can write the file, and signalling group 0 or 1 would reach the
+        caller's own group or every process, so only a pid above 1 counts.
+        Built only from `file_size`/`read_range`. A transport whose runs never
+        map onto a host pid (the microVM one) never calls it.
         """
         path = str(control.control_file(workdir, job_id, control.PID_FILE))
-        size = await self.file_size(path)
-        if size is None:
+        # `file_size` goes first, as reading a FIFO over ssh would block.
+        if await self.file_size(path) is None:
             return None
-        data = await self.read_range(path, 0, size)
+        data = await self.read_range(path, 0, 32)
         text = data.decode("utf-8", errors="replace").strip()
-        return int(text) if text else None
+        if not re.fullmatch(r"[0-9]{1,9}", text) or int(text) <= 1:
+            return None
+        return int(text)

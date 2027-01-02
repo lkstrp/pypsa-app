@@ -335,7 +335,7 @@ EXCEPTION_ROWS = [
         _raised(
             status=CRASHED,
             reason=REASON_JOB_UNKNOWN,
-            stop_job=False,
+            stop_job=True,
             ending=SETTLE,
             reraise=False,
             settle_outputs=True,
@@ -348,7 +348,7 @@ EXCEPTION_ROWS = [
         _raised(
             status=CRASHED,
             reason=REASON_JOB_UNKNOWN,
-            stop_job=False,
+            stop_job=True,
             ending=SETTLE,
             reraise=False,
             settle_outputs=True,
@@ -361,7 +361,7 @@ EXCEPTION_ROWS = [
         _raised(
             status=CRASHED,
             reason=REASON_JOB_UNKNOWN,
-            stop_job=False,
+            stop_job=True,
             ending=SETTLE,
             reraise=False,
             settle_outputs=True,

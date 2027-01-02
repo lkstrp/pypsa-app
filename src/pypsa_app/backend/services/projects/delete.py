@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
+from pypsa_app.backend.database import begin_write
 from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
@@ -72,8 +73,7 @@ def drop_project(db: Session, project: Project) -> None:
     Rows go first: work in flight then finds no row and cannot re-create the files
     removed after.
     """
-    root = project_dir(project)
-    registered = project.path is not None
+    root, registered = project_dir(project), project.path is not None
     db.delete(project)
     db.commit()
     if registered:
@@ -81,8 +81,32 @@ def drop_project(db: Session, project: Project) -> None:
     delete_project_files(root, registered=registered)
 
 
-def _run_ids(db: Session, project: Project) -> list[uuid.UUID]:
-    return list(db.scalars(select(Run.id).where(Run.project_id == project.id)))
+def _run_ids(db: Session, project_id: uuid.UUID) -> list[uuid.UUID]:
+    return list(db.scalars(select(Run.id).where(Run.project_id == project_id)))
+
+
+def _drop_unless_new_run(
+    db: Session, project_id: uuid.UUID, released: set[uuid.UUID]
+) -> bool:
+    """Drop the project under the row lock a dispatch takes, so no run slips in.
+
+    False, with nothing removed, when a run not in ``released`` is there.
+    """
+    db.rollback()
+    begin_write(db)
+    project = db.scalar(
+        select(Project).where(Project.id == project_id).with_for_update()
+    )
+    # No row: another delete won, and the files are its to remove.
+    if project is None:
+        db.rollback()
+    elif set(_run_ids(db, project_id)) - released:
+        db.rollback()
+        return False
+    else:
+        # Its folder may have moved during the releases, so it is read from this row.
+        drop_project(db, project)
+    return True
 
 
 async def delete_project(db: Session, access: Access) -> MessageResponse:
@@ -97,6 +121,8 @@ async def delete_project(db: Session, access: Access) -> MessageResponse:
     """
     require(access, ProjectRole.OWNER)
     project = access.project
+    # Read before a commit expires the row, which another delete may have removed.
+    project_id = project.id
     registered = project.path is not None
     await run_in_threadpool(_flag_live_jobs, db, project)
     # Each step commits, which expires the rows, so every run is loaded on its own.
@@ -104,24 +130,26 @@ async def delete_project(db: Session, access: Access) -> MessageResponse:
     refusal = None
     sampled: set[uuid.UUID] = set()
     released: set[uuid.UUID] = set()
-    while left := set(await run_in_threadpool(_run_ids, db, project)) - released:
-        new = left - sampled
-        for run_id in new:
+    while True:
+        while left := set(await run_in_threadpool(_run_ids, db, project_id)) - released:
+            new = left - sampled
+            for run_id in new:
+                if run := await run_in_threadpool(db.get, Run, run_id):
+                    try:
+                        await control.settle_and_sample(db, run)
+                    except UnavailableError as exc:
+                        refusal = exc
+            sampled |= new
+            if new:
+                continue
+            if refusal:
+                raise refusal
+            run_id = left.pop()
             if run := await run_in_threadpool(db.get, Run, run_id):
-                try:
-                    await control.settle_and_sample(db, run)
-                except UnavailableError as exc:
-                    refusal = exc
-        sampled |= new
-        if new:
-            continue
-        if refusal:
-            raise refusal
-        run_id = left.pop()
-        if run := await run_in_threadpool(db.get, Run, run_id):
-            await control.release_run(db, run)
-        released.add(run_id)
-    await run_in_threadpool(drop_project, db, project)
+                await control.release_run(db, run)
+            released.add(run_id)
+        if await run_in_threadpool(_drop_unless_new_run, db, project_id, released):
+            break
     return MessageResponse(
         message="Project unregistered" if registered else "Project deleted"
     )

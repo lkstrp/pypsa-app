@@ -10,18 +10,19 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import logging
 import time
 from dataclasses import replace
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
+from weakref import WeakValueDictionary
 
 from runner import _control as control
 from runner._errors import (
     JobNotFoundError,
     LaunchError,
     LocalRunsDisabledError,
+    TransportError,
     WorkdirBusyError,
 )
 from runner._models import HealthResponse, JobStatusResponse, TailResponse
@@ -94,16 +95,6 @@ def cut_chunk(raw: bytes, *, exited: bool, filled: bool, stream: Stream) -> byte
     return b""
 
 
-def _parse_git(text: str) -> str | None:
-    """Return the sha from a git.json body, None for a corrupt one."""
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return None
-    sha = data.get("sha") if isinstance(data, dict) else None
-    return sha if isinstance(sha, str) else None
-
-
 def _token_digest(token: str | None) -> str | None:
     """Return the store's digest of a run token, the form its row keeps."""
     return hashlib.sha256(token.encode()).hexdigest() if token else None
@@ -139,6 +130,14 @@ class ShellBackend:
         self._transport = transport
         self._config = config
         self._envs = envs
+        # One lock per job and its creates in flight, keyed by `(workdir, job_id)`.
+        self._locks: WeakValueDictionary[tuple[str, str], asyncio.Lock] = (
+            WeakValueDictionary()
+        )
+        self._creating: dict[tuple[str, str], set[asyncio.Task]] = {}
+
+    def _lock(self, job_id: str, workdir: str) -> asyncio.Lock:
+        return self._locks.setdefault((workdir, job_id), asyncio.Lock())
 
     async def ensure_env(self, workdir: str) -> EnvRef | None:
         """Return the shared env for `workdir`'s lock, `None` without a store."""
@@ -174,16 +173,57 @@ class ShellBackend:
         All or nothing: once this returns or raises, the job's control dir
         either holds `run.sh` with a spawned run behind it, or does not
         exist. Every step from staging through the spawn is covered,
-        cancellation included.
+        cancellation included. A create that `cancel` or `delete` aborts
+        raises `LaunchError`.
         """
         if self._config.local_runtime == "disabled":
             msg = "Local runs are disabled on this backend"
             raise LocalRunsDisabledError(msg)
 
+        # A task of its own, so a stop can abort it without cancelling the caller.
+        key = (spec.workdir_path, job_id)
+        task = asyncio.create_task(self._create_locked(job_id, spec))
+        tasks = self._creating.setdefault(key, set())
+        tasks.add(task)
+
+        def forget(done: asyncio.Task) -> None:
+            tasks.discard(done)
+            if not tasks:
+                self._creating.pop(key, None)
+
+        task.add_done_callback(forget)
+        try:
+            await asyncio.wait([task])
+        except asyncio.CancelledError:
+            await self._abort([task])
+            raise
+        if task.cancelled():
+            msg = "The run was cancelled while it was being launched"
+            raise LaunchError(msg)
+        return task.result()
+
+    async def _abort(self, tasks: list[asyncio.Task]) -> None:
+        """Cancel creates in flight and wait for their cleanup."""
+        for task in tasks:
+            # A second cancel would cut short the cleanup the first one started.
+            if not task.cancelling():
+                task.cancel()
+        if tasks:
+            await asyncio.wait(tasks)
+
+    async def _create_locked(
+        self, job_id: str, spec: JobCreate
+    ) -> tuple[JobStatusResponse, bool]:
+        async with self._lock(job_id, spec.workdir_path):
+            return await self._launch(job_id, spec)
+
+    async def _launch(
+        self, job_id: str, spec: JobCreate
+    ) -> tuple[JobStatusResponse, bool]:
         workdir = spec.workdir_path
         marker = self._marker(workdir, job_id)
         if await self._transport.file_size(marker) is not None:
-            status = await self.status(job_id, workdir)
+            status = await self._status(job_id, workdir)
             token = await self._read_text(
                 str(control.control_file(workdir, job_id, control.STORE_TOKEN_FILE))
             )
@@ -198,7 +238,7 @@ class ShellBackend:
         await self._check_no_live_siblings(job_id, workdir)
 
         control_dir = str(control.control_dir(workdir, job_id))
-        launched = False
+        spawning = launched = False
         try:
             staged = await self._transport.stage(job_id, workdir, spec)
             git_sha = staged or spec.git_sha
@@ -214,12 +254,6 @@ class ShellBackend:
                 )
             except SnakemakeArgsError as exc:
                 raise LaunchError(str(exc)) from exc
-
-            if git_sha is not None:
-                await self._transport.write_file(
-                    str(control.control_file(workdir, job_id, control.GIT_FILE)),
-                    json.dumps({"sha": git_sha}),
-                )
 
             packages = [
                 (LOGGER_PACKAGE, control.PLUGIN_DIR),
@@ -262,6 +296,7 @@ class ShellBackend:
             )
             await self._transport.write_file(marker, script, executable=True)
 
+            spawning = True
             await self._transport.spawn_detached(
                 marker,
                 job_id=job_id,
@@ -271,7 +306,14 @@ class ShellBackend:
             launched = True
         finally:
             if not launched:
-                await self._cleanup_failed_launch(job_id, control_dir)
+                cleanup = asyncio.ensure_future(
+                    self._cleanup_failed_launch(job_id, workdir, spawning=spawning)
+                )
+                try:
+                    await asyncio.shield(cleanup)
+                except asyncio.CancelledError:
+                    await asyncio.wait([cleanup])
+                    raise
 
         return (
             JobStatusResponse(
@@ -288,16 +330,34 @@ class ShellBackend:
         report = self._transport.vm_health()
         return report.vm_cpus if report else None
 
-    async def _cleanup_failed_launch(self, job_id: str, control_dir: str) -> None:
-        """Remove the control dir of a launch that never reached its spawn.
+    async def _cleanup_failed_launch(
+        self, job_id: str, workdir: str, *, spawning: bool
+    ) -> None:
+        """Undo a launch that never reached the end of its spawn.
 
-        A leftover `run.sh` would make a retried `create()` report `queued`
-        forever with nothing launched, and a leftover store token would
-        outlive the launch that needed it. A failing removal is logged and
-        swallowed, so the launch's own error is the one the caller sees.
+        A spawn that was attempted may have started something, so a held job is
+        killed and its stop confirmed first. A leftover `run.sh` would make a
+        retried `create()` report `queued` forever with nothing launched, and a
+        leftover store token would outlive the launch that needed it. A failure
+        here is logged and swallowed, so the launch's own error is the one the
+        caller sees.
         """
+        if spawning:
+            try:
+                try:
+                    # `confirm_stopped` alone does not end every transport's job.
+                    if await self._transport.holds(job_id, workdir):
+                        await self._transport.terminate(job_id, workdir, force=True)
+                finally:
+                    await self._transport.confirm_stopped(job_id, workdir)
+            except Exception:
+                logger.warning(
+                    "Job %s: could not confirm the stop of a failed launch",
+                    job_id,
+                    exc_info=True,
+                )
         try:
-            await self._transport.remove_tree(control_dir)
+            await self._transport.remove_tree(str(control.control_dir(workdir, job_id)))
         except Exception:
             logger.warning(
                 "Job %s: could not remove the control dir of a failed launch",
@@ -311,6 +371,8 @@ class ShellBackend:
         Only job directories that have a `run.sh` count, one whose launch never got
         that far is not a run.
         """
+        busy = "Another run is still active in this project"
+        exited = []
         runs_root = str(PurePosixPath(workdir) / control.APP_DIR / control.RUNS_DIR)
         for sibling_id in await self._transport.list_dir(runs_root):
             if sibling_id == job_id:
@@ -318,13 +380,26 @@ class ShellBackend:
             sibling_marker = self._marker(workdir, sibling_id)
             if await self._transport.file_size(sibling_marker) is None:
                 continue
-            verdict = await self._settle(sibling_id, workdir)
-            if verdict.state in ("running", "queued"):
-                msg = "Another run is still active in this project"
-                raise WorkdirBusyError(msg)
+            verdict = await self._decide(sibling_id, workdir)
+            if verdict.state != "exited":
+                raise WorkdirBusyError(busy)
+            exited.append(sibling_id)
+        if await self._still_held(exited, workdir):
+            raise WorkdirBusyError(busy)
 
     async def _settle(self, job_id: str, workdir: str) -> Verdict:
-        """Probe the run's control files until its state is decided.
+        """Return the run's state, `running` for a job the transport still holds."""
+        verdict = await self._decide(job_id, workdir)
+        # The guest can write the files read for it. A wrapper on its way out is
+        # held for a moment too, and the next read finds it gone.
+        if verdict.state == "exited" and await self._still_held([job_id], workdir):
+            return Verdict("running")
+        if verdict.state == "running":
+            await self._transport.observe(job_id, workdir)
+        return verdict
+
+    async def _decide(self, job_id: str, workdir: str) -> Verdict:
+        """Probe the run's control files until they decide its state.
 
         Frees the run's resource on a terminal verdict, the one chance to.
         """
@@ -359,8 +434,43 @@ class ShellBackend:
             await self._transport.release(job_id, workdir)
         return verdict
 
+    async def _still_held(self, job_ids: list[str], workdir: str) -> bool:
+        """Whether the transport holds any of these exited jobs.
+
+        What a dead controller left behind is stopped first and does not count.
+        """
+        held = await self._transport.held(job_ids, workdir)
+        stopped = [await self._stop_leftovers(job_id, workdir) for job_id in held]
+        return not all(stopped)
+
+    async def _stop_leftovers(self, job_id: str, workdir: str) -> bool:
+        """Whether all a held job still had were leftovers, now stopped."""
+        try:
+            return await self._transport.stop_leftovers(job_id, workdir)
+        except TransportError:
+            logger.warning(
+                "Job %s: could not stop what it left behind", job_id, exc_info=True
+            )
+            return False
+
     async def status(self, job_id: str, workdir: str) -> JobStatusResponse:
-        """Return this run's current state, derived fresh from its control directory."""
+        """Return this run's current state, derived fresh from its control directory.
+
+        `JobNotFoundError` says the run script is missing, not that the job has
+        stopped, as a run can delete its own. `cancel` is what proves a stop.
+
+        A launch in flight that already wrote the run script is waited out, since
+        one its caller abandoned is undone and leaves no job.
+        """
+        # A copy, as a create that ends meanwhile leaves the live set.
+        creating = list(self._creating.get((workdir, job_id), ()))
+        marker = self._marker(workdir, job_id)
+        if creating and await self._transport.file_size(marker) is not None:
+            await asyncio.wait(creating)
+        return await self._status(job_id, workdir)
+
+    async def _status(self, job_id: str, workdir: str) -> JobStatusResponse:
+        """`status` for a caller that may hold the job's lock, so it never waits."""
         if await self._transport.file_size(self._marker(workdir, job_id)) is None:
             raise JobNotFoundError(job_id)
 
@@ -370,29 +480,13 @@ class ShellBackend:
             reason_text = await self._read_text(
                 str(control.control_file(workdir, job_id, control.REASON_FILE))
             )
-        git_sha = await self._read_git(job_id, workdir)
 
         return JobStatusResponse(
             job_id=job_id,
             state=verdict.state,
             exit_code=verdict.exit_code,
             reason=resolve_reason(verdict, reason_text),
-            git_sha=git_sha,
         )
-
-    async def _read_git(self, job_id: str, workdir: str) -> str | None:
-        """Return the run's recorded git sha, None when unknown."""
-        git_text = await self._read_text(
-            str(control.control_file(workdir, job_id, control.GIT_FILE))
-        )
-        if git_text is None:
-            return None
-        git_sha = _parse_git(git_text)
-        if git_sha is None:
-            logger.warning(
-                "Job %s: unreadable %s control file", job_id, control.GIT_FILE
-            )
-        return git_sha
 
     async def tail(
         self, job_id: str, workdir: str, stream: Stream, offset: int, limit: int
@@ -457,21 +551,57 @@ class ShellBackend:
     async def cancel(self, job_id: str, workdir: str) -> JobStatusResponse:
         """Terminate the run, escalating to a forced kill if needed.
 
-        Returns the current status when the job already exited, after
-        confirming the transport's stop unless a cancel already did: an earlier
-        cancel that raised may have left scheduler work behind.
+        A job the transport holds, or one with a run script whose state is not
+        `exited`, is signalled. Every cancel then confirms the transport's stop,
+        since the control files are the guest's to write. `JobNotFoundError`
+        means there is no run script and the transport holds nothing. A create
+        in flight for the id is aborted first.
 
         Wall-clock time, not a poll count, bounds the soft phase, so a slow
         transport reaches the forced kill within `_CANCEL_TIMEOUT` plus at
         most one poll interval and one liveness probe.
         """
-        current = await self.status(job_id, workdir)
-        if current.state == "exited":
-            marker = control.control_file(workdir, job_id, control.CANCELLED_FILE)
-            if await self._transport.file_size(str(marker)) is None:
-                await self._transport.confirm_stopped(job_id, workdir)
-            return current
+        await self._abort(list(self._creating.get((workdir, job_id), ())))
+        async with self._lock(job_id, workdir):
+            return await self._cancel(job_id, workdir)
 
+    async def _cancel(self, job_id: str, workdir: str) -> JobStatusResponse:
+        held = await self._transport.holds(job_id, workdir)
+        marker = self._marker(workdir, job_id)
+        missing = await self._transport.file_size(marker) is None
+        current = await self._readable_status(job_id, workdir)
+        # Nothing is signalled that is neither held nor a run seen unfinished,
+        # the pid file may name a reused pid.
+        stop = held or (not missing and (current is None or current.state != "exited"))
+
+        if stop:
+            await self._terminate(job_id, workdir)
+        await self._transport.confirm_stopped(job_id, workdir)
+        if stop and not missing:
+            await self._mark_cancelled(job_id, workdir)
+        await self._remove_storage_prefix(job_id)
+
+        if missing and not held:
+            raise JobNotFoundError(job_id)
+        if stop:
+            current = None if missing else await self._readable_status(job_id, workdir)
+        if current is None or current.state != "exited":
+            return JobStatusResponse(job_id=job_id, state="exited")
+        return current
+
+    async def _readable_status(
+        self, job_id: str, workdir: str
+    ) -> JobStatusResponse | None:
+        """Return the run's status, None when it cannot be told."""
+        try:
+            return await self._status(job_id, workdir)
+        except JobNotFoundError:
+            return None
+        except Exception:
+            logger.warning("Job %s: could not read the status", job_id, exc_info=True)
+            return None
+
+    async def _terminate(self, job_id: str, workdir: str) -> None:
         deadline = time.monotonic() + _CANCEL_TIMEOUT
         signalled = await self._transport.terminate(job_id, workdir)
         alive = True
@@ -485,29 +615,45 @@ class ShellBackend:
                 break
         if alive:
             await self._transport.terminate(job_id, workdir, force=True)
-        else:
-            # The soft stop's readback may predate work the run started late.
-            await self._transport.confirm_stopped(job_id, workdir)
 
-        # The marker, not liveness, reads `exited`, so a heartbeat cannot revive it.
-        await self._transport.write_file(
-            str(control.control_file(workdir, job_id, control.CANCELLED_FILE)), ""
-        )
-        await self._remove_storage_prefix(job_id)
-        return await self.status(job_id, workdir)
+    async def _mark_cancelled(self, job_id: str, workdir: str) -> None:
+        """Write the marker that reads `exited`, so a heartbeat cannot revive it."""
+        try:
+            # `private` replaces a symlink the guest put there, never follows it.
+            await self._transport.write_file(
+                str(control.control_file(workdir, job_id, control.CANCELLED_FILE)),
+                "",
+                private=True,
+            )
+        except Exception:
+            logger.warning(
+                "Job %s: could not write the %s control file",
+                job_id,
+                control.CANCELLED_FILE,
+                exc_info=True,
+            )
 
     async def delete(self, job_id: str, workdir: str) -> None:
         """Cancel, then remove the control directory.
 
         Nothing else in `workdir` is ever touched.
 
-        `cancel` also confirms an exited run's stop, so a raise keeps the
-        control directory and the scheduler names it records for a retry.
+        A stop that cannot be confirmed keeps the control directory and the
+        scheduler names it records for a retry. With nothing to stop, the
+        leftovers go and `JobNotFoundError` is raised.
         """
-        await self.cancel(job_id, workdir)
-        await self._transport.release(job_id, workdir)
-        await self._remove_storage_prefix(job_id)
-        await self._transport.remove_tree(str(control.control_dir(workdir, job_id)))
+        await self._abort(list(self._creating.get((workdir, job_id), ())))
+        control_dir = str(control.control_dir(workdir, job_id))
+        async with self._lock(job_id, workdir):
+            try:
+                await self._cancel(job_id, workdir)
+            except JobNotFoundError:
+                await self._transport.release(job_id, workdir)
+                await self._transport.remove_tree(control_dir)
+                raise
+            await self._transport.release(job_id, workdir)
+            await self._remove_storage_prefix(job_id)
+            await self._transport.remove_tree(control_dir)
 
     async def start(self) -> None:
         """Delegate to the transport's own startup (a no-op for `ProcessTransport`)."""

@@ -20,8 +20,14 @@ from microsandbox import (
 )
 
 from runner import _control as control
+from runner._backend import ShellBackend
 from runner._config import RunnerConfig
-from runner._errors import LaunchError, RunnerBusyError
+from runner._errors import (
+    JobNotFoundError,
+    LaunchError,
+    RunnerBusyError,
+    TransportError,
+)
 from runner._transports import LocalFiles, ProcessTransport
 from runner._vm import MicroVMTransport, VmCap, VmHost
 from runner._vm import host as host_module
@@ -64,8 +70,10 @@ def _seed(
     labels: dict[str, str] | None = None,
     workdir: str | None = None,
 ) -> FakeSandbox:
-    """A VM the SDK already holds, as a previous exec host left it."""
-    sandbox = FakeSandbox(sdk, name=name, status=status, labels=labels, workdir=workdir)
+    """A VM the SDK already holds, as a previous exec host left it, in `WORKDIR` unless given."""
+    sandbox = FakeSandbox(
+        sdk, name=name, status=status, labels=labels, workdir=workdir or WORKDIR
+    )
     sdk.handles[name] = sandbox
     return sandbox
 
@@ -276,7 +284,7 @@ class TestSpawnDetached:
                 str(tmp_path / "run.sh"), job_id=JOB_ID, workdir=WORKDIR
             )
 
-        assert JOB_ID not in transport._cancelled_during_launch
+        assert (JOB_ID, WORKDIR) not in transport._cancelled_during_launch
 
 
 class TestIsAlive:
@@ -388,7 +396,7 @@ class TestTerminate:
         transport = await make_transport()
 
         assert await transport.terminate(JOB_ID, WORKDIR) is False
-        assert JOB_ID in transport._cancelled_during_launch
+        assert (JOB_ID, WORKDIR) in transport._cancelled_during_launch
 
     async def test_booting_sandbox_stop_cannot_reach_records_the_job_id(
         self, make_transport: MakeTransport, fake_sdk: FakeSandboxSDK
@@ -401,7 +409,7 @@ class TestTerminate:
         handle.stop_error = SandboxNotFoundError(name)
 
         assert await transport.terminate(JOB_ID, WORKDIR) is False
-        assert JOB_ID in transport._cancelled_during_launch
+        assert (JOB_ID, WORKDIR) in transport._cancelled_during_launch
 
     async def test_live_sandbox_is_not_recorded(
         self, make_transport: MakeTransport, fake_sdk: FakeSandboxSDK
@@ -412,7 +420,7 @@ class TestTerminate:
 
         await transport.terminate(JOB_ID, WORKDIR)
 
-        assert JOB_ID not in transport._cancelled_during_launch
+        assert (JOB_ID, WORKDIR) not in transport._cancelled_during_launch
 
 
 class TestCancelDuringLaunch:
@@ -454,7 +462,7 @@ class TestCancelDuringLaunch:
         assert handle.shell_calls == []
         assert handle.detached is False
         assert name not in fake_sdk.handles
-        assert JOB_ID not in transport._cancelled_during_launch
+        assert (JOB_ID, WORKDIR) not in transport._cancelled_during_launch
 
     async def test_terminate_between_boot_and_wrapper_launch_does_not_start_the_run_again(
         self,
@@ -492,7 +500,7 @@ class TestCancelDuringLaunch:
     ) -> None:
         transport = await make_transport()
         assert await transport.terminate(JOB_ID, WORKDIR) is False
-        assert JOB_ID in transport._cancelled_during_launch
+        assert (JOB_ID, WORKDIR) in transport._cancelled_during_launch
 
         await transport.spawn_detached(
             str(tmp_path / "run.sh"), job_id=JOB_ID, workdir=WORKDIR
@@ -528,7 +536,7 @@ class TestCancelDuringLaunch:
                 str(tmp_path / "run.sh"), job_id=JOB_ID, workdir=WORKDIR
             )
 
-        assert JOB_ID not in transport._cancelled_during_launch
+        assert (JOB_ID, WORKDIR) not in transport._cancelled_during_launch
 
     async def test_full_cap_raises_runner_busy_and_never_creates_a_vm(
         self,
@@ -577,7 +585,7 @@ class TestCancelDuringLaunch:
                 str(tmp_path / "run.sh"), job_id=JOB_ID, workdir=WORKDIR
             )
 
-        assert JOB_ID not in transport._cancelled_during_launch
+        assert (JOB_ID, WORKDIR) not in transport._cancelled_during_launch
 
 
 class TestRelease:
@@ -587,11 +595,11 @@ class TestRelease:
         """`release` bounds `_cancelled_during_launch`, so a tombstone no `spawn_detached` consumed does not live forever."""
         transport = await make_transport()
         await transport.terminate(JOB_ID, WORKDIR)
-        assert JOB_ID in transport._cancelled_during_launch
+        assert (JOB_ID, WORKDIR) in transport._cancelled_during_launch
 
         await transport.release(JOB_ID, WORKDIR)
 
-        assert JOB_ID not in transport._cancelled_during_launch
+        assert (JOB_ID, WORKDIR) not in transport._cancelled_during_launch
 
     async def test_destroys_and_removes_shadow_dir(
         self, make_transport: MakeTransport, fake_sdk: FakeSandboxSDK
@@ -599,7 +607,7 @@ class TestRelease:
         transport = await make_transport()
         name = vm_name(JOB_ID)
         handle = _seed(fake_sdk, name=name, status=SandboxStatus.STOPPED)
-        shadow_root = transport_module._shadow_root(JOB_ID)
+        shadow_root = transport_module._shadow_root(JOB_ID, WORKDIR)
         shadow_root.mkdir(parents=True, exist_ok=True)
         (shadow_root / "marker").write_text("x")
 
@@ -608,23 +616,190 @@ class TestRelease:
         assert handle.destroy_calls == 1
         assert not shadow_root.exists()
 
-    async def test_swallows_a_microsandbox_error_from_destroy_with_a_warning(
+    @pytest.mark.parametrize("call", ["release", "confirm_stopped"])
+    @pytest.mark.parametrize("failure", ["destroy-raises", "still-live"])
+    async def test_a_vm_not_confirmed_gone_raises(
         self,
         make_transport: MakeTransport,
         fake_sdk: FakeSandboxSDK,
-        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        call: str,
+        failure: str,
     ) -> None:
         transport = await make_transport()
-        name = vm_name(JOB_ID)
-        seeded = _seed(fake_sdk, name=name, status=SandboxStatus.STOPPED)
-        seeded.destroy_error = MicrosandboxError("destroy failed")
+        seeded = _seed(fake_sdk, name=vm_name(JOB_ID))
+        if failure == "destroy-raises":
+            seeded.destroy_error = MicrosandboxError("destroy failed")
+        else:
+
+            async def _no_op_destroy(**_kwargs: Any) -> None:
+                pass
+
+            monkeypatch.setattr(seeded, "destroy", _no_op_destroy)
+        shadow_root = transport_module._shadow_root(JOB_ID, WORKDIR)
+        shadow_root.mkdir(parents=True, exist_ok=True)
+
+        with pytest.raises(TransportError):
+            await getattr(transport, call)(JOB_ID, WORKDIR)
+
+        # The VM may still use its scratch.
+        assert shadow_root.exists()
+
+
+class TestForeignWorkdir:
+    """A job id alone never reaches a VM: its workdir must match the caller's."""
+
+    @pytest.mark.parametrize("source", ["label", "vm-workdir"])
+    @pytest.mark.parametrize("call", ["release", "terminate", "confirm_stopped"])
+    async def test_another_projects_live_vm_survives(
+        self,
+        make_transport: MakeTransport,
+        fake_sdk: FakeSandboxSDK,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        call: str,
+        source: str,
+    ) -> None:
+        transport = await make_transport()
+        victim = str(tmp_path / "victim")
+        handle = _seed(
+            fake_sdk,
+            name=vm_name(JOB_ID),
+            labels={LABEL_WORKDIR: victim} if source == "label" else {},
+            workdir=None if source == "label" else victim,
+        )
 
         with caplog.at_level(logging.WARNING):
-            await transport.release(JOB_ID, WORKDIR)  # must not raise
+            await getattr(transport, call)(JOB_ID, WORKDIR)
 
-        [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
-        assert record.job_id == JOB_ID
-        assert record.exc_info is not None
+        assert fake_sdk.handles[vm_name(JOB_ID)] is handle
+        assert (handle.stop_calls, handle.kill_calls, handle.destroy_calls) == (0, 0, 0)
+        assert any(
+            r.levelno == logging.WARNING and r.job_id == JOB_ID for r in caplog.records
+        )
+
+    async def test_is_neither_held_nor_alive(
+        self,
+        make_transport: MakeTransport,
+        fake_sdk: FakeSandboxSDK,
+        tmp_path: Path,
+    ) -> None:
+        transport = await make_transport()
+        _seed(fake_sdk, name=vm_name(JOB_ID), workdir=str(tmp_path / "victim"))
+
+        assert await transport.holds(JOB_ID, WORKDIR) is False
+        assert await transport.is_alive(JOB_ID, WORKDIR) is False
+
+
+class TestForeignNameAndBoot:
+    @pytest.mark.parametrize("status", [SandboxStatus.RUNNING, SandboxStatus.STOPPED])
+    async def test_a_name_clash_with_a_foreign_workdir_raises(
+        self,
+        make_transport: MakeTransport,
+        fake_sdk: FakeSandboxSDK,
+        tmp_path: Path,
+        status: SandboxStatus,
+    ) -> None:
+        transport = await make_transport()
+        foreign = _seed(
+            fake_sdk,
+            name=vm_name(JOB_ID),
+            status=status,
+            workdir=str(tmp_path / "victim"),
+        )
+
+        with pytest.raises(LaunchError):
+            await transport.spawn_detached(
+                str(tmp_path / "run.sh"), job_id=JOB_ID, workdir=WORKDIR
+            )
+
+        assert fake_sdk.handles[vm_name(JOB_ID)] is foreign
+        assert foreign.destroy_calls == 0
+        assert foreign.shell_calls == []
+
+    @pytest.mark.parametrize("boot", ["fresh", "replacement"])
+    async def test_a_cancel_mid_boot_leaves_no_vm_and_no_slot(
+        self,
+        make_transport: MakeTransport,
+        fake_sdk: FakeSandboxSDK,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        boot: str,
+    ) -> None:
+        """The SDK finishes a boot whose caller was cancelled, so the transport has to wait for it."""
+        if boot == "replacement":
+            _seed(fake_sdk, name=vm_name(JOB_ID), status=SandboxStatus.STOPPED)
+        transport = await make_transport()
+        real_create = fake_sdk.create
+        booting = asyncio.Event()
+        finish = asyncio.Event()
+        booted: list[FakeSandbox] = []
+
+        async def _slow_create(name: str, **kwargs: Any) -> FakeSandbox:
+            if name in fake_sdk.handles:
+                return await real_create(name, **kwargs)
+            booting.set()
+            await finish.wait()
+            booted.append(await real_create(name, **kwargs))
+            return booted[-1]
+
+        monkeypatch.setattr(fake_sdk, "create", _slow_create)
+        spawn = asyncio.create_task(
+            transport.spawn_detached(
+                str(tmp_path / "run.sh"), job_id=JOB_ID, workdir=WORKDIR
+            )
+        )
+        await booting.wait()
+        spawn.cancel()
+        # Let the cancel land while the boot is still pending.
+        await asyncio.sleep(0)
+        finish.set()
+
+        with pytest.raises(asyncio.CancelledError):
+            await spawn
+
+        [sandbox] = booted
+        assert sandbox.destroy_calls == 1
+        assert vm_name(JOB_ID) not in fake_sdk.handles
+        assert transport._host.cap._reserved == {}
+
+    async def test_a_forged_sibling_neither_clears_the_tombstone_nor_the_scratch(
+        self,
+        make_transport: MakeTransport,
+        tmp_path: Path,
+    ) -> None:
+        transport = await make_transport()
+        forger = str(tmp_path / "forger")
+        await transport.terminate(JOB_ID, WORKDIR)
+        scratch = transport_module._shadow_root(JOB_ID, WORKDIR)
+        scratch.mkdir(parents=True, exist_ok=True)
+
+        await transport.release(JOB_ID, forger)
+
+        assert (JOB_ID, WORKDIR) in transport._cancelled_during_launch
+        assert scratch.exists()
+
+
+class TestHolds:
+    async def test_a_stopped_vm_is_held_until_its_stop_is_confirmed(
+        self, make_transport: MakeTransport, fake_sdk: FakeSandboxSDK
+    ) -> None:
+        transport = await make_transport()
+        _seed(fake_sdk, name=vm_name(JOB_ID), status=SandboxStatus.STOPPED)
+        assert await transport.holds(JOB_ID, WORKDIR) is True
+
+        await transport.confirm_stopped(JOB_ID, WORKDIR)
+
+        assert await transport.holds(JOB_ID, WORKDIR) is False
+
+    async def test_a_failed_lookup_raises_rather_than_reading_as_not_held(
+        self, make_transport: MakeTransport, fake_sdk: FakeSandboxSDK
+    ) -> None:
+        transport = await make_transport()
+        fake_sdk.get_error = MicrosandboxError("lookup failed")
+
+        with pytest.raises(TransportError):
+            await transport.holds(JOB_ID, WORKDIR)
 
 
 class TestNoGuestWritableSpan:
@@ -928,6 +1103,34 @@ class TestHostSeam:
             str(tmp_path / "run.sh"), job_id=JOB_ID, workdir=WORKDIR
         )
 
-        assert transport_module._shadow_root(JOB_ID).is_dir()
+        assert transport_module._shadow_root(JOB_ID, WORKDIR).is_dir()
         await transport.release(JOB_ID, WORKDIR)
-        assert not transport_module._shadow_root(JOB_ID).exists()
+        assert not transport_module._shadow_root(JOB_ID, WORKDIR).exists()
+
+
+class TestForgedRunDirectory:
+    async def test_another_projects_run_id_leaves_its_vm_live(
+        self,
+        make_transport: MakeTransport,
+        fake_sdk: FakeSandboxSDK,
+        tmp_path: Path,
+    ) -> None:
+        """A guest can write a run directory naming another project's run."""
+        transport = await make_transport(max_vms=2)
+        theirs = str(tmp_path / "theirs")
+        victim = _seed(fake_sdk, name=vm_name("theirs"), workdir=theirs)
+        forged = Path(control.control_file(WORKDIR, "theirs", control.RUN_SCRIPT))
+        forged.parent.mkdir(parents=True)
+        forged.write_text("#!/bin/bash\n")
+        Path(control.control_file(WORKDIR, "theirs", control.EXIT_FILE)).write_text("0")
+        backend = ShellBackend(transport, RunnerConfig(local_runtime="microvm"))
+
+        # The sibling check releases what reads as exited, then cancel and delete.
+        await backend._check_no_live_siblings("mine", WORKDIR)
+        await backend.cancel("theirs", WORKDIR)
+        await backend.delete("theirs", WORKDIR)
+        with pytest.raises(JobNotFoundError):
+            await backend.delete("theirs", WORKDIR)
+
+        assert victim.vm_status == SandboxStatus.RUNNING
+        assert fake_sdk.handles[vm_name("theirs")] is victim

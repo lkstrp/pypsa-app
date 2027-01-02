@@ -149,7 +149,7 @@ def test_running_report_loses_to_a_concurrent_cancel(db: Session) -> None:
     assert run.status is RunStatus.CANCELLED
 
 
-def test_git_sha_is_copied_but_the_project_pin_stays(db: Session) -> None:
+def test_a_backend_report_never_sets_the_commit(db: Session) -> None:
     run = _run(db, RunStatus.RUNNING)
 
     apply_backend_status(
@@ -159,12 +159,7 @@ def test_git_sha_is_copied_but_the_project_pin_stays(db: Session) -> None:
     )
     db.commit()
 
-    row = _reload(run.id)
-    assert row.git_sha == "abc123"
-    with new_session() as other:
-        project = other.get(Project, run.project_id)
-        assert project is not None
-        assert project.workflow_sha == "sha1"
+    assert _reload(run.id).git_sha is None
 
 
 def test_a_backend_report_only_moves_the_status_forward_to_running(db: Session) -> None:

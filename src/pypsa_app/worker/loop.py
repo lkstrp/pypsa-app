@@ -16,8 +16,9 @@ attempt back, settled releases the lease. A failed spawn leaves the lease to exp
 
 ``request_stop`` releases every held lease at once as a handover (the claim's attempt
 is given back), so another worker can adopt within one claim interval. A run child
-stopped this way writes nothing after ``WorkerStopping``, so the adopter resumes from
-the control directory and the run is never cancelled on the backend.
+stopped this way on a live row writes nothing after ``WorkerStopping`` and sends no
+cancel, so the adopter resumes from the control directory. On a settled or deleted
+row it stops the job on the backend.
 
 A nudge that lands mid-pass ends the next wait at once.
 """

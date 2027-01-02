@@ -120,6 +120,7 @@ class JobStatusResponse(BaseModel):
     state: JobState
     exit_code: int | None = None
     reason: str | None = None
+    # The commit the job runs, set only by the `create` that launched it.
     git_sha: str | None = None
     # SHA-256 of the store token the job holds, set only by `create`.
     store_token_digest: str | None = None

@@ -15,9 +15,11 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
+from sqlalchemy.exc import OperationalError
 
-from pypsa_app.backend.errors import NotFoundError
+from pypsa_app.backend.database import new_session
+from pypsa_app.backend.errors import NotFoundError, UnavailableError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import RUN_ATTEMPTS_CAP, TASK_ATTEMPTS_CAP
 from pypsa_app.backend.models import (
@@ -37,6 +39,7 @@ from pypsa_app.backend.services.runs.compute.resolve import (
 from pypsa_app.backend.services.runs.status import (
     REASON_NONZERO_EXIT,
     REASON_WORKER_LOST,
+    transition,
 )
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import project_dir
@@ -46,7 +49,11 @@ from pypsa_app.worker.jobs import run as run_job
 from pypsa_app.worker.jobs import settle as settle_job
 from runner._models import JobStatusResponse, UsageSample
 from runner.exechost.client import ExecHostClient
-from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
+from tests.support.fakes.compute import (
+    FakeComputeBackend,
+    delete_run,
+    install_fake_backend,
+)
 from tests.support.git import git, mark_checkout
 from tests.support.jobs import assert_one_archive_log, drain_jobs
 from tests.support.settings import drop_from_base, settings_override
@@ -54,6 +61,7 @@ from tests.support.study import study_of
 from tests.support.users import add_user
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from sqlalchemy.orm import Session
@@ -274,6 +282,129 @@ def test_sigterm_outside_the_committed_region_stops_the_run(
     row = _settled(db, run)
     assert (row.status, row.completed_at) == (RunStatus.RUNNING, None)
     assert queue.open_job(db, "run", run.id) is not None
+
+
+class _StoppedAt(FakeComputeBackend):
+    """The worker is stopped inside ``call``, after ``meanwhile`` ran."""
+
+    def __init__(
+        self,
+        call: str,
+        meanwhile: Callable[[], None],
+        *,
+        cancel_error: Exception | None = None,
+    ) -> None:
+        super().__init__([JobStatusResponse(job_id="x", state="running")])
+        self._cancel_error = cancel_error
+
+        async def stopped(*_args: object) -> None:
+            meanwhile()
+            os.kill(os.getpid(), signal.SIGTERM)
+            try:
+                async with asyncio.timeout(10):
+                    await asyncio.Event().wait()
+            except TimeoutError:
+                pytest.fail("SIGTERM did not cancel the run task")
+
+        setattr(self, call, stopped)
+
+    async def cancel(self, job_id: str, workdir: str) -> JobStatusResponse:
+        response = await super().cancel(job_id, workdir)
+        if self._cancel_error is not None:
+            raise self._cancel_error
+        return response
+
+
+# The status the run has when claimed, and the backend call the stop lands in.
+_LAUNCH_AND_MONITOR = pytest.mark.parametrize(
+    ("claimed", "call"),
+    [(RunStatus.QUEUED, "create"), (RunStatus.RUNNING, "status")],
+    ids=["launch", "monitor"],
+)
+
+
+@_LAUNCH_AND_MONITOR
+def test_sigterm_after_the_row_was_deleted_cancels_the_job(
+    db: Session, claimed: RunStatus, call: str
+) -> None:
+    run = _run(db, claimed)
+    run_id = run.id
+    fake = install_fake_backend(_StoppedAt(call, lambda: delete_run(run_id)))
+
+    assert child.main(["run", str(run_id)]) == 1
+
+    assert fake.cancelled == [str(run_id)]
+    assert fake.deliveries == []
+    db.expire_all()
+    assert db.get(Run, run_id) is None
+    assert queue.open_job(db, "stop", run_id) is None
+
+
+def _settle_elsewhere(run_id: uuid.UUID) -> None:
+    with new_session() as other:
+        transition(other, run_id, RunStatus.CANCELLED, reason="settled elsewhere")
+        other.commit()
+
+
+@_LAUNCH_AND_MONITOR
+@pytest.mark.parametrize(
+    "cancel_error",
+    [None, UnavailableError("exec host unreachable")],
+    ids=["confirmed", "unconfirmed"],
+)
+def test_sigterm_on_a_settled_row_stops_the_job_and_writes_no_terminal(
+    db: Session, claimed: RunStatus, call: str, cancel_error: Exception | None
+) -> None:
+    run = _run(db, claimed, vm_cpus=4)
+    run_id = run.id
+    fake = install_fake_backend(
+        _StoppedAt(call, lambda: _settle_elsewhere(run_id), cancel_error=cancel_error)
+    )
+
+    assert child.main(["run", str(run_id)]) == 1
+
+    assert fake.cancelled == [str(run_id)]
+    assert fake.deliveries == []
+    row = _settled(db, run)
+    assert row.status_reason == "settled elsewhere"
+    assert (row.stopped_at is None) == (cancel_error is not None)
+    stop_job = queue.open_job(db, "stop", run_id)
+    assert (stop_job is not None) == (cancel_error is not None)
+
+
+@_LAUNCH_AND_MONITOR
+def test_sigterm_on_a_live_row_sends_no_cancel(
+    db: Session, claimed: RunStatus, call: str
+) -> None:
+    run = _run(db, claimed)
+    fake = install_fake_backend(_StoppedAt(call, lambda: None))
+
+    assert child.main(["run", str(run.id)]) == 1
+
+    assert fake.cancelled == []
+    assert _settled(db, run).completed_at is None
+    assert queue.open_job(db, "run", run.id) is not None
+
+
+def test_sigterm_with_an_unreadable_row_is_a_hand_over(
+    db: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    run = _run(db, RunStatus.RUNNING)
+    run_id = run.id
+
+    def unreadable(*_args: object) -> None:
+        raise OperationalError("SELECT", {}, Exception("connection lost"))
+
+    def settle_then_lose_the_next_read() -> None:
+        _settle_elsewhere(run_id)
+        event.listen(db.get_bind(), "before_cursor_execute", unreadable, once=True)
+
+    fake = install_fake_backend(_StoppedAt("status", settle_then_lose_the_next_read))
+
+    assert child.main(["run", str(run_id)]) == 1
+
+    assert fake.cancelled == []
+    assert f"Could not read the state of run {run_id}" in caplog.messages
 
 
 def test_sigterm_after_the_terminal_write_does_not_cancel_the_backend_stop(

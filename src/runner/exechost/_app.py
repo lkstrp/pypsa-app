@@ -185,6 +185,7 @@ def _job_routes(secured: APIRouter, guard: params.Depends) -> None:
     async def create_job(
         job_id: str,
         spec: JobCreate,
+        request: Request,
         response: Response,
         backend: ShellDep,
         root: RootDep,
@@ -192,7 +193,8 @@ def _job_routes(secured: APIRouter, guard: params.Depends) -> None:
         spec = spec.model_copy(
             update={"workdir_path": str(confine(spec.workdir_path, root))}
         )
-        status, created = await backend.create(job_id, spec)
+        # Only a launch is tied to its caller, `cancel` and `delete` must complete.
+        status, created = await _until_disconnect(request, backend.create(job_id, spec))
         response.status_code = 201 if created else 200
         return status
 
