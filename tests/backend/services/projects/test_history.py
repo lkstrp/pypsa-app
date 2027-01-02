@@ -61,6 +61,7 @@ from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
 from tests.support.turns import add_prompt, add_reply, own_paths
 from tests.support.users import add_user, editor_access
+from tests.support.waiting import fs_clock_past
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -918,7 +919,7 @@ def test_two_parallel_calls_write_one_outside_commit(mine) -> None:
     [("turn", "pass"), ("turn", "commit"), ("write", "commit"), ("write", "force")],
 )
 def test_a_claimed_file_that_a_switch_replaced_is_the_outside_change(
-    mine, claim: str, settled: str
+    mine, tmp_path: Path, claim: str, settled: str
 ) -> None:
     db, user, project, wd = mine
     git("switch", "-c", "other", cwd=wd)
@@ -935,6 +936,8 @@ def test_a_claimed_file_that_a_switch_replaced_is_the_outside_change(
         commit_pending(project.id, user_id=user.id)
     elif settled == "commit":
         user_commit(wd)
+    # Linux dates files by a clock up to 10 ms behind the one that dates the claim.
+    fs_clock_past(time.time_ns(), tmp_path / "probe")
     git("switch", "--force", "other", cwd=wd)
 
     commit_pending(project.id, user_id=user.id)
