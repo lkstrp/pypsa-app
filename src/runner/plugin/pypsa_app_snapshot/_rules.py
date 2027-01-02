@@ -30,6 +30,10 @@ EXCLUDED = (
     *(f".snakemake/{name}" for name in _SNAKEMAKE),
 )
 
+# The store's limits on a row, `PathText` and `LinkTarget` of its publish body.
+MAX_PATH_CHARS = 512
+MAX_LINK_CHARS = 1024
+
 # 2000-01-01T00:00:00Z, the mtime of a blob downloaded into the tier.
 OLD_MTIME_NS = 946684800 * 10**9
 
@@ -146,10 +150,25 @@ def link_destination(path: str, target: str) -> str | None:
     return None if is_excluded(resolved) else resolved
 
 
-def path_problem(path: str) -> Literal["invalid", "excluded"] | None:
-    """Why the store refuses the snapshot path `path`, None when it accepts it."""
+def fits_store(text: str, limit: int) -> bool:
+    """Whether the store's publish body can hold `text` in a field of `limit`."""
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        return False
+    return len(text) <= limit
+
+
+def path_problem(
+    path: str, *, stored: bool = True
+) -> Literal["invalid", "excluded"] | None:
+    """Why the store refuses the snapshot path `path`, None when it accepts it.
+
+    Without `stored` the store's limits on the text do not count.
+    """
     if (
         not path
+        or (stored and not fits_store(path, MAX_PATH_CHARS))
         or path.startswith("/")
         or "\\" in path
         or normpath(path) != path

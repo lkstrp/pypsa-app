@@ -13,7 +13,7 @@ from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.boards.compare import run_members
 from pypsa_app.backend.workdir.paths import project_dir
 from tests.support.agent_monitors import add_run
-from tests.support.networks import break_record, stamp_run_record
+from tests.support.networks import break_record, stamp_record, stamp_run_record
 from tests.support.users import add_project, add_user, admin_user, editor_access
 
 if TYPE_CHECKING:
@@ -57,6 +57,21 @@ def test_a_pathway_is_the_runs_own_results_by_horizon(db: Session) -> None:
     assert [m.profile.solved for m in members] == [True, True, False]
 
 
+def test_members_are_the_records_stamped_with_the_runs_id(db: Session) -> None:
+    project, run = _setup(db)
+    for horizon, run_id in (("2030", run.id), ("2040", uuid.uuid4())):
+        source = _solved_path("base", horizon)
+        stamp_record(
+            project,
+            source.replace(".nc", ".record"),
+            name=horizon,
+            run_id=run_id,
+            source_path=source,
+        )
+
+    assert [m.horizon for m in run_members(db, project, run).members] == ["2030"]
+
+
 def test_sensitivity_follows_study_order_reference_first(db: Session) -> None:
     project, run = _setup(db)
     session = AgentSession(user_id=add_user(db).id, project_id=project.id)
@@ -95,6 +110,24 @@ def test_labels_sort_by_scenario_then_horizon(db: Session) -> None:
     ):
         stamp_run_record(project, run, _solved_path(scenario, horizon))
     assert _labels(db, project, run) == ["a 2030", "a 2040", "b 2030", "b 2040"]
+
+
+def test_a_horizon_that_is_no_number_sorts_as_text(db: Session) -> None:
+    project, run = _setup(db)
+    endless = "1" * 5000
+    for i, horizon in enumerate(("²", endless, "2030")):
+        stamp_record(
+            project,
+            f"results/base/networks/{i}.record",
+            name=str(i),
+            run_id=run.id,
+            source_path=_solved_path("base", horizon),
+        )
+    assert [m.horizon for m in run_members(db, project, run).members] == [
+        "2030",
+        endless,
+        "²",
+    ]
 
 
 def test_no_profile_falls_back_to_stems(db: Session) -> None:

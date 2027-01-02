@@ -30,6 +30,7 @@ if importlib.util.find_spec("snakemake") is None:
     sys.modules.setdefault("snakemake", _smk)
     sys.modules.setdefault("snakemake.logging", _smk_logging)
 
+from runner.plugin import snakemake_storage_plugin_pypsa_app as storage_plugin
 from runner.plugin.pypsa_app_snapshot._uses import use_record
 from runner.plugin.snakemake_storage_plugin_pypsa_app import (
     StorageProvider,
@@ -801,3 +802,15 @@ def test_an_error_about_a_presigned_url_leaves_out_its_query(
         StoreClient("127.0.0.1:1", None)._put(url, _digest(b"x"), 1, b"x")
 
     assert_unsigned(error.value, signature)
+
+
+def test_a_use_record_from_the_future_is_rewritten(tmp_path):
+    digest = "ab" * 32
+    record = use_record(tmp_path, digest)
+    record.parent.mkdir(parents=True)
+    record.touch()
+    os.utime(record, (time.time() + 10 * 86400,) * 2)
+
+    storage_plugin._touch_use(tmp_path, digest)
+
+    assert record.stat().st_mtime <= time.time()

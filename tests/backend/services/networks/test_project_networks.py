@@ -43,9 +43,11 @@ from pypsa_app.backend.workdir.record import (
 )
 from pypsa_app.backend.workdir.uploads import place_upload_source, publish_upload_source
 from tests.support.conversion_children import stub_child
+from tests.support.file_names import skip_if_name_refused
 from tests.support.git import mark_checkout
 from tests.support.jobs import drain_jobs
 from tests.support.networks import (
+    add_two_good,
     age_verdict,
     corrupt_stamp,
     cutout_stub_nc,
@@ -53,6 +55,7 @@ from tests.support.networks import (
     settled,
     sited_network,
     skip_unless_case_sensitive,
+    stamp_record,
     unconvertible_network,
 )
 from tests.support.record_copies import add_record_copy, copy_record, template
@@ -158,6 +161,31 @@ def _convert(
         replace=replace,
         currency=None,
     )
+
+
+def test_the_listing_answers_beside_a_bad_name_stamp_and_long_path(
+    env, db: Session
+) -> None:
+    app, project, root = env
+    client = TestClient(app)
+    add_two_good(project, run_id=uuid.uuid4())
+    stamp_record(project, "stamped.record", name="stamped")
+    corrupt_stamp(
+        root / "stamped.record",
+        {"format": 3, "name": "x", "origin": "converted", "run_id": "nope"},
+    )
+    long = "/".join(["d" * 200] * 6)
+    with skip_if_name_refused():
+        (root / os.fsdecode(b"bad\xff.nc")).write_bytes(b"CDF")
+        (root / long).mkdir(parents=True)
+        (root / long / "long.nc").write_bytes(b"CDF")
+
+    entries = listing(client, project.id)
+
+    assert entries["one.record"]["state"] == "ready"
+    assert entries["two.record"]["state"] == "ready"
+    assert entries["bad\ufffd.nc"]["state"] == "failed"
+    assert entries[f"{long}/long.nc"]["state"] == "failed"
 
 
 def test_dropped_in_file_converts_in_place(env, db: Session) -> None:

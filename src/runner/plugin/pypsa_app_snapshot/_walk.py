@@ -18,7 +18,9 @@ from ._client import EntryRow, FileRow
 from ._guest_stat import MAX_TARGET_BYTES, guest_symlink_target, raw_link_target
 from ._nofollow import NOT_THERE, open_parent, open_regular
 from ._rules import (
+    MAX_LINK_CHARS,
     climbs_after_name,
+    fits_store,
     holds_excluded,
     is_excluded,
     is_hash,
@@ -48,6 +50,9 @@ _FILE_ENTRY = 4
 _LINK_ENTRY = 5
 # The kernel's own limit on links followed in one lookup.
 _MAX_HOPS = 40
+# Each level of a live walk takes stack frames and a descriptor, and a guest can nest
+# folders without end.
+_MAX_LIVE_PARTS = 128
 
 
 @dataclass(frozen=True)
@@ -220,6 +225,8 @@ def walk_live(
 
     `skip` is asked about each path before it is read or entered, a folder or a
     link to one with a trailing slash. What vanishes during the scan is left out.
+    The store's limits on a path and a link target do not apply, but a path of over
+    `_MAX_LIVE_PARTS` parts is skipped as invalid.
     The walk state stays as it is, hashes are kept in a cache of its own, also those
     of existing paths this walk skips and another may not. A walk that `hasher` stops by
     raising keeps its hashes too, so the next one goes on there.
@@ -235,7 +242,7 @@ def walk_live(
             caches=[load_state(workdir), live],
             hasher=hasher,
             skip=lambda entry, rel: skip(f"{rel}/" if _is_folder(entry) else rel),
-            vanishing=True,
+            live=True,
         )
     finally:
         if started is not None:
@@ -309,14 +316,15 @@ def _scan_tree(  # noqa: PLR0915 its closures share the lists
     caches: Sequence[tuple[int, dict[str, list[Any]]]],
     hasher: Hasher,
     skip: Callable[[os.DirEntry[str], str], bool],
-    vanishing: bool = False,
+    live: bool = False,
 ) -> WalkResult:
     """Scan `workdir` into a result, adding the state of its files to `entries`.
 
-    Each cache is a saved `(written_ns, entries)`. With `vanishing`, a path that
-    is gone by the time it is read is left out instead of raising. Each entry
-    is read relative to the descriptor of its folder, so a folder swapped for a
-    link during the scan leads nowhere else.
+    Each cache is a saved `(written_ns, entries)`. With `live`, a path that is gone
+    by the time it is read is left out instead of raising, and the store's limits on
+    a path and a link target do not apply. Each entry is read relative to the
+    descriptor of its folder, so a folder swapped for a link during the scan leads
+    nowhere else.
     """
     objects = Path(os.path.normpath(tier.absolute() / "objects"))
     root = os.path.realpath(workdir)
@@ -339,7 +347,7 @@ def _scan_tree(  # noqa: PLR0915 its closures share the lists
             try:
                 visit(folder, entry, rel)
             except OSError as exc:
-                if vanishing and exc.errno in NOT_THERE:
+                if live and exc.errno in NOT_THERE:
                     log.debug("%s vanished during the scan", rel)
                     continue
                 # A call relative to `folder` names the entry alone.
@@ -351,7 +359,8 @@ def _scan_tree(  # noqa: PLR0915 its closures share the lists
     def visit(folder: int, entry: os.DirEntry[str], rel: str) -> None:
         st = entry.stat(follow_symlinks=False)
         raw_target = raw_link_target(entry.name, st, dir_fd=folder)
-        if path_problem(rel) == "invalid":
+        too_deep = live and rel.count("/") >= _MAX_LIVE_PARTS
+        if too_deep or path_problem(rel, stored=not live) == "invalid":
             skipped.append(Skipped(rel, "invalid"))
         elif raw_target is not None:
             _scan_link(raw_target, rel, st.st_mtime_ns)
@@ -392,7 +401,13 @@ def _scan_tree(  # noqa: PLR0915 its closures share the lists
             entries[rel] = [0, row.size, row.mtime_ns, row.hash, row.mode]
             return
         outcome = _link_outcome(workdir / rel, raw_target, rel, root, objects, mtime_ns)
-        if isinstance(outcome, Skipped):
+        if (
+            not live
+            and isinstance(outcome, EntryRow)
+            and not fits_store(outcome.target or "", MAX_LINK_CHARS)
+        ):
+            skipped.append(Skipped(rel, "invalid"))
+        elif isinstance(outcome, Skipped):
             skipped.append(outcome)
         else:
             other.append(outcome)

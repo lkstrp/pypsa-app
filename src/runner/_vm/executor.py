@@ -24,6 +24,7 @@ from microsandbox import MicrosandboxError
 from runner._checkpoint import checkpoint
 from runner._control import APP_DIR
 from runner._errors import VmBusyError, VmStartError
+from runner._views import build_views
 from runner._vm.handle import Vm, VmExec, remove_shadow_root
 from runner._vm.host import KIND_CALL, LABEL_KIND, VmHost
 from runner._vm.mounts import call_volumes, make_app_dir_shadow
@@ -36,7 +37,6 @@ from runner._vm.stream import (
     stream_events,
     stream_events_bounded,
 )
-from runner._vm.views import build_views
 from runner.calls import (
     LEASES,
     Call,

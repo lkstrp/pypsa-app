@@ -1,5 +1,7 @@
 """Store pointers: the name to blob mapping behind the plugin's lookups."""
 
+import hashlib
+import json
 import uuid
 from collections.abc import Sequence
 from datetime import datetime, timedelta
@@ -28,6 +30,7 @@ from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.schemas.store import PointerResponse, PointerWritten, StoreFile
 from pypsa_app.backend.services.store import index
 from pypsa_app.backend.services.store.pending import claim_digests, clear_pending
+from pypsa_app.backend.settings import settings
 
 MAX_NAME = 255
 _TOUCH_EVERY = timedelta(hours=1)
@@ -59,6 +62,19 @@ def _check_files(name: str, files: list[StoreFile]) -> None:
         ):
             msg = f"invalid tree path {path!r}"
             raise UnprocessableError(msg)
+
+
+def _check_cap(files: list[StoreFile]) -> None:
+    cap = settings.store.cache_cap_bytes
+    if cap is not None and sum({f.hash: f.size for f in files}.values()) > cap:
+        msg = f"the files exceed the cache cap of {cap} bytes"
+        raise UnprocessableError(msg)
+
+
+def files_digest(files: Sequence[StoreFile] | Sequence[index.IndexFile]) -> str:
+    """Identify a pointer's file set, whatever the order."""
+    rows = sorted((f.path, f.hash, f.size) for f in files)
+    return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
 
 
 def _named(name: str) -> ColumnElement[bool]:
@@ -93,8 +109,24 @@ def _files(name: str, rows: Sequence[Row]) -> list[StoreFile]:
     ]
 
 
-def _as_set(files: list[StoreFile]) -> set[tuple[str, str, int]]:
-    return {(f.path, f.hash, f.size) for f in files}
+def has_pointer_rows(db: Session, name: str) -> bool:
+    """Whether the name points at files now, which an evicted name does not."""
+    return db.scalar(select(StorePointer.id).where(_named(name)).limit(1)) is not None
+
+
+def kept_digest(db: Session, name: str) -> str | None:
+    """Return the digest of the files the name is bound to, None for a free name."""
+    return db.scalar(
+        select(StoreName.files_digest).where(
+            StoreName.tier == StoreTier.PUBLIC, StoreName.name == name
+        )
+    )
+
+
+def _check_same(kept: str | None, digest: str) -> None:
+    if kept != digest:
+        msg = "the name already points at other files"
+        raise ConflictError(msg)
 
 
 def _touch(db: Session, name: str, rows: Sequence[Row]) -> None:
@@ -136,11 +168,13 @@ def write_pointer(
 ) -> PointerWritten:
     """Record a pointer, first writer wins.
 
-    Reports ``written=False`` for an identical rewrite. Raises on a conflicting
-    one, or when the bucket lacks a named blob or holds it at another size.
+    Reports ``written=False`` for an identical rewrite. An evicted name takes the
+    same files again. Raises on other files, past the cache cap, or when the
+    bucket lacks a named blob or holds it at another size.
     """
     _check_name(name)
     _check_files(name, files)
+    _check_cap(files)
     bucket = require_bucket()
     # Claims the blobs from the collector in this transaction before the heads.
     stored = claim_digests(db, bucket, [f.hash for f in files])
@@ -150,10 +184,14 @@ def write_pointer(
             msg = f"the bucket does not hold {f.hash} at {f.size} bytes"
             raise UnprocessableError(msg)
 
-    existing = _rows(db, name)
-    if existing:
-        return PointerWritten(written=_same_or_conflict(name, existing, files))
-    db.add(StoreName(tier=StoreTier.PUBLIC, name=name))
+    digest = files_digest(files)
+    kept = kept_digest(db, name)
+    if kept is None:
+        db.add(StoreName(tier=StoreTier.PUBLIC, name=name, files_digest=digest))
+    else:
+        _check_same(kept, digest)
+        if has_pointer_rows(db, name):
+            return PointerWritten(written=False)
     rows = [
         StorePointer(
             tier=StoreTier.PUBLIC,
@@ -171,7 +209,8 @@ def write_pointer(
     except IntegrityError:
         # A concurrent writer took the name.
         db.rollback()
-        return PointerWritten(written=_same_or_conflict(name, _rows(db, name), files))
+        _check_same(kept_digest(db, name), digest)
+        return PointerWritten(written=False)
     try:
         _write_index(bucket, name, files, run_id, rows[0].created_at)
         db.commit()
@@ -200,15 +239,6 @@ def _write_index(
     except BucketUnavailableError as exc:
         msg = "the bucket is unreachable"
         raise UnavailableError(msg) from exc
-
-
-def _same_or_conflict(
-    name: str, existing: Sequence[Row], files: list[StoreFile]
-) -> bool:
-    if _as_set(_files(name, existing)) != _as_set(files):
-        msg = "the name already points at other files"
-        raise ConflictError(msg)
-    return False
 
 
 def is_published(db: Session, digest: str) -> bool:

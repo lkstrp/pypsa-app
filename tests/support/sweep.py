@@ -20,10 +20,10 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def tier_blob(root: Path, data: bytes, *, shard: str | None = None) -> Path:
-    """`data` as a tier object under `<root>/.cache/objects/`."""
+def tier_blob(tier: Path, data: bytes, *, shard: str | None = None) -> Path:
+    """`data` as an object of `tier`, with no use record."""
     digest = sha(data)
-    path = root / ".cache" / "objects" / (shard or digest[:2]) / digest
+    path = tier / "objects" / (shard or digest[:2]) / digest
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
     return path

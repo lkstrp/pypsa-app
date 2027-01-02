@@ -10,6 +10,11 @@ from sqlalchemy.sql import false
 
 from pypsa_app.backend.models.base import Base, str_enum
 
+# The longest source path a verdict can be stored for.
+VERDICT_PATH_MAX = 1024
+# PostgreSQL refuses a primary key entry over 2704 bytes, the project id included.
+VERDICT_PATH_MAX_BYTES = 2600
+
 
 class VerdictKind(enum.StrEnum):
     FAILED = "failed"
@@ -29,7 +34,7 @@ class NetworkSourceVerdict(Base):
     project_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True
     )
-    path: Mapped[str] = mapped_column(String(1024), primary_key=True)
+    path: Mapped[str] = mapped_column(String(VERDICT_PATH_MAX), primary_key=True)
     size: Mapped[int] = mapped_column(BigInteger)
     mtime_ns: Mapped[int] = mapped_column(BigInteger)
     kind: Mapped[VerdictKind] = mapped_column(str_enum(VerdictKind))

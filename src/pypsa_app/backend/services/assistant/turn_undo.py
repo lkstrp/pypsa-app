@@ -48,9 +48,9 @@ from pypsa_app.backend.services.runs.live import (
 )
 from pypsa_app.backend.services.runs.status import TERMINAL_STATUSES
 from pypsa_app.backend.services.study.leftovers import relist_leftovers
+from pypsa_app.backend.utils.text import utf8_text
 from pypsa_app.backend.workdir.git import (
     commit_subject,
-    printable_path,
     restore_paths,
 )
 from pypsa_app.backend.workdir.history import (
@@ -200,7 +200,7 @@ def _unrestored(card: ChangeCardPart, changes: TurnChanges) -> list[str]:
     # A card settled from a live one (a reaped turn) never diffed the files, so
     # the paths the turn's tool calls changed stand for them.
     if card.commit is None:
-        return sorted(map(printable_path, changes.paths))
+        return sorted(map(utf8_text, changes.paths))
     return [f.path for f in card.files]
 
 
@@ -225,7 +225,7 @@ def _revert_files(
     commits = turn_commits(project, attempts)
     restored = restore_paths(project, diff.from_tree, diff.to_tree)
     undone.restored_files = restored.restored
-    undone.kept_files = [printable_path(path) for path in restored.kept]
+    undone.kept_files = [utf8_text(path) for path in restored.kept]
     changed = {p for f in diff.files for p in (f.path, f.old_path) if p}
     # Cut inside the quotes, so a long subject still closes them.
     subject = commit_subject(project, diff.commit)[:65].rstrip()
@@ -244,7 +244,7 @@ def _revert_files(
     # An edit of the turn that no commit took, as when the one at its end failed.
     if left := changes.paths.keys() - changed:
         uncommitted = left & pending_paths(project)
-        undone.kept_files += sorted(map(printable_path, uncommitted))
+        undone.kept_files += sorted(map(utf8_text, uncommitted))
     records = db.scalars(
         select(AgentMessage.turn_changes).where(AgentMessage.id.in_(attempts))
     )

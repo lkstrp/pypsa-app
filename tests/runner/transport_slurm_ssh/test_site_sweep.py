@@ -55,7 +55,7 @@ def _run(
 ) -> SweepReport:
     """Run the script; `shims` is a directory of fake tools put first on the PATH."""
     plan = root / ".sweep-plan"
-    plan.write_text(plan_text(mirrors or [], keep_envs))
+    plan.write_text(plan_text(mirrors or [], keep_envs or []))
     command = sweep_command(
         str(root), str(plan), budget=budget, cap_bytes=cap, idle_days=idle, now=now
     )
@@ -149,7 +149,7 @@ def test_an_idle_mirror_is_pruned_and_a_planned_one_kept(
 def test_a_busy_mirror_the_plan_lacks_keeps_its_links(root: Path) -> None:
     mirror = root / PROJECT
     (mirror / ".pypsa-app/runs/r1").mkdir(parents=True)
-    linked = tier_blob(root, b"linked")
+    linked = tier_blob(root / ".cache", b"linked")
     (mirror / "in.nc").symlink_to(linked)
 
     _run(root)
@@ -159,8 +159,8 @@ def test_a_busy_mirror_the_plan_lacks_keeps_its_links(root: Path) -> None:
 
 
 def test_idle_blobs_go_and_a_proposal_named_blob_survives(root: Path) -> None:
-    idle = tier_blob(root, b"idle")
-    named = tier_blob(root, b"proposed")
+    idle = tier_blob(root / ".cache", b"idle")
+    named = tier_blob(root / ".cache", b"proposed")
     control = root / "stale-cccccccc/.pypsa-app/runs/r1"
     control.mkdir(parents=True)
     (control / "proposal.json").write_text(
@@ -175,7 +175,7 @@ def test_idle_blobs_go_and_a_proposal_named_blob_survives(root: Path) -> None:
 
 
 def test_a_delivered_proposal_no_longer_protects(root: Path) -> None:
-    named = tier_blob(root, b"proposed")
+    named = tier_blob(root / ".cache", b"proposed")
     control = root / "stale-cccccccc/.pypsa-app/runs/r1"
     control.mkdir(parents=True)
     (control / "proposal.json").write_text(
@@ -191,9 +191,9 @@ def test_a_delivered_proposal_no_longer_protects(root: Path) -> None:
 def test_a_blob_linked_from_a_live_mirror_survives(root: Path) -> None:
     mirror = root / OTHER_PROJECT
     mirror.mkdir()
-    linked = tier_blob(root, b"linked")
+    linked = tier_blob(root / ".cache", b"linked")
     (mirror / "a.nc").symlink_to(linked)
-    other = tier_blob(root, b"other")
+    other = tier_blob(root / ".cache", b"other")
 
     _run(root, mirrors=[str(mirror)])
 
@@ -204,7 +204,7 @@ def test_a_blob_linked_from_a_live_mirror_survives(root: Path) -> None:
 def test_a_blob_behind_an_engine_pointer_of_a_live_mirror_survives(root: Path) -> None:
     mirror = root / OTHER_PROJECT
     mirror.mkdir()
-    blob = tier_blob(root, b"cached")
+    blob = tier_blob(root / ".cache", b"cached")
     engine = root / ".cache/output-cache/key.nc"
     engine.parent.mkdir(parents=True)
     os.link(blob, engine)
@@ -220,7 +220,7 @@ def test_a_blob_behind_an_engine_pointer_of_a_live_mirror_survives(root: Path) -
 
 
 def test_a_deleted_blob_takes_its_pointer_and_engine_file(root: Path) -> None:
-    blob = tier_blob(root, b"cached")
+    blob = tier_blob(root / ".cache", b"cached")
     engine = root / ".cache/output-cache/key.nc"
     engine.parent.mkdir(parents=True)
     os.link(blob, engine)
@@ -236,7 +236,7 @@ def test_a_deleted_blob_takes_its_pointer_and_engine_file(root: Path) -> None:
 
 
 def test_a_use_record_keeps_a_blob_past_its_ctime(root: Path) -> None:
-    blob = tier_blob(root, b"used")
+    blob = tier_blob(root / ".cache", b"used")
     record = root / ".cache/uses" / blob.parent.name / blob.name
     record.parent.mkdir(parents=True)
     record.touch()
@@ -248,8 +248,8 @@ def test_a_use_record_keeps_a_blob_past_its_ctime(root: Path) -> None:
 
 
 def test_the_cap_evicts_the_least_recently_used_first(root: Path) -> None:
-    old = tier_blob(root, b"o" * 100)
-    new = tier_blob(root, b"n" * 100)
+    old = tier_blob(root / ".cache", b"o" * 100)
+    new = tier_blob(root / ".cache", b"n" * 100)
     for blob, when in ((old, LATER - 2000), (new, LATER - 1000)):
         record = root / ".cache/uses" / blob.parent.name / blob.name
         record.parent.mkdir(parents=True, exist_ok=True)
@@ -280,16 +280,12 @@ def test_an_unreferenced_idle_env_is_dropped(root: Path) -> None:
     assert report.envs == 1
 
 
-def test_an_env_with_an_unknown_keep_set_or_held_lock_is_kept(root: Path) -> None:
-    unknown = _env(root, LOCK_HASH)
+def test_an_env_with_a_held_lock_is_kept(root: Path) -> None:
     locked = _env(root, "d" * 64)
     (root / "envs" / f"{'d' * 64}.lock").mkdir()
 
-    _run(root, keep_envs=None)
-    assert unknown.is_dir()
-
     _run(root, keep_envs=[])
-    assert not unknown.exists()
+
     assert locked.is_dir()
     assert (root / "envs" / f"{'d' * 64}.lock").is_dir()
 
@@ -342,8 +338,8 @@ async def test_the_transport_sweep_runs_the_script_at_the_clock_it_is_given(
 
 
 def test_a_deleted_blob_drops_its_whole_directory_cache_entry(root: Path) -> None:
-    gone = tier_blob(root, b"first")
-    sibling = tier_blob(root, b"second")
+    gone = tier_blob(root / ".cache", b"first")
+    sibling = tier_blob(root / ".cache", b"second")
     for i, blob in enumerate((gone, sibling)):
         engine = root / f".cache/output-cache/key/f{i}.nc"
         engine.parent.mkdir(parents=True, exist_ok=True)
@@ -365,9 +361,9 @@ def test_a_deleted_blob_drops_its_whole_directory_cache_entry(root: Path) -> Non
 
 
 def test_the_cap_counts_only_what_was_really_deleted(root: Path) -> None:
-    skipped = tier_blob(root, b"s" * 100)
+    skipped = tier_blob(root / ".cache", b"s" * 100)
     (skipped.parent / f"{skipped.name}.partial").touch()
-    lru = tier_blob(root, b"l" * 100)
+    lru = tier_blob(root / ".cache", b"l" * 100)
     now = int(time.time())
     for blob, when in ((skipped, now), (lru, now + 86400)):
         record = root / ".cache/uses" / blob.parent.name / blob.name
@@ -387,7 +383,7 @@ def test_the_cap_counts_only_what_was_really_deleted(root: Path) -> None:
 def test_a_live_run_missing_from_the_plan_keeps_its_input_blob(root: Path) -> None:
     mirror = root / PROJECT
     (mirror / ".pypsa-app/runs/r1").mkdir(parents=True)
-    linked = tier_blob(root, b"input")
+    linked = tier_blob(root / ".cache", b"input")
     (mirror / "in.nc").symlink_to(linked)
 
     _run(root)
@@ -404,7 +400,7 @@ def test_an_undelivered_proposal_mirror_missing_from_the_plan_keeps_its_links(
     control.mkdir(parents=True)
     (control / "exitcode").write_text("0")
     (control / "proposal.json").write_text("{}")
-    linked = tier_blob(root, b"input")
+    linked = tier_blob(root / ".cache", b"input")
     (mirror / "in.nc").symlink_to(linked)
 
     _run(root)
@@ -415,7 +411,7 @@ def test_an_undelivered_proposal_mirror_missing_from_the_plan_keeps_its_links(
 def test_an_unreadable_mirror_skips_the_blob_pass(root: Path, tmp_path: Path) -> None:
     mirror = root / OTHER_PROJECT
     mirror.mkdir()
-    linked = tier_blob(root, b"linked")
+    linked = tier_blob(root / ".cache", b"linked")
     (mirror / "a.nc").symlink_to(linked)
     # `find` exits non-zero as it does on a directory it cannot read (root reads all).
     shims = _shim(
@@ -437,9 +433,9 @@ def test_a_directory_vanishing_from_a_busy_mirror_keeps_the_blob_pass(
 ) -> None:
     mirror = root / OTHER_PROJECT
     mirror.mkdir()
-    linked = tier_blob(root, b"linked")
+    linked = tier_blob(root / ".cache", b"linked")
     (mirror / "a.nc").symlink_to(linked)
-    idle = tier_blob(root, b"idle")
+    idle = tier_blob(root / ".cache", b"idle")
     # Without -ignore_readdir_race, `find` exits non-zero on a directory removed
     # under it, as a running job does.
     shims = _shim(
@@ -457,7 +453,7 @@ def test_a_directory_vanishing_from_a_busy_mirror_keeps_the_blob_pass(
 
 
 def test_a_blob_used_within_the_touch_interval_survives_the_cap(root: Path) -> None:
-    blob = tier_blob(root, b"used")
+    blob = tier_blob(root / ".cache", b"used")
     record = root / ".cache/uses" / blob.parent.name / blob.name
     record.parent.mkdir(parents=True)
     record.touch()
@@ -473,7 +469,7 @@ def test_a_blob_used_within_the_touch_interval_survives_the_cap(root: Path) -> N
 def test_a_blob_unused_for_over_the_touch_interval_goes_under_the_cap(
     root: Path,
 ) -> None:
-    blob = tier_blob(root, b"used")
+    blob = tier_blob(root / ".cache", b"used")
     record = root / ".cache/uses" / blob.parent.name / blob.name
     record.parent.mkdir(parents=True)
     record.touch()
@@ -517,8 +513,8 @@ def test_blob_of_a_proposal_written_mid_sweep_survives(
 def test_a_deleted_blob_takes_its_cache_key_before_the_next_deletion(
     root: Path, tmp_path: Path
 ) -> None:
-    first = tier_blob(root, b"a" * 5)
-    second = tier_blob(root, b"b" * 6)
+    first = tier_blob(root / ".cache", b"a" * 5)
+    second = tier_blob(root / ".cache", b"b" * 6)
     for i, blob in enumerate((first, second)):
         engine = root / f".cache/output-cache/k{i}.nc"
         engine.parent.mkdir(parents=True, exist_ok=True)

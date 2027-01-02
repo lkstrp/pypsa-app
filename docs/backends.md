@@ -352,8 +352,8 @@ idle objects go first, then the least recently used down to `cache_cap_mib`.
   an exit code, or an undelivered proposal is never removed.
 - **Environments** `<remote_root>/envs/<hash>`, removed when no project's current lock hash names
   them and their `ready` file is idle for `idle_days`. The script takes the install lock first,
-  so an install in progress is never cut. When a project's lock cannot be read, no environment
-  is removed.
+  so an install in progress is never cut. When a project's lock cannot be read, only the idle time
+  protects its environment.
 
 A later run that needs an evicted blob gets it from the bucket, or runs its rule again. A
 retrieved input held only on the cluster is gone once its blob is evicted or its mirror is
@@ -375,7 +375,7 @@ relative POSIX paths without `..`. Hashes are lowercase hex sha256.
 | Route | Answer |
 | --- | --- |
 | `GET /store/pointers/{name}` | `200 {"files": [{"path", "hash", "size"}], "created_at"}`, or `404`. A file is one entry with path `""`, a tree one entry per file. |
-| `PUT /store/pointers/{name}` | Bearer. Body `{"files": [...]}`. `200 {"written": bool}`; `401` on a missing, unknown or expired token; `422` when a hash is absent from the bucket or its size differs; `409` when the name exists with other files (first writer wins, an identical rewrite gives `written=false`). |
+| `PUT /store/pointers/{name}` | Bearer. Body `{"files": [...]}`. `200 {"written": bool}`; `401` on a missing, unknown or expired token; `422` when a hash is absent from the bucket, its size differs or a chunked blob lost a part, and when the distinct blobs exceed `PYPSA_APP_STORE_CACHE_CAP_BYTES`; `409` when the name is bound to other files (first writer wins, an identical rewrite gives `written=false`). An evicted name stays bound although its `GET` answers `404`: the same files bring it back with `written=true`, other files get the `409`. |
 | `GET /store/objects/{hash}` | `307` with `Location` a presigned GET when a public pointer names the hash and the bucket holds it, else `404`. |
 | `POST /store/uploads` | Bearer or session. Body `{"hash", "size"}`. `{"state": "present"}` when the bucket holds the blob, `{"state": "single", "url"}` for a blob up to `PYPSA_APP_STORE_PART_SIZE`, or `{"state": "chunked", "part_size"}` above it. |
 | `POST /store/uploads/parts` | Bearer or session. Body `{"hash", "size", "parts": ["<sha256>", ...]}`. `{"urls": [url | null]}`, one presigned PUT per part, `null` where the part is already in the bucket. |

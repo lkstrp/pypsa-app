@@ -18,6 +18,10 @@ if TYPE_CHECKING:
     from pypsa_app.backend.models import Project
 
 
+# The longest horizon that sorts as a number.
+_MAX_DIGITS = 18
+
+
 class _Candidate:
     def __init__(self, path: str, source: str | None) -> None:
         self.path = path
@@ -28,11 +32,10 @@ class _Candidate:
 
 
 def _candidates(project: Project, run: Run) -> list[_Candidate]:
-    run_id = str(run.id)
     return [
         _Candidate(rec.path, rec.stamp.source_path)
         for rec in scan_networks(project).records
-        if rec.stamp is not None and rec.stamp.run_id == run_id
+        if rec.stamp is not None and rec.stamp.run_id == run.id
     ]
 
 
@@ -56,7 +59,8 @@ def _matched(run: Run, candidates: list[_Candidate]) -> list[_Candidate]:
 def _horizon_key(horizon: str | None) -> tuple[int, int, str]:
     if horizon is None:
         return (0, 0, "")
-    if horizon.isdigit():
+    # `isdigit` alone takes "²", and `int` refuses very long text.
+    if horizon.isascii() and horizon.isdigit() and len(horizon) <= _MAX_DIGITS:
         return (1, int(horizon), "")
     return (2, 0, horizon)
 

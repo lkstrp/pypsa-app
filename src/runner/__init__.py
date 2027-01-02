@@ -4,8 +4,8 @@ The public door of the run path: job types, events, errors, the `JobSurface`
 protocol, the app-directory helpers and the site sweep. The modules behind it
 are private (leading underscore). The independent toolkits (`runner.calls`,
 `runner.contentstore`, `runner.plugin.pypsa_app_snapshot`, `runner.sitetier`,
-`runner.snakemake_args`, `runner.pixi`, `runner.exechost.client`) are their own
-doors.
+`runner.snakemake_args`, `runner.pixi`, `runner.cappedread`,
+`runner.exechost.client`) are their own doors.
 
 This package runs on every `runner.*` import, so the top level loads only the
 light type modules. Events, local exec, the slurm types and the site sweep load on
@@ -89,13 +89,12 @@ if TYPE_CHECKING:
         was_sent,
     )
     from runner._sitesweep import (
-        control_dirs,
-        live_digests,
+        live_job_ids,
+        lock_hashes,
         mark_hub_owned,
-        pending_proposal_digests,
+        protected_digests,
         prune_envs,
         sweep,
-        undelivered,
     )
     from runner._transfer import (
         BucketTransfer,
@@ -110,6 +109,7 @@ if TYPE_CHECKING:
         ProfileResources,
         SlurmSshTransport,
     )
+    from runner._views import sweep_views
 
 _LAZY: dict[str, str] = {
     **dict.fromkeys(
@@ -166,16 +166,16 @@ _LAZY: dict[str, str] = {
     ),
     **dict.fromkeys(
         (
-            "control_dirs",
-            "live_digests",
+            "live_job_ids",
+            "lock_hashes",
             "mark_hub_owned",
-            "pending_proposal_digests",
+            "protected_digests",
             "prune_envs",
             "sweep",
-            "undelivered",
         ),
         "runner._sitesweep",
     ),
+    "sweep_views": "runner._views",
 }
 
 
@@ -255,21 +255,21 @@ __all__ = [
     "build_job_surface",
     "checkpoint",
     "contained_path",
-    "control_dirs",
     "exception_line",
     "hardened_env",
     "is_store_host",
-    "live_digests",
+    "live_job_ids",
+    "lock_hashes",
     "mark_hub_owned",
     "open_slurm_site",
     "parse_events",
-    "pending_proposal_digests",
+    "protected_digests",
     "prune_envs",
     "remove_cleared",
     "retire",
     "subprocess_env",
     "sweep",
-    "undelivered",
+    "sweep_views",
     "validate_job_id",
     "vm_headroom_mib",
     "was_sent",

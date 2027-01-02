@@ -28,7 +28,7 @@ from pypsa_app.backend.schemas.agent import (
 from pypsa_app.backend.schemas.boards import RowChange
 from pypsa_app.backend.services.access.policy import Access, require
 from pypsa_app.backend.services.runs.live import run_label
-from pypsa_app.backend.workdir.git import printable_path
+from pypsa_app.backend.utils.text import utf8_text
 
 if TYPE_CHECKING:
     from pypsa_app.backend.schemas.documents import DocumentKind
@@ -175,7 +175,7 @@ class TurnChanges:
         """
         files = [
             ChangedFileEntry(
-                path=printable_path(f.path),
+                path=utf8_text(f.path),
                 status=f.status,
                 additions=f.additions,
                 deletions=f.deletions,

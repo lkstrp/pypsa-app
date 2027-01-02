@@ -35,9 +35,11 @@ _CONSOLE_LINES = TypeAdapter(list[ConsoleLine])
 
 _BLOCK_OPEN = re.compile(r"^(?:(?:local)?rule \S+|checkpoint \S+|Error in rule \S+):$")
 _ERROR_OPEN = re.compile(r"^Error in rule \S+:$")
-_JOB_LINE = re.compile(r"^Job (\d+):")
-_FINISHED_LINE = re.compile(r"^Finished jobid: (\d+)")
-_JOBID_LINE = re.compile(r"^\s+jobid: (\d+)")
+# A longer number is no job id and stays untagged rather than cut short.
+_JOB_ID = r"(\d{1,18})(?!\d)"
+_JOB_LINE = re.compile(rf"^Job {_JOB_ID}:")
+_FINISHED_LINE = re.compile(rf"^Finished jobid: {_JOB_ID}")
+_JOBID_LINE = re.compile(rf"^\s+jobid: {_JOB_ID}")
 
 
 class LineTagger:

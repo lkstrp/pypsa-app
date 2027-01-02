@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -18,6 +20,7 @@ from pypsa_app.backend.models import (
     User,
     VerdictKind,
 )
+from pypsa_app.backend.schemas.network import ProjectNetworkListResponse
 from pypsa_app.backend.services.networks import scan as scan_module
 from pypsa_app.backend.services.networks.scan import (
     enqueue_reconcile,
@@ -36,9 +39,11 @@ from pypsa_app.backend.workdir.uploads import (
 )
 from runner.plugin.pypsa_app_snapshot._walk import save_state
 from runner.sitetier import tier_root
+from tests.support.file_names import skip_if_name_refused
 from tests.support.git import mark_checkout
 from tests.support.networks import (
     add_network,
+    add_two_good,
     age_partial,
     age_verdict,
     cutout_stub_nc,
@@ -455,3 +460,84 @@ def test_a_source_linked_into_the_store_is_scanned_with_its_digest(
         "linked.nc": digest,
         "plain.nc": None,
     }
+
+
+NOT_UTF8 = os.fsdecode(b"bad\xff")
+
+
+def test_a_bad_name_lists_failed_once_and_is_never_due(env) -> None:
+    db, project, root = env
+    add_two_good(project)
+    for name in (b"bad\xff.nc", b"bad\xfe.nc"):
+        with skip_if_name_refused():
+            (root / os.fsdecode(name)).write_bytes(b"CDF")
+    shutil.copytree(root / "two.record", root / f"{NOT_UTF8}.record")
+    (root / NOT_UTF8).mkdir()
+    (root / NOT_UTF8 / "inner.nc").write_bytes(b"CDF")
+
+    listing = scan(db, project, live=False)
+
+    assert {(e.path, e.state, e.error) for e in listing.entries} == {
+        ("one.record", "ready", None),
+        ("two.record", "ready", None),
+        *(
+            (path, "failed", "the file name is not valid UTF-8")
+            for path in ("bad\ufffd.nc", "bad\ufffd.record", "bad\ufffd/inner.nc")
+        ),
+    }
+    assert len(listing.entries) == 5
+    assert listing.sources == set()
+    assert not listing.due
+    ProjectNetworkListResponse(data=listing.entries).model_dump_json()
+
+
+@pytest.mark.parametrize(
+    ("folder", "limit"),
+    [
+        pytest.param("/".join(["d" * 200] * 6), "1024 characters", id="characters"),
+        pytest.param("/".join(["\u7db2" * 80] * 11), "2600 bytes", id="bytes"),
+    ],
+)
+def test_a_path_too_long_for_a_verdict_lists_failed_and_opens_no_job(
+    env, folder: str, limit: str
+) -> None:
+    db, project, root = env
+    add_two_good(project)
+    with skip_if_name_refused():
+        (root / folder).mkdir(parents=True)
+        (root / folder / "long.nc").write_bytes(b"CDF")
+
+    for _ in range(2):
+        entries = {e.path: e for e in list_networks(db, project).data}
+
+        assert entries["one.record"].state == entries["two.record"].state == "ready"
+        long = entries[f"{folder}/long.nc"]
+        assert long.state == "failed"
+        assert long.error == f"the path is longer than {limit}"
+        assert open_reconcile_jobs(db, project) == []
+
+
+def test_a_tree_deeper_than_the_stack_is_scanned(env) -> None:
+    _, project, root = env
+    deep = "/".join(["a"] * 1200)
+    folder = root
+    with skip_if_name_refused():
+        for part in deep.split("/"):
+            folder /= part
+            folder.mkdir()
+        (folder / "deep.nc").write_bytes(b"CDF")
+
+    assert [s.path for s in scan_networks(project).sources] == [f"{deep}/deep.nc"]
+
+
+def test_an_upload_with_a_bad_name_is_dropped_as_stale(env) -> None:
+    db, project, _ = env
+    good = staged(project, "good.nc")
+    with skip_if_name_refused():
+        bad = staged(project, f"{NOT_UTF8}.nc")
+
+    listing = scan(db, project, live=False)
+
+    assert [e.path for e in listing.entries] == ["networks/good.nc"]
+    assert [u.upload_id for u in listing.uploads] == [good]
+    assert listing.stale == [bad]

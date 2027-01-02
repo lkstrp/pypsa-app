@@ -54,8 +54,9 @@ from pypsa_app.backend.services.runs.run_folder_record import (
     guest_image,
     render_record,
 )
+from pypsa_app.backend.utils.text import utf8_text
 from pypsa_app.backend.workdir import history
-from pypsa_app.backend.workdir.git import ProjectFileError, printable_path
+from pypsa_app.backend.workdir.git import ProjectFileError
 from pypsa_app.backend.workdir.paths import (
     folder_present,
     has_workflow,
@@ -267,7 +268,7 @@ def _collect_inputs(project: Project, config_text: str | None) -> list[InputFile
         root = project_dir(project)
         denied = isinstance(exc, PermissionError) and exc.filename is not None
         if denied and Path(exc.filename).is_relative_to(root):
-            path = printable_path(str(Path(exc.filename).relative_to(root)))
+            path = utf8_text(str(Path(exc.filename).relative_to(root)))
             msg = (
                 f"The app has no permission to read {path!r}. "
                 "Make it readable or move it out of the project."

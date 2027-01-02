@@ -31,6 +31,7 @@ from pypsa_app.backend.bucket.client import (
     Bucket,
     BucketUnavailableError,
     ChunkList,
+    Part,
 )
 from pypsa_app.backend.database import (
     STORE_JOIN_NAMESPACE,
@@ -46,6 +47,7 @@ from pypsa_app.backend.models import (
     Run,
     RunDelivery,
     RunStatus,
+    StoreGcCandidate,
     StorePendingUpload,
     StorePointer,
     StoreTier,
@@ -55,6 +57,7 @@ from pypsa_app.backend.schemas.store import MAX_SNAPSHOT_FILES, MAX_UPLOAD_PARTS
 from pypsa_app.backend.services.projects.publish import HubStore
 from pypsa_app.backend.services.runs.tokens import mint_run_token
 from pypsa_app.backend.services.store import pending as pending_service
+from pypsa_app.backend.services.store.gc import apply_cache_cap
 from pypsa_app.backend.services.store.pending import (
     expire_pending,
     live_pending_digests,
@@ -456,6 +459,93 @@ def test_chunked_blob_with_a_missing_part_is_404(
 
 
 @pytest.mark.usefixtures("small_parts")
+@pytest.mark.parametrize("damage", ["part_lost", "list_names_lost_parts"])
+def test_a_chunked_blob_missing_a_part_is_refused_until_uploaded_again(
+    client: TestClient, auth: dict[str, str], bkt: Bucket, damage: str
+) -> None:
+    data = bytes(range(25))
+    digest, hashes = _put_parts(client, auth, data)
+    _complete(client, auth, digest, len(data), hashes)
+    _publish(client, auth, digest, len(data))
+    if damage == "part_lost":
+        bkt.delete_keys([f"objects/{hashes[1]}"])
+    else:
+        lost = (Part("0" * 64, PART), Part("1" * 64, PART), Part("2" * 64, 5))
+        bkt.write_chunk_list(digest, ChunkList(len(data), PART, lost))
+
+    again = client.post(
+        "/store/uploads", json={"hash": digest, "size": len(data)}, headers=auth
+    )
+    named = client.put(
+        "/store/pointers/other.nc",
+        json={"files": [_file(digest, len(data))]},
+        headers=auth,
+    )
+    _put_parts(client, auth, data)
+    repaired = _complete(client, auth, digest, len(data), hashes)
+
+    assert again.json() == {"state": "chunked", "part_size": PART}
+    assert named.status_code == 422
+    assert repaired.json() == {"state": "present"}
+    assert client.get(f"/store/objects/{digest}").content == data
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_completion_losing_a_part_before_the_claim_is_422_and_writes_no_list(
+    client: TestClient,
+    auth: dict[str, str],
+    bkt: Bucket,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = bytes(range(25))
+    digest, hashes = _put_parts(client, auth, data)
+    real = bkt.iter_blob
+
+    def read_then_lose(h: str) -> Iterator[bytes]:
+        yield from real(h)
+        if h == hashes[-1]:
+            bkt.delete_keys([f"objects/{hashes[0]}"])
+
+    monkeypatch.setattr(bkt, "iter_blob", read_then_lose)
+
+    done = _complete(client, auth, digest, len(data), hashes)
+
+    assert done.status_code == 422
+    assert "a part left the bucket" in done.json()["detail"]
+    assert bkt.chunk_list(digest) is None
+
+
+@pytest.mark.usefixtures("small_parts")
+def test_completion_holds_the_join_lock_until_the_chunk_list_is_written(
+    client: TestClient,
+    auth: dict[str, str],
+    bkt: Bucket,
+    db: Session,
+    run: Run,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _needs_postgres(db)
+    data = bytes(range(25))
+    digest, hashes = _put_parts(client, auth, data)
+    # A due candidate makes the claim write, so a commit there would show.
+    db.add(StoreGcCandidate(digest=hashes[0], first_unreachable_at=utcnow()))
+    db.commit()
+    real = bkt.write_chunk_list
+    free: list[bool] = []
+
+    def write(d: str, chunks: ChunkList) -> None:
+        with new_session() as other:
+            lock = OwnerLock(STORE_JOIN_NAMESPACE, run.project_id)
+            free.append(try_advisory_xact_lock(other, lock))
+        real(d, chunks)
+
+    monkeypatch.setattr(bkt, "write_chunk_list", write)
+
+    assert _complete(client, auth, digest, len(data), hashes).status_code == 200
+    assert free == [False]
+
+
+@pytest.mark.usefixtures("small_parts")
 def test_completion_from_another_project_keeps_a_published_chunk(
     client: TestClient, auth: dict[str, str], bkt: Bucket, db: Session
 ) -> None:
@@ -515,14 +605,17 @@ def _publish(client: TestClient, auth: dict[str, str], digest: str, size: int) -
 
 
 @contextmanager
-def _stale_name_check() -> Iterator[None]:
-    """Make the next pointer read come back empty, as in a concurrent race."""
-    fired: list[bool] = []
+def _stale_name_check(*tables: str) -> Iterator[None]:
+    """Make the next read of each table come back empty, as in a concurrent race."""
+    pending = set(tables or ("store_names", "store_pointers"))
 
     def empty(state: ORMExecuteState) -> object:
-        if fired or not state.is_select or "store_pointers" not in str(state.statement):
+        if not state.is_select:
             return None
-        fired.append(True)
+        table = next((t for t in pending if t in str(state.statement)), None)
+        if table is None:
+            return None
+        pending.remove(table)
         return state.invoke_statement(statement=state.statement.where(false()))
 
     event.listen(Session, "do_orm_execute", empty)
@@ -719,20 +812,95 @@ def test_a_pointer_name_taken_by_another_write_is_409(
     assert client.get(url).json()["files"] == bodies[first]["files"]
 
 
+@pytest.mark.parametrize(
+    "stale",
+    [("store_pointers",), ("store_names", "store_pointers")],
+    ids=["rows-unseen", "name-unseen"],
+)
 def test_racing_identical_rewrite_is_not_written(
     client: TestClient,
     bkt: Bucket,
     auth: dict[str, str],
+    stale: tuple[str, ...],
 ) -> None:
     digest, size = _put_blob(bkt, b"d")
     body = {"files": [_file(digest, size, "a")]}
     client.put("/store/pointers/x", json=body, headers=auth)
 
-    with _stale_name_check():
+    with _stale_name_check(*stale):
         r = client.put("/store/pointers/x", json=body, headers=auth)
 
     assert r.status_code == 200
     assert r.json() == {"written": False}
+
+
+def _evict(db: Session) -> None:
+    settings_override(mode="server", store={"cache_cap_bytes": 0})
+    assert apply_cache_cap(db).pointers == 1
+    settings_override(mode="server", store={"cache_cap_bytes": None})
+
+
+def test_an_evicted_name_takes_only_the_files_it_held(
+    client: TestClient, bkt: Bucket, auth: dict[str, str], db: Session
+) -> None:
+    a, sa = _put_blob(bkt, b"a")
+    b, sb = _put_blob(bkt, b"bb")
+    url = "/store/pointers/x"
+    held = {"files": [_file(a, sa, "p"), _file(b, sb, "q")]}
+    client.put(url, json=held, headers=auth)
+    _evict(db)
+    assert client.get(url).status_code == 404
+
+    other_blob = client.put(url, json={"files": [_file(b, sb)]}, headers=auth)
+    other_paths = client.put(
+        url, json={"files": [_file(a, sa, "q"), _file(b, sb, "p")]}, headers=auth
+    )
+    same = client.put(url, json={"files": held["files"][::-1]}, headers=auth)
+
+    assert (other_blob.status_code, other_paths.status_code) == (409, 409)
+    assert same.json() == {"written": True}
+    assert len(client.get(url).json()["files"]) == 2
+    assert bkt.get_bytes("index/pointers/public/x.json") is not None
+
+
+def test_two_writers_restoring_an_evicted_name_write_it_once(
+    client: TestClient, bkt: Bucket, auth: dict[str, str], db: Session
+) -> None:
+    digest, size = _put_blob(bkt, b"d")
+    body = {"files": [_file(digest, size)]}
+    client.put("/store/pointers/x", json=body, headers=auth)
+    _evict(db)
+    client.put("/store/pointers/x", json=body, headers=auth)
+
+    with _stale_name_check("store_pointers"):
+        r = client.put("/store/pointers/x", json=body, headers=auth)
+
+    assert r.json() == {"written": False}
+    assert len(db.scalars(select(StorePointer)).all()) == 1
+
+
+def test_a_pointer_over_the_cache_cap_is_422(
+    client: TestClient, bkt: Bucket, auth: dict[str, str]
+) -> None:
+    a, sa = _put_blob(bkt, b"aaaa")
+    b, sb = _put_blob(bkt, b"b")
+    settings_override(mode="server", store={"cache_cap_bytes": sa})
+
+    over = client.put(
+        "/store/pointers/over",
+        json={"files": [_file(a, sa, "p"), _file(b, sb, "q")]},
+        headers=auth,
+    )
+    twice = client.put(
+        "/store/pointers/twice",
+        json={"files": [_file(a, sa, "p"), _file(a, sa, "q")]},
+        headers=auth,
+    )
+
+    assert over.status_code == 422
+    assert "cache cap" in over.json()["detail"]
+    assert client.get("/store/pointers/over").status_code == 404
+    assert twice.status_code == 200
 
 
 def test_a_run_presign_records_the_digest_for_the_run(

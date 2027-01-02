@@ -280,6 +280,22 @@ def test_apply_one_writes_a_new_file(workdir: Path, staged: Path) -> None:
     assert [p.name for p in landed.parent.iterdir()] == ["a.txt"]
 
 
+def test_a_path_the_store_cannot_hold_still_travels(
+    workdir: Path, staged: Path
+) -> None:
+    # Over the store's limits on a path and on a link target.
+    folder = "/".join(["d" * 200] * 6)
+    write(workdir, f"{folder}/a.txt", "a")
+    (workdir / "l").symlink_to(f"{folder}/a.txt")
+
+    items, skipped, _ = scan(workdir, None, NO_RULES)
+
+    assert set(items) == {f"{folder}/a.txt", "l"}
+    assert skipped == set()
+    run = file_item(f"{folder}/b.txt", "run")
+    assert apply_one(workdir, staged, run, None) == "applied"
+
+
 def test_apply_one_replaces_an_untouched_file(workdir: Path, staged: Path) -> None:
     write(workdir, "a.txt", "old")
     run, base = file_item("a.txt", "run"), file_item("a.txt", "old")

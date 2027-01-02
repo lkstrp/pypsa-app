@@ -376,7 +376,7 @@ def directive_networks(attrs: Mapping[str, str]) -> list[str]:
     """
     try:
         value = json.loads(attrs.get("networks", ""))
-    except ValueError:
+    except (ValueError, RecursionError):
         return []
     if not isinstance(value, list) or not all(isinstance(p, str) for p in value):
         return []
@@ -389,7 +389,7 @@ _DEFINITION_ADAPTER: TypeAdapter[ChartDefinition] = TypeAdapter(ChartDefinition)
 def _json_attr(attrs: Mapping[str, str], name: str) -> Any:
     try:
         return json.loads(attrs[name])
-    except ValueError as e:
+    except (ValueError, RecursionError) as e:
         msg = f"chart attribute {name} is not valid JSON: {e}"
         raise UnprocessableError(msg) from e
 

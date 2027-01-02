@@ -1,9 +1,10 @@
 """Rebuild cache pointers and snapshot versions from the bucket's index objects.
 
-Recovers a wiped database. Idempotent: an index object whose row exists is left
-alone. A snapshot index is written before its database commit, so an index
-object without a row is adopted as a version and counted, never an error.
-Retention deletes the index object with the row, so dropped versions stay dropped.
+Recovers a wiped database. Idempotent: an index object whose rows exist is left
+alone. An evicted name takes back only the files it is bound to. A snapshot index is
+written before its database commit, so an index object without a row is adopted as a
+version and counted, never an error. Retention deletes the index object with the row,
+so dropped versions stay dropped.
 An index whose blobs are missing from the bucket, a chunked blob's parts included,
 is reported as incomplete and not restored. The pass holds the collector's lock
 and refuses to start while it is taken.
@@ -33,6 +34,12 @@ from pypsa_app.backend.models import (
     StoreTier,
 )
 from pypsa_app.backend.services.store import index, snapshots
+from pypsa_app.backend.services.store.pending import whole_blob_size
+from pypsa_app.backend.services.store.pointers import (
+    files_digest,
+    has_pointer_rows,
+    kept_digest,
+)
 from runner import checkpoint
 
 _POINTERS = "index/pointers/"
@@ -59,23 +66,6 @@ def _known_runs(db: Session, run_ids: set[uuid.UUID]) -> set[uuid.UUID]:
     return set(db.scalars(select(Run.id).where(Run.id.in_(run_ids))))
 
 
-def _parts_present(bucket: Bucket, digests: set[str | None]) -> bool:
-    """Whether every chunked blob among these has each part at its recorded size.
-
-    A blob stored as a single object, or not at all, passes: the size check
-    covers it. A chunk list outlives a lost part, and a reader then fails.
-    """
-    for digest in sorted(d for d in digests if d is not None):
-        if bucket.head(digest) is not None:
-            continue
-        chunks = bucket.chunk_list(digest)
-        if chunks is not None and any(
-            bucket.head(p.hash) != p.size for p in set(chunks.parts)
-        ):
-            return False
-    return True
-
-
 def _restore_pointers(db: Session, bucket: Bucket, report: ReindexReport) -> None:
     for obj in bucket.list_objects(_POINTERS):
         tier, _, rest = obj.key.removeprefix(_POINTERS).partition("/")
@@ -90,12 +80,14 @@ def _restore_pointers(db: Session, bucket: Bucket, report: ReindexReport) -> Non
         except ValueError:
             report.unparseable.append(obj.key)
             continue
-        name = StoreName.name == doc.key
-        if db.scalar(select(StoreName).where(StoreName.tier == doc.tier, name)):
+        if has_pointer_rows(db, doc.key):
             continue
-        if any(
-            bucket.head_blob(f.hash) != f.size for f in doc.files
-        ) or not _parts_present(bucket, {f.hash for f in doc.files}):
+        kept = kept_digest(db, doc.key)
+        digest = files_digest(doc.files)
+        if kept not in (None, digest) or any(
+            whole_blob_size(bucket, digest) != size
+            for digest, size in {(f.hash, f.size) for f in doc.files}
+        ):
             report.incomplete.append(obj.key)
             continue
         checkpoint("store.reindex.pointer_checked")
@@ -103,7 +95,14 @@ def _restore_pointers(db: Session, bucket: Bucket, report: ReindexReport) -> Non
         try:
             # A publisher may commit the same name meanwhile, its row stands.
             with db.begin_nested():
-                db.add(StoreName(tier=StoreTier(doc.tier), name=doc.key))
+                if kept is None:
+                    db.add(
+                        StoreName(
+                            tier=StoreTier(doc.tier),
+                            name=doc.key,
+                            files_digest=digest,
+                        )
+                    )
                 db.add_all(
                     StorePointer(
                         tier=StoreTier(doc.tier),
@@ -197,11 +196,7 @@ def _restore_one(
         return
     try:
         snapshots._check_blobs(db, bucket, doc.files, doc.bundle_hash)  # noqa: SLF001
-        digests = {doc.bundle_hash, *(f.hash for f in doc.files)}
-        complete = _parts_present(bucket, digests)
     except UnprocessableError:
-        complete = False
-    if not complete:
         db.rollback()
         report.incomplete.append(key)
         return

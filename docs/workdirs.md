@@ -304,7 +304,8 @@ whose rows exist with their original IDs, so restore the project rows first; oth
 pointers return. Restore
 [the template rows their git bundles build on](backends.md#the-bucket-layout) with them. An index object without a row is adopted (the index is written before the
 commit). Objects of unknown projects and unreadable ones are reported, and so is an index whose
-blobs are missing from the bucket (incomplete). Reindex refuses with an error while the collector
+blobs are missing from the bucket, or whose files differ from the ones an evicted name is bound to
+(incomplete). Reindex refuses with an error while the collector
 holds the `STORE_GC` lock. A version retention dropped is not adopted, since retention deletes its index
 object. Re-running it changes nothing.
 
@@ -317,16 +318,33 @@ that order as one phase under the `STORE_GC` lock.
 **Hub site sweep** (`PYPSA_APP_STORE_SWEEP_INTERVAL_SECONDS`). Deletes tier objects idle for
 `PYPSA_APP_STORE_SITE_IDLE_DAYS`, then the least recently used until the tier fits `PYPSA_APP_STORE_SITE_CAP_BYTES`.
 Last use is the later of the object's ctime and its record under `<tier>/uses/`, since object
-mtimes are stamped for Snakemake. Objects linked from a workdir with a live run or agent turn,
-and blobs named by an undelivered `proposal.json`, are kept. The sweep demotes and never drops a
+mtimes are stamped for Snakemake. A record dated ahead of the clock is ignored, since runs can write
+the tier. Every other file or symlink in the tier (scratch in `tmp/` and `storage/`, the output
+cache's `index/` entries, unknown names) is deleted once its ctime is idle that long and counts
+towards the cap. A cached directory in `index/` goes whole, by its newest file. Over the cap, those older than one day go before any object. The per-job storage of
+a live job and a `.partial` marker of a running fetch stay. Objects linked from a workdir with a live
+run or agent turn, and blobs named by the undelivered `proposal.json` of a live run (unfinished, or its delivery
+pending), are kept, as is that run's per-job storage. A proposal of a settled run protects nothing.
+The sweep demotes and never drops a
 workdir: the links dangle, which is a valid snapshot row, and the app fetches the file from the bucket
 when it reads it; a direct open on disk sees a dangling link until then. Without a bucket (local mode) no object is deleted. Pixi environments are removed
 when no project's `pixi.lock` hash names them and they are idle. `pixi.toml` and `pixi.lock`
 are git-tracked, so the sweep reads them from the hub's workdirs, never from snapshot rows.
+Each pass also sweeps the view directories under the store, with or without a bucket: a deleted
+project's view goes. The tier, views, envs and backends are separate steps, so one that fails does
+not stop the next. A file that cannot be read costs only its own project, as on an execution host
+below. The pass is stamped before it runs, so one that fails or is killed still waits out the
+interval.
 Slurm login nodes run the same rules on their own disks; see
 [backends.md](backends.md#eviction-on-the-cluster). An execution host also deletes an idle
 workdir with no live run or undelivered proposal after `EXEC_HOST_IDLE_DAYS`, unless its root
-carries the hub marker.
+carries the hub marker. It then trims its tier, sweeps its view directories (neither in a store
+the hub marked) and prunes envs, each as a step of its own, so one that fails does not stop the
+next. It has no database, so it honours every undelivered `proposal.json`, and a job counts as live
+for its storage while it has no exit file and its control directory changed within the idle limit. A file that cannot be
+read costs only its own workdir. A broken proposal or an unlistable run directory keeps what that
+workdir links to, and an unreadable lock or manifest leaves its env with only the idle-time
+protection.
 
 **Retention** (`PYPSA_APP_STORE_RETENTION_RUNS`, `PYPSA_APP_STORE_RETENTION_DAYS`). Keeps the last K run versions,
 every turn, upload, write or backfill version for N days, the current version always and a
@@ -338,8 +356,11 @@ inputs of runs a study cites (held until the study or the run is deleted), and d
 the rest from the bucket once a blob has been unreachable for the grace and its object is older
 than the grace. A pending upload row (digest and run) protects its blob while the run is
 unpublished or its token is valid, and goes when a commit names the blob. The cache cap
-(`PYPSA_APP_STORE_CACHE_CAP_BYTES`) drops the least recently used pointers first, and a pointer goes with
-the blob the collector deletes.
+(`PYPSA_APP_STORE_CACHE_CAP_BYTES`) counts each blob once and drops the least recently used pointer
+names until the rest fit; a blob's bytes are freed with the last name holding it, and the collector
+then deletes it. A pointer whose distinct blobs exceed the cap is refused. An evicted name stays bound
+to its files: writing the same files brings the pointer back, other files are refused. A rule whose
+output differs on each run is therefore not cached again under an evicted name, it only recomputes.
 
 **Run log.** Every terminal status enqueues an `archive_log` job, held back a minute so the
 run's last console lines land first. It drains the rest of the backend's console into the

@@ -489,7 +489,7 @@ unmatched_ignore_imports_alerting = "error"
 name = "runner-doors"
 # Doors: runner, runner.bodylimit, runner.calls, runner.contentstore,
 # runner.plugin.pypsa_app_snapshot, runner.sitetier, runner.snakemake_args, runner.pixi,
-# runner.exechost.client.
+# runner.cappedread, runner.exechost.client.
 type = "private_modules"
 packages_with_private_modules = ["runner"]
 unmatched_ignore_imports_alerting = "error"

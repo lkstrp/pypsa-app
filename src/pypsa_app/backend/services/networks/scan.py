@@ -6,12 +6,12 @@ import time
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Literal
-from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
 
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import SourceOrigin, VerdictKind
+from pypsa_app.backend.models.networks import VERDICT_PATH_MAX, VERDICT_PATH_MAX_BYTES
 from pypsa_app.backend.schemas.network import NetworkEntry, ProjectNetworkListResponse
 from pypsa_app.backend.services.networks.verdicts import db_clock, read_verdicts
 from pypsa_app.backend.services.runs.live import live_run
@@ -26,6 +26,7 @@ from pypsa_app.backend.workflows.profile import (
 
 if TYPE_CHECKING:
     from datetime import datetime
+    from uuid import UUID
 
     from sqlalchemy.orm import Session
 
@@ -79,7 +80,7 @@ def ready_entry(record: ScannedRecord) -> NetworkEntry:
         path=record.path,
         state="ready",
         name=display_name(stamp, record.path),
-        run_id=UUID(stamp.run_id) if stamp and stamp.run_id else None,
+        run_id=stamp.run_id if stamp else None,
         source_path=stamp.source_path if stamp else None,
         version=record.version,
         origin=stamp.origin if stamp else "workflow",
@@ -165,6 +166,15 @@ def _upload_verdict(
     return upload_failure(verdicts.get(listing_rel))
 
 
+def _path_too_long(path: str) -> str | None:
+    """Return the limit `path` breaks for a stored verdict, else None."""
+    if len(path) > VERDICT_PATH_MAX:
+        return f"{VERDICT_PATH_MAX} characters"
+    if len(path.encode()) > VERDICT_PATH_MAX_BYTES:
+        return f"{VERDICT_PATH_MAX_BYTES} bytes"
+    return None
+
+
 def _scan_sources(
     found: NetworkScan,
     verdicts: dict[str, NetworkSourceVerdict],
@@ -203,6 +213,12 @@ def _scan_sources(
         if record is not None:
             superseded.add(record.path)
         path = source.record if record is not None else source.path
+        too_long = _path_too_long(source.path)
+        if too_long is not None:
+            # No verdict could be stored for it, so work on it would never end.
+            error = f"the path is longer than {too_long}"
+            pending.append(_pending_entry(source, "failed", path=path, error=error))
+            continue
         if verdict is not None and not verdict.transient:
             pending.append(
                 _pending_entry(source, "failed", path=path, error=verdict.detail)
@@ -289,6 +305,16 @@ def scan(db: Session, project: Project, *, live: bool) -> NetworkListing:
         for r in found.records
         if r.path not in superseded and r.path not in orphans
     ]
+    broken = [
+        NetworkEntry(
+            path=path,
+            state="failed",
+            name=PurePosixPath(path).stem,
+            error="the file name is not valid UTF-8",
+            origin="converted",
+        )
+        for path in found.broken
+    ]
     profile = profile_for_project(project)
     pattern = result_pattern(profile) if profile is not None else None
     entries = sorted(
@@ -296,7 +322,7 @@ def scan(db: Session, project: Project, *, live: bool) -> NetworkListing:
             entry.model_copy(
                 update={"run_folder": run_folder(pattern, entry.source_path)}
             )
-            for entry in (*ready, *pending, *uploads)
+            for entry in (*ready, *pending, *broken, *uploads)
         ),
         key=lambda entry: entry.path,
     )

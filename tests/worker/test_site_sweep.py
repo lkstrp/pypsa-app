@@ -13,6 +13,11 @@ import pytest
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
 
+from pypsa_app.backend.database import (
+    SweepLock,
+    new_session,
+    try_advisory_xact_lock,
+)
 from pypsa_app.backend.models import (
     AgentMessage,
     AgentSession,
@@ -21,6 +26,7 @@ from pypsa_app.backend.models import (
     MessageStatus,
     Meter,
     Project,
+    Run,
     RunDelivery,
     RunStatus,
     SnapshotCause,
@@ -52,6 +58,7 @@ from runner._errors import TransportError
 from runner._models import UsageSample
 from runner._sitesweep import DAY_S, HUB_OWNED_MARKER
 from runner._transports.site_sweep import SweepReport
+from runner._views import VIEWS_DIRNAME, ViewRoot, build_views
 from runner.contentstore import DirectoryStore
 from runner.pixi import ENV_READY_FILE, PixiLayout, lock_hash
 from runner.plugin.pypsa_app_snapshot._uses import touch_use
@@ -94,6 +101,25 @@ def _hub_sweep(**kwargs) -> site_sweep.SiteSweepResult:
 def test_an_idle_days_of_zero_is_refused() -> None:
     with pytest.raises(ValidationError):
         settings_override(store={"site_idle_days": 0})
+
+
+def _project(db: Session, name: str) -> Project:
+    project = Project(name=name)
+    db.add(project)
+    db.commit()
+    project_dir(project).mkdir(parents=True, exist_ok=True)
+    return project
+
+
+def _control(project: Project, run: Run) -> Path:
+    control = project_dir(project) / ".pypsa-app/runs" / str(run.id)
+    control.mkdir(parents=True)
+    return control
+
+
+def _propose(project: Project, run: Run, digest: str) -> None:
+    body = json.dumps({"files": [{"hash": digest}]})
+    _control(project, run).joinpath("proposal.json").write_text(body)
 
 
 def _tier() -> Path:
@@ -156,6 +182,10 @@ def test_only_objects_no_live_work_needs_are_demoted(hub_world) -> None:
 
     add("idle")
     add_live_run(db, add("settled run"), RunStatus.COMPLETED)
+    stale = add("settled proposal")
+    done = add_live_run(db, stale, RunStatus.COMPLETED)
+    (project_dir(stale) / "results/net.nc").unlink()
+    _propose(stale, done, objects["settled proposal"])
     add_live_run(db, add("running run"), RunStatus.RUNNING)
     add_live_run(
         db, add("unpublished run"), RunStatus.COMPLETED, delivery=RunDelivery.PENDING
@@ -179,29 +209,33 @@ def test_only_objects_no_live_work_needs_are_demoted(hub_world) -> None:
     db.commit()
     proposer = add("undelivered proposal")
     (project_dir(proposer) / "results/net.nc").unlink()
-    ctl = project_dir(proposer) / ".pypsa-app/runs/r1"
-    ctl.mkdir(parents=True)
-    (ctl / "proposal.json").write_text(
-        json.dumps({"files": [{"hash": objects["undelivered proposal"]}]})
+    pending = add_live_run(
+        db, proposer, RunStatus.COMPLETED, delivery=RunDelivery.PENDING
     )
+    _propose(proposer, pending, objects["undelivered proposal"])
 
     result = _hub_sweep()
 
     demoted = {name for name, digest in objects.items() if not _object(digest).exists()}
-    assert demoted == {"idle", "settled run"}
-    assert result.objects_deleted == 2
+    assert demoted == {"idle", "settled run", "settled proposal"}
+    assert result.objects_deleted == 3
 
 
-def test_an_unreadable_proposal_skips_the_object_sweep(hub_world) -> None:
-    _db, project = hub_world
-    digest = _linked(project, "a.nc", b"x")
-    ctl = project_dir(project) / ".pypsa-app/runs/r1"
-    ctl.mkdir(parents=True)
-    (ctl / "proposal.json").write_text("{not json")
+def test_an_unreadable_proposal_keeps_only_its_workdirs_links(
+    hub_world, caplog: pytest.LogCaptureFixture
+) -> None:
+    db, project = hub_world
+    linked = _linked(project, "a.nc", b"x")
+    other = _project(db, "other")
+    idle = _linked(other, "a.nc", b"y")
+    run = add_live_run(db, project, RunStatus.COMPLETED, delivery=RunDelivery.PENDING)
+    _control(project, run).joinpath("proposal.json").write_text("{not json")
 
     _hub_sweep()
 
-    assert _object(digest).exists()
+    assert _object(linked).exists()
+    assert not _object(idle).exists()
+    assert str(project_dir(project)) in caplog.text
 
 
 def test_a_run_admitted_after_the_plan_keeps_its_links(
@@ -226,10 +260,48 @@ def test_a_run_admitted_after_the_plan_keeps_its_links(
     assert (project_dir(project) / "results/net.nc").exists()
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a 000 directory")
-def test_an_unreadable_subdirectory_skips_the_object_sweep(hub_world) -> None:
+def test_a_proposal_of_a_run_admitted_after_the_plan_is_kept(
+    hub_world, at_checkpoint
+) -> None:
     db, project = hub_world
-    digest = _linked(project, "resources/input.nc", b"x")
+    digest = _linked(project, "results/net.nc", b"output")
+    (project_dir(project) / "results/net.nc").unlink()
+
+    def admit() -> None:
+        run = add_live_run(db, project, RunStatus.RUNNING)
+        _propose(project, run, digest)
+
+    at_checkpoint("worker.site_sweep.planned", admit)
+
+    _hub_sweep()
+
+    assert _object(digest).exists()
+
+
+def test_a_live_runs_job_storage_is_left_alone(hub_world) -> None:
+    db, project = hub_world
+    live = add_live_run(db, project, RunStatus.RUNNING)
+    done = add_live_run(db, project, RunStatus.COMPLETED)
+    scratch = {}
+    for run in (live, done):
+        scratch[run.id] = _tier() / "storage" / str(run.id) / "partial.nc"
+        scratch[run.id].parent.mkdir(parents=True)
+        scratch[run.id].write_bytes(b"x")
+
+    _hub_sweep()
+
+    assert scratch[live.id].exists()
+    assert not scratch[done.id].exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a 000 directory")
+def test_an_unreadable_subdirectory_of_a_live_workdir_keeps_the_readable_links(
+    hub_world,
+) -> None:
+    db, project = hub_world
+    readable = _linked(project, "results/net.nc", b"readable")
+    hidden_digest = _linked(project, "resources/input.nc", b"hidden")
+    idle = _linked(_project(db, "other"), "a.nc", b"idle")
     add_live_run(db, project, RunStatus.RUNNING)
     hidden = project_dir(project) / "resources"
     hidden.chmod(0)
@@ -238,7 +310,127 @@ def test_an_unreadable_subdirectory_skips_the_object_sweep(hub_world) -> None:
     finally:
         hidden.chmod(0o755)
 
-    assert _object(digest).exists()
+    assert _object(readable).exists()
+    assert not _object(hidden_digest).exists()
+    assert not _object(idle).exists()
+
+
+@pytest.mark.parametrize("broken", ["proposal", "lock", "manifest"])
+def test_one_broken_project_costs_only_itself(
+    hub_world, broken: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    db, project = hub_world
+    others = [_project(db, name) for name in ("second", "third")]
+    linked = [_linked(p, "a.nc", p.name.encode()) for p in (project, *others)]
+    envs = []
+    for other in others:
+        (project_dir(other) / "pixi.lock").write_text(f"version: 6 # {other.name}\n")
+        envs.append(_env(lock_hash(project_dir(other))))
+    stale = _env("b" * 64)
+    workdir = project_dir(project)
+    if broken == "proposal":
+        run = add_live_run(db, project, RunStatus.RUNNING)
+        _control(project, run).joinpath("proposal.json").write_text("[")
+    else:
+        (workdir / "pixi.lock").write_text("version: 6\n")
+        name = "pixi.lock" if broken == "lock" else "pixi.toml"
+        (workdir / name).unlink(missing_ok=True)
+        (workdir / name).symlink_to("/dev/null")
+
+    _hub_sweep()
+
+    assert [_object(d).exists() for d in linked] == [broken == "proposal", False, False]
+    assert all(env.exists() for env in envs)
+    assert not stale.exists()
+    assert str(workdir) in caplog.text
+
+
+def test_a_project_broken_in_every_way_leaves_the_others_cleaned(
+    hub_world, caplog: pytest.LogCaptureFixture
+) -> None:
+    db, project = hub_world
+    settings_override(store={"sweep_interval_seconds": 3600})
+    projects = [project, _project(db, "second"), _project(db, "third")]
+    objects, links, envs = [], [], []
+    store = ViewRoot("store", store_dir())
+    for i, p in enumerate(projects):
+        objects.append(_object(_linked(p, "a.nc", p.name.encode())))
+        view = build_views(project_dir(p), [store])[store.root]
+        links.append(view / objects[-1].relative_to(store.root.resolve()))
+        envs.append(_env(str(i) * 64))
+    assert all(link.exists() for link in links)
+    workdir = project_dir(project)
+    control = _control(project, add_live_run(db, project, RunStatus.RUNNING))
+    (control / "proposal.json").write_text("not json")
+    (control / "exitcode").mkdir()
+    (workdir / "pixi.toml").write_text("[[[")
+    (workdir / "pixi.lock").write_text("version: 6\n")
+
+    assert _hub_sweep().ran is True
+
+    assert [o.exists() for o in objects] == [True, False, False]
+    assert [link.exists() for link in links] == [True, False, False]
+    assert not any(env.exists() for env in envs)
+    assert f"unreadable pixi lock in workdir {workdir}" in caplog.text
+    assert "step failed" not in caplog.text
+    assert _hub_sweep().ran is False
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a 000 directory")
+def test_a_workdir_that_cannot_be_statted_costs_only_itself(
+    hub_world, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    db, project = hub_world
+    others = [project, _project(db, "second")]
+    linked = [_linked(p, "a.nc", p.name.encode()) for p in others]
+    stale = _env("b" * 64)
+    locked = tmp_path / "locked"
+    (locked / "wd").mkdir(parents=True)
+    db.add(Project(name="third", path=str(locked / "wd")))
+    db.commit()
+    locked.chmod(0)
+    try:
+        _hub_sweep()
+    finally:
+        locked.chmod(0o755)
+
+    assert not any(_object(d).exists() for d in linked)
+    assert not stale.exists()
+    assert str(locked / "wd") in caplog.text
+
+
+def test_a_failing_tier_step_leaves_the_others_running(
+    hub_world, at_checkpoint, caplog: pytest.LogCaptureFixture
+) -> None:
+    _db, project = hub_world
+    _linked(project, "a.nc", b"x")
+    stale = _env("b" * 64)
+
+    def fail() -> None:
+        raise RuntimeError
+
+    at_checkpoint("runner.sitesweep.object_rechecking", fail)
+
+    result = _hub_sweep()
+
+    assert "the tier step failed" in caplog.text
+    assert result.envs_removed == 1
+    assert not stale.exists()
+
+
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}, {"mode": "server"}])
+def test_a_deleted_projects_view_goes(world) -> None:
+    gone = store_dir() / "gone"
+    gone.mkdir(parents=True)
+    views = store_dir() / VIEWS_DIRNAME
+    views.mkdir()
+    (views / ("a" * 16)).mkdir()
+    (views / f"{'a' * 16}.lock").write_text(str(gone))
+    gone.rmdir()
+
+    site_sweep.site_sweep()
+
+    assert not (views / ("a" * 16)).exists()
 
 
 def _env(digest: str) -> Path:
@@ -277,6 +469,24 @@ def test_an_env_named_by_a_workdir_lock_survives(hub_world) -> None:
 
     assert env.exists()
     assert not other.exists()
+
+
+def test_the_pass_is_stamped_and_locked_while_it_runs(hub_world, at_checkpoint) -> None:
+    settings_override(store={"sweep_interval_seconds": 3600})
+    seen = []
+
+    def look() -> None:
+        with new_session() as other:
+            state = other.get(StoreGcState, 2)
+            won = try_advisory_xact_lock(other, SweepLock.SITE_SWEEP)
+            sqlite = other.get_bind().dialect.name == "sqlite"
+            seen.append((state is not None, won is sqlite, _hub_sweep().ran))
+
+    at_checkpoint("worker.site_sweep.planned", look)
+
+    _hub_sweep()
+
+    assert seen == [(True, True, False)]
 
 
 def test_the_phase_is_paced_and_stamps_after_a_failure(

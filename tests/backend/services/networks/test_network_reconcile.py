@@ -664,7 +664,7 @@ def test_a_run_stamps_the_records_of_sources_written_after_it_started(env) -> No
     reconcile(project, run=run)
 
     assert read_stamp(root / "old.record").run_id is None
-    assert read_stamp(root / "new.record").run_id == str(run.id)
+    assert read_stamp(root / "new.record").run_id == run.id
 
 
 def test_entry_closes_the_job_and_reconciles(env) -> None:

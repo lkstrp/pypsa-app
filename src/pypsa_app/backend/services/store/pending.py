@@ -8,6 +8,7 @@ import logging
 import uuid
 from collections.abc import Iterable, Iterator, Mapping
 from datetime import datetime, timedelta
+from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import ColumnElement, and_, delete, func, or_, select
@@ -103,6 +104,20 @@ def _check_room(db: Session, run_id: uuid.UUID, new: int) -> None:
         raise UnprocessableError(msg)
 
 
+def whole_blob_size(bucket: Bucket, digest: str) -> int | None:
+    """Blob size, None when the blob or a part of a chunked one is gone.
+
+    A chunk list outlives a lost part, and a reader then fails.
+    """
+    size = bucket.head(digest)
+    if size is not None:
+        return size
+    chunks = bucket.chunk_list(digest)
+    if chunks is None or any(bucket.head(p.hash) != p.size for p in set(chunks.parts)):
+        return None
+    return chunks.size
+
+
 def claim_digests(
     db: Session,
     bucket: Bucket,
@@ -118,8 +133,9 @@ def claim_digests(
     deleting its blob, so on Postgres this waits for a delete in flight and, once
     the caller commits, the collector finds the row gone and skips. Returns the
     blob size of each digest in ``check`` (every digest by default), None for a
-    blob the collector already deleted. With ``objects`` the size is the single
-    object's, None for a blob held only as a chunk list.
+    blob the collector already deleted or a chunked one missing a part. With
+    ``objects`` the size is the single object's, None for a blob held only as a
+    chunk list.
     """
     wanted = {d for d in digests if d is not None}
     if not wanted:
@@ -144,7 +160,7 @@ def claim_digests(
     if locked:
         db.execute(delete(StoreGcCandidate).where(StoreGcCandidate.digest.in_(locked)))
     headed = wanted if check is None else set(check)
-    head = bucket.head if objects else bucket.head_blob
+    head = bucket.head if objects else partial(whole_blob_size, bucket)
     return {d: head(d) for d in sorted(headed)}
 
 

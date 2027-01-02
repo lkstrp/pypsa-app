@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import os
-import stat
+import re
 import tomllib
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
@@ -22,13 +22,17 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, ConfigDict
 
 from runner._errors import EnvInstallError
+from runner.cappedread import RefusedFileError, read_capped_with_mode
 
 if TYPE_CHECKING:
     from collections.abc import Collection
 
 __all__ = [
+    "ENV_MAX_BYTES",
+    "ENV_MAX_FILES",
     "ENV_READY_FILE",
     "LOCK_FILES",
+    "MANIFEST_MAX_BYTES",
     "PIXI_RELEASE_BASE",
     "PIXI_VERSION",
     "REASON_NO_LOCKFILE",
@@ -44,6 +48,10 @@ PIXI_RELEASE_BASE = "https://github.com/prefix-dev/pixi/releases/download"
 # The lock and manifest files, hashed first and in this order.
 LOCK_FILES: tuple[str, ...] = ("pixi.lock", "pixi.toml", "pyproject.toml")
 ENV_READY_FILE = "ready"
+# One environment is read into memory whole, by installs and by sweeps.
+MANIFEST_MAX_BYTES = 1024 * 1024
+ENV_MAX_BYTES = 64 * 1024 * 1024
+ENV_MAX_FILES = 10_000
 REASON_NO_LOCKFILE = (
     "the workflow has no pixi.lock; environments are installed from the lockfile only"
 )
@@ -62,6 +70,16 @@ _PATH_DEP_TABLES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (("package", "target", "*"), _PACKAGE_KEYS),
 )
 _SKIPPED_DIRS = frozenset({"__pycache__"})
+# `tomllib` keeps every prefix of a dotted key, so long ones take gigabytes.
+_MAX_KEY_PARTS = 16
+_LONG_KEY = re.compile(
+    rf"""(?<![\w\\-])
+    (?:
+        (?: [\w-]++ | "(?:[^"\\\n]|\\.)*+" | '[^'\n]*+' )
+        [ \t]*+ \. [ \t]*+
+    ){{{_MAX_KEY_PARTS}}}""",
+    re.VERBOSE | re.ASCII,
+)
 
 
 class EnvFile(BaseModel):
@@ -110,27 +128,33 @@ def read_env(workdir: Path) -> EnvSnapshot | None:
     """Read the files that define the environment, `None` without a `pixi.lock`.
 
     Raises `EnvInstallError` on a symlink or a path dependency outside the
-    workdir, since these files land in a store other runs share.
+    workdir, since these files land in a store other runs share, and on a file
+    or an environment over the size limits.
     """
     lock = workdir / "pixi.lock"
     if not (lock.is_file() or lock.is_symlink()):
         return None
     files: list[EnvFile] = []
+    size = 0
     for name in LOCK_FILES:
         if (workdir / name).is_symlink():
             msg = f"{name} in the workflow is a symlink; refusing to install from it"
             raise EnvInstallError(msg)
         if (workdir / name).is_file():
-            files.append(_read_file(workdir, name))
+            files.append(_read_file(workdir, name, size))
+            size += len(files[-1].data)
     by_name = {f.name: f for f in files}
     manifest = by_name.get(_manifest_name(by_name))
     root = workdir.resolve()
-    extra: set[str] = set()
+    read = {f.name for f in files}
+    found = set(read)
+    walked: set[Path] = set()
     if manifest is not None:
         for dep in _path_deps(manifest.name, manifest.data):
-            extra.update(_dep_files(workdir, root, dep))
-    read = {f.name for f in files}
-    files.extend(_read_file(workdir, name) for name in sorted(extra - read))
+            _add_dep_files(workdir, root, dep, found, walked)
+    for name in sorted(found - read):
+        files.append(_read_file(workdir, name, size))
+        size += len(files[-1].data)
     listing = "".join(
         f"{hashlib.sha256(f.data).hexdigest()}  {f.name}\n" for f in files
     )
@@ -141,11 +165,23 @@ def read_env(workdir: Path) -> EnvSnapshot | None:
     )
 
 
-def _read_file(workdir: Path, name: str) -> EnvFile:
-    """Open `name` once; its bytes and mode come from that one descriptor."""
-    with (workdir / name).open("rb") as fh:
-        mode = stat.S_IMODE(os.fstat(fh.fileno()).st_mode)
-        return EnvFile(name=name, data=fh.read(), mode=mode)
+def _read_file(workdir: Path, name: str, used: int) -> EnvFile:
+    """Open `name` once; its bytes and mode come from that one descriptor.
+
+    `used` is the size of the files read before it.
+    """
+    left = ENV_MAX_BYTES - used
+    limit = min(MANIFEST_MAX_BYTES, left) if name in LOCK_FILES[1:] else left
+    try:
+        data, mode = read_capped_with_mode(workdir / name, limit)
+    except RefusedFileError as exc:
+        msg = (
+            f"{name} in the workflow was refused: {exc}; a manifest may hold "
+            f"{MANIFEST_MAX_BYTES} bytes, all environment files together "
+            f"{ENV_MAX_BYTES} bytes"
+        )
+        raise EnvInstallError(msg) from exc
+    return EnvFile(name=name, data=data, mode=mode)
 
 
 def _path_deps(name: str, data: bytes) -> list[str]:
@@ -185,8 +221,12 @@ def _tables_at(table: dict[str, Any], where: tuple[str, ...]) -> list[dict[str, 
 def _pixi_manifest(name: str, raw: bytes) -> dict[str, Any]:
     """`pixi.toml`, else `[tool.pixi]` of `pyproject.toml`, from the bytes read."""
     try:
-        data = tomllib.loads(raw.decode())
-    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
+        text = raw.decode()
+        if _LONG_KEY.search(text):
+            msg = f"{name} in the workflow has a key of over {_MAX_KEY_PARTS} parts"
+            raise EnvInstallError(msg)
+        data = tomllib.loads(text)
+    except (ValueError, RecursionError) as exc:
         msg = f"{name} in the workflow is not valid TOML: {exc}"
         raise EnvInstallError(msg) from exc
     if name == "pixi.toml":
@@ -196,11 +236,17 @@ def _pixi_manifest(name: str, raw: bytes) -> dict[str, Any]:
     return pixi if isinstance(pixi, dict) else {}
 
 
-def _dep_files(workdir: Path, root: Path, dep: str) -> list[str]:
-    """Return the files under path dependency `dep`, relative to `workdir`.
+def _add_dep_files(
+    workdir: Path, root: Path, dep: str, found: set[str], walked: set[Path]
+) -> None:
+    """Add the files under path dependency `dep` to `found`, workdir-relative.
 
     A dependency on the workdir itself adds nothing: its manifest already ships.
+    Directories in `walked` are not listed again.
     """
+    if "\0" in dep:
+        msg = f"path dependency {dep!r} holds a NUL byte; refusing to install"
+        raise EnvInstallError(msg)
     if PurePosixPath(dep).is_absolute() or Path(dep).is_absolute():
         msg = f"path dependency {dep!r} is absolute; refusing to install from it"
         raise EnvInstallError(msg)
@@ -209,24 +255,60 @@ def _dep_files(workdir: Path, root: Path, dep: str) -> list[str]:
         msg = f"path dependency {dep!r} leaves the workflow; refusing to install"
         raise EnvInstallError(msg)
     if norm == os.curdir:
-        return []
+        return
     base = root / norm
     if (workdir / dep).resolve() != base:
         msg = f"path dependency {dep!r} passes a symlink; refusing to install from it"
         raise EnvInstallError(msg)
     if not base.exists():
-        return []
-    if not base.is_dir():
-        return [_regular(base, root)]
-    found: list[str] = []
-    for current, dirs, names in os.walk(base):
-        here = Path(current)
-        dirs[:] = [d for d in dirs if d not in _SKIPPED_DIRS and not d.startswith(".")]
-        for name in dirs:
-            if (here / name).is_symlink():
-                _regular(here / name, root)
-        found.extend(_regular(here / n, root) for n in names)
-    return found
+        return
+    if base.is_dir():
+        _walk_dep(base, root, found, walked)
+    else:
+        _add_file(found, _regular(base, root))
+
+
+def _walk_dep(base: Path, root: Path, found: set[str], walked: set[Path]) -> None:
+    """Add the files of directory `base` to `found`, refused over the limits."""
+    pending = [base]
+    while pending:
+        current = pending.pop()
+        if current in walked:
+            continue
+        walked.add(current)
+        try:
+            listing = os.scandir(current)
+        except OSError:
+            # An unlistable directory adds nothing.
+            continue
+        # Entry by entry, so that a huge directory is never listed whole.
+        with listing as entries:
+            for entry in entries:
+                path = current / entry.name
+                # Unlike entry.is_dir(), false on a symlink loop.
+                if not path.is_dir():
+                    _add_file(found, _regular(path, root))
+                elif entry.name in _SKIPPED_DIRS or entry.name.startswith("."):
+                    continue
+                elif entry.is_symlink():
+                    _regular(path, root)
+                else:
+                    pending.append(path)
+                    if len(walked) + len(pending) > ENV_MAX_FILES:
+                        msg = (
+                            "the path dependencies in the workflow hold more "
+                            f"than {ENV_MAX_FILES} directories"
+                        )
+                        raise EnvInstallError(msg)
+
+
+def _add_file(found: set[str], name: str) -> None:
+    found.add(name)
+    if len(found) > ENV_MAX_FILES:
+        msg = (
+            f"the environment holds more than {ENV_MAX_FILES} files, reached at {name}"
+        )
+        raise EnvInstallError(msg)
 
 
 def _regular(path: Path, root: Path) -> str:

@@ -27,12 +27,17 @@ from pypsa_app.backend.schemas.store import (
     UploadRequest,
     UploadSingle,
 )
-from pypsa_app.backend.services.store.pending import record_pending
+from pypsa_app.backend.services.store.pending import (
+    claim_digests,
+    record_pending,
+    whole_blob_size,
+)
 from pypsa_app.backend.services.store.pointers import is_published
 from pypsa_app.backend.settings import settings
 
 _PUBLISHED = "a public pointer names this object at another size"
 _JOINING = "an upload of this project is being completed, try again"
+_PART_LEFT = "a part left the bucket during completion"
 # The longest pause both plugin clients honour.
 _JOIN_RETRY_AFTER = 30
 
@@ -55,8 +60,7 @@ def _joined_digest(bucket: Bucket, parts: list[Part]) -> str:
             for chunk in bucket.iter_blob(part.hash):
                 sha.update(chunk)
         except FileNotFoundError as exc:
-            msg = "a part left the bucket during completion"
-            raise UnprocessableError(msg) from exc
+            raise UnprocessableError(_PART_LEFT) from exc
     return sha.hexdigest()
 
 
@@ -76,7 +80,7 @@ def request_upload(
     """How the caller should get this blob into the bucket."""
     _check_size(req.size)
     bucket = require_bucket()
-    stored = bucket.head_blob(req.hash)
+    stored = whole_blob_size(bucket, req.hash)
     if stored == req.size:
         if run_id is None:
             return UploadPresent()
@@ -120,8 +124,8 @@ def complete_upload(
 ) -> UploadPresent:
     """Verify the uploaded object's size, or the parts of a chunked blob.
 
-    A project joins one chunked blob at a time, and `db` holds that lock until
-    it closes, so the join must not commit.
+    A project joins one chunked blob at a time under a lock a commit releases,
+    so the join commits only once the chunk list is written.
     """
     _check_size(req.size)
     if req.parts is not None:
@@ -160,7 +164,7 @@ def _complete_chunked(
     if sum(p.size for p in parts) != size:
         msg = "the parts do not add up to the declared size"
         raise UnprocessableError(msg)
-    existing = bucket.head_blob(digest)
+    existing = whole_blob_size(bucket, digest)
     if existing == size:
         return UploadPresent()
     if existing is not None and is_published(db, digest):
@@ -168,5 +172,11 @@ def _complete_chunked(
     if _joined_digest(bucket, parts) != digest:
         msg = "the parts do not hash to the declared sha256"
         raise UnprocessableError(msg)
+    # Holds the parts against the collector until the list naming them is written.
+    held = claim_digests(db, bucket, [digest, *hashes], check=hashes, objects=True)
+    if None in held.values():
+        db.rollback()
+        raise UnprocessableError(_PART_LEFT)
     bucket.write_chunk_list(digest, ChunkList(size, part_size, tuple(parts)))
+    db.commit()
     return UploadPresent()

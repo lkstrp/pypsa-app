@@ -147,8 +147,9 @@ version it produced.
 
 Deleting tier objects, workdirs or environments that are idle or over a cap. The hub demotes:
 it deletes blobs and leaves the workdir links dangling, to be fetched again when opened. A
-compute site also drops idle mirrors and environments. A blob a live run links or an undelivered
-proposal names is never evicted. See [workdirs.md](workdirs.md#eviction-and-retention).
+compute site also drops idle mirrors and environments. A blob a live run links or its undelivered
+proposal names is never evicted. A compute site keeps what any undelivered proposal names, the hub
+nothing for a settled run. See [workdirs.md](workdirs.md#eviction-and-retention).
 
 ## Retention
 

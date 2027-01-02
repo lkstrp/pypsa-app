@@ -195,10 +195,9 @@ class SlurmSshKind(BackendKind):
         transport = self._transport_for(spec, None)
         mirrors = [await transport.mirror_of(str(p)) for p in project_ids]
         cap = spec.cache_cap_mib * MIB if spec.cache_cap_mib else None
-        keep = None if plan.env_keep is None else sorted(plan.env_keep)
         report = await transport.sweep(
             mirrors,
-            keep,
+            sorted(plan.env_keep),
             SWEEP_BUDGET,
             cap_bytes=cap,
             idle_days=spec.idle_days,

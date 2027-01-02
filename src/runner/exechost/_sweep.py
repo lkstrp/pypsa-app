@@ -11,23 +11,23 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from runner._checkpoint import checkpoint
-from runner._errors import EnvInstallError
 from runner._sitesweep import (
+    DAY_S,
     control_dirs,
     has_live_run,
     has_undelivered_proposal,
     hub_owned,
-    live_digests,
-    pending_proposal_digests,
+    live_job_ids,
+    lock_hashes,
+    protected_digests,
     prune_envs,
     prune_workdirs,
     sweep,
-    undelivered,
 )
-from runner.pixi import lock_hash
+from runner._views import sweep_views
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
+    from collections.abc import AsyncGenerator, Generator
 
     from runner._config import RunnerConfig
     from runner.exechost._settings import ExecHostSettings
@@ -67,26 +67,36 @@ def _app_workdirs(child: Path, depth: int = _NEST) -> list[Path]:
     return found
 
 
-def sweep_host(
-    settings: ExecHostSettings, config: RunnerConfig, now: float | None = None
-) -> HostSweepResult:
-    """One pass: drop idle workdirs, trim the tier, prune unreferenced envs.
+def _children(root: Path) -> list[Path]:
+    """Return the directories in `root`, skipping each that cannot be stat'ed."""
+    children: list[Path] = []
+    for child in sorted(root.iterdir()):
+        try:
+            if child.is_dir():
+                children.append(child)
+        except OSError:
+            logger.warning(
+                "Exec-host sweep: unreadable workdir %s", child, exc_info=True
+            )
+    return children
 
-    Only a child holding run control dirs counts as a workdir. One with a live run
-    or an undelivered proposal, and that proposal's blobs, are kept. A projects root
-    or store dir the hub marked as its own is shared with the hub, whose sweep
-    covers it, so it is left alone here, and so are the envs under a hub-owned root;
-    a separate envs dir is pruned against the survivors' locks. A workdir a call is
-    running in is skipped, and one that gained a run since the scan is kept.
-    A fact that cannot be read leaves its object alone.
-    """
-    root = Path(settings.projects_root)
+
+@contextlib.contextmanager
+def _step(name: str) -> Generator[None]:
+    """Log a failure in the body and carry on with the next step."""
     try:
-        children = sorted(p for p in root.iterdir() if p.is_dir())
-    except OSError:
-        return HostSweepResult()
-    workdirs = {c: _app_workdirs(c) for c in children}
-    owned = hub_owned(root)
+        yield
+    except Exception:
+        logger.warning("Exec-host sweep: the %s step failed", name, exc_info=True)
+
+
+def _drop_idle_workdirs(
+    settings: ExecHostSettings,
+    workdirs: dict[Path, list[Path]],
+    now: float | None,
+) -> list[Path]:
+    """Remove the idle workdirs nothing keeps, returning them."""
+    root = Path(settings.projects_root)
     # Only a workdir holding run controls is a candidate, so a sibling without
     # any, a dot-directory or a child with unreadable state is never removed.
     # A live or unreadable one is kept, and with it every directory above it.
@@ -101,7 +111,7 @@ def sweep_host(
     real_root = root.resolve()
     candidates = (
         []
-        if owned
+        if hub_owned(root)
         else [
             w
             for c, ws in workdirs.items()
@@ -110,12 +120,68 @@ def sweep_host(
             if w.resolve().is_relative_to(real_root)
         ]
     )
-    removed = [
+    return [
         root / r
         for r in prune_workdirs(
             root, busy, settings.idle_days, None, now, candidates=candidates
         )
     ]
+
+
+def _trim_tier(
+    settings: ExecHostSettings,
+    tier: Path,
+    survivors: list[Path],
+    now: float | None,
+) -> int:
+    """Evict tier objects no survivor needs, returning how many went."""
+    # Read before the liveness scan: a use after it stamps later than this, or is
+    # throttled because its record is under an hour old.
+    started = time.time() if now is None else now
+    live = [w for w in survivors if has_live_run(w)]
+    protect = protected_digests(survivors, live)
+    live_jobs = live_job_ids(
+        survivors, active_since=started - settings.idle_days * DAY_S
+    )
+    checkpoint("runner.exechost.sweep.scanned")
+    cap = settings.cache_quota_mib * MIB if settings.cache_quota_mib else None
+    result = sweep(
+        tier,
+        cap_bytes=cap,
+        idle_days=settings.idle_days,
+        protect=protect,
+        now=now,
+        started=started,
+        rescan=lambda: protected_digests(survivors, live=()),
+        live_jobs=live_jobs,
+    )
+    return len(result.deleted)
+
+
+def sweep_host(
+    settings: ExecHostSettings, config: RunnerConfig, now: float | None = None
+) -> HostSweepResult:
+    """One pass: idle workdirs, then the tier, its views and unreferenced envs.
+
+    Only a child holding run control dirs counts as a workdir. One with a live run
+    or an undelivered proposal, and that proposal's blobs, are kept. A projects root
+    or store dir the hub marked as its own is shared with the hub, whose sweep
+    covers it, so it is left alone here, and so are the envs under a hub-owned root.
+    A separate envs dir is pruned against the survivors' locks. A workdir a call is
+    running in is skipped, and one that gained a run since the scan is kept.
+    A file that cannot be read costs only its own workdir, and a failing step does
+    not stop the next.
+    """
+    root = Path(settings.projects_root)
+    try:
+        children = _children(root)
+    except OSError:
+        return HostSweepResult()
+    workdirs = {c: _app_workdirs(c) for c in children}
+
+    removed: list[Path] = []
+    with _step("workdirs"):
+        removed = _drop_idle_workdirs(settings, workdirs, now)
     survivors = [
         w
         for ws in workdirs.values()
@@ -123,49 +189,25 @@ def sweep_host(
         if not any(w == r or w.is_relative_to(r) for r in removed)
     ]
 
+    tier = Path(config.site_tier) if config.site_tier else None
     objects = 0
-    # Read before the liveness scan: a use after it stamps later than this, or is
-    # throttled because its record is under an hour old.
-    started = time.time() if now is None else now
-    try:
-        controls = [c for w in survivors for c in undelivered(control_dirs(w))]
-        protected_dirs = [w for w in survivors if has_live_run(w)]
-        protect = live_digests(protected_dirs, controls)
-        checkpoint("runner.exechost.sweep.scanned")
-        tier = Path(config.site_tier) if config.site_tier else None
-        cap = settings.cache_quota_mib * MIB if settings.cache_quota_mib else None
+    with _step("tier"):
         if tier is not None and not hub_owned(tier.parent):
-            objects = len(
-                sweep(
-                    tier,
-                    cap_bytes=cap,
-                    idle_days=settings.idle_days,
-                    protect=protect,
-                    now=now,
-                    started=started,
-                    rescan=lambda: pending_proposal_digests(survivors),
-                ).deleted
-            )
-    except (ValueError, OSError):
-        logger.warning("Exec-host sweep: liveness unreadable, tier left alone")
+            objects = _trim_tier(settings, tier, survivors, now)
+    with _step("views"):
+        if tier is not None and not hub_owned(tier.parent):
+            sweep_views(tier.parent)
 
     envs = 0
-    keep: set[str] = set()
-    envs_dir = Path(config.pixi.envs_dir) if config.pixi is not None else None
-    if envs_dir is None or (
-        owned and envs_dir.resolve().is_relative_to(root.resolve())
-    ):
+    with _step("envs"):
+        envs_dir = Path(config.pixi.envs_dir) if config.pixi is not None else None
         # The hub's sweep prunes the envs under its root against its own projects,
         # whose lock hashes are not among the survivors here.
-        return HostSweepResult(len(removed), objects, envs)
-    try:
-        for workdir in survivors:
-            if digest := lock_hash(workdir):
-                keep.add(digest)
-    except (EnvInstallError, OSError, ValueError):
-        logger.warning("Exec-host sweep: unreadable pixi lock, envs left alone")
-    else:
-        envs = len(prune_envs(envs_dir, keep, settings.idle_days, now))
+        if envs_dir is not None and not (
+            hub_owned(root) and envs_dir.resolve().is_relative_to(root.resolve())
+        ):
+            keep = lock_hashes(survivors)
+            envs = len(prune_envs(envs_dir, keep, settings.idle_days, now))
     return HostSweepResult(len(removed), objects, envs)
 
 

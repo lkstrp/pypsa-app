@@ -19,30 +19,30 @@ SITE_SWEEP_STATE = 2
 def paced_pass(lock: SweepLock, state_id: int, interval: int) -> Generator[bool]:
     """Yield whether the lock was won and `interval` seconds passed since the last pass.
 
-    The pass must use sessions of its own. The time is stamped even when the pass
-    raises, and written last so SQLite has no writer open while the pass commits.
+    The pass must use sessions of its own. The time is committed before it starts,
+    so a pass that raises or is killed still waits out the interval.
     """
     with new_session() as lock_db:
-        if not try_advisory_xact_lock(lock_db, lock):
-            yield False
-            return
-        started = utcnow()
-        state = lock_db.get(StoreGcState, state_id)
-        if (
-            state is not None
-            and state.last_pass_at is not None
-            and (started - state.last_pass_at).total_seconds() < interval
-        ):
-            yield False
-            return
+        # The lock session never commits, which would release the lock.
+        yield try_advisory_xact_lock(lock_db, lock) and _stamp(state_id, interval)
+
+
+def _stamp(state_id: int, interval: int) -> bool:
+    """Commit now as the last pass, unless that is under `interval` seconds ago."""
+    with new_session() as db:
+        now = utcnow()
+        state = db.get(StoreGcState, state_id)
         if state is None:
             state = StoreGcState(id=state_id)
-            lock_db.add(state)
-        try:
-            yield True
-        finally:
-            state.last_pass_at = started
-            lock_db.commit()
+            db.add(state)
+        elif (
+            state.last_pass_at is not None
+            and (now - state.last_pass_at).total_seconds() < interval
+        ):
+            return False
+        state.last_pass_at = now
+        db.commit()
+    return True
 
 
 __all__ = ["SITE_SWEEP_STATE", "STORE_GC_STATE", "paced_pass"]

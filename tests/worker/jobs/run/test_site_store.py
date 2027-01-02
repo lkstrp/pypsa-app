@@ -319,7 +319,7 @@ async def test_a_failing_bucket_leaves_the_run_settled_and_the_job_open(
         msg = "bucket down"
         raise RuntimeError(msg)
 
-    monkeypatch.setattr(bkt, "head_blob", boom)
+    monkeypatch.setattr(bkt, "head", boom)
     await _execute(run)
 
     assert await asyncio.to_thread(archive_entry, run.id) == Outcome.FAILED

@@ -12,7 +12,8 @@ from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.services.projects.publish import undelivered_rows
 from pypsa_app.backend.services.runs.folder import run_folder_for
 from pypsa_app.backend.settings import settings
-from pypsa_app.backend.workdir import git, history
+from pypsa_app.backend.utils.text import utf8_text
+from pypsa_app.backend.workdir import history
 from pypsa_app.backend.workdir.git import ProjectFileError
 from pypsa_app.backend.workdir.paths import (
     holds_no_inputs,
@@ -76,7 +77,7 @@ def _bounded_hasher() -> Callable[[BinaryIO, str], str]:
 
     def hasher(file: BinaryIO, path: str) -> str:
         if os.fstat(file.fileno()).st_size > _MAX_FILE_BYTES:
-            name = git.printable_path(path)
+            name = utf8_text(path)
             msg = (
                 f"{name!r} is larger than the {_MAX_FILE_BYTES >> 30} GB a run's "
                 "input may have. Move it out of the project."
@@ -95,7 +96,7 @@ def _bounded_hasher() -> Callable[[BinaryIO, str], str]:
 
 def _printable(item: InputFile) -> InputFile:
     """Return `item`, as invalid under a printable name when its name is not UTF-8."""
-    path = git.printable_path(item.path)
+    path = utf8_text(item.path)
     return item if path == item.path else InputFile(path, None, None, "invalid")
 
 

@@ -23,6 +23,7 @@ from runner.plugin.pypsa_app_snapshot import (
 )
 from runner.plugin.pypsa_app_snapshot import _gitbundle as gitbundle
 from runner.plugin.pypsa_app_snapshot._publish import Producer, publish
+from tests.support.file_names import skip_if_name_refused
 from tests.support.folder_swap import swap_while_hashing
 from tests.support.git import git
 from tests.support.gitstate import (
@@ -232,6 +233,82 @@ def test_skipped_paths_are_listed_with_their_reason_and_the_publish_succeeds(
         ("dangling", "dangling"),
         ("pipe", "special"),
     }
+
+
+LONG_PATH = f"{'d' * 200}/{'e' * 200}/{'f' * 111}"
+NOT_UTF8 = os.fsdecode(b"bad\xff")
+
+
+def nest(root: Path, depth: int) -> None:
+    """Nest `depth` folders named `n` under `root`.
+
+    One at a time, as `mkdir(parents=True)` recurses.
+    """
+    for _ in range(depth):
+        root /= "n"
+        root.mkdir(exist_ok=True)
+
+
+def test_paths_the_store_cannot_hold_are_skipped_and_the_rest_publishes(
+    workdir: Path, tier: Path, store: HttpStore, api: FakeStoreApi
+) -> None:
+    put(workdir, "ok.txt", b"ok")
+    put(workdir, LONG_PATH, b"long")
+    with skip_if_name_refused():
+        put(workdir, NOT_UTF8, b"name")
+        put(workdir, f"{NOT_UTF8}.d/under", b"under")
+        nest(workdir, 1000)
+    # The store's limit on a path ends the walk at the 257th level.
+    too_deep = "/".join("n" * 257)
+
+    result = publish(workdir, tier, store, base=None, producer=PRODUCER)
+
+    assert result.version == 1
+    assert {(s.path, s.reason) for s in result.skipped} == {
+        (LONG_PATH, "invalid"),
+        (NOT_UTF8, "invalid"),
+        (f"{NOT_UTF8}.d", "invalid"),
+        (too_deep, "invalid"),
+    }
+    assert [f["path"] for f in api.snapshot_posts[-1]["files"]] == ["ok.txt"]
+
+
+def test_a_link_whose_target_the_store_cannot_hold_is_skipped(
+    workdir: Path, tier: Path, store: HttpStore, api: FakeStoreApi
+) -> None:
+    put(workdir, "ok.txt", b"ok")
+    with skip_if_name_refused():
+        put(workdir, NOT_UTF8, b"name")
+        (workdir / "to-bad-name").symlink_to(NOT_UTF8)
+        nest(workdir, 600)
+        # A destination of 1199 characters, over the store's limit on a link target.
+        (workdir / "to-deep").symlink_to("/".join("n" * 600))
+
+    result = publish(workdir, tier, store, base=None, producer=PRODUCER)
+
+    assert result.version == 1
+    assert {(s.path, s.reason) for s in result.skipped} == {
+        (NOT_UTF8, "invalid"),
+        ("to-bad-name", "invalid"),
+        ("to-deep", "invalid"),
+        ("/".join("n" * 257), "invalid"),
+    }
+    assert "link" not in {e["kind"] for e in api.snapshot_posts[-1]["entries"]}
+
+
+def test_a_committed_name_that_is_not_utf8_does_not_fail_the_publish(
+    workdir: Path, tier: Path, store: HttpStore
+) -> None:
+    committed(workdir, "ok.txt")
+    with skip_if_name_refused():
+        put(workdir, NOT_UTF8, b"name")
+    git("add", NOT_UTF8, cwd=workdir)
+    git("commit", "-qm", "name", cwd=workdir)
+
+    result = publish(workdir, tier, store, base=None, producer=PRODUCER)
+
+    assert result.version == 1
+    assert [(s.path, s.reason) for s in result.skipped] == [(NOT_UTF8, "invalid")]
 
 
 def test_a_folder_holding_only_a_fifo_stays_a_dir_entry(

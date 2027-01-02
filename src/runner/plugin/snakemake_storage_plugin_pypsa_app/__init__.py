@@ -125,7 +125,7 @@ def _touch_use(root: Path, digest: str) -> None:
     record = root / "uses" / digest[:2] / digest
     now = time.time()
     try:
-        if now - record.stat().st_mtime < _USE_TOUCH_INTERVAL_S:
+        if 0 <= now - record.stat().st_mtime < _USE_TOUCH_INTERVAL_S:
             return
     except OSError:
         pass

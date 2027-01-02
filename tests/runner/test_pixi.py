@@ -210,6 +210,29 @@ def test_read_env_refuses_a_fifo_in_a_path_dependency(tmp_path: Path):
         read_env(tmp_path)
 
 
+def test_read_env_refuses_a_symlink_loop_in_a_path_dependency(tmp_path: Path):
+    plugin = _vendored(tmp_path)
+    plugin.mkdir(parents=True)
+    (plugin / "loop").symlink_to("loop")
+
+    with pytest.raises(EnvInstallError, match=r"vendor/x/loop.*symlink"):
+        read_env(tmp_path)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory modes")
+def test_read_env_raises_on_an_unsearchable_dependency_directory(tmp_path: Path):
+    locked = _vendored(tmp_path) / "locked"
+    locked.mkdir(parents=True)
+    (locked / "f").write_text("f")
+    locked.chmod(0o444)
+
+    try:
+        with pytest.raises(PermissionError):
+            read_env(tmp_path)
+    finally:
+        locked.chmod(0o755)
+
+
 def test_lock_hash_refuses_an_unparsable_manifest(tmp_path: Path):
     (tmp_path / "pixi.lock").write_text("lock")
     (tmp_path / "pixi.toml").write_text("[workspace\n")
@@ -360,3 +383,129 @@ def test_read_env_refuses_a_package_path_outside_the_workdir(tmp_path: Path, pat
 
     with pytest.raises(EnvInstallError, match="refusing"):
         read_env(workdir)
+
+
+def _locked(workdir: Path, manifest: str = "") -> None:
+    (workdir / "pixi.lock").write_text("lock")
+    (workdir / "pixi.toml").write_text(manifest)
+
+
+def _sparse(path: Path, size: int) -> None:
+    with path.open("wb") as fh:
+        fh.truncate(size)
+
+
+def test_read_env_refuses_an_oversized_lock(tmp_path: Path):
+    _sparse(tmp_path / "pixi.lock", 64 * 1024 * 1024 + 1)
+
+    with pytest.raises(EnvInstallError, match=r"pixi\.lock.*67108864 bytes"):
+        read_env(tmp_path)
+
+
+@pytest.mark.parametrize("name", ["pixi.toml", "pyproject.toml"])
+def test_read_env_caps_a_manifest(tmp_path: Path, name: str):
+    (tmp_path / "pixi.lock").write_text("lock")
+    (tmp_path / name).write_bytes(b"#" * (1024 * 1024))
+    assert read_env(tmp_path) is not None
+
+    (tmp_path / name).write_bytes(b"#" * (1024 * 1024 + 1))
+
+    with pytest.raises(EnvInstallError, match=rf"{name}.*1048576 bytes"):
+        read_env(tmp_path)
+
+
+def test_read_env_caps_the_bytes_of_all_files_together(tmp_path: Path):
+    _locked(tmp_path, '[dependencies]\nd = { path = "d" }\n')
+    (tmp_path / "d").mkdir()
+    head = sum((tmp_path / n).stat().st_size for n in ("pixi.lock", "pixi.toml"))
+    left = 64 * 1024 * 1024 - head
+    _sparse(tmp_path / "d" / "a", left)
+    assert read_env(tmp_path) is not None
+
+    _sparse(tmp_path / "d" / "a", left + 1)
+
+    with pytest.raises(EnvInstallError, match=r"d/a.*67108864 bytes"):
+        read_env(tmp_path)
+
+
+def _empty_files(directory: Path, count: int) -> None:
+    directory.mkdir()
+    for i in range(count):
+        (directory / str(i)).touch()
+
+
+@pytest.mark.parametrize(
+    "dep",
+    [
+        pytest.param("d", id="directory"),
+        pytest.param("d/b", id="single-file"),
+    ],
+)
+def test_read_env_caps_the_number_of_files(tmp_path: Path, dep: str):
+    _locked(
+        tmp_path,
+        '[dependencies]\nbulk = { path = "bulk" }\n'
+        f'a = {{ path = "d/a" }}\nd = {{ path = "{dep}" }}\n',
+    )
+    (tmp_path / "d").mkdir()
+    for name in ("a", "b"):
+        (tmp_path / "d" / name).write_text(name)
+    # The lock, the manifest, `d/a` and `d/b` make up the rest.
+    _empty_files(tmp_path / "bulk", 10_000 - 4)
+    assert len(read_env(tmp_path).files) == 10_000
+
+    (tmp_path / "bulk" / "one-more").touch()
+
+    with pytest.raises(EnvInstallError, match="more than 10000 files"):
+        read_env(tmp_path)
+
+
+def test_read_env_caps_the_number_of_directories(tmp_path: Path):
+    _locked(tmp_path, '[dependencies]\nd = { path = "d" }\n')
+    (tmp_path / "d").mkdir()
+    for i in range(10_000):
+        (tmp_path / "d" / str(i)).mkdir()
+
+    with pytest.raises(EnvInstallError, match="more than 10000 directories"):
+        read_env(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        pytest.param("a = " + "[" * 100_000 + "]" * 100_000, id="nesting"),
+        pytest.param("a = " + "1" * 10_000, id="huge-integer"),
+    ],
+)
+def test_read_env_refuses_a_manifest_the_parser_gives_up_on(
+    tmp_path: Path, manifest: str
+):
+    _locked(tmp_path, manifest)
+
+    with pytest.raises(EnvInstallError, match=r"pixi\.toml.*TOML"):
+        read_env(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["[{}]", "{} = 1", "x = {{ {} = 1 }}"],
+    ids=["header", "key", "inline-table"],
+)
+@pytest.mark.parametrize("dot", [".", " .\t"], ids=["plain", "spaced"])
+@pytest.mark.parametrize("part", ["a", "'a.b'", '"a\\"b"'])
+def test_read_env_refuses_a_key_of_too_many_parts(
+    tmp_path: Path, line: str, dot: str, part: str
+):
+    _locked(tmp_path, line.format(dot.join([part] * 16)))
+    assert read_env(tmp_path) is not None
+
+    _locked(tmp_path, line.format(dot.join([part] * 17)))
+    with pytest.raises(EnvInstallError, match="parts"):
+        read_env(tmp_path)
+
+
+def test_read_env_refuses_a_nul_byte_in_a_dependency_path(tmp_path: Path):
+    _locked(tmp_path, '[dependencies]\nd = { path = "a\\u0000b" }\n')
+
+    with pytest.raises(EnvInstallError, match="NUL"):
+        read_env(tmp_path)

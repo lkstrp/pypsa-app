@@ -1,12 +1,14 @@
 """The hub's site sweep, a gated tick phase.
 
 Trims the hub's tier by idle days and cap, leaving workdir links dangling for the lazy
-fetch to refill, and prunes pixi envs no project's lock names. It never drops a
-workdir: the hub's workdirs are the user's project trees.
+fetch to refill, prunes views and the pixi envs no project's lock names. It never drops
+a workdir: the hub's workdirs are the user's project trees. A file that cannot be read
+costs only its own project.
 """
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import time
 from dataclasses import dataclass, field
@@ -38,22 +40,20 @@ from pypsa_app.backend.workdir.paths import (
 )
 from pypsa_app.worker.pacing import SITE_SWEEP_STATE, paced_pass
 from runner import (
-    EnvInstallError,
     checkpoint,
-    control_dirs,
-    live_digests,
+    lock_hashes,
     mark_hub_owned,
-    pending_proposal_digests,
+    protected_digests,
     prune_envs,
     sweep,
-    undelivered,
+    sweep_views,
 )
-from runner.pixi import PixiLayout, lock_hash
+from runner.pixi import PixiLayout
 from runner.sitetier import tier_root
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
 
     from pypsa_app.backend.services.runs.compute.kinds.base import BackendKind
 
@@ -77,13 +77,20 @@ class SiteSweepResult:
 class SitePlan:
     """What is live on the hub, read once per pass for every step to share.
 
-    `env_keep` is None when a project's lock hash could not be read: no env is
-    pruned on a guess.
+    `project_dirs` names every project's dir, `workdirs` those that exist.
     """
 
+    project_dirs: list[Path] = field(default_factory=list)
     workdirs: list[Path] = field(default_factory=list)
     live_workdirs: list[Path] = field(default_factory=list)
-    env_keep: set[str] | None = None
+    live_runs: set[str] = field(default_factory=set)
+    env_keep: set[str] = field(default_factory=set)
+
+
+def _live_run_ids() -> set[str]:
+    """Return the ids of the live runs, which name their control and storage dirs."""
+    with new_session() as db:
+        return {str(i) for i in db.scalars(select(Run.id).where(LIVE_RUN))}
 
 
 def plan_sweep() -> SitePlan:
@@ -104,51 +111,57 @@ def plan_sweep() -> SitePlan:
             )
         )
         dirs = [(p.id, project_dir(p)) for p in projects]
-    workdirs = [d for _id, d in dirs if d.is_dir()]
-    live = [d for pid, d in dirs if pid in live_ids and d.is_dir()]
-    keep: set[str] = set()
-    for workdir in workdirs:
+    runs = _live_run_ids()
+    workdirs: list[Path] = []
+    for _id, d in dirs:
         try:
-            digest = lock_hash(workdir)
-        except (EnvInstallError, OSError, ValueError):
-            logger.warning("Site sweep: unreadable pixi lock in %s", workdir)
-            return SitePlan(workdirs, live, None)
-        if digest:
-            keep.add(digest)
-    return SitePlan(workdirs, live, keep)
+            if d.is_dir():
+                workdirs.append(d)
+        except OSError:
+            logger.warning("Site sweep: unreadable workdir %s", d, exc_info=True)
+    live = [d for pid, d in dirs if pid in live_ids and d in workdirs]
+    keep = lock_hashes(workdirs)
+    return SitePlan([d for _id, d in dirs], workdirs, live, runs, keep)
+
+
+@contextlib.contextmanager
+def _step(name: str) -> Generator[None]:
+    """Log a failure in the body and carry on with the next step."""
+    try:
+        yield
+    except Exception:
+        logger.warning("Site sweep: the %s step failed", name, exc_info=True)
 
 
 def _sweep_tier(plan: SitePlan, now: float | None, started: float) -> int:
     """Delete idle or over-cap objects from the hub tier.
 
-    None a live workdir links or an undelivered proposal names is deleted. Without
-    a bucket nothing refills an object, so none is deleted.
+    None a live workdir links or a live run's undelivered proposal names is deleted.
+    Without a bucket nothing refills an object, so none is deleted.
     """
     settings = current()
     if not settings.store_bucket_enabled:
         return 0
     tier = Path(tier_root(str(store_dir())))
-    try:
-        controls = [c for w in plan.workdirs for c in undelivered(control_dirs(w))]
-        protect = live_digests(plan.live_workdirs, controls)
-        result = sweep(
-            tier,
-            cap_bytes=settings.store.site_cap_bytes,
-            idle_days=settings.store.site_idle_days,
-            protect=protect,
-            now=now,
-            started=started,
-            rescan=lambda: pending_proposal_digests(plan.workdirs),
-        )
-    except (ValueError, OSError):
-        logger.warning("Site sweep: liveness unreadable, tier left alone")
-        return 0
+    result = sweep(
+        tier,
+        cap_bytes=settings.store.site_cap_bytes,
+        idle_days=settings.store.site_idle_days,
+        protect=protected_digests(
+            plan.workdirs, plan.live_workdirs, job_ids=plan.live_runs
+        ),
+        now=now,
+        started=started,
+        # Read again, a run admitted after the plan may have proposed since.
+        rescan=lambda: protected_digests(
+            plan.workdirs, live=(), job_ids=_live_run_ids()
+        ),
+        live_jobs=plan.live_runs,
+    )
     return len(result.deleted)
 
 
 def _prune_envs(plan: SitePlan, now: float | None) -> int:
-    if plan.env_keep is None:
-        return 0
     envs = Path(PixiLayout.from_root(str(pixi_store_dir())).envs_dir)
     return len(prune_envs(envs, plan.env_keep, current().store.site_idle_days, now))
 
@@ -253,9 +266,15 @@ def site_sweep(now: float | None = None) -> SiteSweepResult:
         started = time.time() if now is None else now
         plan = plan_sweep()
         checkpoint("worker.site_sweep.planned")
-        objects = _sweep_tier(plan, now, started)
-        envs = _prune_envs(plan, now)
-        z3 = _sweep_backends(plan)
+        objects = envs = z3 = 0
+        with _step("tier"):
+            objects = _sweep_tier(plan, now, started)
+        with _step("views"):
+            sweep_views(store_dir(), projects=plan.project_dirs, now=now)
+        with _step("envs"):
+            envs = _prune_envs(plan, now)
+        with _step("backends"):
+            z3 = _sweep_backends(plan)
     logger.info(
         "Site sweep: %d object(s) demoted, %d env(s) removed, %d z3 item(s) removed",
         objects,

@@ -28,7 +28,6 @@ from pypsa_app.backend.models import (
     RunLogSegment,
     SnapshotCause,
     StoreGcCandidate,
-    StoreName,
     StoreNamespace,
     StorePointer,
     StoreSnapshot,
@@ -177,7 +176,7 @@ def _live_run_anchors(db: Session, now: datetime) -> "dict[uuid.UUID, datetime]"
 
 
 def _delete_cache_pointer(db: Session, name: str) -> None:
-    """Drop one cache pointer name: its rows and its name row."""
+    """Drop the rows of one cache pointer name. The name stays bound to its files."""
     db.execute(
         delete(StorePointer).where(
             StorePointer.namespace == StoreNamespace.CACHE,
@@ -185,28 +184,38 @@ def _delete_cache_pointer(db: Session, name: str) -> None:
             | StorePointer.key.startswith(f"{name}/", autoescape=True),
         )
     )
-    db.execute(delete(StoreName).where(StoreName.name == name))
 
 
 def apply_cache_cap(db: Session) -> CapResult:
-    """Drop least recently used cache pointers until their bytes fit the cap."""
+    """Drop least recently used cache pointers until their bytes fit the cap.
+
+    A blob counts once, and its bytes are freed with the last name holding it.
+    """
     cap = settings.store.cache_cap_bytes
     if cap is None:
         return CapResult()
     used_at = func.coalesce(StorePointer.last_used_at, StorePointer.created_at)
     rows = db.execute(
-        select(StorePointer.key, StorePointer.tier, StorePointer.size, used_at)
+        select(
+            StorePointer.key,
+            StorePointer.tier,
+            StorePointer.hash,
+            StorePointer.size,
+            used_at,
+        )
         .where(StorePointer.namespace == StoreNamespace.CACHE)
         .order_by(used_at)
     ).all()
-    total = sum(r.size for r in rows)
+    sizes = {r.hash: r.size for r in rows}
+    total = sum(sizes.values())
     if total <= cap:
         return CapResult()
     # A name's files go together, at the name's most recent use.
-    names: dict[tuple[str, str], list[tuple[datetime, int]]] = {}
-    for key, tier, size, used in rows:
-        names.setdefault((tier.value, key.split("/", 1)[0]), []).append((used, size))
+    names: dict[tuple[str, str], list[tuple[datetime, str]]] = {}
+    for key, tier, digest, _, used in rows:
+        names.setdefault((tier.value, key.split("/", 1)[0]), []).append((used, digest))
     order = sorted(names.items(), key=lambda kv: max(u for u, _ in kv[1]))
+    holders = Counter(d for files in names.values() for d in {d for _, d in files})
     # Index first, rows after, as in retention. A refused delete keeps the name.
     store = bucket()
     gone = 0
@@ -214,7 +223,6 @@ def apply_cache_cap(db: Session) -> CapResult:
     for (tier, name), files in order:
         if total <= cap:
             break
-        size = sum(s for _, s in files)
         if store is not None:
             try:
                 store.delete_keys([index.pointer_index_key(tier, name)])
@@ -222,6 +230,9 @@ def apply_cache_cap(db: Session) -> CapResult:
                 logger.warning("Could not delete the index of cache pointer %s", name)
                 continue
         _delete_cache_pointer(db, name)
+        held = {d for _, d in files}
+        holders.subtract(held)
+        size = sum(sizes[d] for d in held if not holders[d])
         total -= size
         freed += size
         gone += 1

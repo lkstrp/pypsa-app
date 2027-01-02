@@ -273,6 +273,16 @@ def stamp_record(
     write_network_record(n, dest, stamp=stamp)
 
 
+def add_two_good(project: Project, *, run_id: uuid.UUID | None = None) -> None:
+    """Two records whose source is there, so neither is an orphan."""
+    for name in ("one", "two"):
+        source = f"{name}.xlsx"
+        (project_dir(project) / source).write_bytes(b"sheet")
+        stamp_record(
+            project, f"{name}.record", name=name, run_id=run_id, source_path=source
+        )
+
+
 @cache
 def _example_template(*, done: bool) -> tuple[Path, str]:
     """The `ac_dc_meshed` example as an unstamped record, and the network's name.
@@ -301,7 +311,7 @@ def _copy_example(dest: Path, *, done: bool, stamp: ConversionStamp | None) -> N
     # Rewritten even without a stamp: the manifest's mtime is the record's version.
     manifest = dest / "manifest.json"
     data = json.loads(manifest.read_text())
-    data["meta"] = {"pypsa_app": stamp.model_dump()} if stamp else {}
+    data["meta"] = {"pypsa_app": stamp.model_dump(mode="json")} if stamp else {}
     manifest.write_text(json.dumps(data))
 
 

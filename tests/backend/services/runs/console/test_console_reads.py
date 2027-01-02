@@ -61,6 +61,24 @@ def test_a_local_file_wins_over_the_blob(
     assert console.read(run.id, 0, 100) == b"local\n"
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Job {}: solving",
+        "Finished jobid: {} (Rule: solve)",
+        "rule solve:\n    jobid: {}",
+    ],
+    ids=["job", "finished", "block"],
+)
+def test_an_endless_job_id_stays_untagged(
+    db: Session, make_run: Callable[..., Run], text: str
+) -> None:
+    run = make_run()
+    console.append(run.id, text.format("1" * 5000) + "\n")
+
+    assert {line.job for line in console.lines(run.id, tail=10)} == {None}
+
+
 def test_a_failed_cache_fetch_reads_as_empty(
     db: Session, make_run: Callable[..., Run]
 ) -> None:

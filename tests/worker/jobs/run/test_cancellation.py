@@ -313,7 +313,7 @@ async def test_finalize_reconciles_the_outputs_while_running_and_before_the_term
     assert seen[0]["run"] == run.id
     stamp = seen[0]["stamped"]
     assert stamp is not None
-    assert stamp.run_id == str(run.id)
+    assert stamp.run_id == run.id
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.COMPLETED
 

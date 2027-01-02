@@ -268,12 +268,28 @@ def test_an_unreachable_bucket_during_blob_checks_is_503(
     def down(_digest: str) -> int | None:
         raise BucketUnavailableError
 
-    monkeypatch.setattr(bkt, "head_blob", down)
+    monkeypatch.setattr(bkt, "head", down)
 
     res = client.post(_url(project), json=_body(0, [entry]), headers=editor)
 
     assert res.status_code == 503
     assert "the store is unavailable" in res.json()["detail"]
+
+
+def test_a_snapshot_naming_a_chunked_blob_with_a_lost_part_is_422(
+    client: TestClient,
+    project: Project,
+    editor: dict[str, str],
+    bkt: Bucket,
+) -> None:
+    digest = put_chunked(bkt, [b"part-one", b"part-two"])
+    bkt.delete_keys([f"objects/{hashlib.sha256(b'part-two').hexdigest()}"])
+    entry = {"path": "a", "hash": digest, "size": 16, "mtime_ns": 5, "mode": 420}
+
+    res = client.post(_url(project), json=_body(0, [entry]), headers=editor)
+
+    assert res.status_code == 422
+    assert "lacks these blobs" in res.json()["detail"]
 
 
 def _run_auth(db: Session, project: Project) -> tuple[dict[str, str], uuid.UUID]:

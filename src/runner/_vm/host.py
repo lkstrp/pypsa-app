@@ -26,10 +26,10 @@ from microsandbox import (
 
 from runner._errors import VmHostError, VmImageError
 from runner._transport import VmHealth
+from runner._views import ViewRoot, check_view_roots
 from runner._vm.handle import LIVE_STATUSES, Vm, remove_shadow_root
 from runner._vm.image import prepare_guest
 from runner._vm.spec import vm_spec
-from runner._vm.views import ViewRoot, check_view_roots
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator

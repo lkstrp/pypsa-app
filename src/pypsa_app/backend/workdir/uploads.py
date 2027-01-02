@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.errors import NotFoundError, UnprocessableError
+from pypsa_app.backend.utils.text import utf8_text
 from pypsa_app.backend.workdir.networks import delete_network_record
 from pypsa_app.backend.workdir.paths import UPLOADS_DIR, app_dir, project_dir
 from pypsa_app.backend.workdir.record import RECORD_SUFFIX, SUPPORTED_SOURCE_SUFFIXES
@@ -231,7 +232,8 @@ def list_staged_uploads(project: Project) -> list[StagedUpload]:
     found: list[StagedUpload] = []
     for directory in sorted(root.iterdir()):
         path = _staged_file(directory)
-        if path is None:
+        # A name that is not valid UTF-8 leaves its staging stale, to be dropped.
+        if path is None or utf8_text(path.name) != path.name:
             continue
         try:
             staged_at = path.stat().st_mtime

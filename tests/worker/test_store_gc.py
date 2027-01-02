@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import StoreGcCandidate, StoreGcState
 from pypsa_app.worker import store_gc
 from tests.support.hubstore import hub_bucket
@@ -76,3 +77,22 @@ def test_a_failing_pass_still_waits_for_the_interval(
             store_gc.store_gc()
 
     assert store_gc.store_gc().ran is False
+
+
+def test_the_pass_is_stamped_while_it_runs(
+    db: Session, bkt: Bucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings_override(mode="server", store={"gc_interval_seconds": 3600})
+    seen = []
+
+    def look(*_args: object) -> None:
+        with new_session() as other:
+            seen.append(other.get(StoreGcState, 1) is not None)
+        msg = "stop here"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(bkt, "list_objects", look)
+    with pytest.raises(RuntimeError):
+        store_gc.store_gc()
+
+    assert seen == [True]

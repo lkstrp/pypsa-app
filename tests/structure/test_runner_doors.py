@@ -21,6 +21,7 @@ _DOORS = [
     "runner.sitetier",
     "runner.snakemake_args",
     "runner.pixi",
+    "runner.cappedread",
     "runner.exechost.client",
 ]
 _TOOLKIT_DOORS = [door for door in _DOORS if door != "runner"]
@@ -39,12 +40,14 @@ _KEEP_PACKAGES = (
 _PRIVATE_MODULES = [
     "_backend",
     "_config",
+    "_dirwalk",
     "_factory",
     "_local",
     "_runstate",
     "_sitesweep",
     "_transport",
     "_transports",
+    "_views",
     "_vm",
     "_wrapper",
     "_events",

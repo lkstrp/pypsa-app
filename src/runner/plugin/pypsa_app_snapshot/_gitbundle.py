@@ -10,7 +10,13 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 from ._githardening import git_env
-from ._rules import beneath_link, link_inside, path_problem
+from ._rules import (
+    MAX_LINK_CHARS,
+    beneath_link,
+    fits_store,
+    link_inside,
+    path_problem,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -348,9 +354,6 @@ def restore(
 
 
 _LINK_MODE = "120000"
-# The hub's limits on a link, `PathText` and `LinkTarget` of its publish body.
-_MAX_LINK_PATH = 512
-_MAX_LINK_TARGET = 1024
 
 
 @dataclass(frozen=True)
@@ -364,13 +367,7 @@ class HeadState:
 
 def _sendable(path: str, target: str) -> bool:
     """Whether a snapshot can carry the link, one it refuses would fail the publish."""
-    try:
-        f"{path}{target}".encode()
-    except UnicodeEncodeError:
-        return False
-    if len(path) > _MAX_LINK_PATH or len(target) > _MAX_LINK_TARGET:
-        return False
-    return path_problem(path) is None
+    return fits_store(target, MAX_LINK_CHARS) and path_problem(path) is None
 
 
 def head_state(workdir: Path, ref: str | None = None) -> HeadState | None:

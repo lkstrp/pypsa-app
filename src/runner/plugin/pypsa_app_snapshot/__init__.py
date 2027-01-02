@@ -48,7 +48,7 @@ from ._rules import (
     matches_any,
     path_problem,
 )
-from ._uses import TOUCH_INTERVAL_S, touch_use, use_record
+from ._uses import TOUCH_INTERVAL_S, USES_DIR, touch_use, use_record
 from ._walk import (
     Skipped,
     Walked,
@@ -70,6 +70,7 @@ __all__ = [
     "NOT_THERE",
     "OLD_MTIME_NS",
     "TOUCH_INTERVAL_S",
+    "USES_DIR",
     "BlobMissing",
     "EntryRow",
     "FileRow",

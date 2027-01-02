@@ -37,7 +37,12 @@ from pypsa_app.backend.models import (
     Study,
 )
 from pypsa_app.backend.models.base import utcnow
-from pypsa_app.backend.schemas.store import StoreFile, UploadParts, UploadRequest
+from pypsa_app.backend.schemas.store import (
+    StoreFile,
+    UploadComplete,
+    UploadParts,
+    UploadRequest,
+)
 from pypsa_app.backend.services.projects.publish import HubStore
 from pypsa_app.backend.services.runs.queries import run_inputs_page
 from pypsa_app.backend.services.store import (
@@ -47,9 +52,11 @@ from pypsa_app.backend.services.store import (
     index,
     lookup_pointer,
 )
+from pypsa_app.backend.services.store.gc import CapResult
 from pypsa_app.backend.services.store.pending import claim_digests
-from pypsa_app.backend.services.store.pointers import write_pointer
+from pypsa_app.backend.services.store.pointers import files_digest, write_pointer
 from pypsa_app.backend.services.store.uploads import (
+    complete_upload,
     request_part_urls,
     request_upload,
 )
@@ -144,7 +151,10 @@ def _snapshot(
 
 
 def _cache(db: Session, name: str, digest: str, size: int, used_ago: timedelta) -> None:
-    db.add(StoreName(tier=StoreTier.PUBLIC, name=name))
+    files = [StoreFile(path="", hash=digest, size=size)]
+    db.add(
+        StoreName(tier=StoreTier.PUBLIC, name=name, files_digest=files_digest(files))
+    )
     db.add(
         StorePointer(
             tier=StoreTier.PUBLIC,
@@ -701,7 +711,7 @@ def test_cache_cap_evicts_lru_and_the_collector_removes_the_blob(
     result = apply_cache_cap(db)
 
     assert result.pointers == 1
-    assert set(db.scalars(select(StoreName.name))) == {"mid", "new"}
+    assert set(db.scalars(select(StoreName.name))) == {"old", "mid", "new"}
     assert set(db.scalars(select(StorePointer.key))) == {"mid", "new"}
     assert bkt.get_bytes(index.pointer_index_key("public", "old")) is None
     assert bkt.get_bytes(index.pointer_index_key("public", "mid")) is not None
@@ -709,6 +719,29 @@ def test_cache_cap_evicts_lru_and_the_collector_removes_the_blob(
     assert not _exists(bkt, old)
     assert _exists(bkt, mid)
     assert _exists(bkt, new)
+
+
+def test_cache_cap_counts_a_blob_once(db: Session, bkt: Bucket) -> None:
+    digest = _blob(bkt, b"a" * 10)
+    for key in ("one", "two", "tree/x", "tree/y/z"):
+        _cache(db, key, digest, 10, timedelta(days=1))
+    settings_override(mode="server", store={"cache_cap_bytes": 10})
+
+    assert apply_cache_cap(db) == CapResult()
+    assert len(db.scalars(select(StorePointer)).all()) == 4
+
+
+def test_cache_cap_frees_a_shared_blob_only_with_its_last_name(
+    db: Session, bkt: Bucket
+) -> None:
+    shared, own = _blob(bkt, b"a" * 10), _blob(bkt, b"b" * 10)
+    _cache(db, "old", shared, 10, timedelta(days=3))
+    _cache(db, "mid", shared, 10, timedelta(days=2))
+    _cache(db, "new", own, 10, timedelta(days=1))
+    settings_override(mode="server", store={"cache_cap_bytes": 10})
+
+    assert apply_cache_cap(db) == CapResult(pointers=2, bytes=10)
+    assert set(db.scalars(select(StorePointer.key))) == {"new"}
 
 
 def _refuse_deletes(bkt: Bucket, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -757,7 +790,7 @@ def test_one_failing_cap_victim_does_not_stall_the_cap(
     result = apply_cache_cap(db)
 
     assert (result.pointers, result.bytes) == (1, 10)
-    assert set(db.scalars(select(StoreName.name))) == {"old"}
+    assert set(db.scalars(select(StorePointer.key))) == {"old"}
 
 
 def test_a_part_keeps_its_own_grace_when_its_chunk_list_goes(
@@ -977,6 +1010,28 @@ def test_a_chunked_commit_claims_the_parts_with_the_blob(
     assert _candidates(db) == set()
 
 
+def test_a_completion_between_the_count_and_the_delete_keeps_the_parts(
+    db: Session, bkt: Bucket, at_checkpoint: Any
+) -> None:
+    settings_override(store={"part_size": 8})
+    project = _project(db)
+    parts = [_blob(bkt, b"part-one"), _blob(bkt, b"part-two")]
+    whole = hashlib.sha256(b"part-onepart-two").hexdigest()
+    collect(db, bkt, utcnow())
+
+    def _complete() -> None:
+        with new_session() as other:
+            body = UploadComplete(hash=whole, size=16, parts=parts)
+            complete_upload(other, body, project.id)
+
+    at_checkpoint("store.gc.digest_before_lock", _complete)
+
+    result = collect(db, bkt, utcnow() + LATER)
+
+    assert result.deleted == 0
+    assert all(_exists(bkt, p) for p in parts)
+
+
 def test_a_blob_the_collector_deleted_first_is_not_reported_present(
     db: Session, bkt: Bucket, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -984,7 +1039,7 @@ def test_a_blob_the_collector_deleted_first_is_not_reported_present(
     run = _run(db, project)
     data = b"deleted between the head and the claim"
     digest = _blob(bkt, data)
-    real = bkt.head_blob
+    real = bkt.head
     seen: list[int] = []
 
     def _head_then_collect(d: str) -> int | None:
@@ -994,7 +1049,7 @@ def test_a_blob_the_collector_deleted_first_is_not_reported_present(
             bkt.delete_keys([f"objects/{digest}"])
         return size
 
-    monkeypatch.setattr(bkt, "head_blob", _head_then_collect)
+    monkeypatch.setattr(bkt, "head", _head_then_collect)
 
     result = request_upload(db, UploadRequest(hash=digest, size=len(data)), run.id)
 

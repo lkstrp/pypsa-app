@@ -549,7 +549,7 @@ def _restore_gitlinks(
 def diff_summary(project: Project, from_tree: str, to_tree: str) -> list[ChangedFile]:
     """Return changed files between two trees, rename-detected, sorted by path.
 
-    The paths name the files exactly, so `printable_path` has to pass each one that
+    The paths name the files exactly, so `utf8_text` has to pass each one that
     leaves the app.
     """
     diff = ("diff", "-M", "-z", from_tree, to_tree)
@@ -563,11 +563,6 @@ def diff_summary(project: Project, from_tree: str, to_tree: str) -> list[Changed
         additions, deletions = counts.get(path, (0, 0))
         changes.append(ChangedFile(path, status, additions, deletions, old_path))
     return sorted(changes, key=lambda change: change.path)
-
-
-def printable_path(path: str) -> str:
-    """Return `path` as text JSON can hold, a byte that is not UTF-8 replaced."""
-    return os.fsencode(path).decode(errors="replace")
 
 
 def graft_paths(project: Project, base: str, source: str, paths: list[str]) -> str:

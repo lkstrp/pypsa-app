@@ -533,7 +533,7 @@ class SlurmSshTransport(Transport):
     async def sweep(
         self,
         protect_mirrors: Collection[str],
-        keep_envs: Collection[str] | None,
+        keep_envs: Collection[str],
         budget: float,
         *,
         cap_bytes: int | None = None,
@@ -546,17 +546,13 @@ class SlurmSshTransport(Transport):
         projects; the current time when None.
 
         `protect_mirrors` are the `mirror_of()` paths of projects with a live run.
-        `keep_envs` are the lock hashes no env may be dropped for, None keeps every
-        env. A failure is raised.
+        `keep_envs` are the lock hashes no env may be dropped for. A failure is raised.
         """
         root = await self.remote_root()
         plan = f"{root}/{_SWEEP_PLAN}"
         await self.write_file(
             plan,
-            plan_text(
-                sorted(protect_mirrors),
-                None if keep_envs is None else sorted(keep_envs),
-            ),
+            plan_text(sorted(protect_mirrors), sorted(keep_envs)),
         )
         result = await self._session.run(
             sweep_command(

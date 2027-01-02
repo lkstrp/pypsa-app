@@ -25,12 +25,14 @@ def use_record(tier: Path, digest: str) -> Path:
 def touch_use(tier: Path, digest: str, now: float | None = None) -> None:
     """Record a use of `digest` in `tier`, a no-op within the hour of the last one.
 
+    A record ahead of `now` is rewritten.
+
     Never raises: a read-only or full tier must not fail the caller's real work.
     """
     now = time.time() if now is None else now
     record = use_record(tier, digest)
     try:
-        if now - record.stat().st_mtime < TOUCH_INTERVAL_S:
+        if 0 <= now - record.stat().st_mtime < TOUCH_INTERVAL_S:
             return
     except FileNotFoundError:
         pass

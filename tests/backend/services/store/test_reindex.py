@@ -28,7 +28,9 @@ from pypsa_app.backend.models import (
     StoreTier,
 )
 from pypsa_app.backend.models.base import utcnow
+from pypsa_app.backend.schemas.store import StoreFile
 from pypsa_app.backend.services.store import index
+from pypsa_app.backend.services.store.pointers import files_digest
 from pypsa_app.backend.services.store.reindex import reindex
 from pypsa_app.cli import main
 from tests.support import s3
@@ -184,7 +186,8 @@ def _snapshot(
 def _pointer(db: Session, bkt: Bucket, name: str, files: list[str]) -> None:
     bkt.put_bytes(f"objects/{H}", b"abc")
     created = utcnow() - timedelta(hours=1)
-    db.add(StoreName(tier=StoreTier.PUBLIC, name=name))
+    digest = files_digest([StoreFile(path=p, hash=H, size=3) for p in files])
+    db.add(StoreName(tier=StoreTier.PUBLIC, name=name, files_digest=digest))
     for path in files:
         db.add(
             StorePointer(
@@ -297,6 +300,35 @@ def test_a_wiped_database_comes_back_equal_and_a_second_run_changes_nothing(
 
     assert _state(db) == before
     assert (again.snapshots, again.pointers) == (0, 0)
+
+
+def test_an_evicted_name_is_restored_from_an_index_of_the_same_files(world) -> None:
+    db, bkt, _ = world
+    before = _state(db)
+    db.execute(
+        delete(StorePointer).where(StorePointer.namespace == StoreNamespace.CACHE)
+    )
+    db.commit()
+
+    report = reindex(db, bkt)
+
+    assert (report.pointers, report.incomplete) == (2, [])
+    assert _state(db) == before
+
+
+def test_an_index_with_other_files_than_the_name_kept_is_incomplete(world) -> None:
+    db, bkt, _ = world
+    db.execute(delete(StorePointer).where(StorePointer.key == "single"))
+    db.commit()
+    index.write_pointer_index(
+        bkt, "public", "single", [{"path": "x", "hash": H, "size": 3}], None, utcnow()
+    )
+
+    report = reindex(db, bkt)
+
+    assert report.incomplete == [index.pointer_index_key("public", "single")]
+    assert report.pointers == 0
+    assert db.scalar(select(StorePointer).where(StorePointer.key == "single/x")) is None
 
 
 def test_an_index_object_without_a_row_is_adopted(world) -> None:
@@ -601,7 +633,8 @@ def test_a_name_committed_during_recovery_does_not_stop_it(
     )
 
     def publisher_commits() -> None:
-        db.add(StoreName(tier=StoreTier.PUBLIC, name="late"))
+        digest = files_digest([StoreFile(path="", hash=H, size=3)])
+        db.add(StoreName(tier=StoreTier.PUBLIC, name="late", files_digest=digest))
         db.add(StorePointer(tier=StoreTier.PUBLIC, key="late", hash=H, size=3))
         db.commit()
 

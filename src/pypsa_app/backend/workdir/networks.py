@@ -11,6 +11,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.errors import ForbiddenError, NotFoundError
+from pypsa_app.backend.utils.text import utf8_text
 from pypsa_app.backend.workdir.paths import (
     UPLOADS_DIR,
     app_dir,
@@ -66,11 +67,13 @@ class ScannedSource:
 class NetworkScan:
     """Every record in one workdir by path, and every candidate source by rank.
 
-    Sources are in `SUPPORTED_SOURCE_SUFFIXES` order, then path.
+    Sources are in `SUPPORTED_SOURCE_SUFFIXES` order, then path. A record or source
+    whose path is not valid UTF-8 is only in `broken`, as `utf8_text` shows it.
     """
 
     records: list[ScannedRecord]
     sources: list[ScannedSource]
+    broken: list[str]
 
 
 _STAGING_DIR = "staging"
@@ -85,34 +88,39 @@ def record_rel_for(source_rel: str) -> str:
 
 
 def _scan_dir(
-    directory: Path, prefix: str, scan: tuple[list[ScannedRecord], list[str]]
+    root: Path, records: list[ScannedRecord], candidates: list[str], broken: set[str]
 ) -> None:
-    records, candidates = scan
-    try:
-        with os.scandir(directory) as entries:
-            children = list(entries)
-    except OSError:
-        return
-    for child in children:
-        if child.name.startswith("."):
-            continue
-        rel = f"{prefix}{child.name}"
+    # A stack, since a guest can nest folders deeper than Python recurses.
+    folders = [(root, "")]
+    while folders:
+        directory, prefix = folders.pop()
         try:
-            if child.is_dir(follow_symlinks=False):
-                path = Path(child.path)
-                if is_record_dir(path):
-                    records.append(
-                        ScannedRecord(rel, read_stamp(path), record_version(path))
-                    )
-                else:
-                    _scan_dir(path, f"{rel}/", scan)
-            elif Path(child.name).suffix.lower() in SUPPORTED_SOURCE_SUFFIXES and (
-                child.is_file() or dangling_tier_link(Path(child.path))
-            ):
-                candidates.append(rel)
+            with os.scandir(directory) as entries:
+                children = list(entries)
         except OSError:
-            # A live run can remove an entry between the scandir and the stat.
             continue
+        for child in children:
+            if child.name.startswith("."):
+                continue
+            rel = f"{prefix}{child.name}"
+            try:
+                if child.is_dir(follow_symlinks=False):
+                    path = Path(child.path)
+                    if not is_record_dir(path):
+                        folders.append((path, f"{rel}/"))
+                    elif (shown := utf8_text(rel)) != rel:
+                        broken.add(shown)
+                    else:
+                        records.append(
+                            ScannedRecord(rel, read_stamp(path), record_version(path))
+                        )
+                elif Path(child.name).suffix.lower() in SUPPORTED_SOURCE_SUFFIXES and (
+                    child.is_file() or dangling_tier_link(Path(child.path))
+                ):
+                    candidates.append(rel)
+            except OSError:
+                # A live run can remove an entry between the scandir and the stat.
+                continue
 
 
 def _source_stat(project: Project, rel: str, target: Path) -> tuple[int, int]:
@@ -140,8 +148,9 @@ def scan_networks(project: Project) -> NetworkScan:
     root = project_dir(project)
     records: list[ScannedRecord] = []
     candidates: list[str] = []
+    broken: set[str] = set()
     if root.is_dir():
-        _scan_dir(root, "", (records, candidates))
+        _scan_dir(root, records, candidates, broken)
     stats: dict[str, tuple[int, int]] = {}
     digests: dict[str, str | None] = {}
     for rel in candidates:
@@ -151,8 +160,9 @@ def scan_networks(project: Project) -> NetworkScan:
             digests[rel] = tier_blob_digest(target)
         except (NotFoundError, ForbiddenError, OSError):
             continue
+    broken.update(shown for rel in stats if (shown := utf8_text(rel)) != rel)
     ranked = sorted(
-        stats,
+        (rel for rel in stats if utf8_text(rel) == rel),
         key=lambda rel: (
             SUPPORTED_SOURCE_SUFFIXES.index(Path(rel).suffix.lower()),
             rel,
@@ -165,7 +175,7 @@ def scan_networks(project: Project) -> NetworkScan:
         for rel in ranked
     ]
     records.sort(key=lambda record: record.path)
-    return NetworkScan(records, sources)
+    return NetworkScan(records, sources, sorted(broken))
 
 
 def network_record_dir(project: Project, rel: str) -> Path:

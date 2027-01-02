@@ -168,6 +168,7 @@ def test_bare_values_parse() -> None:
         {"networks": '{"a":1}'},
         {"networks": "[1,2]"},
         {"networks": '"a.record"'},
+        pytest.param({"networks": "[" * 100_000}, id="deeply-nested"),
     ],
 )
 def test_malformed_networks_are_empty(attrs: dict[str, str]) -> None:
@@ -358,6 +359,15 @@ def test_definition_from_attrs_round_trips_a_file_bound_variant() -> None:
 def test_definition_from_attrs_names_a_malformed_json_attr(attr: str) -> None:
     [parsed] = parse_chart_directives(chart_directive(_definition()))
     parsed.attrs[attr] = "{nope"
+
+    with pytest.raises(UnprocessableError, match=attr):
+        definition_from_attrs(parsed.attrs)
+
+
+@pytest.mark.parametrize("attr", ["networks", "query"])
+def test_definition_from_attrs_names_a_deeply_nested_json_attr(attr: str) -> None:
+    [parsed] = parse_chart_directives(chart_directive(_definition()))
+    parsed.attrs[attr] = "[" * 100_000
 
     with pytest.raises(UnprocessableError, match=attr):
         definition_from_attrs(parsed.attrs)

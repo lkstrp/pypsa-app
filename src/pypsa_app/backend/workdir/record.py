@@ -12,6 +12,7 @@ import json
 import logging
 import re
 import tempfile
+import uuid  # noqa: TC003
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
@@ -23,12 +24,13 @@ import pypsa
 from datarecord import Workspace
 from datarecord.tools.base import UnsupportedRecordError
 from datarecord.tools.pypsa import PyPSA
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError, field_validator
 
 from pypsa_app.backend.errors import UnavailableError, UnprocessableError
 from pypsa_app.backend.utils.hdf5 import HDF5_LOCK, require_self_contained
 from pypsa_app.backend.utils.text import cut
 from pypsa_app.backend.workdir.verified import private_copy
+from runner.cappedread import read_capped
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +47,7 @@ RECORD_SUFFIX = ".record"
 
 MANIFEST_FILE = "manifest.json"
 _STAMP_KEY = "pypsa_app"
+_MANIFEST_MAX_BYTES = 16 * 1024 * 1024
 
 TRANSIENT_DETAIL = "the record could not be written"
 
@@ -193,7 +196,7 @@ def write_network_record(
         ):
             record = PyPSA.to_datarecord(n, ws.con)
             meta: dict[str, Any] | None = (
-                {_STAMP_KEY: stamp.model_dump()} if stamp else None
+                {_STAMP_KEY: stamp.model_dump(mode="json")} if stamp else None
             )
             ws.write(record, uri=str(dest), meta=meta)
     except FileExistsError:
@@ -238,8 +241,16 @@ class ConversionStamp(BaseModel):
     source_size: int | None = None
     source_mtime_ns: int | None = None
     source_sha256: str | None = None
-    run_id: str | None = None
+    run_id: uuid.UUID | None = None
     currency: str | None = None
+
+    @field_validator("name", "source_path", "source_sha256", "currency")
+    @classmethod
+    def _encodes(cls, value: str | None) -> str | None:
+        # A lone surrogate would break the response that carries it.
+        if value is not None:
+            value.encode()
+        return value
 
 
 class ConversionRequest(BaseModel):
@@ -267,8 +278,10 @@ class ConversionResult(BaseModel):
 def _read_manifest(record_dir: Path) -> dict[str, Any] | None:
     """Return the raw manifest JSON, `None` when absent or unreadable."""
     try:
-        data = json.loads((record_dir / MANIFEST_FILE).read_text())
-    except (OSError, ValueError):
+        # A linked manifest is followed, `read_capped` itself takes no link.
+        path = (record_dir / MANIFEST_FILE).resolve(strict=True)
+        data = json.loads(read_capped(path, _MANIFEST_MAX_BYTES))
+    except (OSError, ValueError, RecursionError):
         return None
     return data if isinstance(data, dict) else None
 

@@ -128,8 +128,20 @@ def test_a_dir_without_a_pypsa_schema_is_no_record_dir(
     assert not is_record_dir(tmp_path)
 
 
+_STAMP = {"format": RECORD_FORMAT, "name": "n", "origin": "converted"}
+
+
 @pytest.mark.parametrize(
-    "stamp_json", [{"format": "bad"}, {"unexpected": True}, ["not", "a", "stamp"]]
+    "stamp_json",
+    [
+        {"format": "bad"},
+        {"unexpected": True},
+        ["not", "a", "stamp"],
+        _STAMP | {"run_id": "not-a-uuid"},
+        _STAMP | {"name": "a\udcff"},
+        _STAMP | {"source_path": "a\udcff.nc"},
+    ],
+    ids=["format", "unknown", "list", "run-id", "name", "source-path"],
 )
 def test_a_stamp_failing_validation_reads_as_a_bare_converted_stamp(
     record: Path, stamp_json: object
@@ -140,6 +152,26 @@ def test_a_stamp_failing_validation_reads_as_a_bare_converted_stamp(
     stamp = read_stamp(record)
     assert stamp is not None
     assert (stamp.format, stamp.name, stamp.origin) == (0, "", "converted")
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        "[" * 100_000,
+        json.dumps({"schema": {"meta": {"format": "pypsa-parquet"}}})
+        + " " * (16 * 1024 * 1024),
+    ],
+    ids=["too-deep", "too-large"],
+)
+def test_an_unparsable_manifest_is_no_record(tmp_path: Path, manifest: str) -> None:
+    (tmp_path / "manifest.json").write_text(manifest)
+    assert not is_record_dir(tmp_path)
+    assert read_stamp(tmp_path) is None
+
+
+def test_a_manifest_that_is_no_regular_file_is_no_record(tmp_path: Path) -> None:
+    os.mkfifo(tmp_path / "manifest.json")
+    assert not is_record_dir(tmp_path)
 
 
 @pytest.mark.parametrize("snapshots", [None, range(3)])

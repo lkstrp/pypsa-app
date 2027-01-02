@@ -368,7 +368,7 @@ def apply_one(
     raises `FileNotFoundError`.
     """
     workdir.stat()
-    if path_problem(run.path) or (
+    if path_problem(run.path, stored=False) or (
         run.kind == "link" and link_destination(run.path, run.target or "") is None
     ):
         return "not_applied"

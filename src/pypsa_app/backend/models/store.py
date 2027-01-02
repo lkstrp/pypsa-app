@@ -192,7 +192,10 @@ class StorePointer(Base):
 
 
 class StoreName(Base):
-    """One row per pointer name, so a file and a tree pointer of one name conflict."""
+    """One row per pointer name, so a file and a tree pointer of one name conflict.
+
+    Outlives eviction, so a name never points at other files than it first did.
+    """
 
     __tablename__ = "store_names"
     __table_args__ = (
@@ -202,6 +205,7 @@ class StoreName(Base):
     id: Mapped[RowId]
     tier: Mapped[StoreTier] = mapped_column(str_enum(StoreTier), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
+    files_digest: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
 class StorePendingUpload(Base):

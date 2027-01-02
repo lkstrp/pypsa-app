@@ -287,8 +287,8 @@ class StoreSettings(BaseModel):
         default=None,
         ge=0,
         description=(
-            "Cap in bytes on the shared output cache, counted over pointer file "
-            "sizes. The collector drops least recently used entries above it. "
+            "Cap in bytes on the shared output cache, counting each blob once. "
+            "The collector drops least recently used entries above it. "
             "Unset keeps the cache unbounded."
         ),
         json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},

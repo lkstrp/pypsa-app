@@ -133,13 +133,13 @@ def test_adoption_checks_no_file_blob_the_template_committed(
     db, project, _commit = world
     heads: list[str] = []
     tier = durable_tier()
-    real = tier.head_blob
+    real = tier.head
 
     def head(digest: str) -> int | None:
         heads.append(digest)
         return real(digest)
 
-    monkeypatch.setattr(tier, "head_blob", head)
+    monkeypatch.setattr(tier, "head", head)
 
     template = db.get(WorkflowTemplate, project.template_id)
     adopt_template(db, tier, project.id, template)

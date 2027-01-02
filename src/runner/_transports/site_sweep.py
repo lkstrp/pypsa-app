@@ -7,11 +7,10 @@ rules apply to three things under the remote root: the cluster tier's blobs in
 `.cache/objects`, the mirrors, named by project id, and the pixi
 envs in `envs/<hash>`.
 
-The worker supplies what is live as a plan file, `M <mirror>` per live mirror and
-`E <hash>` per env to keep (`ENVS` marks the env list as known, without it no env is
-touched). The script adds the blobs linked from a live mirror and the blobs named by
-each undelivered `proposal.json` under a mirror's run control directories, found with
-`grep -o`.
+The worker supplies what is live as a plan file, `M <mirror>` per live mirror and `E
+<hash>` per env to keep. The script adds the blobs linked from a live mirror and the
+blobs named by each undelivered `proposal.json` under a mirror's run control
+directories, found with `grep -o`.
 
 One line per outcome on stdout: `D object <hash> <bytes>`, `D mirror <path>`,
 `D env <hash>`, `K <bytes>` for the blob bytes left, `SKIP <reason>`.
@@ -26,7 +25,6 @@ from dataclasses import dataclass
 # The plan file's lines.
 MIRROR_PREFIX = "M "
 ENV_PREFIX = "E "
-ENVS_KNOWN = "ENVS"
 
 SCRIPT = r"""
 root=$1 budget=$2 cap=$3 idle=$4 plan=$5 now=$6
@@ -188,7 +186,7 @@ for m in ./*; do
 done
 
 # Envs that no snapshot's lock names, that are idle, and that no install holds.
-if [ "$idle" -gt 0 ] && grep -qx ENVS "$plan" && [ -d envs ]; then
+if [ "$idle" -gt 0 ] && [ -d envs ]; then
     sed -n 's/^E //p' "$plan" > "$work/keep"
     # Trash a failed removal left: finish it, whatever the keep set says.
     for g in envs/.gone-*; do
@@ -236,15 +234,10 @@ class SweepReport:
     skip_reason: str | None = None
 
 
-def plan_text(protect_mirrors: list[str], keep_envs: list[str] | None) -> str:
-    """Build the plan file for the live mirrors and the env keep-set.
-
-    A keep-set of None keeps all envs.
-    """
+def plan_text(protect_mirrors: list[str], keep_envs: list[str]) -> str:
+    """Build the plan file for the live mirrors and the env keep-set."""
     lines = [f"{MIRROR_PREFIX}{m}" for m in protect_mirrors]
-    if keep_envs is not None:
-        lines.append(ENVS_KNOWN)
-        lines.extend(f"{ENV_PREFIX}{h}" for h in keep_envs)
+    lines.extend(f"{ENV_PREFIX}{h}" for h in keep_envs)
     return "".join(f"{line}\n" for line in lines)
 
 

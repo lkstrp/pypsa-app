@@ -414,7 +414,7 @@ async def test_a_network_not_applied_is_not_the_runs(world) -> None:
 
     assert run.files_not_applied == ["mine.nc"]
     assert read_stamp(wd / "mine.record").run_id is None
-    assert read_stamp(wd / "made.record").run_id == str(run.id)
+    assert read_stamp(wd / "made.record").run_id == run.id
 
 
 def test_a_pending_and_a_lost_delivery(world) -> None:

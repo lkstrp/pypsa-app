@@ -14,9 +14,16 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
 
 import pytest
+from pydantic import TypeAdapter
 
+from pypsa_app.backend.schemas.store import LinkTarget, PathText
 from pypsa_app.backend.services.store.snapshots import _check_path
 from pypsa_app.backend.workdir.paths import run_config_path, run_record_path
+from runner.plugin.pypsa_app_snapshot._rules import (
+    MAX_LINK_CHARS,
+    MAX_PATH_CHARS,
+    path_problem,
+)
 from runner.plugin.pypsa_app_snapshot._walk import (
     hash_open,
     load_other,
@@ -25,6 +32,7 @@ from runner.plugin.pypsa_app_snapshot._walk import (
     walk,
     walk_live,
 )
+from tests.support.file_names import skip_if_name_refused
 from tests.support.folder_swap import swap_while_hashing
 from tests.support.xattr import plant_guest_stat
 
@@ -537,6 +545,22 @@ def test_an_absolute_link_under_the_real_root_survives_a_linked_workdir(
     assert [(e.path, e.target) for e in result.entries] == [("l", "a")]
 
 
+def test_the_row_limits_are_the_stores() -> None:
+    assert TypeAdapter(PathText).json_schema()["maxLength"] == MAX_PATH_CHARS
+    assert TypeAdapter(LinkTarget).json_schema()["maxLength"] == MAX_LINK_CHARS
+
+
+@pytest.mark.parametrize(
+    ("path", "problem"),
+    [("a" * 512, None), ("a" * 513, "invalid"), ("a\udcff", "invalid")],
+    ids=["at-limit", "over-limit", "not-utf8"],
+)
+def test_path_problem_refuses_what_the_store_cannot_hold(
+    path: str, problem: str | None
+) -> None:
+    assert path_problem(path) == problem
+
+
 def test_a_backslash_path_is_skipped_as_invalid(tmp_path: Path) -> None:
     work = tmp_path / "work"
     put(work, "ok/f", b"f")
@@ -745,6 +769,23 @@ def test_walk_live_leaves_out_what_vanishes_during_the_scan(tmp_path: Path) -> N
 
     assert by_path(result.files) == {"a.txt": sha(b"a")}
     assert result.skipped == []
+
+
+def test_walk_live_skips_folders_deeper_than_the_stack(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    put(work, "data/a.txt", b"a")
+    folder = work
+    with skip_if_name_refused():
+        for _ in range(1200):
+            folder /= "d"
+            folder.mkdir()
+
+    result = walk_live(work, tier, skip=no_skip)
+
+    assert by_path(result.files) == {"data/a.txt": sha(b"a")}
+    assert [(s.path, s.reason) for s in result.skipped] == [
+        ("/".join("d" * 129), "invalid")
+    ]
 
 
 def test_walk_live_never_enters_a_skipped_folder(tmp_path: Path) -> None:

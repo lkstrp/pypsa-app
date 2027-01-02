@@ -111,7 +111,7 @@ def convert_to_record(  # noqa: PLR0913
         source_size=stat.st_size,
         source_mtime_ns=stat.st_mtime_ns,
         source_sha256=source_sha256,
-        run_id=str(run_id) if run_id else None,
+        run_id=run_id,
         currency=currency,
     )
     token = uuid.uuid4().hex
