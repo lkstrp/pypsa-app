@@ -27,13 +27,15 @@ class AgentLLMSettingsResponse(BaseModel):
 
 class AgentLLMSettingsUpdate(BaseModel):
     # An omitted field stays unchanged, a null or blank field clears that
-    # override back to the env default.
+    # override back to the env default. A new base URL without a key clears the
+    # stored key.
     base_url: BaseUrl | None = None
     api_key: ApiKey | None = None
 
 
 class AgentConnectionTestRequest(BaseModel):
-    # A blank or missing field falls back to the saved (or env) value.
+    # A blank or missing URL is the saved one. A blank or missing key is the saved
+    # one only for the saved URL, another URL is tested without a key.
     base_url: BaseUrl | None = None
     api_key: ApiKey | None = None
 
@@ -101,7 +103,14 @@ class SettingField(BaseModel):
     is_set: bool
     # Pinned by the environment, or read only at boot.
     locked: bool
+    # The environment variable that locks the field, null for a field only read at boot.
+    locked_by: str | None
     pending_restart: bool
+
+
+class SettingWriteResponse(SettingField):
+    # The credentials removed because this field is part of their address.
+    cleared: list[SettingField]
 
 
 class InstanceSettingsResponse(BaseModel):

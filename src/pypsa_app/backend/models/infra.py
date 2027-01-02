@@ -91,12 +91,14 @@ class Instance(Base):
 class RuntimeSetting(Base):
     """Overrides of `restart`/`live` settings fields, keyed by dotted field name.
 
-    The value is JSON-encoded. Any mode.
+    The value is JSON-encoded. A credential's row also holds the address it was
+    saved for, as a JSON object of its address fields. Any mode.
     """
 
     __tablename__ = "runtime_settings"
 
     key: Mapped[str] = mapped_column(String(128), primary_key=True)
     value: Mapped[str] = mapped_column(Text, nullable=False)
+    sent_to: Mapped[str | None] = mapped_column(Text, nullable=True)
     updated_at: Mapped[Updated]
     updated_by: Mapped[str | None] = mapped_column(String(128), nullable=True)

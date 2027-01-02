@@ -77,7 +77,7 @@ class BackendBusyError(Exception):
 
 
 class ExecHostMissingError(UnavailableError):
-    """No exec host is configured and the mode refuses in-process execution."""
+    """The exec host is not fully configured and the mode refuses in-process runs."""
 
     code = ErrorCode.EXEC_HOST_MISSING
 

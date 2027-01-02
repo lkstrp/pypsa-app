@@ -67,7 +67,7 @@ def test_the_env_key_resolves_without_surrounding_whitespace(
 
 def test_save_and_resolve_round_trip_with_the_key_masked(db: Session) -> None:
     save_connection(
-        db, {"base_url": "http://host/v1", "api_key": "sk-secret"}, actor="test"
+        db, {"base_url": "https://host/v1", "api_key": "sk-secret"}, actor="test"
     )
 
     connection = resolve_connection(db)
@@ -75,8 +75,8 @@ def test_save_and_resolve_round_trip_with_the_key_masked(db: Session) -> None:
     shown = llm_settings(db)
 
     assert connection is not None
-    assert (connection.base_url, connection.api_key) == ("http://host/v1", "sk-secret")
-    assert (base_url, has_api_key, configured) == ("http://host/v1", True, False)
+    assert (connection.base_url, connection.api_key) == ("https://host/v1", "sk-secret")
+    assert (base_url, has_api_key, configured) == ("https://host/v1", True, False)
     assert shown.has_api_key is True
     assert "sk-secret" not in shown.model_dump_json()
 
@@ -159,6 +159,21 @@ def test_sync_on_boot_leaves_a_seeded_catalogue_alone(
 
     assert agent_capability(db).models == ["kept"]
     assert fakellm_endpoint.calls["n"] == 0
+
+
+def test_sync_on_boot_reseeds_once_the_environment_overrules_the_base_url(
+    db: Session, fakellm_endpoint: FakeEndpoint
+) -> None:
+    save_connection(db, {"base_url": "https://b.test/v1"}, actor="test")
+    seed_agent_models(db, "only-b")
+    settings_override(
+        agent={"llm_api_key": "sk-env", "llm_base_url": fakellm_endpoint.url}
+    )
+    runtime_settings.reload(db, at_boot=True)
+
+    sync_on_boot(db)
+
+    assert agent_capability(db).models == [MODEL_ID]
 
 
 def test_agent_capability_reflects_a_saved_connection(

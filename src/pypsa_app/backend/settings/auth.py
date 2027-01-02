@@ -87,6 +87,21 @@ class AuthSettings(BaseModel):
         },
     )
 
+    smtp_use_tls: bool = Field(
+        default=True,
+        description=(
+            "Use TLS/STARTTLS for SMTP connection. The client verifies the server "
+            "certificate on each connection, and you name a private CA through "
+            "SSL_CERT_FILE."
+        ),
+        json_schema_extra={
+            "scope": "server",
+            "editable": "live",
+            "category": "Email",
+            "depends_on": "auth.smtp_host",
+        },
+    )
+
     smtp_username: str | None = Field(
         default=None,
         description="SMTP authentication username",
@@ -107,21 +122,7 @@ class AuthSettings(BaseModel):
             "editable": "live",
             "category": "Email",
             "depends_on": "auth.smtp_host",
-        },
-    )
-
-    smtp_use_tls: bool = Field(
-        default=True,
-        description=(
-            "Use TLS/STARTTLS for SMTP connection. The client verifies the server "
-            "certificate on each connection, and you name a private CA through "
-            "SSL_CERT_FILE."
-        ),
-        json_schema_extra={
-            "scope": "server",
-            "editable": "live",
-            "category": "Email",
-            "depends_on": "auth.smtp_host",
+            "sent_to": ["auth.smtp_host", "auth.smtp_port", "auth.smtp_use_tls"],
         },
     )
 

@@ -29,6 +29,7 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
 from pypsa_app.worker import loop
 from pypsa_app.worker.loop import Worker
+from tests.support.settings import settings_override
 from tests.support.timing import FakeClock, fast_timing
 from tests.support.waiting import async_wait_for
 from tests.worker.jobs.run.helpers import _backend, _queued_run
@@ -848,6 +849,10 @@ async def test_the_default_spawner_runs_the_child_module(
         return object()
 
     monkeypatch.setattr(loop, "spawn_service", fake_spawn)
+    settings_override(
+        mode="server",
+        runs={"exec_host_url": "https://booted:8000", "exec_host_secret": "s" * 16},
+    )
     job = Job(id=uuid.uuid4(), kind="reconcile", ref_id=uuid.uuid4())
 
     await loop.spawn_child(job)
@@ -860,6 +865,10 @@ async def test_the_default_spawner_runs_the_child_module(
         "reconcile",
         str(job.ref_id),
     ]
+    assert seen["env"] == {
+        "PYPSA_APP_RUNS_EXEC_HOST_URL": "https://booted:8000",
+        "PYPSA_APP_RUNS_EXEC_HOST_SECRET": "s" * 16,
+    }
 
 
 async def test_the_job_child_imports_nothing_from_the_working_directory(

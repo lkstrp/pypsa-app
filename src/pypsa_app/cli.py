@@ -51,7 +51,7 @@ if typing.TYPE_CHECKING:
     from pypsa_app.backend.models import User
     from pypsa_app.backend.services.katalog.publish import Plan
     from pypsa_app.backend.services.projects.local import FolderOpening
-    from pypsa_app.backend.services.runtime_settings import FieldView
+    from pypsa_app.backend.services.runtime_settings import FieldView, WriteReport
     from pypsa_app.backend.settings import Settings
 
 VERSION = version("pypsa-app")
@@ -758,6 +758,11 @@ def _read_value(field: str) -> str:
     return value
 
 
+def _echo_cleared(report: "WriteReport") -> None:
+    for secret in report.cleared:
+        click.echo(f"{secret}: cleared, it was saved for the previous address")
+
+
 @settings_group.command("set")
 @click.argument("field")
 @click.argument("value", required=False)
@@ -793,6 +798,7 @@ def settings_set(field: str, value: str | None) -> None:
         except UnprocessableError as exc:
             raise _refused(exc) from exc
     click.echo(f"{field}: {_shown(field, _view(field).value)}")
+    _echo_cleared(report)
     if report.changed.get(field) == "restart":
         click.echo("applies after a restart")
 
@@ -815,6 +821,7 @@ def settings_unset(field: str) -> None:
         click.echo(f"{field}: unset")
         return
     click.echo(f"{field}: {_shown(field, _view(field).value)}")
+    _echo_cleared(report)
     if report.changed.get(field) == "restart":
         click.echo("applies after a restart")
 

@@ -89,7 +89,7 @@ export function SettingControl({
           <PasswordInput
             aria-label={label}
             aria-invalid={invalid}
-            autoComplete="off"
+            autoComplete="new-password"
             value={draft}
             placeholder={field.is_set && draft === "" ? "Saved" : undefined}
             disabled={disabled}

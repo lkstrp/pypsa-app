@@ -56,6 +56,21 @@ def _decode(raw: object) -> object:
         return None
 
 
+def _saved_for(sent_to: object) -> str | None:
+    """Return the base URL in a key row's `sent_to`, the only one the key may go to."""
+    endpoints = _decode(sent_to)
+    url = endpoints.get(_BASE_URL_FIELD) if isinstance(endpoints, dict) else None
+    return url if isinstance(url, str) and url else None
+
+
+def _model_ids(con: sqlite3.Connection) -> list[str]:
+    try:
+        rows = con.execute("SELECT id FROM agent_models ORDER BY id").fetchall()
+    except sqlite3.Error:
+        return []
+    return [str(model_id) for (model_id,) in rows]
+
+
 def _standard_first(models: list[str], stored: dict[str, object]) -> list[str]:
     """Move the standard tier's model to the front, the env map winning."""
     pinned = _decode(os.environ.get(_TIERS_ENV, ""))
@@ -74,9 +89,11 @@ def read_assistant_settings(data_dir: Path) -> AssistantSettings | None:
 
     An instance-wide `runtime_settings` row wins over the system user's own
     `user_settings` row. Its value is JSON-encoded, so a string setting reads
-    back through `json.loads`; the enabled models come from `agent_models` by id,
-    the `agent.model_tiers` standard model first, `PYPSA_APP_AGENT_MODEL_TIERS`
-    winning over the stored row as it does in the app.
+    back through `json.loads`. An instance key comes with the base URL it was saved
+    for, since the app's environment may have set that one, and is skipped without
+    it. The enabled models come from `agent_models` by id, the `agent.model_tiers`
+    standard model first, `PYPSA_APP_AGENT_MODEL_TIERS` winning over the stored row
+    as it does in the app.
     """
     source = sqlite_path(data_dir)
     if not source.is_file():
@@ -88,39 +105,38 @@ def read_assistant_settings(data_dir: Path) -> AssistantSettings | None:
     try:
         values: dict[str, str] = {}
         tiers: dict[str, object] = {}
+        key_url: str | None = None
         for query, encoded in (
             (
                 (
-                    "SELECT s.key, s.value FROM user_settings s "
+                    "SELECT s.key, s.value, NULL FROM user_settings s "
                     "JOIN users u ON u.id = s.user_id WHERE u.username = 'system'"
                 ),
                 False,
             ),
-            ("SELECT key, value FROM runtime_settings", True),
+            ("SELECT key, value, sent_to FROM runtime_settings", True),
         ):
             try:
                 rows = con.execute(query).fetchall()
             except sqlite3.Error:
                 continue
-            for key, raw in rows:
+            for key, raw, sent_to in rows:
                 value = _decode(raw) if encoded else raw
                 if encoded and key == _TIERS_FIELD and isinstance(value, dict):
                     tiers = value
                     continue
+                if value and encoded and key == _API_KEY_FIELD:
+                    key_url = _saved_for(sent_to)
+                    if key_url is None:
+                        continue
                 if value:
                     name = str(key) if encoded else _LEGACY_USER_KEYS.get(key, key)
                     values[name] = str(value)
-        try:
-            model_rows = con.execute(
-                "SELECT id FROM agent_models ORDER BY id"
-            ).fetchall()
-        except sqlite3.Error:
-            model_rows = []
+        models = _model_ids(con)
     finally:
         con.close()
-    base_url = values.get(_BASE_URL_FIELD) or _DEFAULT_BASE_URL
+    base_url = key_url or values.get(_BASE_URL_FIELD) or _DEFAULT_BASE_URL
     api_key = values.get(_API_KEY_FIELD)
-    models = [str(model_id) for (model_id,) in model_rows]
     models = _standard_first(models, tiers)
     if not models and values.get(_KEY_LEGACY_MODELS):
         # Before the model table: a comma-separated setting, first the default.

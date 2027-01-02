@@ -18,6 +18,7 @@ class AgentSettings(BaseModel):
             "scope": "both",
             "editable": "live",
             "category": "Agent",
+            "sent_to": ["agent.llm_base_url"],
         },
     )
 

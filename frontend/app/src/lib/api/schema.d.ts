@@ -2096,8 +2096,8 @@ export interface paths {
          * @description Set or clear each override. A null field clears it back to env.
          *
          *     A base URL change drops every curated model, since the enabled set only
-         *     ever describes one provider. A failing connection test never refuses the
-         *     save.
+         *     ever describes one provider, and clears the stored key unless the body sets
+         *     one. A failing connection test never refuses the save.
          */
         put: operations["update_agent_llm_settings_api_v1_settings_agent_llm_put"];
         post?: never;
@@ -2118,7 +2118,10 @@ export interface paths {
         put?: never;
         /**
          * Test Agent Llm Connection
-         * @description Test a connection without saving it. Blank fields use the saved values.
+         * @description Test a connection without saving it.
+         *
+         *     A blank URL is the saved one. A blank key is the saved one only for the saved
+         *     URL, another URL is tested without a key.
          */
         post: operations["test_agent_llm_connection_api_v1_settings_agent_llm_test_post"];
         delete?: never;
@@ -2202,12 +2205,16 @@ export interface paths {
         /**
          * Put Instance Setting
          * @description Validate and store one override. A null value clears it.
+         *
+         *     A changed address clears the credential stored for it, listed in `cleared`.
          */
         put: operations["put_instance_setting_api_v1_settings_instance__name__put"];
         post?: never;
         /**
          * Delete Instance Setting
          * @description Clear the override, back to the environment or the default.
+         *
+         *     A changed address clears the credential stored for it, listed in `cleared`.
          */
         delete: operations["delete_instance_setting_api_v1_settings_instance__name__delete"];
         options?: never;
@@ -7426,6 +7433,8 @@ export interface components {
             label: string;
             /** Locked */
             locked: boolean;
+            /** Locked By */
+            locked_by: string | null;
             /** Name */
             name: string;
             /** Nullable */
@@ -7449,6 +7458,55 @@ export interface components {
         /** SettingWrite */
         SettingWrite: {
             value: components["schemas"]["JsonValue"];
+        };
+        /** SettingWriteResponse */
+        SettingWriteResponse: {
+            /** Category */
+            category: string;
+            /** Cleared */
+            cleared: components["schemas"]["SettingField"][];
+            /**
+             * Control
+             * @enum {string}
+             */
+            control: "boolean" | "integer" | "number" | "string" | "enumeration" | "list" | "json" | "secret";
+            default: components["schemas"]["JsonValue"] | null;
+            /** Description */
+            description: string;
+            /**
+             * Editable
+             * @enum {string}
+             */
+            editable: "boot" | "restart" | "live";
+            /** Env Var */
+            env_var: string;
+            /** Is Set */
+            is_set: boolean;
+            /** Label */
+            label: string;
+            /** Locked */
+            locked: boolean;
+            /** Locked By */
+            locked_by: string | null;
+            /** Name */
+            name: string;
+            /** Nullable */
+            nullable: boolean;
+            /** Options */
+            options: string[] | null;
+            /** Pending Restart */
+            pending_restart: boolean;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "both" | "server" | "local";
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "default" | "env" | "override";
+            value: components["schemas"]["JsonValue"] | null;
         };
         /**
          * SetupRequest
@@ -12594,7 +12652,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SettingField"];
+                    "application/json": components["schemas"]["SettingWriteResponse"];
                 };
             };
             /** @description Validation Error */
@@ -12625,7 +12683,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SettingField"];
+                    "application/json": components["schemas"]["SettingWriteResponse"];
                 };
             };
             /** @description Validation Error */

@@ -32,7 +32,9 @@ from pypsa_app.backend.settings.common import (
     LlmPrice,
     Scope,
     SettingsConflict,
+    credential_url_problem,
     env_var,
+    same_endpoint,
 )
 from pypsa_app.backend.settings.infra import InfraSettings
 from pypsa_app.backend.settings.katalog import KatalogSettings
@@ -50,12 +52,14 @@ from pypsa_app.backend.settings.layers import (
     install_layered,
     install_overrides,
     next_boot_value,
+    pinned_by,
     pinned_fields,
     registration_verification_problem,
     settings,
 )
 from pypsa_app.backend.settings.meta import (
     CATEGORY_ORDER,
+    CREDENTIAL_ENDPOINTS,
     DOMAINS,
     FIELD_EDITABLE,
     FIELD_RESTRICTS,
@@ -70,6 +74,7 @@ from pypsa_app.backend.settings.meta import (
     field_default,
     field_label,
     field_nullable,
+    field_value,
     field_value_problem,
     flatten,
     nest,
@@ -90,6 +95,7 @@ from pypsa_app.backend.settings.store import StoreSettings
 __all__ = [
     "API_V1_PREFIX",
     "CATEGORY_ORDER",
+    "CREDENTIAL_ENDPOINTS",
     "DB_MAX_OVERFLOW",
     "DB_POOL_RECYCLE",
     "DB_POOL_SIZE",
@@ -139,6 +145,7 @@ __all__ = [
     "boot_base",
     "build_candidate",
     "configured_value",
+    "credential_url_problem",
     "current",
     "dropped_overrides",
     "env_var",
@@ -149,6 +156,7 @@ __all__ = [
     "field_label",
     "field_nullable",
     "field_source",
+    "field_value",
     "field_value_problem",
     "flatten",
     "install",
@@ -157,9 +165,11 @@ __all__ = [
     "nest",
     "next_boot_value",
     "out_of_scope_fields",
+    "pinned_by",
     "pinned_fields",
     "registration_verification_problem",
     "runs_enabled_for",
+    "same_endpoint",
     "settings",
     "value_of",
 ]

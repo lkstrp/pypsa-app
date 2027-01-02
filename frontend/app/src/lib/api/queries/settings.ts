@@ -9,14 +9,16 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query"
+import { toast } from "sonner"
 import { api, unwrap, unwrapSchema } from "../client"
 import { ApiError } from "../errors"
 import type {
   AgentConnectionTestRequest,
+  AgentLLMSettingsUpdate,
   AgentModelsResponse,
   AgentModelUpdate,
   InstanceSettingsResponse,
-  SettingField,
+  SettingWriteResponse,
 } from "../types"
 import { adminKeys } from "./admin"
 import { authKeys } from "./auth"
@@ -170,30 +172,45 @@ export function useSyncAgentLLM() {
   }
 }
 
-/** `deferSync` leaves the assistant refresh to the caller. */
-interface WriteOptions {
-  deferSync?: boolean
+/** Save the base URL and key in one write, which answers with its connection test. */
+export function useSaveAgentConnection() {
+  const qc = useQueryClient()
+  const syncAgentLLM = useSyncAgentLLM()
+  return useMutation({
+    mutationFn: async (body: AgentLLMSettingsUpdate) =>
+      unwrap(await api.PUT("/api/v1/settings/agent-llm", { body })),
+    onSuccess: async () => {
+      void syncAgentLLM()
+      await qc.invalidateQueries({ queryKey: settingsKeys.instance() })
+    },
+    onError: showUnlessRefused,
+  })
 }
 
-/** Replaces the cached row with the write's answer and stales what that setting shows up in. */
-function useFieldMutation<TVars extends WriteOptions | string>(
-  request: (vars: TVars) => Promise<SettingField>,
-) {
+/**
+ * Replaces the cached rows of the field and of each credential the write cleared, and stales
+ * what that setting shows up in.
+ */
+function useFieldMutation<TVars>(request: (vars: TVars) => Promise<SettingWriteResponse>) {
   const qc = useQueryClient()
   const syncAgentLLM = useSyncAgentLLM()
   return useMutation({
     mutationFn: request,
-    onSuccess: (field, vars) => {
+    onSuccess: ({ cleared, ...field }) => {
+      const rows = new Map([field, ...cleared].map((row) => [row.name, row]))
       qc.setQueryData<InstanceSettingsResponse>(
         settingsKeys.instance(),
         (list) =>
           list && {
             ...list,
-            fields: list.fields.map((f) => (f.name === field.name ? field : f)),
+            fields: list.fields.map((f) => rows.get(f.name) ?? f),
           },
       )
+      for (const { label } of cleared) {
+        toast.warning(`${label} cleared. Enter it again for the new address.`)
+      }
       if (field.name.startsWith("agent.llm_")) {
-        if (typeof vars === "string" || !vars.deferSync) void syncAgentLLM()
+        void syncAgentLLM()
         return
       }
       if (field.name === "billing.llm_prices") {
@@ -219,21 +236,20 @@ function useFieldMutation<TVars extends WriteOptions | string>(
 
 /** Write one setting, where `value: null` clears it like a reset. */
 export function useWriteSetting() {
-  return useFieldMutation(
-    async ({ name, value }: { name: string; value: unknown } & WriteOptions) =>
-      unwrapSchema<SettingField>(
-        await api.PUT("/api/v1/settings/instance/{name}", {
-          params: { path: { name } },
-          body: { value: value as never },
-        }),
-      ),
+  return useFieldMutation(async ({ name, value }: { name: string; value: unknown }) =>
+    unwrapSchema<SettingWriteResponse>(
+      await api.PUT("/api/v1/settings/instance/{name}", {
+        params: { path: { name } },
+        body: { value: value as never },
+      }),
+    ),
   )
 }
 
 /** Clear one setting's override, by name. */
 export function useResetSetting() {
   return useFieldMutation(async (name: string) =>
-    unwrapSchema<SettingField>(
+    unwrapSchema<SettingWriteResponse>(
       await api.DELETE("/api/v1/settings/instance/{name}", {
         params: { path: { name } },
       }),

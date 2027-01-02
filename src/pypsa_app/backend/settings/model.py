@@ -36,8 +36,10 @@ from pypsa_app.backend.settings.common import (
     Capacity,
     FileHostKey,
     SettingsConflict,
+    credential_url_problem,
     env_var,
     ephemeral_file_host_key,
+    is_https_or_loopback,
     is_loopback_host,
     origin,
     site_of,
@@ -52,6 +54,9 @@ from pypsa_app.ports import MAX_PORT
 from runner import is_store_host
 
 logger = logging.getLogger(__name__)
+
+# The exec host's service name in compose/compose.yaml, on a private Docker network.
+EXEC_HOST_SERVICE = "exec-host"
 
 
 def backends_declared(path: Path) -> bool:
@@ -537,6 +542,8 @@ class Settings(BaseSettings):
                 )
                 raise SettingsConflict(msg, name)
         self._check_https_urls()
+        self._check_llm_url()
+        self._check_exec_host_url()
         return self
 
     @model_validator(mode="after")
@@ -557,7 +564,10 @@ class Settings(BaseSettings):
         sub.__pydantic_fields_set__.discard(field)
 
     def _check_https_urls(self) -> None:
-        """Accept an https URL, or http for a loopback host, as the plugin does.
+        """Accept an https URL, or http for a loopback host.
+
+        The plugins speak plain http only to `localhost`, `127.0.0.1` and `::1`, so
+        the URLs they use take no other loopback name.
 
         The feedback sink gets the same rule since the relay sends it a bearer,
         and so does a server's file host, whose URLs carry signed grants. A
@@ -574,16 +584,45 @@ class Settings(BaseSettings):
             if not url:
                 continue
             parsed = urllib.parse.urlparse(url)
-            host = parsed.hostname
-            loopback = host in {"localhost", "127.0.0.1", "::1"}
-            if not host or not (
-                parsed.scheme == "https" or (parsed.scheme == "http" and loopback)
-            ):
+            plugin_refuses = (
+                name in {"app.upstream_url", "store.app_url"}
+                and parsed.scheme == "http"
+                and parsed.hostname not in FILE_HOST_LOOPBACK_NAMES
+            )
+            if plugin_refuses or not is_https_or_loopback(parsed):
                 msg = (
                     f"{env_var(name)} must be an https:// URL with a host, "
                     "or http:// for a loopback host"
                 )
                 raise SettingsConflict(msg, name)
+
+    def _check_llm_url(self) -> None:
+        """Ask for https, or a loopback host, once the LLM URL carries a credential.
+
+        The conflict names the key first, because a boot that dropped a stored URL
+        instead would send the key to the default provider.
+        """
+        key = (self.agent.llm_api_key or "").strip()
+        name = "agent.llm_base_url"
+        problem = credential_url_problem(name, self.agent.llm_base_url, key)
+        if problem is not None:
+            fields = ("agent.llm_api_key", name) if key else (name,)
+            raise SettingsConflict(problem, *fields)
+
+    def _check_exec_host_url(self) -> None:
+        """Ask for the same of the exec host, whose secret is a bearer.
+
+        Its compose service may stay plain http.
+        """
+        url = self.runs.exec_host_url
+        if not url:
+            return
+        name = "runs.exec_host_url"
+        problem = credential_url_problem(
+            name, url, self.runs.exec_host_secret, http_host=EXEC_HOST_SERVICE
+        )
+        if problem is not None:
+            raise SettingsConflict(problem, name, "runs.exec_host_secret")
 
     @model_validator(mode="after")
     def validate_file_host(self) -> Self:

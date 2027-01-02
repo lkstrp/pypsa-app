@@ -235,6 +235,7 @@ class RunsSettings(BaseModel):
             "scope": "server",
             "editable": "restart",
             "category": "Execution",
+            "sent_to": ["runs.exec_host_url"],
         },
     )
 

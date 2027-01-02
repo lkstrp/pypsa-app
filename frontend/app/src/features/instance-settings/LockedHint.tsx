@@ -4,10 +4,13 @@ import type { SettingField } from "@/lib/api/types"
 
 /** The lock after a control the page cannot change, its tooltip naming the variable that decides. */
 export function LockedHint({ field }: { field: SettingField }) {
+  const byCredential = !!field.locked_by && field.locked_by !== field.env_var
   const text =
     field.editable === "boot"
       ? `Read at boot from ${field.env_var}`
-      : `Set by ${field.env_var} in the environment`
+      : byCredential
+        ? `Locked while ${field.locked_by} is set in the environment`
+        : `Set by ${field.env_var} in the environment`
   return (
     <Tooltip>
       <TooltipTrigger
@@ -15,7 +18,7 @@ export function LockedHint({ field }: { field: SettingField }) {
           <span
             role="img"
             tabIndex={0}
-            aria-label={`Locked: ${text}`}
+            aria-label={byCredential ? text : `Locked: ${text}`}
             className="text-muted-foreground"
           />
         }

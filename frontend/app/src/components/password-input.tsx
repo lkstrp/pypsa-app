@@ -22,6 +22,7 @@ interface PasswordInputProps {
   onKeyDown?: (event: React.KeyboardEvent<HTMLInputElement>) => void
   "aria-label"?: string
   "aria-invalid"?: boolean
+  "aria-describedby"?: string
   size?: "default" | "lg"
 }
 
@@ -37,6 +38,7 @@ export function PasswordInput({
   onKeyDown,
   "aria-label": ariaLabel,
   "aria-invalid": ariaInvalid,
+  "aria-describedby": ariaDescribedBy,
   size = "default",
 }: PasswordInputProps) {
   const [visible, setVisible] = useState(false)
@@ -56,6 +58,7 @@ export function PasswordInput({
         onKeyDown={onKeyDown}
         aria-label={ariaLabel}
         aria-invalid={ariaInvalid}
+        aria-describedby={ariaDescribedBy}
       />
       <InputGroupAddon align="inline-end">
         <InputGroupButton

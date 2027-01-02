@@ -41,6 +41,7 @@ from pypsa_app.backend.jobs.nudge import current as current_nudge
 from pypsa_app.backend.jobs.queue import claim_job
 from pypsa_app.backend.models import Job
 from pypsa_app.backend.process.command import spawn_service
+from pypsa_app.backend.settings import env_var, settings
 from pypsa_app.worker.jobs import CARRIER, INLOOP_KINDS
 from pypsa_app.worker.tick import (
     REAL_PHASES,
@@ -86,8 +87,17 @@ async def spawn_child(job: Job) -> ChildProcess:
     """Return the default spawner.
 
     ``python -P -m pypsa_app.worker.child <kind> <ref_id>``. ``-P`` keeps the working
-    directory off the module path, so no file there shadows an import.
+    directory off the module path, so no file there shadows an import. The child reads
+    the stored settings afresh, so the exec host this worker booted with is pinned for
+    it: a changed URL waits for the restart, as it does here.
     """
+    runs = settings.runs
+    env: dict[str, str] = {}
+    if runs.exec_host_url and runs.exec_host_secret:
+        env = {
+            env_var("runs.exec_host_url"): runs.exec_host_url,
+            env_var("runs.exec_host_secret"): runs.exec_host_secret,
+        }
     return await spawn_service(
         [
             sys.executable,
@@ -97,7 +107,7 @@ async def spawn_child(job: Job) -> ChildProcess:
             job.kind,
             str(job.ref_id),
         ],
-        env={},
+        env=env,
     )
 
 

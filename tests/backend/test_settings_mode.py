@@ -442,7 +442,14 @@ def test_upstream_url_accepts_https_or_loopback_http(url: str) -> None:
 
 @pytest.mark.parametrize(
     "url",
-    ["hosted.example", "http://hosted.lan:8000", "https://", "ftp://hosted.example"],
+    [
+        "hosted.example",
+        "http://hosted.lan:8000",
+        "https://",
+        "ftp://hosted.example",
+        # The plugins speak https to every name but the three loopback ones.
+        "http://hosted.localhost:8000",
+    ],
 )
 def test_upstream_url_rejects_a_url_the_plugin_would_misuse(url: str) -> None:
     with pytest.raises(ValueError, match="PYPSA_APP_APP_UPSTREAM_URL"):
@@ -807,3 +814,71 @@ def test_the_restrictions_are_the_pinned_set() -> None:
         "billing.exec_cpu_hour_rate",
         "billing.backend_core_hour_rates",
     }
+
+
+@pytest.mark.parametrize(
+    "agent",
+    [
+        {"llm_api_key": "sk-x", "llm_base_url": "https://llm.test/v1"},
+        {"llm_api_key": "sk-x", "llm_base_url": "http://localhost:11434/v1"},
+        {"llm_api_key": "sk-x", "llm_base_url": "http://127.0.0.1:11434/v1"},
+        {"llm_api_key": "sk-x", "llm_base_url": "http://[::1]:11434/v1"},
+        {"llm_base_url": "http://ollama.lan:11434/v1"},
+        {"llm_api_key": " ", "llm_base_url": "http://ollama.lan:11434/v1"},
+        {"llm_base_url": "https://u:hunter2@llm.test/v1"},
+    ],
+)
+def test_llm_url_with_a_credential_accepts_https_or_loopback(
+    agent: dict[str, str],
+) -> None:
+    assert Settings(agent=agent).agent.llm_base_url == agent["llm_base_url"]
+
+
+@pytest.mark.parametrize(
+    "agent",
+    [
+        {"llm_api_key": "sk-hunter2", "llm_base_url": "http://llm.lan/v1"},
+        {"llm_api_key": "sk-hunter2", "llm_base_url": "llm.lan/v1"},
+        {"llm_api_key": "sk-hunter2", "llm_base_url": "http://[bad/v1"},
+        {"llm_base_url": "http://u:hunter2@llm.lan/v1"},
+    ],
+)
+def test_llm_url_with_a_credential_refuses_plain_http(agent: dict[str, str]) -> None:
+    with pytest.raises(ValidationError) as caught:
+        Settings(agent=agent)
+
+    message = caught.value.errors()[0]["msg"]
+    assert "PYPSA_APP_AGENT_LLM_BASE_URL must be an https:// URL" in message
+    assert "hunter2" not in message
+    assert "lan" not in message
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://exec.example.com",
+        "http://localhost:8000",
+        "http://exec-host:8000",
+    ],
+)
+def test_exec_host_url_accepts_https_loopback_or_the_compose_service(url: str) -> None:
+    s = _server(runs={**EXEC_HOST, "exec_host_url": url})
+    assert s.runs.exec_host_url == url
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://exec.example.com:8000",
+        "http://exec-host.example.com:8000",
+        "ftp://exec-host:8000",
+        "http://[bad",
+    ],
+)
+def test_exec_host_url_with_its_secret_refuses_remote_http(url: str) -> None:
+    with pytest.raises(ValidationError) as caught:
+        _server(runs={"exec_host_url": url, "exec_host_secret": "hunter2" * 3})
+
+    message = caught.value.errors()[0]["msg"]
+    assert "PYPSA_APP_RUNS_EXEC_HOST_URL must be an https:// URL" in message
+    assert "hunter2" not in message

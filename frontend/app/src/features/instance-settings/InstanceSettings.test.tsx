@@ -6,7 +6,7 @@
 import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
-import type { InstanceSettingsResponse, SettingField } from "@/lib/api/types"
+import type { InstanceSettingsResponse, SettingField, SettingWriteResponse } from "@/lib/api/types"
 import { apiRequests, renderApp, stubFetch, toasts, type FetchStub } from "@/test/query-harness"
 import { InstanceSettings } from "./InstanceSettings"
 
@@ -28,8 +28,15 @@ const field = (name: string, patch: Partial<SettingField> = {}): SettingField =>
   default: "",
   is_set: false,
   locked: false,
+  locked_by: null,
   pending_restart: false,
   ...patch,
+})
+
+/** The answer to a write of `row`, with the credentials it cleared. */
+const written = (row: SettingField, cleared: SettingField[] = []): SettingWriteResponse => ({
+  ...row,
+  cleared,
 })
 
 const LISTING = (fields: SettingField[]): InstanceSettingsResponse => ({
@@ -160,6 +167,44 @@ describe("InstanceSettings locks", () => {
     expect(tooltip()).toHaveTextContent("Set by PYPSA_APP_PINNED in the environment")
   })
 
+  it("names the credential's variable on an address it locks", async () => {
+    setup([
+      field("url", {
+        value: "https://a.test",
+        locked: true,
+        env_var: "PYPSA_APP_URL",
+        locked_by: "PYPSA_APP_KEY",
+      }),
+    ])
+    expect(
+      await screen.findByLabelText("Locked while PYPSA_APP_KEY is set in the environment"),
+    ).toBeInTheDocument()
+  })
+
+  it("says which credential a new address cleared and drops its Saved placeholder", async () => {
+    const password = field("password", {
+      label: "SMTP password",
+      control: "secret",
+      value: null,
+      is_set: true,
+    })
+    setup([field("host", { value: "a" }), password])
+    http.route(
+      "/api/v1/settings/instance/host",
+      written(field("host", { value: "b" }), [{ ...password, is_set: false }]),
+    )
+    const secret = await screen.findByLabelText("SMTP password")
+    expect(secret).toHaveAttribute("placeholder", "Saved")
+    expect(secret).toHaveAttribute("autocomplete", "new-password")
+    const host = screen.getByLabelText("host")
+    await userEvent.clear(host)
+    await userEvent.type(host, "b{Enter}")
+    await waitFor(() => expect(secret).not.toHaveAttribute("placeholder"))
+    expect(toasts().map((t) => t.message)).toEqual([
+      "SMTP password cleared. Enter it again for the new address.",
+    ])
+  })
+
   it("disables a boot field and says it is read at boot", async () => {
     setup([field("booted", { editable: "boot", locked: true })])
     expect(await screen.findByLabelText("booted")).toBeDisabled()
@@ -172,7 +217,10 @@ describe("InstanceSettings locks", () => {
 describe("InstanceSettings saving", () => {
   it("writes a switch on toggle", async () => {
     setup([field("flag", { control: "boolean", value: false, default: false })])
-    http.route("/api/v1/settings/instance/flag", field("flag", { control: "boolean", value: true }))
+    http.route(
+      "/api/v1/settings/instance/flag",
+      written(field("flag", { control: "boolean", value: true })),
+    )
     await userEvent.click(await screen.findByRole("switch", { name: "flag" }))
     await waitFor(() => expect(writes()).toHaveLength(1))
     expect(writes()[0]).toMatchObject({ method: "PUT", body: { value: true } })
@@ -180,8 +228,8 @@ describe("InstanceSettings saving", () => {
 
   it("writes a text input on blur and on Enter, not when unchanged", async () => {
     setup([field("name", { value: "x" }), field("other", { value: "y" })])
-    http.route("/api/v1/settings/instance/name", field("name", { value: "xa" }))
-    http.route("/api/v1/settings/instance/other", field("other", { value: "yb" }))
+    http.route("/api/v1/settings/instance/name", written(field("name", { value: "xa" })))
+    http.route("/api/v1/settings/instance/other", written(field("other", { value: "yb" })))
     const name = await screen.findByLabelText("name")
     await userEvent.click(name)
     await userEvent.tab()
@@ -210,7 +258,10 @@ describe("InstanceSettings saving", () => {
         is_set: true,
       }),
     ])
-    http.route("/api/v1/settings/instance/opt", field("opt", { nullable: true, value: null }))
+    http.route(
+      "/api/v1/settings/instance/opt",
+      written(field("opt", { nullable: true, value: null })),
+    )
     const opt = await screen.findByLabelText("opt")
     await userEvent.clear(opt)
     await userEvent.tab()
@@ -260,7 +311,7 @@ describe("InstanceSettings saving", () => {
     await userEvent.type(name, "a{Enter}")
     await waitFor(() => expect(toasts()).toHaveLength(1))
     expect(toasts()[0]?.kind).toBe("error")
-    http.route("/api/v1/settings/instance/name", field("name", { value: "xa" }))
+    http.route("/api/v1/settings/instance/name", written(field("name", { value: "xa" })))
     await userEvent.click(name)
     await userEvent.tab()
     await waitFor(() => expect(writes()).toHaveLength(2))
@@ -280,7 +331,10 @@ describe("InstanceSettings saving", () => {
     http.route("/api/v1/settings/instance/flag", { detail: "flag: not allowed" }, 422)
     await userEvent.click(sw)
     expect(await screen.findByText("not allowed")).toBeInTheDocument()
-    http.route("/api/v1/settings/instance/flag", field("flag", { control: "boolean", value: true }))
+    http.route(
+      "/api/v1/settings/instance/flag",
+      written(field("flag", { control: "boolean", value: true })),
+    )
     await userEvent.click(sw)
     await waitFor(() => expect(screen.queryByText("not allowed")).toBeNull())
   })
@@ -314,7 +368,7 @@ describe("InstanceSettings saving", () => {
 
   it("resets an override through DELETE", async () => {
     setup([field("name", { value: "x", default: "d", source: "override" })])
-    http.route("/api/v1/settings/instance/name", field("name", { value: "d" }))
+    http.route("/api/v1/settings/instance/name", written(field("name", { value: "d" })))
     await userEvent.click(await screen.findByRole("button", { name: "Reset" }))
     await waitFor(() => expect(writes()).toHaveLength(1))
     expect(writes()[0]).toMatchObject({

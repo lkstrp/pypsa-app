@@ -150,6 +150,57 @@ def is_loopback_host(host: str) -> bool:
         return False
 
 
+def is_https_or_loopback(
+    parsed: urllib.parse.ParseResult | urllib.parse.SplitResult,
+) -> bool:
+    """Whether the URL has a host and is https, or http on a loopback host."""
+    host = parsed.hostname
+    return bool(host) and (
+        parsed.scheme == "https" or (parsed.scheme == "http" and is_loopback_host(host))
+    )
+
+
+def same_endpoint(a: object, b: object) -> bool:
+    """Whether two values of an endpoint field name the same address.
+
+    Outer whitespace and trailing slashes do not count, and `None` is a blank string.
+    """
+
+    def normal(value: object) -> object:
+        if value is None:
+            return ""
+        return value.strip().rstrip("/") if isinstance(value, str) else value
+
+    return normal(a) == normal(b)
+
+
+def credential_url_problem(
+    name: str, url: str, credential: str | None, *, http_host: str | None = None
+) -> str | None:
+    """Why the URL field `name` must not carry its credential, None when it may.
+
+    User info in the URL counts as a credential. `http_host` is one more host that
+    plain http may reach.
+    """
+    http_hosts = "a loopback host" + (f" or {http_host}" if http_host else "")
+    problem = (
+        f"{env_var(name)} must be an https:// URL with a host, or http:// for "
+        f"{http_hosts}, because a credential is sent to it"
+    )
+    keyed = bool(credential and credential.strip())
+    try:
+        parsed = urllib.parse.urlparse(url.strip())
+        secure = is_https_or_loopback(parsed) or (
+            http_host is not None
+            and (parsed.scheme, parsed.hostname) == ("http", http_host)
+        )
+    except ValueError:
+        return problem if keyed or "@" in url else None
+    if not keyed and "@" not in parsed.netloc:
+        return None
+    return None if secure else problem
+
+
 def site_of(host: str) -> str:
     """Return the registrable domain of `host`.
 

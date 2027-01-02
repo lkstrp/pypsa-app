@@ -25,6 +25,7 @@ from pypsa_app.backend.models import RuntimeSetting
 from pypsa_app.backend.services.access import audit
 from pypsa_app.backend.services.llm import catalogue
 from pypsa_app.backend.settings import (
+    CREDENTIAL_ENDPOINTS,
     FIELD_EDITABLE,
     FIELD_SCOPES,
     FIELDS,
@@ -37,6 +38,7 @@ logger = logging.getLogger(__name__)
 
 SETTINGS_RELOAD_SECONDS = 60
 
+BASE_URL_FIELD = "agent.llm_base_url"
 TIERS_FIELD = "agent.model_tiers"
 
 
@@ -68,7 +70,7 @@ def _check_model_tiers(db: Session, _old: Any, new: Mapping[Any, str]) -> None:
 # Field listeners run inside the write transaction with the old and new values,
 # in this order. One that raises rolls the whole write back.
 _LISTENERS: Mapping[str, Callable[[Session, Any, Any], None]] = {
-    "agent.llm_base_url": _reset_catalogue,
+    BASE_URL_FIELD: _reset_catalogue,
     TIERS_FIELD: _check_model_tiers,
 }
 
@@ -90,9 +92,13 @@ def unavailable(name: str) -> UnprocessableError:
 
 @dataclass(frozen=True)
 class WriteReport:
-    """The class of each written field."""
+    """The class of each edited field, and the credentials the write removed.
+
+    A credential is removed when its address changed and the edits set no new one.
+    """
 
     changed: dict[str, Editable]
+    cleared: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -104,6 +110,7 @@ class FieldView:
     editable: Editable
     scope: settings_module.Scope
     pinned: bool
+    pinned_by: str | None
     pending_restart: bool
     label: str
     env_var: str
@@ -123,12 +130,35 @@ class StoredOverrides:
     rejected: dict[str, str]
 
 
+def _reject_moved_credentials(
+    stored: StoredOverrides, sent_to: Mapping[str, str | None]
+) -> None:
+    """Reject each credential saved for an address other than the one in force.
+
+    A write clears such a credential, but the environment can change the address
+    without one.
+    """
+    for secret, endpoints in CREDENTIAL_ENDPOINTS.items():
+        if secret not in stored.values:
+            continue
+        saved = json.loads(sent_to[secret] or "{}")
+        if not all(
+            settings_module.same_endpoint(
+                saved.get(name), _resolved_value(name, stored.values)
+            )
+            for name in endpoints
+        ):
+            del stored.values[secret]
+            stored.rejected[secret] = "saved for another address, enter it again"
+
+
 def load_overrides(db: Session) -> StoredOverrides:
     """Return the stored overrides by field name, leniently.
 
     A missing table gives none, since `create_app` reads before migrating.
     """
     stored = StoredOverrides({}, {})
+    sent_to = {}
     if not inspect(db.get_bind()).has_table(RuntimeSetting.__tablename__):
         return stored
     for row in db.query(RuntimeSetting).all():
@@ -147,6 +177,8 @@ def load_overrides(db: Session) -> StoredOverrides:
                 stored.rejected[row.key] = problem
                 continue
             stored.values[row.key] = value
+            sent_to[row.key] = row.sent_to
+    _reject_moved_credentials(stored, sent_to)
     return stored
 
 
@@ -167,8 +199,13 @@ def _refuse_edits(edits: Mapping[str, Any]) -> None:
         if FIELD_EDITABLE[name] == "boot":
             raise _refusal(name, "set only by the environment at startup")
         if name in pinned:
+            source = settings_module.pinned_by(name) or name
+            variable = settings_module.env_var(source)
             raise _refusal(
-                name, f"pinned by the environment ({settings_module.env_var(name)})"
+                name,
+                f"pinned by the environment ({variable})"
+                if source == name
+                else f"locked while {variable} is set in the environment",
             )
 
 
@@ -177,7 +214,7 @@ def _validation_refusal(exc: ValidationError, edits: Mapping[str, Any]) -> Excep
     first = exc.errors()[0]
     dotted = ".".join(str(part) for part in first["loc"][:2])
     field = dotted if dotted in edits else next(iter(edits))
-    return _refusal(field, first["msg"])
+    return _refusal(field, first["msg"].removeprefix("Value error, "))
 
 
 def _candidate(merged: Mapping[str, Any], edits: Mapping[str, Any]) -> Settings:
@@ -199,14 +236,57 @@ def _candidate(merged: Mapping[str, Any], edits: Mapping[str, Any]) -> Settings:
     return candidate
 
 
+def _resolved_value(name: str, stored: Mapping[str, Any]) -> Any:
+    """Return the value the environment, the rows or the default give the field.
+
+    The installed overrides can lag another replica's write, so they do not count.
+    """
+    if settings_module.field_source(name) == "env":
+        return settings_module.value_of(settings_module.current(), name)
+    if name in stored:
+        return settings_module.field_value(name, stored[name])
+    return settings_module.field_default(name, settings.mode)
+
+
+def _moves(name: str, value: Any, stored: Mapping[str, Any]) -> bool:
+    """Whether the edit gives this part of an address another value."""
+    try:
+        new = (
+            settings_module.field_default(name, settings.mode)
+            if value is None
+            else settings_module.field_value(name, value)
+        )
+    except ValidationError:
+        return False  # the candidate build refuses it
+    return not settings_module.same_endpoint(_resolved_value(name, stored), new)
+
+
+def _credentials_to_clear(
+    db: Session, edits: Mapping[str, Any], stored: Mapping[str, Any]
+) -> tuple[str, ...]:
+    """Return the stored credentials whose address the edits change."""
+    return tuple(
+        secret
+        for secret, endpoints in CREDENTIAL_ENDPOINTS.items()
+        if secret not in edits
+        and any(n in edits and _moves(n, edits[n], stored) for n in endpoints)
+        and db.get(RuntimeSetting, secret) is not None
+    )
+
+
 def write(db: Session, edits: Mapping[str, Any], *, actor: str) -> WriteReport:
     """Validate and store the edits, then install them in this process.
 
-    `None` in `edits` unsets the field. A refused write stores nothing and raises
-    `UnprocessableError`.
+    `None` in `edits` unsets the field. A changed address removes its stored
+    credential in the same commit, unless the edits set one. A refused write stores
+    nothing and raises `UnprocessableError`.
     """
     _refuse_edits(edits)
+    changed = {name: FIELD_EDITABLE[name] for name in edits}
     merged = load_overrides(db).values
+    old = {name: _resolved_value(name, merged) for name in edits}
+    cleared = _credentials_to_clear(db, edits, merged)
+    edits = {**edits, **dict.fromkeys(cleared)}
     for name, value in edits.items():
         if value is None:
             merged.pop(name, None)
@@ -215,7 +295,6 @@ def write(db: Session, edits: Mapping[str, Any], *, actor: str) -> WriteReport:
     candidate = _candidate(merged, edits)
 
     dumped = settings_module.flatten(candidate.model_dump(mode="json"))
-    old = {name: settings_module.configured_value(name) for name in edits}
     set_names = []
     for name, value in edits.items():
         default = to_jsonable_python(settings_module.field_default(name, settings.mode))
@@ -226,14 +305,12 @@ def write(db: Session, edits: Mapping[str, Any], *, actor: str) -> WriteReport:
             continue
         set_names.append(name)
         if row is None:
-            db.add(
-                RuntimeSetting(
-                    key=name, value=json.dumps(dumped[name]), updated_by=actor
-                )
-            )
-        else:
-            row.value = json.dumps(dumped[name])
-            row.updated_by = actor
+            row = RuntimeSetting(key=name)
+            db.add(row)
+        row.value = json.dumps(dumped[name])
+        row.updated_by = actor
+        if name in CREDENTIAL_ENDPOINTS:
+            row.sent_to = json.dumps({n: dumped[n] for n in CREDENTIAL_ENDPOINTS[name]})
     db.flush()
     try:
         for name, listener in _LISTENERS.items():
@@ -252,7 +329,7 @@ def write(db: Session, edits: Mapping[str, Any], *, actor: str) -> WriteReport:
         )
     reload(db)
     _publish_change()
-    return WriteReport({name: FIELD_EDITABLE[name] for name in edits})
+    return WriteReport(changed, cleared)
 
 
 def unset(db: Session, name: str, *, actor: str) -> WriteReport:
@@ -272,6 +349,33 @@ def unset(db: Session, name: str, *, actor: str) -> WriteReport:
         )
         return WriteReport({})
     return write(db, {name: None}, actor=actor)
+
+
+def drop_overruled_base_url(db: Session) -> None:
+    """Drop a stored base URL the environment overrules, and the catalogue with it.
+
+    The catalogue describes the stored endpoint, and no write announces the change.
+    Removing the row makes this happen once, so later curation stays.
+    """
+    if settings_module.pinned_by(BASE_URL_FIELD) is None:
+        return
+    stored = load_overrides(db).values.get(BASE_URL_FIELD)
+    effective = settings.agent.llm_base_url
+    if stored is None or settings_module.same_endpoint(stored, effective):
+        return
+    # Only the replica that removes the row resets, a later one would wipe the new
+    # catalogue.
+    if not db.query(RuntimeSetting).filter_by(key=BASE_URL_FIELD).delete():
+        db.rollback()
+        return
+    _reset_catalogue(db, stored, effective)
+    db.commit()
+    logger.warning(
+        "Dropped the stored %s and its models, the environment sets another address",
+        BASE_URL_FIELD,
+    )
+    reload(db)
+    _publish_change()
 
 
 def _publish_change() -> None:
@@ -305,6 +409,21 @@ def _pending_restart(name: str, running: Any, pinned: frozenset[str]) -> bool:
     return bool(settings_module.next_boot_value(name, settings.mode) != running)
 
 
+def _view_value(name: str) -> Any:
+    """Return the value to show for a field.
+
+    A cleared `restart` credential is gone from storage while the process still runs
+    on it, so a credential outside the environment shows what the next boot uses.
+    """
+    if (
+        name in settings_module.FIELD_SECRETS
+        and FIELD_EDITABLE[name] == "restart"
+        and settings_module.field_source(name) != "env"
+    ):
+        return settings_module.next_boot_value(name, settings.mode)
+    return settings_module.configured_value(name)
+
+
 def describe() -> list[FieldView]:
     """Every field in scope for the running mode, in schema order."""
     pinned = settings_module.pinned_fields()
@@ -313,18 +432,20 @@ def describe() -> list[FieldView]:
     for name, editable in FIELD_EDITABLE.items():
         if name in out_of_scope:
             continue
+        source = settings_module.pinned_by(name) if name in pinned else None
         field = FIELDS[name].info
         control, options = settings_module.field_control(name)
         default = settings_module.field_default(name, settings.mode)
         views.append(
             FieldView(
                 name=name,
-                value=settings_module.configured_value(name),
+                value=_view_value(name),
                 source=settings_module.field_source(name),
                 default=default,
                 editable=editable,
                 scope=FIELD_SCOPES[name],
                 pinned=name in pinned,
+                pinned_by=settings_module.env_var(source) if source else None,
                 pending_restart=editable == "restart"
                 and _pending_restart(
                     name,

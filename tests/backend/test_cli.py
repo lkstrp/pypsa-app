@@ -1050,6 +1050,34 @@ def test_settings_set_on_a_pinned_field_is_refused(db_url: str) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("set", "agent.llm_base_url", "https://b.test/v1"),
+        ("unset", "agent.llm_base_url"),
+    ],
+    ids=["set", "unset"],
+)
+def test_settings_name_the_credential_a_new_address_clears(
+    db_url: str, args: tuple[str, ...]
+) -> None:
+    assert (
+        _invoke("settings", "set", "agent.llm_base_url", "https://a.test/v1").exit_code
+        == 0
+    )
+    stored = _invoke("settings", "set", "agent.llm_api_key", stdin="sk-secret-1")
+    assert stored.exit_code == 0, stored.output
+
+    result = _invoke("settings", *args)
+
+    assert result.exit_code == 0, result.output
+    assert (
+        "agent.llm_api_key: cleared, it was saved for the previous address"
+        in result.output
+    )
+    assert "sk-secret-1" not in result.output
+
+
 def test_settings_set_on_a_boot_field_is_refused(db_url: str) -> None:
     result = _invoke("settings", "set", "mode", "local")
 

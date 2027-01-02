@@ -194,7 +194,19 @@ project to edit or run it.
 ## Configuration
 
 The model connection and agent limits below apply in both modes, described in
-[configuration.md](configuration.md). The model connection is a stored setting, written from the admin page's Models tab (server mode), the settings page (local mode) or `pypsa-app manage settings set`. A variable set in the environment pins its field, and the write is refused. In server mode the catalogue is synced at boot, and the Models tab lists it and tests the connection. Local defaults for the limits are looser: 60 tool
+[configuration.md](configuration.md). The model connection is a stored setting, written from the admin page's Models tab (server mode), the settings page (local mode) or `pypsa-app manage settings set`. A variable set in the environment pins its field, and the write is refused.
+
+The key is used only for the base URL it was saved for:
+
+- Changing the base URL clears the stored key, so enter the key for the new one with it.
+- A base URL changed in the environment leaves the stored key unused until you enter it again.
+- A key set in the environment locks the base URL, and a stored one is ignored. Set both there: with
+  `PYPSA_APP_AGENT_LLM_API_KEY` alone, the key goes to the default provider.
+- When the environment moves the base URL away from a stored one, the next start removes the stored
+  URL, the enabled models and the stored tier map, then enables the first model of the new endpoint.
+- A key needs an `https://` base URL, or `http://` on a loopback host. Without a key any URL works.
+
+In server mode the catalogue is synced at boot, and the Models tab lists it and tests the connection. Local defaults for the limits are looser: 60 tool
 calls (`PYPSA_APP_AGENT_TOOL_CALL_BUDGET`), 600 s per exec call, 1800 s per turn and 256 KiB of output.
 
 A secret is not taken as an argument. Pipe it, or leave the value out on a terminal to be prompted:

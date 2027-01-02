@@ -11,7 +11,7 @@ from pypsa_app.backend.settings import Settings
 from tests.backend.api.routes.settings.helpers import API
 from tests.support.agent_llm import seed_agent_models
 from tests.support.fakes.fakellm_endpoint import FakeEndpoint
-from tests.support.settings import BUCKET_SETTINGS
+from tests.support.settings import BUCKET_SETTINGS, settings_override
 
 # Nothing listens on port 1, so a connection to it is refused.
 UNREACHABLE_URL = "http://127.0.0.1:1/v1"
@@ -142,6 +142,78 @@ def test_connection_test_blank_fields_fall_back_to_the_saved_values(
     _test(local_app, api_key="sk-typed")
 
     assert calls["auth"] == ["Bearer sk-saved", "Bearer sk-typed"]
+
+
+def _save(client: TestClient, **body: str | None) -> dict:
+    res = client.put(f"{API}/settings/agent-llm", json=body)
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def test_another_url_with_an_empty_key_gets_no_saved_key(
+    local_app: TestClient, endpoint: FakeEndpoint
+) -> None:
+    _save(local_app, base_url=UNREACHABLE_URL, api_key="sk-saved")
+
+    body = _test(local_app, base_url=endpoint.url, api_key="")
+
+    assert body["outcome"] == "ok"
+    assert endpoint.calls["auth"] == [None]
+
+
+def test_another_url_with_an_empty_key_gets_no_environment_key(
+    local_app: TestClient, endpoint: FakeEndpoint
+) -> None:
+    settings_override(agent={"llm_api_key": "sk-env"})
+
+    _test(local_app, base_url=endpoint.url)
+
+    assert endpoint.calls["auth"] == [None]
+
+
+@pytest.mark.parametrize("suffix", ["", "/"], ids=["same", "slash"])
+def test_the_saved_url_gets_the_saved_key(
+    local_app: TestClient, endpoint: FakeEndpoint, suffix: str
+) -> None:
+    _save(local_app, base_url=endpoint.url, api_key="sk-saved")
+    endpoint.calls["auth"].clear()
+
+    _test(local_app, base_url=endpoint.url + suffix)
+
+    assert endpoint.calls["auth"] == ["Bearer sk-saved"]
+
+
+def test_a_typed_key_is_not_tested_over_remote_http(local_app: TestClient) -> None:
+    res = local_app.post(
+        TEST_URL, json={"base_url": "http://llm.invalid/v1", "api_key": "sk-typed"}
+    )
+
+    assert res.status_code == 422
+    assert res.json()["detail"].startswith(
+        "agent.llm_base_url: PYPSA_APP_AGENT_LLM_BASE_URL must be an https:// URL"
+    )
+    assert "llm.invalid" not in res.text
+    assert "sk-typed" not in res.text
+
+
+def test_saving_only_a_new_url_clears_the_key_and_probes_without_one(
+    local_app: TestClient, endpoint: FakeEndpoint
+) -> None:
+    _save(local_app, base_url=UNREACHABLE_URL, api_key="sk-saved")
+
+    saved = _save(local_app, base_url=endpoint.url)
+
+    assert saved["has_api_key"] is False
+    assert saved["test"]["outcome"] == "ok"
+    assert set(endpoint.calls["auth"]) == {None}
+
+
+def test_saving_only_a_trailing_slash_keeps_the_key(
+    local_app: TestClient, endpoint: FakeEndpoint
+) -> None:
+    _save(local_app, base_url=endpoint.url, api_key="sk-saved")
+
+    assert _save(local_app, base_url=f"{endpoint.url}/")["has_api_key"] is True
 
 
 def test_connection_test_never_probes_an_unlisted_starred_default(

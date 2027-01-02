@@ -5,7 +5,7 @@ from typing import Annotated
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
-from pypsa_app.backend.settings.common import env_var, is_loopback_host
+from pypsa_app.backend.settings.common import env_var, is_https_or_loopback
 
 
 def _katalog_url(url: str) -> str:
@@ -22,10 +22,7 @@ def _katalog_url(url: str) -> str:
         _ = parsed.port
     except ValueError:
         raise ValueError(msg) from None
-    host = parsed.hostname
-    if not host or not (
-        parsed.scheme == "https" or (parsed.scheme == "http" and is_loopback_host(host))
-    ):
+    if not is_https_or_loopback(parsed):
         raise ValueError(msg)
     if "@" in parsed.netloc or "?" in url or "#" in url:
         raise ValueError(msg)

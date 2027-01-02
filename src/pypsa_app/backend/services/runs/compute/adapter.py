@@ -175,11 +175,17 @@ class ComputeAdapter:
     def from_settings(cls, *, local_runtime: Runtime) -> ComputeAdapter:
         """Build over the exec host if `runs.exec_host_url` is set, else in process.
 
-        Raises `ExecHostMissingError` without an exec host outside local mode.
+        Raises `ExecHostMissingError` without an exec host outside local mode, or
+        without its secret.
         """
         if settings.runs.exec_host_url:
             secret = settings.runs.exec_host_secret
-            assert secret is not None  # noqa: S101 the settings validator pairs it with the URL
+            if not secret:
+                msg = (
+                    "the exec host has no secret, "
+                    f"set {env_var('runs.exec_host_secret')}"
+                )
+                raise ExecHostMissingError(msg)
             return cls(
                 ExecHostClient(
                     settings.runs.exec_host_url,

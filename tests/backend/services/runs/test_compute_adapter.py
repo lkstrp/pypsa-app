@@ -241,6 +241,19 @@ def test_from_settings_refuses_to_run_in_process_in_server_mode() -> None:
     assert "PYPSA_APP_RUNS_EXEC_HOST_URL" in exc.value.detail
 
 
+def test_from_settings_refuses_an_exec_host_url_without_its_secret() -> None:
+    settings_override(
+        mode="server",
+        infra={"database_url": POSTGRES_URL, "redis_url": REDIS_URL},
+        runs={"exec_host_url": "http://exec-host:8000"},
+    )
+
+    with pytest.raises(ExecHostMissingError) as exc:
+        ComputeAdapter.from_settings(local_runtime="unsafe-process")
+
+    assert "PYPSA_APP_RUNS_EXEC_HOST_SECRET" in exc.value.detail
+
+
 def test_from_settings_picks_the_client_when_the_exec_host_url_is_set() -> None:
     settings_override(
         mode="server",

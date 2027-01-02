@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
 from types import MappingProxyType
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
 from pydantic import BaseModel, SecretStr, TypeAdapter, ValidationError
 from pydantic.fields import FieldInfo
@@ -26,6 +26,7 @@ from pypsa_app.backend.settings.model import MODE_DEFAULTS, Settings
 
 __all__ = [
     "CATEGORY_ORDER",
+    "CREDENTIAL_ENDPOINTS",
     "DOMAINS",
     "FIELDS",
     "FIELD_EDITABLE",
@@ -41,6 +42,7 @@ __all__ = [
     "field_default",
     "field_label",
     "field_nullable",
+    "field_value",
     "field_value_problem",
     "flatten",
     "nest",
@@ -87,6 +89,8 @@ class FieldSpec:
     secret: bool
     restricts: bool
     env_var: str
+    # The fields that say where a secret is sent, by dotted name.
+    sent_to: tuple[str, ...]
 
 
 def _spec(name: str, domain: str | None, field: str, info: FieldInfo) -> FieldSpec:
@@ -110,6 +114,7 @@ def _spec(name: str, domain: str | None, field: str, info: FieldInfo) -> FieldSp
         secret=marker.get("secret") is True,
         restricts=marker.get("restricts") is True,
         env_var=env_var(name),
+        sent_to=tuple(cast("list[str]", marker.get("sent_to", []))),
     )
 
 
@@ -144,6 +149,13 @@ FIELD_EDITABLE: Mapping[str, Editable] = MappingProxyType(
     {n: s.editable for n, s in _FIELDS.items()}
 )
 FIELD_SECRETS: frozenset[str] = frozenset(n for n, s in _FIELDS.items() if s.secret)
+
+# Each credential's address fields, the only address it may be sent to. The bucket
+# secret is not listed: it signs requests and is never sent. Server mode also refuses
+# to run without it, so clearing it would refuse every edit of the endpoint alone.
+CREDENTIAL_ENDPOINTS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {n: s.sent_to for n, s in _FIELDS.items() if s.sent_to}
+)
 
 # Who gets in, what they see, how often they may ask, whether they pay, which
 # hosts a served page may reach, which paths stay out of the store and how long
@@ -243,13 +255,21 @@ def _adapter(name: str) -> TypeAdapter[Any]:
     return TypeAdapter(Annotated[info.annotation, info])  # ty: ignore[invalid-type-form]
 
 
+def field_value(name: str, value: Any) -> Any:
+    """Return the value converted to the field's own type, or raise `ValidationError`.
+
+    Model validators across fields do not run.
+    """
+    return _adapter(name).validate_python(value)
+
+
 def field_value_problem(name: str, value: Any) -> str | None:
     """Why the value fails the field's own type and bounds, None when it passes.
 
     Checks the field alone: model validators across fields do not run.
     """
     try:
-        _adapter(name).validate_python(value)
+        field_value(name, value)
     except ValidationError as exc:
         return exc.errors()[0]["msg"]
     return None

@@ -329,7 +329,7 @@ async def test_an_exec_host_stored_mid_run_waits_for_the_next_process(
     settings_override(mode="server")
     drop_from_base("runs.exec_host_url", "runs.exec_host_secret")
     run = _run(db)
-    _store_setting("runs.exec_host_url", "http://first:8000")
+    _store_setting("runs.exec_host_url", "https://first:8000")
     _store_setting("runs.exec_host_secret", "s" * 16)
     runtime_settings.reload(db, at_boot=True)
     fake = install_fake_backend(
@@ -338,13 +338,13 @@ async def test_an_exec_host_stored_mid_run_waits_for_the_next_process(
         )
     )
     _on_sample(
-        fake, 1, lambda: _store_setting("runs.exec_host_url", "http://second:8000")
+        fake, 1, lambda: _store_setting("runs.exec_host_url", "https://second:8000")
     )
 
     await _execute(run)
 
     assert len(fake.usage_calls) > 1
-    assert settings.runs.exec_host_url == "http://first:8000"
+    assert settings.runs.exec_host_url == "https://first:8000"
 
 
 async def test_a_slurm_backend_meters_on_the_slurm_interval(db: Session) -> None:

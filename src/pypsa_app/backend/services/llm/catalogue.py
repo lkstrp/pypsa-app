@@ -22,7 +22,7 @@ from pypsa_app.backend.services.llm.probe import (
     probe_model,
 )
 from pypsa_app.backend.services.metering import prices
-from pypsa_app.backend.settings import settings
+from pypsa_app.backend.settings import same_endpoint, settings
 
 # A fetch's (models, error label, HTTP status), as `list_endpoint_models` returns.
 EndpointFetch = tuple[list[FetchedModel] | None, str | None, int | None]
@@ -92,7 +92,7 @@ def reset_for_base_url(db: Session, old: str | None, new: str | None) -> bool:
     A trailing slash alone is no change. Returns whether it reset. Flushes, never
     commits.
     """
-    if (old or "").rstrip("/") == (new or "").rstrip("/"):
+    if same_endpoint(old, new):
         return False
     db.query(AgentModel).delete()
     _store_refusal(db, None)

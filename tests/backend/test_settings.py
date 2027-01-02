@@ -448,7 +448,13 @@ def test_feedback_sink_has_no_default_in_server_mode() -> None:
 
 
 @pytest.mark.parametrize(
-    "sink", ["https://console.example/api/feedback", "http://127.0.0.1:9/api/feedback"]
+    "sink",
+    [
+        "https://console.example/api/feedback",
+        "http://127.0.0.1:9/api/feedback",
+        "http://127.0.0.2:9/api/feedback",
+        "http://console.localhost/api/feedback",
+    ],
 )
 def test_feedback_sink_accepts_https_or_loopback_http(sink: str) -> None:
     s = Settings(mode="local", infra={"feedback_sink": sink})

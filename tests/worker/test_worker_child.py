@@ -508,10 +508,14 @@ def test_a_stored_exec_host_reaches_the_run_child(db: Session) -> None:
         db,
         runs={
             "exec_runtime": "microvm",
-            "exec_host_url": "http://stored-host:8000",
+            "exec_host_url": "https://stored-host:8000",
             "exec_host_secret": "s" * 16,
         },
     )
+    db.get(RuntimeSetting, "runs.exec_host_secret").sent_to = json.dumps(
+        {"runs.exec_host_url": "https://stored-host:8000"}
+    )
+    db.commit()
     run = _run(db, RunStatus.RUNNING, kind="local")
     built: list[object] = []
 
@@ -527,7 +531,7 @@ def test_a_stored_exec_host_reaches_the_run_child(db: Session) -> None:
     for backend in built:
         assert isinstance(backend, ComputeAdapter)
         assert isinstance(backend._shell, ExecHostClient)
-    assert settings.runs.exec_host_url == "http://stored-host:8000"
+    assert settings.runs.exec_host_url == "https://stored-host:8000"
 
 
 @pytest.fixture

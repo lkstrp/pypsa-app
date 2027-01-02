@@ -13123,6 +13123,17 @@
       "title": "Locked",
       "type": "boolean"
      },
+     "locked_by": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Locked By"
+     },
      "name": {
       "title": "Name",
       "type": "string"
@@ -13194,6 +13205,7 @@
      "default",
      "is_set",
      "locked",
+     "locked_by",
      "pending_restart"
     ],
     "title": "SettingField",
@@ -13209,6 +13221,161 @@
      "value"
     ],
     "title": "SettingWrite",
+    "type": "object"
+   },
+   "SettingWriteResponse": {
+    "properties": {
+     "category": {
+      "title": "Category",
+      "type": "string"
+     },
+     "cleared": {
+      "items": {
+       "$ref": "#/components/schemas/SettingField"
+      },
+      "title": "Cleared",
+      "type": "array"
+     },
+     "control": {
+      "enum": [
+       "boolean",
+       "integer",
+       "number",
+       "string",
+       "enumeration",
+       "list",
+       "json",
+       "secret"
+      ],
+      "title": "Control",
+      "type": "string"
+     },
+     "default": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/JsonValue"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "description": {
+      "title": "Description",
+      "type": "string"
+     },
+     "editable": {
+      "enum": [
+       "boot",
+       "restart",
+       "live"
+      ],
+      "title": "Editable",
+      "type": "string"
+     },
+     "env_var": {
+      "title": "Env Var",
+      "type": "string"
+     },
+     "is_set": {
+      "title": "Is Set",
+      "type": "boolean"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     },
+     "locked": {
+      "title": "Locked",
+      "type": "boolean"
+     },
+     "locked_by": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Locked By"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "nullable": {
+      "title": "Nullable",
+      "type": "boolean"
+     },
+     "options": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Options"
+     },
+     "pending_restart": {
+      "title": "Pending Restart",
+      "type": "boolean"
+     },
+     "scope": {
+      "enum": [
+       "both",
+       "server",
+       "local"
+      ],
+      "title": "Scope",
+      "type": "string"
+     },
+     "source": {
+      "enum": [
+       "default",
+       "env",
+       "override"
+      ],
+      "title": "Source",
+      "type": "string"
+     },
+     "value": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/JsonValue"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "name",
+     "label",
+     "env_var",
+     "category",
+     "description",
+     "control",
+     "options",
+     "nullable",
+     "editable",
+     "scope",
+     "source",
+     "value",
+     "default",
+     "is_set",
+     "locked",
+     "locked_by",
+     "pending_restart",
+     "cleared"
+    ],
+    "title": "SettingWriteResponse",
     "type": "object"
    },
    "SetupRequest": {
@@ -22867,7 +23034,7 @@
     ]
    },
    "put": {
-    "description": "Set or clear each override. A null field clears it back to env.\n\nA base URL change drops every curated model, since the enabled set only\never describes one provider. A failing connection test never refuses the\nsave.",
+    "description": "Set or clear each override. A null field clears it back to env.\n\nA base URL change drops every curated model, since the enabled set only\never describes one provider, and clears the stored key unless the body sets\none. A failing connection test never refuses the save.",
     "operationId": "update_agent_llm_settings_api_v1_settings_agent_llm_put",
     "requestBody": {
      "content": {
@@ -22909,7 +23076,7 @@
   },
   "/api/v1/settings/agent-llm/test": {
    "post": {
-    "description": "Test a connection without saving it. Blank fields use the saved values.",
+    "description": "Test a connection without saving it.\n\nA blank URL is the saved one. A blank key is the saved one only for the saved\nURL, another URL is tested without a key.",
     "operationId": "test_agent_llm_connection_api_v1_settings_agent_llm_test_post",
     "requestBody": {
      "content": {
@@ -23057,7 +23224,7 @@
   },
   "/api/v1/settings/instance/{name}": {
    "delete": {
-    "description": "Clear the override, back to the environment or the default.",
+    "description": "Clear the override, back to the environment or the default.\n\nA changed address clears the credential stored for it, listed in `cleared`.",
     "operationId": "delete_instance_setting_api_v1_settings_instance__name__delete",
     "parameters": [
      {
@@ -23075,7 +23242,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/SettingField"
+         "$ref": "#/components/schemas/SettingWriteResponse"
         }
        }
       },
@@ -23098,7 +23265,7 @@
     ]
    },
    "put": {
-    "description": "Validate and store one override. A null value clears it.",
+    "description": "Validate and store one override. A null value clears it.\n\nA changed address clears the credential stored for it, listed in `cleared`.",
     "operationId": "put_instance_setting_api_v1_settings_instance__name__put",
     "parameters": [
      {
@@ -23126,7 +23293,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/SettingField"
+         "$ref": "#/components/schemas/SettingWriteResponse"
         }
        }
       },

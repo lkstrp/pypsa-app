@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
 
+from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import AgentModel
 from pypsa_app.backend.schemas.settings import (
     AgentConnectionTestRequest,
@@ -21,7 +22,12 @@ from pypsa_app.backend.schemas.version import AgentState
 from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.llm import catalogue, probe
 from pypsa_app.backend.services.llm.probe import Connection
-from pypsa_app.backend.settings import field_source, settings
+from pypsa_app.backend.settings import (
+    credential_url_problem,
+    field_source,
+    same_endpoint,
+    settings,
+)
 
 
 def _resolved_base_url() -> str:
@@ -58,8 +64,8 @@ def save_connection(db: Session, updates: dict[str, str | None], *, actor: str) 
     """Apply the given overrides, leaving keys absent from `updates` untouched.
 
     A None or blank value clears the override back to the default. A changed base
-    URL drops every curated model and the stored bootstrap refusal, inside the
-    write's own commit.
+    URL drops every curated model, the stored bootstrap refusal and, without a new
+    key in `updates`, the stored key, inside the write's own commit.
     """
     edits: dict[str, str | None] = {}
     for field, name in (
@@ -80,14 +86,22 @@ def connection_under_test(
 ) -> Connection:
     """Return the chat connection a test button names.
 
-    Blank fields use the saved values.
+    A blank URL is the saved one. A blank key is the saved one only for the saved
+    URL, any other URL gets no key. Raises `UnprocessableError` when the URL may not
+    carry the credential.
     """
+    saved_url = _resolved_base_url()
     url = base_url.strip() if base_url and base_url.strip() else None
     key = api_key.strip() if api_key and api_key.strip() else None
-    return Connection(
-        base_url=url if url is not None else _resolved_base_url(),
-        api_key=key if key is not None else _resolved_api_key(),
-    )
+    if url is None:
+        url = saved_url
+    if key is None and same_endpoint(url, saved_url):
+        key = _resolved_api_key()
+    problem = credential_url_problem("agent.llm_base_url", url, key)
+    if problem is not None:
+        msg = f"agent.llm_base_url: {problem}"
+        raise UnprocessableError(msg)
+    return Connection(base_url=url, api_key=key)
 
 
 def save_and_test(
@@ -110,8 +124,10 @@ def sync_on_boot(db: Session) -> None:
     """Seed an empty catalogue from the resolved connection.
 
     This way an env-configured instance is ready without an admin opening the models
-    page. No-op otherwise.
+    page. A catalogue of an endpoint the environment overruled is emptied first.
+    No-op otherwise.
     """
+    runtime_settings.drop_overruled_base_url(db)
     if db.query(AgentModel).first() is not None:
         return
     connection = resolve_connection(db)
@@ -159,7 +175,7 @@ def save_llm_settings(
 def test_llm_connection(
     db: Session, body: AgentConnectionTestRequest
 ) -> AgentConnectionTestResult:
-    """Test a connection without saving it. Blank fields use the saved values."""
+    """Test a connection without saving it, see `connection_under_test`."""
     return probe.test_connection(connection_under_test(db, body.base_url, body.api_key))
 
 

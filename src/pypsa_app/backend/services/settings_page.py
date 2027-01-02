@@ -3,7 +3,11 @@
 from pydantic_core import to_jsonable_python
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.schemas.settings import InstanceSettingsResponse, SettingField
+from pypsa_app.backend.schemas.settings import (
+    InstanceSettingsResponse,
+    SettingField,
+    SettingWriteResponse,
+)
 from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.runtime_settings import FieldView
 from pypsa_app.backend.settings import CATEGORY_ORDER
@@ -27,6 +31,7 @@ def _to_field(view: FieldView) -> SettingField:
         default=None if view.secret else to_jsonable_python(view.default),
         is_set=view.value is not None,
         locked=view.pinned or view.editable == "boot",
+        locked_by=view.pinned_by,
         pending_restart=view.pending_restart,
     )
 
@@ -50,8 +55,14 @@ def field_state(name: str) -> SettingField:
 
 def write_field(
     db: Session, name: str, value: object | None, *, actor: str
-) -> SettingField:
-    """Store one override, or clear it with `None`, and return the field's new state."""
+) -> SettingWriteResponse:
+    """Store one override, or clear it with `None`, and return the field's new state.
+
+    With it come the credentials the write cleared, as they are now.
+    """
     field_state(name)  # refuses unknown and out-of-scope names first
-    runtime_settings.write(db, {name: value}, actor=actor)
-    return field_state(name)
+    report = runtime_settings.write(db, {name: value}, actor=actor)
+    return SettingWriteResponse(
+        **field_state(name).model_dump(),
+        cleared=[field_state(secret) for secret in report.cleared],
+    )

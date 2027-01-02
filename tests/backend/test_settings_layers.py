@@ -7,6 +7,8 @@ import pytest
 
 from pypsa_app.backend import settings as settings_module
 from pypsa_app.backend.settings import (
+    CREDENTIAL_ENDPOINTS,
+    FIELDS,
     Settings,
     StoredSettingsRefusedError,
     boot_base,
@@ -18,7 +20,9 @@ from pypsa_app.backend.settings import (
     field_source,
     install_layered,
     layers,
+    pinned_by,
     pinned_fields,
+    same_endpoint,
 )
 from tests.support.knowledge import broken_manifest_tree
 from tests.support.settings import (
@@ -445,3 +449,130 @@ def test_stored_registration_without_smtp_keeps_the_other_overrides(
     assert current().runs.worker_runs == 9
     assert current().auth.registration_enabled is True
     assert "PYPSA_APP_AUTH_SMTP_HOST" in caplog.text
+
+
+_KEY = "agent.llm_api_key"
+_URL = "agent.llm_base_url"
+_DEFAULT_URL = "https://openrouter.ai/api/v1"
+
+
+@pytest.mark.parametrize("at_boot", [True, False], ids=["boot", "reload"])
+def test_an_environment_key_locks_the_base_url(
+    *, at_boot: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    settings_override(agent={"llm_api_key": "sk-env"})
+
+    with caplog.at_level(logging.WARNING):
+        install_layered({_URL: "https://other.test/v1"}, at_boot=at_boot)
+
+    assert current().agent.llm_base_url == _DEFAULT_URL
+    assert field_source(_URL) == "default"
+    assert _URL in pinned_fields()
+    assert pinned_by(_URL) == _KEY
+    assert pinned_by(_KEY) == _KEY
+    assert "locked while PYPSA_APP_AGENT_LLM_API_KEY is set in the environment" in (
+        caplog.text
+    )
+    assert "other.test" not in caplog.text
+    assert "sk-env" not in caplog.text
+
+
+def test_an_ignored_base_url_stays_out_of_a_candidate() -> None:
+    settings_override(agent={"llm_api_key": "sk-env"})
+
+    # Plain http, which a kept row would be refused for.
+    candidate = build_candidate(
+        {_URL: "http://other.test/v1", "runs.worker_runs": 6},
+        edited=["runs.worker_runs"],
+    )
+
+    assert candidate.agent.llm_base_url == _DEFAULT_URL
+    assert candidate.runs.worker_runs == 6
+
+
+def test_an_environment_smtp_password_locks_the_whole_address() -> None:
+    settings_override(**_SERVER, auth={"smtp_password": "pw"})
+
+    install_layered(
+        {
+            "auth.smtp_host": "mail.test",
+            "auth.smtp_port": 2525,
+            "auth.smtp_use_tls": False,
+            "auth.smtp_from_address": "a@b.test",
+        },
+        at_boot=True,
+    )
+
+    auth = current().auth
+    assert (auth.smtp_host, auth.smtp_port, auth.smtp_use_tls) == (None, 587, True)
+    assert auth.smtp_from_address == "a@b.test"
+
+
+def test_an_environment_exec_host_secret_locks_its_restart_url() -> None:
+    settings_override(**_SERVER)
+    install_layered({"runs.exec_host_url": "http://a.test:8000"}, at_boot=True)
+    settings_override(runs={"exec_host_secret": "s" * 16})
+
+    install_layered({"runs.exec_host_url": "http://a.test:8000"}, at_boot=False)
+
+    assert current().runs.exec_host_url is None
+
+
+@pytest.mark.parametrize("blank", [None, "", " \n"], ids=["none", "empty", "space"])
+def test_a_blank_credential_locks_nothing(blank: str | None) -> None:
+    settings_override(agent={"llm_api_key": blank})
+
+    install_layered({_URL: "https://other.test/v1"}, at_boot=True)
+
+    assert current().agent.llm_base_url == "https://other.test/v1"
+    assert pinned_by(_URL) is None
+
+
+def test_a_stored_key_is_dropped_over_an_environment_http_url() -> None:
+    settings_override(agent={"llm_base_url": "http://llm.lan/v1"})
+
+    install_layered({_KEY: "sk-stored"}, at_boot=True)
+
+    assert current().agent.llm_base_url == "http://llm.lan/v1"
+    assert current().agent.llm_api_key is None
+    assert set(dropped_overrides()) == {_KEY}
+
+
+def test_a_stored_http_pair_loses_the_key_and_keeps_the_url() -> None:
+    install_layered({_KEY: "sk-stored", _URL: "http://llm.lan/v1"}, at_boot=True)
+
+    assert current().agent.llm_base_url == "http://llm.lan/v1"
+    assert current().agent.llm_api_key is None
+
+
+def test_every_credential_names_its_endpoint_fields() -> None:
+    assert dict(CREDENTIAL_ENDPOINTS) == {
+        "agent.llm_api_key": ("agent.llm_base_url",),
+        "auth.smtp_password": (
+            "auth.smtp_host",
+            "auth.smtp_port",
+            "auth.smtp_use_tls",
+        ),
+        "runs.exec_host_secret": ("runs.exec_host_url",),
+    }
+    for secret, endpoints in CREDENTIAL_ENDPOINTS.items():
+        assert FIELDS[secret].secret
+        for name in endpoints:
+            assert not FIELDS[name].secret
+            assert FIELDS[name].editable == FIELDS[secret].editable
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "same"),
+    [
+        ("https://a.test/v1", " https://a.test/v1// ", True),
+        (None, " ", True),
+        (587, 587, True),
+        ("https://a.test/v1", "https://a.test/v2", False),
+        ("https://a.test", "http://a.test", False),
+        (None, "https://a.test", False),
+        (True, False, False),
+    ],
+)
+def test_same_endpoint(a: object, b: object, *, same: bool) -> None:
+    assert same_endpoint(a, b) is same

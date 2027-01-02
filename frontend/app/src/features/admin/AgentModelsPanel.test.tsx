@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import type {
   AgentConnectionTestResult,
+  AgentLLMSaveResponse,
   AgentModelsResponse,
   InstanceSettingsResponse,
   SettingField,
@@ -22,7 +23,8 @@ import { AgentModelsPanel } from "./AgentModelsPanel"
 
 const LIST_PATH = "/api/v1/settings/instance"
 const BASE_PATH = `${LIST_PATH}/agent.llm_base_url`
-const KEY_PATH = `${LIST_PATH}/agent.llm_api_key`
+const SAVE_PATH = "/api/v1/settings/agent-llm"
+const TEST_PATH = `${SAVE_PATH}/test`
 const MODELS_PATH = "/api/v1/settings/agent-models"
 const REFRESH_PATH = `${MODELS_PATH}/refresh`
 
@@ -42,6 +44,7 @@ const field = (name: string, patch: Partial<SettingField> = {}): SettingField =>
   default: null,
   is_set: false,
   locked: false,
+  locked_by: null,
   pending_restart: false,
   ...patch,
 })
@@ -51,6 +54,20 @@ const BASE_FIELD = field("agent.llm_base_url", {
   source: "override",
 })
 const KEY_FIELD = field("agent.llm_api_key", { control: "secret", is_set: true })
+
+const TEST_OK: AgentConnectionTestResult = {
+  outcome: "ok",
+  model_count: 12,
+  status_code: null,
+  message: null,
+}
+
+const SAVED: AgentLLMSaveResponse = {
+  base_url: "https://x.test/v1",
+  has_api_key: true,
+  configured: true,
+  test: TEST_OK,
+}
 
 const listing = (fields: SettingField[]): InstanceSettingsResponse => ({
   categories: ["Assistant"],
@@ -138,55 +155,147 @@ describe("AgentModelsPanel connection form", () => {
     expect(apiKey.placeholder).toBe("Saved")
   })
 
-  it("enables Save on a change and sends only the changed base URL, never a blank key", async () => {
+  const typeBase = async (url: string) => {
+    const base = await screen.findByDisplayValue("https://api.openai.com/v1")
+    await userEvent.clear(base)
+    if (url) await userEvent.type(base, url)
+  }
+  const typeKey = (key: string) => userEvent.type(screen.getByLabelText("API key"), key)
+  const save = () => userEvent.click(screen.getByRole("button", { name: "Save" }))
+
+  it.each([
+    ["the base URL", "https://x.test/v1", "", { base_url: "https://x.test/v1" }],
+    ["a blank base URL as null", "", "", { base_url: null }],
+    ["both", "https://x.test/v1", " sk-new ", { base_url: "https://x.test/v1", api_key: "sk-new" }],
+  ])("saves %s in one request", async (_label, url, key, body) => {
     setup()
-    http.route(BASE_PATH, BASE_FIELD)
-    http.route(TEST_PATH, TEST_OK)
+    http.route(SAVE_PATH, SAVED)
     await screen.findByDisplayValue("https://api.openai.com/v1")
-    const save = screen.getByRole("button", { name: "Save" })
-    expect(save).toBeDisabled()
-    await userEvent.type(screen.getByLabelText("Base URL"), "x")
-    expect(save).toBeEnabled()
-    await userEvent.click(save)
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled()
+    await typeBase(url)
+    if (key) await typeKey(key)
+    await save()
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Reachable · 12 models listed")
+    expect(puts().map((r) => [r.path, r.body])).toEqual([[SAVE_PATH, body]])
+    expect(apiRequests(http).some((r) => r.path === TEST_PATH)).toBe(false)
+  })
+
+  it("saves a typed key alone when the base URL is untouched", async () => {
+    setup()
+    http.route(SAVE_PATH, SAVED)
+    await screen.findByDisplayValue("https://api.openai.com/v1")
+    await typeKey("sk-new")
+    await save()
 
     await waitFor(() => expect(puts()).toHaveLength(1))
-    expect(puts()[0]?.path).toBe(BASE_PATH)
-    expect(puts()[0]?.body).toEqual({ value: "https://api.openai.com/v1x" })
+    expect(puts()[0]?.body).toEqual({ api_key: "sk-new" })
   })
 
-  it("shows a refused write under its input and runs no test", async () => {
+  it.each([
+    ["the base URL", "agent.llm_base_url: not this URL", "not this URL", "Base URL", "API key"],
+    ["the key", "agent.llm_api_key: not this key", "not this key", "API key", "Base URL"],
+    ["the base URL without a field", "too long", "too long", "Base URL", "API key"],
+    ["the body", [{ msg: "x" }], "That request was not accepted.", "Base URL", "API key"],
+  ])("shows a refusal of %s under its field", async (_label, detail, text, bad, good) => {
     setup()
-    http.route(BASE_PATH, { detail: "agent.llm_base_url: must be an http(s) URL" }, 422)
-    await screen.findByDisplayValue("https://api.openai.com/v1")
-    await userEvent.type(screen.getByLabelText("Base URL"), "x")
-    await userEvent.click(screen.getByRole("button", { name: "Save" }))
+    http.route(SAVE_PATH, { detail }, 422)
+    await typeBase("https://x.test/v1")
+    await typeKey("sk-bad")
+    await save()
 
-    expect(await screen.findByText("must be an http(s) URL")).toBeInTheDocument()
-    expect(screen.getByLabelText("Base URL")).toHaveValue("https://api.openai.com/v1x")
-    expect(apiRequests(http).some((r) => r.path === TEST_PATH)).toBe(false)
+    expect(await screen.findByText(text)).toBeInTheDocument()
+    expect(screen.getByLabelText(bad)).toBeInvalid()
+    expect(screen.getByLabelText(good)).not.toBeInvalid()
+    expect(screen.getByLabelText("Base URL")).toHaveValue("https://x.test/v1")
+    expect(screen.getByLabelText("API key")).toHaveValue("sk-bad")
     expect(toasts()).toHaveLength(0)
+    expect(apiRequests(http).some((r) => r.path === REFRESH_PATH)).toBe(false)
   })
 
-  it("renders a pinned key disabled with its lock and writes only the base URL", async () => {
-    setup(MODELS, [BASE_FIELD, { ...KEY_FIELD, source: "env", locked: true }])
-    http.route(BASE_PATH, { ...BASE_FIELD, value: "https://x.test/v1" })
-    http.route(TEST_PATH, TEST_OK)
+  it("keeps a key typed while the save is running", async () => {
+    setup()
+    let answer: (saved: AgentLLMSaveResponse) => void = () => {}
+    const held = new Promise<AgentLLMSaveResponse>((resolve) => (answer = resolve))
+    http.route(SAVE_PATH, () => held)
+    await typeBase("https://x.test/v1")
+    await save()
+    await typeKey("sk-late")
+    answer(SAVED)
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Reachable")
+    expect(screen.getByLabelText("API key")).toHaveValue("sk-late")
+  })
+
+  it("toasts a save that failed for another reason", async () => {
+    setup()
+    http.route(SAVE_PATH, { detail: "boom" }, 500)
+    await typeBase("https://x.test/v1")
+    await save()
+
+    await waitFor(() => expect(toasts()).toHaveLength(1))
+    expect(screen.getByLabelText("Base URL")).toHaveValue("https://x.test/v1")
+  })
+
+  const HINT =
+    "The saved key belongs to the saved URL. Saving clears it, so enter the key for this one."
+
+  it("says that the saved key does not go to a changed URL until a key is typed", async () => {
+    setup()
+    await typeBase("https://x.test/v1")
+    const key = screen.getByLabelText("API key")
+
+    expect(key).toHaveAccessibleDescription(HINT)
+    expect(key).not.toHaveAttribute("placeholder", "Saved")
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled()
+    expect(screen.getByRole("button", { name: "Test connection" })).toBeEnabled()
+
+    await typeKey("sk-new")
+    expect(screen.queryByText(HINT)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ["a trailing slash", "https://api.openai.com/v1/", true],
+    ["a blank that stands for the saved default", " ", true],
+    ["no saved key", "https://x.test/v1", false],
+  ])("shows no such hint for %s", async (_label, url, isSet) => {
+    setup(MODELS, [
+      { ...BASE_FIELD, default: BASE_FIELD.value },
+      { ...KEY_FIELD, is_set: isSet },
+    ])
+    await typeBase(url)
+
+    expect(screen.queryByText(HINT)).not.toBeInTheDocument()
+  })
+
+  it("keeps the browser from filling a saved password into the key", async () => {
+    setup()
     await screen.findByDisplayValue("https://api.openai.com/v1")
+    expect(screen.getByLabelText("API key")).toHaveAttribute("autocomplete", "new-password")
+  })
+
+  it("locks the base URL of a key from the environment and names the key's variable", async () => {
+    const pin = { locked: true, locked_by: "PYPSA_APP_AGENT_LLM_API_KEY" }
+    setup(MODELS, [
+      { ...BASE_FIELD, ...pin, source: "default" },
+      { ...KEY_FIELD, ...pin, source: "env" },
+    ])
+    await screen.findByDisplayValue("https://api.openai.com/v1")
+    expect(screen.getByLabelText("Base URL")).toBeDisabled()
     expect(screen.getByLabelText("API key")).toBeDisabled()
+    expect(
+      screen.getByLabelText("Locked while PYPSA_APP_AGENT_LLM_API_KEY is set in the environment"),
+    ).toBeInTheDocument()
     expect(
       screen.getByLabelText("Locked: Set by PYPSA_APP_AGENT_LLM_API_KEY in the environment"),
     ).toBeInTheDocument()
-    await userEvent.type(screen.getByLabelText("Base URL"), "x")
-    await userEvent.click(screen.getByRole("button", { name: "Save" }))
-    await screen.findByRole("status")
-    expect(puts().map((r) => r.path)).toEqual([BASE_PATH])
   })
 
   it("follows a base URL written elsewhere without a refetch", async () => {
     const { client } = setup()
     await screen.findByDisplayValue("https://api.openai.com/v1")
     const before = apiRequests(http).filter((r) => r.path === LIST_PATH).length
-    http.route(BASE_PATH, { ...BASE_FIELD, value: "https://other.test/v1" })
+    http.route(BASE_PATH, { ...BASE_FIELD, value: "https://other.test/v1", cleared: [] })
     const { result } = renderHook(() => useWriteSetting(), {
       wrapper: ({ children }) => (
         <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -198,83 +307,21 @@ describe("AgentModelsPanel connection form", () => {
     expect(await screen.findByDisplayValue("https://other.test/v1")).toBeInTheDocument()
     expect(apiRequests(http).filter((r) => r.path === LIST_PATH)).toHaveLength(before)
   })
-
-  it("sends a typed key, trimmed, alone when the base URL is untouched", async () => {
-    setup()
-    http.route(KEY_PATH, KEY_FIELD)
-    http.route(TEST_PATH, TEST_OK)
-    await screen.findByDisplayValue("https://api.openai.com/v1")
-    await userEvent.type(screen.getByLabelText("API key"), "sk-new")
-    await userEvent.click(screen.getByRole("button", { name: "Save" }))
-
-    await waitFor(() => expect(puts()).toHaveLength(1))
-    expect(puts()[0]?.path).toBe(KEY_PATH)
-    expect(puts()[0]?.body).toEqual({ value: "sk-new" })
-  })
 })
-
-const TEST_PATH = "/api/v1/settings/agent-llm/test"
-
-const TEST_OK: AgentConnectionTestResult = {
-  outcome: "ok",
-  model_count: 12,
-  status_code: null,
-  message: null,
-}
 
 describe("AgentModelsPanel catalogue refresh", () => {
   const refreshes = () => apiRequests(http).filter((r) => r.path === REFRESH_PATH)
-  const lastIndex = (path: string) => apiRequests(http).findLastIndex((r) => r.path === path)
 
-  it("writes the base URL before the key, tests the saved values and refreshes once after both", async () => {
+  it("refreshes once after a save and follows the saved URL", async () => {
     setup()
-    http.route(BASE_PATH, { ...BASE_FIELD, value: "https://x.test/v1" })
-    http.route(KEY_PATH, KEY_FIELD)
-    http.route(TEST_PATH, TEST_OK)
+    http.route(SAVE_PATH, SAVED)
     await screen.findByDisplayValue("https://api.openai.com/v1")
-    const base = screen.getByLabelText("Base URL")
-    await userEvent.clear(base)
-    await userEvent.type(base, "https://x.test/v1")
-    await userEvent.type(screen.getByLabelText("API key"), "sk-new")
+    await userEvent.type(screen.getByLabelText("Base URL"), "x")
+    http.route(LIST_PATH, listing([{ ...BASE_FIELD, value: "https://x.test/v1" }, KEY_FIELD]))
     await userEvent.click(screen.getByRole("button", { name: "Save" }))
-    await waitFor(() => expect(refreshes()).toHaveLength(1))
-    expect(await screen.findByRole("status")).toHaveTextContent("Reachable")
-    expect(refreshes()).toHaveLength(1)
-    expect(puts().map((r) => r.path)).toEqual([BASE_PATH, KEY_PATH])
-    // The test runs with the values just saved.
-    expect(apiRequests(http).find((r) => r.path === TEST_PATH)?.body).toEqual({
-      base_url: "https://x.test/v1",
-      api_key: "sk-new",
-    })
-    const firstRefreshAfter = lastIndex(REFRESH_PATH)
-    expect(firstRefreshAfter).toBeGreaterThan(lastIndex(KEY_PATH))
-    expect(firstRefreshAfter).toBeGreaterThan(lastIndex(BASE_PATH))
-  })
 
-  it("still refreshes when the key is refused after the base URL was written", async () => {
-    setup()
-    http.route(BASE_PATH, { ...BASE_FIELD, value: "https://x.test/v1" })
-    http.route(KEY_PATH, { detail: "agent.llm_api_key: invalid" }, 422)
-    await screen.findByDisplayValue("https://api.openai.com/v1")
-    const base = screen.getByLabelText("Base URL")
-    await userEvent.clear(base)
-    await userEvent.type(base, "https://x.test/v1")
-    await userEvent.type(screen.getByLabelText("API key"), "sk-bad")
-    await userEvent.click(screen.getByRole("button", { name: "Save" }))
+    expect(await screen.findByDisplayValue("https://x.test/v1")).toBeInTheDocument()
     await waitFor(() => expect(refreshes()).toHaveLength(1))
-    expect(apiRequests(http).some((r) => r.path === TEST_PATH)).toBe(false)
-  })
-
-  it("skips the test request when the saved base URL is blank", async () => {
-    setup()
-    http.route(BASE_PATH, { ...BASE_FIELD, value: null, source: "default" })
-    await screen.findByDisplayValue("https://api.openai.com/v1")
-    await userEvent.clear(screen.getByLabelText("Base URL"))
-    await userEvent.click(screen.getByRole("button", { name: "Save" }))
-    await waitFor(() => expect(puts()).toHaveLength(1))
-    expect(puts()[0]?.body).toEqual({ value: null })
-    await waitFor(() => expect(refreshes()).toHaveLength(1))
-    expect(apiRequests(http).some((r) => r.path === TEST_PATH)).toBe(false)
   })
 })
 
@@ -481,8 +528,8 @@ describe("AgentModelsPanel test connection", () => {
       status_code: 403,
       message: "nope",
     }
-    http.route(KEY_PATH, KEY_FIELD)
-    http.route(TEST_PATH, failing)
+    const saved: AgentLLMSaveResponse = { ...SAVED, test: failing }
+    http.route(SAVE_PATH, saved)
     await screen.findByDisplayValue("https://api.openai.com/v1")
     await userEvent.type(screen.getByLabelText("API key"), "sk-new")
     await userEvent.click(screen.getByRole("button", { name: "Save" }))
@@ -495,11 +542,10 @@ describe("AgentModelsPanel test connection", () => {
   it("shows the re-probed badge after a key save", async () => {
     setup()
     let saved = false
-    http.route(KEY_PATH, () => {
+    http.route(SAVE_PATH, () => {
       saved = true
-      return KEY_FIELD
+      return SAVED
     })
-    http.route(TEST_PATH, TEST_OK)
     http.route(REFRESH_PATH, () =>
       saved
         ? withRow("openai/gpt-4o", { probe_status: "ok", probe_checked_at: minutesAgo(0) })
@@ -701,7 +747,7 @@ describe("AgentModelsPanel tiers", () => {
 
   it("sends the whole map when a tier is chosen", async () => {
     setup(MODELS, [BASE_FIELD, KEY_FIELD, TIERS_FIELD])
-    http.route(TIERS_PATH, TIERS_FIELD)
+    http.route(TIERS_PATH, { ...TIERS_FIELD, cleared: [] })
     await screen.findByRole("combobox", { name: "Fast" })
 
     await userEvent.click(screen.getByRole("combobox", { name: "Frontier" }))
@@ -716,7 +762,7 @@ describe("AgentModelsPanel tiers", () => {
 
   it("drops a tier from the map when it is set back to unmapped", async () => {
     setup(MODELS, [BASE_FIELD, KEY_FIELD, TIERS_FIELD])
-    http.route(TIERS_PATH, TIERS_FIELD)
+    http.route(TIERS_PATH, { ...TIERS_FIELD, cleared: [] })
     await screen.findByRole("combobox", { name: "Fast" })
 
     await userEvent.click(screen.getByRole("combobox", { name: "Fast" }))

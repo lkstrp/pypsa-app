@@ -10,11 +10,15 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend import settings as settings_module
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import AgentModel, RuntimeSetting
-from pypsa_app.backend.services import runtime_settings
+from pypsa_app.backend.services import runtime_settings, settings_page
 from pypsa_app.backend.services.access.audit import AUDIT_LOGGER
 from pypsa_app.backend.settings import settings
 from tests.support.knowledge import broken_manifest_tree
-from tests.support.settings import drop_knowledge_from_base, settings_override
+from tests.support.settings import (
+    drop_from_base,
+    drop_knowledge_from_base,
+    settings_override,
+)
 
 ACTOR = "tester"
 
@@ -386,3 +390,261 @@ def test_open_sign_up_waits_for_a_pending_runtime_restart(db: Session) -> None:
         runtime_settings.write(db, _OPEN_SIGN_UP, actor=ACTOR)
 
     assert set(_rows(db)) == {"runs.exec_runtime"}
+
+
+_KEY = "agent.llm_api_key"
+_URL = "agent.llm_base_url"
+_SMTP = {
+    "auth.smtp_host": "mail.test",
+    "auth.smtp_port": 2525,
+    "auth.smtp_password": "pw-secret",
+}
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        {"auth.smtp_host": "other.test"},
+        {"auth.smtp_host": None},
+        {"auth.smtp_port": 465},
+        {"auth.smtp_use_tls": False},
+    ],
+    ids=["host", "host-reset", "port", "tls"],
+)
+def test_a_changed_smtp_address_clears_the_password(
+    db: Session, edit: dict[str, object], caplog: pytest.LogCaptureFixture
+) -> None:
+    runtime_settings.write(db, _SMTP, actor=ACTOR)
+
+    with caplog.at_level(logging.INFO, logger=AUDIT_LOGGER):
+        report = runtime_settings.write(db, edit, actor=ACTOR)
+
+    assert report.cleared == ("auth.smtp_password",)
+    assert set(report.changed) == set(edit)
+    assert "auth.smtp_password" not in _rows(db)
+    assert settings.auth.smtp_password is None
+    unset = [r.field for r in caplog.records if r.event == "settings.unset"]
+    assert "auth.smtp_password" in unset
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        {"auth.smtp_from_address": "a@b.test"},
+        {"auth.smtp_host": " mail.test "},
+        {"auth.smtp_port": "2525"},
+    ],
+    ids=["sender", "same-host", "same-port-as-text"],
+)
+def test_an_edit_that_keeps_the_smtp_address_keeps_the_password(
+    db: Session, edit: dict[str, object]
+) -> None:
+    runtime_settings.write(db, _SMTP, actor=ACTOR)
+
+    report = runtime_settings.write(db, edit, actor=ACTOR)
+
+    assert report.cleared == ()
+    assert settings.auth.smtp_password == "pw-secret"
+
+
+def test_a_first_address_clears_a_key_saved_for_the_default(db: Session) -> None:
+    runtime_settings.write(db, {_KEY: "sk-old"}, actor=ACTOR)
+
+    report = runtime_settings.write(db, {_URL: "http://llm.lan/v1"}, actor=ACTOR)
+
+    assert report.cleared == (_KEY,)
+    assert set(_rows(db)) == {_URL}
+
+
+def test_an_address_written_with_its_credential_stores_both(db: Session) -> None:
+    runtime_settings.write(db, {_KEY: "sk-old"}, actor=ACTOR)
+
+    report = runtime_settings.write(
+        db, {_URL: "https://other.test/v1", _KEY: "sk-new"}, actor=ACTOR
+    )
+
+    assert report.cleared == ()
+    assert settings.agent.llm_api_key == "sk-new"
+
+
+def test_a_changed_exec_host_url_clears_its_secret(db: Session) -> None:
+    runtime_settings.write(
+        db,
+        {
+            "runs.exec_host_url": "https://a.test:8000",
+            "runs.exec_host_secret": "s" * 16,
+        },
+        actor=ACTOR,
+    )
+
+    report = runtime_settings.write(
+        db, {"runs.exec_host_url": "https://b.test:8000"}, actor=ACTOR
+    )
+
+    assert report.cleared == ("runs.exec_host_secret",)
+    assert set(_rows(db)) == {"runs.exec_host_url"}
+
+
+def test_a_cleared_restart_credential_no_longer_reads_as_set(db: Session) -> None:
+    secret = "runs.exec_host_secret"
+    runtime_settings.write(
+        db, {"runs.exec_host_url": "https://a.test:8000", secret: "s" * 16}, actor=ACTOR
+    )
+    runtime_settings.reload(db, at_boot=True)
+
+    out = settings_page.write_field(
+        db, "runs.exec_host_url", "https://b.test:8000", actor=ACTOR
+    )
+
+    (cleared,) = out.cleared
+    assert (cleared.name, cleared.is_set) == (secret, False)
+    assert cleared.pending_restart
+    assert settings.runs.exec_host_secret == "s" * 16
+
+
+@pytest.mark.parametrize("port", [0, "no port"])
+def test_a_refused_address_keeps_the_credential(db: Session, port: object) -> None:
+    runtime_settings.write(db, _SMTP, actor=ACTOR)
+
+    with pytest.raises(UnprocessableError, match=r"^auth\.smtp_port: "):
+        runtime_settings.write(
+            db, {"auth.smtp_port": port, "auth.smtp_host": "other.test"}, actor=ACTOR
+        )
+
+    assert json.loads(_rows(db)["auth.smtp_password"]) == "pw-secret"
+
+
+def test_the_address_another_replica_stored_is_the_old_one(db: Session) -> None:
+    runtime_settings.write(db, {_URL: "https://a.test/v1", _KEY: "sk-a"}, actor=ACTOR)
+    # Another replica moved to B with B's key, this process still runs on A.
+    db.get(RuntimeSetting, _URL).value = json.dumps("https://b.test/v1")
+    key = db.get(RuntimeSetting, _KEY)
+    key.value = json.dumps("sk-b")
+    key.sent_to = json.dumps({_URL: "https://b.test/v1"})
+    db.add(AgentModel(id="of-b"))
+    db.commit()
+
+    same = runtime_settings.write(db, {_URL: "https://b.test/v1/"}, actor=ACTOR)
+    assert same.cleared == ()
+    assert settings.agent.llm_api_key == "sk-b"
+    assert db.query(AgentModel).count() == 1
+
+    db.get(RuntimeSetting, _URL).value = json.dumps("https://c.test/v1")
+    db.commit()
+    back = runtime_settings.write(db, {_URL: "https://b.test/v1"}, actor=ACTOR)
+    assert back.cleared == (_KEY,)
+
+
+@pytest.mark.parametrize("before", ["https://a.test/v1", None], ids=["env", "default"])
+def test_a_stored_key_is_not_used_for_an_address_changed_in_the_environment(
+    db: Session, before: str | None, caplog: pytest.LogCaptureFixture
+) -> None:
+    if before is not None:
+        settings_override(agent={"llm_base_url": before})
+    runtime_settings.write(db, {_KEY: "sk-a"}, actor=ACTOR)
+    assert settings.agent.llm_api_key == "sk-a"
+
+    settings_override(agent={"llm_base_url": "https://b.test/v1"})
+    runtime_settings.reload(db, at_boot=True)
+
+    assert settings.agent.llm_api_key is None
+    assert "saved for another address" in settings_module.dropped_overrides()[_KEY]
+    assert "sk-a" not in caplog.text
+
+    runtime_settings.write(db, {_KEY: "sk-b"}, actor=ACTOR)
+    assert settings.agent.llm_api_key == "sk-b"
+    assert settings_module.dropped_overrides() == {}
+
+
+def test_a_stored_key_is_not_used_once_the_environment_address_is_gone(
+    db: Session,
+) -> None:
+    settings_override(agent={"llm_base_url": "https://a.test/v1"})
+    runtime_settings.write(db, {_KEY: "sk-a"}, actor=ACTOR)
+
+    drop_from_base(_URL, _KEY)
+    runtime_settings.reload(db, at_boot=True)
+
+    assert settings.agent.llm_base_url == settings_module.field_default(_URL, "server")
+    assert settings.agent.llm_api_key is None
+
+
+def test_a_stored_key_survives_an_environment_address_spelled_otherwise(
+    db: Session,
+) -> None:
+    runtime_settings.write(db, {_URL: "https://a.test/v1", _KEY: "sk-a"}, actor=ACTOR)
+
+    settings_override(agent={"llm_base_url": "https://a.test/v1/"})
+    runtime_settings.reload(db, at_boot=True)
+
+    assert settings.agent.llm_api_key == "sk-a"
+
+
+def test_an_address_locked_by_its_credential_names_the_variable(db: Session) -> None:
+    settings_override(agent={"llm_api_key": "sk-env"})
+
+    with pytest.raises(UnprocessableError) as caught:
+        runtime_settings.write(db, {_URL: "https://other.test/v1"}, actor=ACTOR)
+
+    assert caught.value.detail == (
+        "agent.llm_base_url: locked while PYPSA_APP_AGENT_LLM_API_KEY is set in "
+        "the environment"
+    )
+    assert _rows(db) == {}
+
+
+@pytest.mark.parametrize(
+    "agent",
+    [
+        {"llm_api_key": "sk-env"},
+        {"llm_api_key": "sk-env", "llm_base_url": "https://c.test/v1"},
+    ],
+    ids=["key", "key-and-url"],
+)
+def test_an_overruled_base_url_takes_its_catalogue_along_once(
+    db: Session, agent: dict[str, str]
+) -> None:
+    runtime_settings.write(db, {_URL: "https://b.test/v1"}, actor=ACTOR)
+    db.add(AgentModel(id="only-b"))
+    db.commit()
+    runtime_settings.write(db, {"agent.model_tiers": {"fast": "only-b"}}, actor=ACTOR)
+    settings_override(agent=agent)
+    runtime_settings.reload(db, at_boot=True)
+
+    runtime_settings.drop_overruled_base_url(db)
+
+    assert db.query(AgentModel).count() == 0
+    assert _rows(db) == {}
+    assert settings.agent.model_tiers == {}
+
+    db.add(AgentModel(id="curated"))
+    db.commit()
+    runtime_settings.drop_overruled_base_url(db)
+    assert db.query(AgentModel).count() == 1
+
+
+def test_a_base_url_the_environment_repeats_keeps_its_catalogue(db: Session) -> None:
+    runtime_settings.write(db, {_URL: "https://b.test/v1"}, actor=ACTOR)
+    db.add(AgentModel(id="only-b"))
+    db.commit()
+    settings_override(
+        agent={"llm_api_key": "sk-env", "llm_base_url": "https://b.test/v1/"}
+    )
+    runtime_settings.reload(db, at_boot=True)
+
+    runtime_settings.drop_overruled_base_url(db)
+
+    assert db.query(AgentModel).count() == 1
+
+
+def test_a_key_over_remote_http_is_refused_without_quoting_either(db: Session) -> None:
+    runtime_settings.write(db, {_URL: "http://llm.lan/v1"}, actor=ACTOR)
+
+    with pytest.raises(UnprocessableError, match="must be an https:// URL") as caught:
+        runtime_settings.write(db, {_KEY: "sk-secret-1"}, actor=ACTOR)
+
+    assert caught.value.detail.startswith(
+        "agent.llm_api_key: PYPSA_APP_AGENT_LLM_BASE_URL must be"
+    )
+    assert "llm.lan" not in caught.value.detail
+    assert "sk-secret-1" not in caught.value.detail

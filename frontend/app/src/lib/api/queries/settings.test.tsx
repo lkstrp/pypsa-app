@@ -5,7 +5,7 @@
  */
 import { act, waitFor } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
-import type { SettingField } from "@/lib/api/types"
+import type { SettingField, SettingWriteResponse } from "@/lib/api/types"
 import { recordInvalidations, renderAppHook } from "@/test/query-harness"
 import { adminKeys } from "./admin"
 import { authKeys } from "./auth"
@@ -33,7 +33,14 @@ const field = (name: string): SettingField => ({
   default: null,
   is_set: true,
   locked: false,
+  locked_by: null,
   pending_restart: false,
+})
+
+/** The answer to a write of `row`, with the credentials it cleared. */
+const written = (row: SettingField, cleared: SettingField[] = []): SettingWriteResponse => ({
+  ...row,
+  cleared,
 })
 
 const MODELS_PATH = "/api/v1/settings/agent-models"
@@ -63,7 +70,7 @@ describe("settings write hooks", () => {
     "%s requests the agent models refresh before the version, with no models query cached",
     async (_label, hook, run) => {
       const { result, client, stub } = renderAppHook(hook as never)
-      stub.route(BASE_PATH, field("agent.llm_base_url"))
+      stub.route(BASE_PATH, written(field("agent.llm_base_url")))
       stub.route(REFRESH_PATH, { models: [], error: null, bootstrap_refusal: null })
       await waitFor(() => expect(stub.requests.some((r) => r.path === VERSION_PATH)).toBe(true))
       expect(client.getQueryData(settingsKeys.agentModels())).toBeUndefined()
@@ -80,7 +87,7 @@ describe("settings write hooks", () => {
 
   it("still refetches the version when the models refresh fails", async () => {
     const { result, stub } = renderAppHook(() => useWriteSetting())
-    stub.route(BASE_PATH, field("agent.llm_base_url"))
+    stub.route(BASE_PATH, written(field("agent.llm_base_url")))
     stub.route(REFRESH_PATH, { detail: "boom" }, 500)
     await waitFor(() => expect(stub.requests.some((r) => r.path === VERSION_PATH)).toBe(true))
     const from = stub.requests.length
@@ -93,22 +100,26 @@ describe("settings write hooks", () => {
     )
   })
 
-  it("refreshes nothing for the assistant when the caller defers the sync", async () => {
-    const { result, stub } = renderAppHook(() => useWriteSetting())
-    stub.route(BASE_PATH, field("agent.llm_base_url"))
-    await act(() =>
-      result.current.mutateAsync({
-        name: "agent.llm_base_url",
-        value: "https://x.test/v1",
-        deferSync: true,
-      }),
-    )
-    expect(stub.requests.some((r) => r.path.startsWith(MODELS_PATH))).toBe(false)
+  it("replaces the cleared credential's cached row and keeps `cleared` off the rows", async () => {
+    const { result, client, stub } = renderAppHook(() => useWriteSetting())
+    const host = { ...field("auth.smtp_host"), value: "other.test" }
+    const password = { ...field("auth.smtp_password"), value: null, is_set: false }
+    stub.route("/api/v1/settings/instance/auth.smtp_host", written(host, [password]))
+    client.setQueryDefaults(settingsKeys.instance(), { gcTime: Infinity })
+    client.setQueryData(settingsKeys.instance(), {
+      categories: [],
+      fields: [field("auth.smtp_host"), field("auth.smtp_password"), field("other")],
+    })
+    await act(() => result.current.mutateAsync({ name: "auth.smtp_host", value: "other.test" }))
+    expect(client.getQueryData(settingsKeys.instance())).toEqual({
+      categories: [],
+      fields: [host, password, field("other")],
+    })
   })
 
   it("invalidates the version at once for a non-assistant setting", async () => {
     const { result, client, stub } = renderAppHook(() => useWriteSetting())
-    stub.route("/api/v1/settings/instance/other", field("other"))
+    stub.route("/api/v1/settings/instance/other", written(field("other")))
     const seen = recordInvalidations(client)
     await act(() => result.current.mutateAsync({ name: "other", value: "y" }))
     expect(seen).toEqual([authKeys.version()])
@@ -127,7 +138,7 @@ describe("price writes", () => {
     async (kind) => {
       const { result, client, stub } = renderAppHook(useBoth)
       stub.route(`/api/v1/settings/instance/${PRICES}`, {
-        ...field(PRICES),
+        ...written(field(PRICES)),
         value: { "new/priced": { input: 0, output: 0 } },
       })
       const list = (oldPriced: boolean, newPriced: boolean) => ({
@@ -154,7 +165,7 @@ describe("price writes", () => {
     "%s of the model prices probes nothing with no cached list",
     async (kind) => {
       const { result, stub } = renderAppHook(useBoth)
-      stub.route(`/api/v1/settings/instance/${PRICES}`, field(PRICES))
+      stub.route(`/api/v1/settings/instance/${PRICES}`, written(field(PRICES)))
       await act(() =>
         kind === "write"
           ? result.current.write.mutateAsync({ name: PRICES, value: {} })
@@ -166,7 +177,7 @@ describe("price writes", () => {
 
   it("stales the backend list after a rate write", async () => {
     const { result, client, stub } = renderAppHook(() => useWriteSetting())
-    stub.route(`/api/v1/settings/instance/${RATES}`, field(RATES))
+    stub.route(`/api/v1/settings/instance/${RATES}`, written(field(RATES)))
     const seen = recordInvalidations(client)
     await act(() => result.current.mutateAsync({ name: RATES, value: {} }))
     expect(seen).toEqual([adminKeys.backends(), authKeys.version()])

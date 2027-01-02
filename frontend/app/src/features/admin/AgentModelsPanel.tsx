@@ -30,6 +30,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import type {
   AgentConnectionTestRequest,
   AgentConnectionTestResult,
+  AgentLLMSettingsUpdate,
   AgentModelEntry,
   SettingField,
 } from "@/lib/api/types"
@@ -39,7 +40,7 @@ import {
   useAgentModels,
   useTestAgentConnection,
   useUpdateAgentModel,
-  useSyncAgentLLM,
+  useSaveAgentConnection,
   useRefreshAgentModels,
   useIsRefreshingAgentModels,
   useWriteSetting,
@@ -68,23 +69,25 @@ function testLine(r: AgentConnectionTestResult): string {
   }
 }
 
-/** The validator's sentence without the `<name>: ` the server puts in front of it. */
-function refusalOf(error: ApiError, name: string): string {
-  const prefix = `${name}: `
-  return error.detail.startsWith(prefix) ? error.detail.slice(prefix.length) : error.detail
+/** The refused field and the sentence, without the `<name>: ` the server puts in front of it. */
+function refusalOf({ detail, message }: ApiError): { base?: string; key?: string } {
+  const [, name, sentence] = /^agent\.llm_(base_url|api_key): (.*)$/s.exec(detail) ?? []
+  return name === "api_key" ? { key: sentence } : { base: sentence ?? message }
 }
+
+/** Whether two URLs are one address to the server, which keeps the saved key for it. */
+const isSameUrl = (a: string, b: string) =>
+  a.trim().replace(/\/+$/, "") === b.trim().replace(/\/+$/, "")
 
 const isLocked = (field: SettingField | undefined) =>
   !!field && (field.locked || field.editable === "boot")
 
 function ConnectionForm() {
   const { data } = useInstanceSettings()
-  const write = useWriteSetting()
-  const syncAgentLLM = useSyncAgentLLM()
+  const save = useSaveAgentConnection()
   const [baseUrl, setBaseUrl] = useState<string | null>(null)
   const [apiKey, setApiKey] = useState("")
   const [errors, setErrors] = useState<{ base?: string; key?: string }>({})
-  const [saving, setSaving] = useState(false)
   const test = useTestAgentConnection()
   const [result, setResult] = useState<AgentConnectionTestResult | null>(null)
 
@@ -99,51 +102,33 @@ function ConnectionForm() {
   const keyChanged = !keyLocked && apiKey.trim() !== ""
   const changed = !!data && (baseChanged || keyChanged)
 
-  /** Writes one field, returning false when it was refused (the reason shown under it). */
-  const writeField = async (
-    slot: "base" | "key",
-    name: string,
-    value: string | null,
-    deferSync = false,
-  ) => {
-    try {
-      await write.mutateAsync({ name, value, deferSync })
-      return true
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 422) {
-        setErrors((prev) => ({ ...prev, [slot]: refusalOf(e, name) }))
-      }
-      return false
-    }
-  }
+  const keySaved = !!keyField?.is_set
+  const keyLost =
+    keySaved &&
+    baseChanged &&
+    !keyChanged &&
+    !isSameUrl(orNull(shownBaseUrl) ?? String(baseField?.default ?? ""), resolvedBaseUrl)
 
-  const save = async () => {
+  const runSave = () => {
     setErrors({})
-    setSaving(true)
-    try {
-      // The base URL goes first so a key is probed against its own endpoint.
-      const base = baseChanged
-        ? await writeField("base", "agent.llm_base_url", orNull(shownBaseUrl), keyChanged)
-        : true
-      if (!base) return
-      const syncAfterBase = baseChanged && keyChanged
-      // A blank key never clears the saved one, since the API cannot echo it back
-      // to distinguish an untouched field from an intentional clear.
-      if (keyChanged && !(await writeField("key", "agent.llm_api_key", apiKey.trim()))) {
-        if (syncAfterBase) void syncAgentLLM()
-        return
-      }
-      const body: AgentConnectionTestRequest = {
-        base_url: shownBaseUrl.trim(),
-      }
-      if (keyChanged) body.api_key = apiKey.trim()
-      setApiKey("")
-      setBaseUrl(null)
-      setResult(null)
-      if (body.base_url !== "") test.mutate(body, { onSuccess: setResult })
-    } finally {
-      setSaving(false)
-    }
+    setResult(null)
+    // A test still running would overwrite the save's result line.
+    test.reset()
+    const body: AgentLLMSettingsUpdate = {}
+    if (baseChanged) body.base_url = orNull(shownBaseUrl)
+    // A blank key is left out, so it never clears the saved one by itself.
+    if (keyChanged) body.api_key = apiKey.trim()
+    save.mutate(body, {
+      onSuccess: (saved) => {
+        // The save takes seconds, so what was typed meanwhile stays.
+        setApiKey((now) => (now === apiKey ? "" : now))
+        setBaseUrl((now) => (now === baseUrl ? null : now))
+        setResult(saved.test)
+      },
+      onError: (e) => {
+        if (e instanceof ApiError && e.status === 422) setErrors(refusalOf(e))
+      },
+    })
   }
 
   const runTest = () => {
@@ -189,10 +174,17 @@ function ConnectionForm() {
             }}
             disabled={keyLocked}
             aria-invalid={errors.key ? true : undefined}
-            placeholder={keyField?.is_set ? "Saved" : "sk-…"}
+            aria-describedby={keyLost ? "agent-api-key-hint" : undefined}
+            autoComplete="new-password"
+            placeholder={keySaved && !keyLost ? "Saved" : "sk-…"}
           />
           {keyField && keyLocked && <LockedHint field={keyField} />}
         </div>
+        {keyLost && (
+          <FieldDescription id="agent-api-key-hint" className="text-xs">
+            The saved key belongs to the saved URL. Saving clears it, so enter the key for this one.
+          </FieldDescription>
+        )}
         {errors.key && <FieldError className="text-xs">{errors.key}</FieldError>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -204,8 +196,8 @@ function ConnectionForm() {
           {test.isPending && <Loader2 className="size-4 animate-spin" />}
           Test connection
         </Button>
-        <Button onClick={save} disabled={!changed || saving}>
-          {saving && <Loader2 className="size-4 animate-spin" />}
+        <Button onClick={runSave} disabled={!changed || save.isPending}>
+          {save.isPending && <Loader2 className="size-4 animate-spin" />}
           Save
         </Button>
         {result && (

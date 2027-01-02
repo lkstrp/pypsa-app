@@ -62,6 +62,24 @@ settings in force. Two ways fix it:
 - run `pypsa-app manage settings unset <name>`. The `manage settings` commands start even while the
   app refuses to.
 
+A stored credential is used only for the address it was saved for. This holds for the LLM API key
+and its base URL, the SMTP password and its host, port and TLS setting, and the exec host secret and
+its URL:
+
+- Changing the address clears the stored credential, so enter it again. The exec host secret has to
+  be back before the next restart, or server mode refuses to start.
+- Changing the address in the environment leaves the stored credential unused: it is logged at
+  startup and listed by `/health` until you enter it again. Without the exec host secret, server
+  mode refuses to start, so enter it with `pypsa-app manage settings set runs.exec_host_secret`.
+- A credential set in the environment locks its address, and a stored address is ignored. Set both
+  in the environment.
+- The LLM API key and the exec host secret need an `https://` address, or `http://` on a loopback
+  host. The exec host may also be `http://exec-host`, its service name on the private network of the
+  shipped compose file. On another machine, put a TLS proxy in front of it.
+
+The bucket secret stays stored when the bucket endpoint changes. It only signs requests and is never
+sent.
+
 ## Runtimes
 
 `EXEC_RUNTIME` (`compose/.env`) is one compose variable, and `compose/compose.yaml` passes it to

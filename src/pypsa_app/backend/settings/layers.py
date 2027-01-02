@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 from pypsa_app.backend.settings.common import SettingsConflict, env_var
 from pypsa_app.backend.settings.meta import (
+    CREDENTIAL_ENDPOINTS,
     FIELD_EDITABLE,
     FIELD_RESTRICTS,
     FIELDS,
@@ -121,6 +122,16 @@ def _base_mode(base: Mapping[str, Any]) -> Literal["local", "server"]:
     return cast("Literal['local', 'server']", base.get("mode", default))
 
 
+def _pinned_by(name: str, base: Mapping[str, Any]) -> str | None:
+    """Return the field of `base` that pins `name`, itself or its credential."""
+    if name in base:
+        return name
+    for secret, endpoints in CREDENTIAL_ENDPOINTS.items():
+        if name in endpoints and str(base.get(secret) or "").strip():
+            return secret
+    return None
+
+
 def _filter_overrides(
     overrides: Mapping[str, Any], base: Mapping[str, Any]
 ) -> dict[str, Any]:
@@ -136,6 +147,8 @@ def _filter_overrides(
             reason = "pinned by the environment"
         elif name in out_of_scope:
             reason = f"not valid in {_base_mode(base)} mode"
+        elif (secret := _pinned_by(name, base)) is not None:
+            reason = f"locked while {env_var(secret)} is set in the environment"
         else:
             applied[name] = value
             continue
@@ -172,7 +185,9 @@ def _at_boot_values(
 ) -> dict[str, Any]:
     """Return what the running process would use: `restart` fields as booted."""
     live = {k: v for k, v in overrides.items() if FIELD_EDITABLE[k] != "restart"}
-    return live | {k: v for k, v in _boot_restart.items() if k not in base}
+    return live | {
+        k: v for k, v in _boot_restart.items() if _pinned_by(k, base) is None
+    }
 
 
 def _drop_invalid(
@@ -373,14 +388,14 @@ def build_candidate(
     propagates. With edits, the settings the running process would get must hold
     too, else `PendingRestartError`; a repairing command runs nothing.
     """
-    kept = dict(overrides)
+    kept = {k: v for k, v in overrides.items() if _pinned_by(k, _base) is None}
     while True:
         try:
             candidate = _build(kept | _base)
             break
         except ValidationError as exc:
             _, fields = _conflict(exc)
-            stale = [f for f in fields if f in kept and f not in _base]
+            stale = [f for f in fields if f in kept]
             if not stale or set(fields).intersection(edited):
                 raise
             del kept[stale[0]]
@@ -393,8 +408,18 @@ def build_candidate(
 
 
 def pinned_fields() -> frozenset[str]:
-    """Return the fields the environment sets, whose overrides are ignored."""
-    return frozenset(k for k in _base if FIELD_EDITABLE.get(k) != "boot")
+    """Return the fields the environment sets or locks, whose overrides are ignored."""
+    return frozenset(
+        k for k, v in FIELD_EDITABLE.items() if v != "boot" and pinned_by(k) is not None
+    )
+
+
+def pinned_by(name: str) -> str | None:
+    """Return the field whose environment value pins `name`, None when unpinned.
+
+    That is the field itself, or the credential that is sent to it.
+    """
+    return _pinned_by(name, _base)
 
 
 def field_source(name: str) -> Literal["default", "env", "override"]:

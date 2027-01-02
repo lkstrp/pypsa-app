@@ -76,6 +76,20 @@ class TestList:
         assert (default["source"], default["locked"]) == ("default", False)
         assert (boot["editable"], boot["locked"]) == ("boot", True)
 
+    def test_locked_by_names_the_variable_that_locks_the_field(
+        self, client: TestClient
+    ) -> None:
+        settings_override(agent={"llm_api_key": "sk-env"})
+
+        url = _field(client, "agent.llm_base_url")
+        key = _field(client, "agent.llm_api_key")
+
+        assert (url["locked"], url["source"]) == (True, "default")
+        assert url["locked_by"] == "PYPSA_APP_AGENT_LLM_API_KEY"
+        assert key["locked_by"] == "PYPSA_APP_AGENT_LLM_API_KEY"
+        assert _field(client, "agent.dryrun_timeout")["locked_by"] is None
+        assert _field(client, "networks.record_cache_size")["locked_by"] is None
+
     def test_categories_follow_the_fields(self, client: TestClient) -> None:
         body = client.get(URL).json()
 
@@ -112,6 +126,37 @@ class TestWrite:
         assert res.json()["pending_restart"] is False
         assert _field(client, "agent.llm_base_url")["value"] == "http://llm.example/v1"
         assert settings.agent.llm_base_url == "http://llm.example/v1"
+
+    @pytest.mark.parametrize("verb", ["put", "delete"])
+    def test_a_changed_address_answers_with_the_cleared_credential(
+        self, client: TestClient, verb: str
+    ) -> None:
+        client.put(f"{URL}/auth.smtp_host", json={"value": "mail.test"})
+        client.put(f"{URL}/auth.smtp_password", json={"value": "pw-secret"})
+
+        res = (
+            client.put(f"{URL}/auth.smtp_host", json={"value": "other.test"})
+            if verb == "put"
+            else client.delete(f"{URL}/auth.smtp_host")
+        )
+
+        assert res.status_code == 200, res.text
+        assert res.json()["name"] == "auth.smtp_host"
+        (cleared,) = res.json()["cleared"]
+        assert cleared["name"] == "auth.smtp_password"
+        assert cleared["is_set"] is False
+        assert "pw-secret" not in res.text
+        assert _field(client, "auth.smtp_password")["is_set"] is False
+
+    def test_an_unrelated_edit_clears_nothing(self, client: TestClient) -> None:
+        client.put(f"{URL}/auth.smtp_password", json={"value": "pw-secret"})
+
+        res = client.put(
+            f"{URL}/auth.smtp_from_address", json={"value": "a@example.org"}
+        )
+
+        assert res.json()["cleared"] == []
+        assert _field(client, "auth.smtp_password")["is_set"] is True
 
     def test_restart_field_is_pending(self, client: TestClient) -> None:
         res = client.put(f"{URL}/runs.worker_runs", json={"value": 5})
