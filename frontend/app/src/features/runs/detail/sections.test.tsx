@@ -95,6 +95,7 @@ const HOSTILE_JOBS: components["schemas"]["RunJobsResponse"] = {
   ],
   rules: [],
   rulegraph: null,
+  graph_truncated: false,
 }
 
 const OTHER_RUN_ID = "22222222-2222-2222-2222-222222222222"
@@ -270,7 +271,7 @@ describe("RunPage sections", () => {
       setup()
       // Unmounts the page, since this test mounts one section on its own.
       cleanup()
-      const noJobs = { jobs: [], rules: [], rulegraph: null }
+      const noJobs = { jobs: [], rules: [], rulegraph: null, graph_truncated: false }
       http.route(`/api/v1/runs/${RUN_ID}/jobs`, noJobs)
       http.route(`/api/v1/runs/${OTHER_RUN_ID}/jobs`, noJobs)
       http.route(`/api/v1/projects/p1/networks`, { data: [] })

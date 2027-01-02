@@ -60,6 +60,7 @@ const JOBS = {
   ],
   rules: [],
   rulegraph: null,
+  graph_truncated: false,
 }
 
 const CONSOLE = consoleJson([
@@ -126,6 +127,20 @@ describe("ExecutionTab", () => {
       },
       200,
     )
+  })
+
+  it.each([
+    { truncated: true, notices: 1 },
+    { truncated: false, notices: 0 },
+  ])("says links are missing only for a cut graph: $truncated", async ({ truncated, notices }) => {
+    http.route(`/api/v1/runs/${RUN_ID}/jobs`, { ...JOBS, graph_truncated: truncated })
+    renderApp(<Harness run={COMPLETED_RUN} />, { stub: http })
+    await screen.findByRole("button", { name: /^fetch1$/ })
+    expect(
+      screen.queryAllByText(
+        "This run has too many file links to show them all, so some jobs may sit at the wrong depth.",
+      ),
+    ).toHaveLength(notices)
   })
 
   it("opens the peek on a bar click, leaves the console alone and closes on a second click", async () => {

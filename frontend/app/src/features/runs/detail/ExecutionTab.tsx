@@ -146,6 +146,12 @@ export function ExecutionTab({
               consoleLines={lineCount}
               onConsole={() => onChange({ console: consoleOpen ? "closed" : "open" })}
             />
+            {data.graph_truncated && (
+              <p className="px-3 pb-2 text-xs text-muted-foreground">
+                This run has too many file links to show them all, so some jobs may sit at the wrong
+                depth.
+              </p>
+            )}
             {jobs.length === 0 ? (
               <Empty className="flex-none border-0">
                 <EmptyHeader>

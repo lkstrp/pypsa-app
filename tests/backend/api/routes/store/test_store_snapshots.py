@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import time
 import uuid
 from collections.abc import Callable
 from contextlib import nullcontext
@@ -537,6 +538,22 @@ def test_both_sides_changing_a_path_lists_it_and_the_proposal_wins(
         "merged": True,
         "conflicts": ["a"],
     }
+
+
+def test_a_self_referencing_link_in_a_proposal_is_dropped_within_a_second(
+    client: TestClient, project: Project, editor: dict[str, str]
+) -> None:
+    a = _entry("a", b"a")
+    _seed(client, project, editor, [a])
+    target = ("l/" + "a/" * 511)[:1024]
+    body = _with_entries(_body(0, [a]), [_link("l", target)])
+
+    start = time.perf_counter()
+    res = client.post(_url(project), json=body, headers=editor)
+    elapsed = time.perf_counter() - start
+
+    assert res.json()["conflicts"] == ["l"]
+    assert elapsed < 1, f"{elapsed:.1f} s"
 
 
 def test_entries_round_trip_through_get_and_the_bucket_index(

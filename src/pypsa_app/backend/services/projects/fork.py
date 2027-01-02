@@ -40,17 +40,18 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# One fixed pattern keeps a remap linear in the text, however many ids are known.
+_UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
 
 class IdMap:
     """Old to new UUID strings, applied to ids embedded in copied JSON and text."""
 
     def __init__(self) -> None:
         self._map: dict[str, str] = {}
-        self._pattern: re.Pattern[str] | None = None
 
     def add(self, old: uuid.UUID | str, new: uuid.UUID | str) -> None:
         self._map[str(old)] = str(new)
-        self._pattern = None
 
     def get(self, old: uuid.UUID | str) -> str | None:
         return self._map.get(str(old))
@@ -62,17 +63,12 @@ class IdMap:
         """
         if not self._map:
             return value
-        if self._pattern is None:
-            self._pattern = re.compile("|".join(map(re.escape, self._map)))
-        return self._walk(value, self._pattern)
-
-    def _walk(self, value: Any, pattern: re.Pattern[str]) -> Any:
         if isinstance(value, str):
-            return pattern.sub(lambda m: self._map[m.group(0)], value)
+            return _UUID.sub(lambda m: self._map.get(m[0], m[0]), value)
         if isinstance(value, dict):
-            return {k: self._walk(v, pattern) for k, v in value.items()}
+            return {k: self.remap(v) for k, v in value.items()}
         if isinstance(value, list):
-            return [self._walk(v, pattern) for v in value]
+            return [self.remap(v) for v in value]
         return value
 
 

@@ -5,9 +5,10 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -34,6 +35,7 @@ from pypsa_app.backend.services.assistant.monitors import evaluate_armed
 from pypsa_app.backend.services.assistant.session_log import (
     MemorySessionLog,
 )
+from pypsa_app.backend.workdir.tree import resolve_workdir_file
 from tests.support.agent import (
     evaluate_monitors,
     session_frames,
@@ -45,6 +47,7 @@ from tests.support.agent_monitors import (
     arm_run,
     fail_job,
 )
+from tests.support.memory import memory_limit
 from tests.support.study import study_for
 from tests.support.users import add_project, add_user, editor_access
 from tests.support.workdir import put_file
@@ -490,6 +493,87 @@ def test_an_earlier_runs_record_of_a_file_the_run_rewrote_still_converts(
     )
 
     assert monitor.state == MonitorState.ARMED
+
+
+def test_many_verify_paths_are_matched_against_many_entries_in_linear_time(
+    db: Session,
+    monitor_world: MonitorWorld,
+) -> None:
+    paths = [f"n{i}.nc" for i in range(30_000)]
+    monitor, listing = _delivery_monitor(
+        db,
+        dict.fromkeys(paths, "ready"),
+        verify=[{"stage": "solved", "path": path} for path in paths],
+        monitor_world=monitor_world,
+    )
+    entries = listing()
+
+    started = time.perf_counter()
+    evaluate_armed(listing=lambda *_: entries)
+
+    assert time.perf_counter() - started < 5
+
+    db.refresh(monitor)
+    monitor.state = MonitorState.ARMED
+    db.commit()
+    with memory_limit(100):
+        evaluate_armed(listing=lambda *_: entries)
+
+    db.refresh(monitor)
+    assert monitor.state == MonitorState.FIRED
+    assert [r["path"] for r in monitor.outcome["records"]] == paths
+    assert {r["state"] for r in monitor.outcome["records"]} == {"ready"}
+
+
+def test_a_repeated_verify_path_is_matched_once(
+    db: Session,
+    monitor_world: MonitorWorld,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monitor, _ = _delivery_monitor(
+        db,
+        {},
+        settled_ago=monitors_module.DELIVERY_WAIT + timedelta(seconds=1),
+        verify=[{"stage": "solved", "path": "a.nc"}] * 10_000,
+        monitor_world=monitor_world,
+    )
+    run = db.get(Run, monitor.subject_id)
+    assert run is not None
+    run.started_at = (datetime.now(UTC) - timedelta(minutes=5)).replace(tzinfo=None)
+    db.commit()
+    source = put_file(run.project, "a.nc")
+    other_run = uuid.uuid4()
+    entries = [
+        NetworkEntry(
+            path=f"r{i}.record",
+            source_path="a.nc",
+            state="ready",
+            name="a",
+            run_id=other_run,
+            origin="workflow",
+        )
+        for i in range(10_000)
+    ]
+    stats = 0
+    real_stat = os.stat
+
+    def counting_stat(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        nonlocal stats
+        if str(path) == str(source.resolve()):
+            stats += 1
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", counting_stat)
+    resolve_workdir_file(run.project, "a.nc", fetch=False).stat()
+    one_lookup, stats = stats, 0
+
+    started = time.perf_counter()
+    evaluate_armed(listing=lambda *_: entries)
+
+    assert time.perf_counter() - started < 5
+    assert stats == one_lookup > 0
+    db.refresh(monitor)
+    assert [r["state"] for r in monitor.outcome["records"]] == ["converting"] * 10_000
 
 
 @pytest.mark.parametrize(

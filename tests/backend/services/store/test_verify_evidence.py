@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import time
 import tracemalloc
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -186,6 +187,40 @@ def test_proposal_evidence_stays_small_on_a_deep_link_target() -> None:
         tracemalloc.stop()
 
     assert peak < 50_000_000, peak
+
+
+@pytest.mark.parametrize(
+    "rest",
+    [
+        pytest.param("/x" * 500, id="targets-past-the-limit"),
+        pytest.param("/x" * 6, id="paths-that-stay-just-under-it"),
+    ],
+)
+def test_proposal_evidence_follows_a_long_chain_of_long_targets_fast(
+    rest: str,
+) -> None:
+    entries = [
+        SnapshotEntry(path=f"a{i}", kind="link", target=f"a{i + 1}{rest}")
+        for i in range(39)
+    ]
+    verify = [{"stage": "solved", "path": f"a0/f{i}"} for i in range(10_000)]
+
+    start = time.perf_counter()
+    evidence = proposal_evidence(verify, [], entries)
+    elapsed = time.perf_counter() - start
+
+    assert not any(e["present"] for e in evidence)
+    assert elapsed < 5, f"{elapsed:.1f} s"
+
+
+def test_proposal_evidence_takes_a_path_over_the_limit_as_absent() -> None:
+    path = "a" * 513
+    # Only `model_construct` can name a row past the limit.
+    files = [SnapshotFile.model_construct(path=path, hash="a" * 64, size=1)]
+
+    [entry] = proposal_evidence([{"stage": "solved", "path": path}], files)
+
+    assert entry["present"] is False
 
 
 def test_workdir_evidence_marks_a_file_present_without_reading_it(

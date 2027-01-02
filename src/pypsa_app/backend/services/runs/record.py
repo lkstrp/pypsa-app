@@ -14,7 +14,7 @@ from __future__ import annotations
 import posixpath
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from sqlalchemy import select
 
@@ -59,6 +59,11 @@ if TYPE_CHECKING:
 # `finished_at` yet (should not happen for a FAILED job, but never raise
 # over it).
 _EPOCH = datetime(1970, 1, 1)  # noqa: DTZ001 naive, matching the TIMESTAMP columns
+
+# Guest-written paths can join every job to every other.
+MAX_GRAPH_EDGES = 100_000
+# Each edge repeats its joining path in the response.
+MAX_GRAPH_PATH_CHARS = 10_000_000
 
 # Only a failed attempt writes these fields; a finish clears them.
 _ERROR_FIELDS = (
@@ -475,23 +480,42 @@ def _normalize(path: str) -> str:
     return "" if normalized == "." else normalized
 
 
-def upstream_edges(jobs: Sequence[RunJob]) -> dict[int, list[tuple[int, str]]]:
+class UpstreamGraph(NamedTuple):
     """Per job id, sorted (producer id, joining path) pairs on normalized paths."""
+
+    edges: dict[int, list[tuple[int, str]]]
+    truncated: bool
+
+
+def upstream_edges(
+    jobs: Sequence[RunJob], *, max_edges: int = MAX_GRAPH_EDGES
+) -> UpstreamGraph:
+    """Join each job's inputs to the jobs that output them, up to the graph limits."""
     producers: dict[str, set[int]] = {}
     for job in jobs:
         for path in job.outputs or []:
             producers.setdefault(_normalize(path), set()).add(job.snakemake_job_id)
-    return {
-        job.snakemake_job_id: sorted(
-            {
-                (producer, path)
-                for path in map(_normalize, job.inputs or [])
-                for producer in producers.get(path, ())
-                if producer != job.snakemake_job_id
-            }
+    # Sorted producers and inputs keep a cut graph the same on every call.
+    ordered = {path: sorted(ids) for path, ids in producers.items()}
+    edges: dict[int, list[tuple[int, str]]] = {job.snakemake_job_id: [] for job in jobs}
+    edges_left, chars_left = max_edges, MAX_GRAPH_PATH_CHARS
+    for job in jobs:
+        found = edges[job.snakemake_job_id]
+        pairs = (
+            (producer, path)
+            for path in sorted(set(map(_normalize, job.inputs or [])))
+            for producer in ordered.get(path, ())
+            if producer != job.snakemake_job_id
         )
-        for job in jobs
-    }
+        for producer, path in pairs:
+            if not edges_left or len(path) > chars_left:
+                found.sort()
+                return UpstreamGraph(edges, truncated=True)
+            found.append((producer, path))
+            edges_left -= 1
+            chars_left -= len(path)
+        found.sort()
+    return UpstreamGraph(edges, truncated=False)
 
 
 def _in_workdir(path: str) -> bool:
@@ -515,7 +539,7 @@ def _log_path_in_workdir(path: str | None) -> str | None:
 def jobs_response(db: Session, run: Run) -> RunJobsResponse:
     """Return the `GET /runs/{run_id}/jobs` payload: rows, per-rule aggregates, DAG."""
     jobs = job_rows(db, run.id)
-    edges = upstream_edges(jobs)
+    edges, truncated = upstream_edges(jobs)
     return RunJobsResponse(
         jobs=[
             RunJobResponse.model_validate(job).model_copy(
@@ -535,12 +559,14 @@ def jobs_response(db: Session, run: Run) -> RunJobsResponse:
         ],
         rules=rule_aggregates(jobs),
         rulegraph=run.rulegraph,
+        graph_truncated=truncated,
     )
 
 
 __all__ = [
     "Applied",
     "FailedJobLogs",
+    "UpstreamGraph",
     "apply_events",
     "earliest_failed_job",
     "failed_jobs_of",

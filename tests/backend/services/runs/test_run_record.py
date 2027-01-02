@@ -11,6 +11,7 @@ import dataclasses
 import json
 import logging
 import os
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, get_args
@@ -66,6 +67,7 @@ from tests.support.events import (
     progress,
     workflow_started,
 )
+from tests.support.memory import memory_limit
 from tests.support.study import failed_run_with_job
 from tests.support.waiting import fs_clock_past
 
@@ -842,7 +844,7 @@ def _edge_job(
 def upstream_ids(jobs: list[RunJob]) -> dict[int, list[int]]:
     return {
         jobid: sorted({producer for producer, _ in edges})
-        for jobid, edges in upstream_edges(jobs).items()
+        for jobid, edges in upstream_edges(jobs).edges.items()
     }
 
 
@@ -876,7 +878,7 @@ class TestUpstreamIds:
 
     def test_edges_join_and_report_normalized_paths(self) -> None:
         jobs = [_edge_job(1, outputs=["./x"]), _edge_job(2, inputs=["d/../x"])]
-        assert upstream_edges(jobs)[2] == [(1, "x")]
+        assert upstream_edges(jobs).edges[2] == [(1, "x")]
 
 
 class TestEarliestFailedJob:
@@ -1190,4 +1192,63 @@ class TestUpstreamEdges:
             _edge_job(2, outputs=["b"]),
             _edge_job(1, outputs=["a"]),
         ]
-        assert upstream_edges(jobs)[3] == [(1, "a"), (2, "b")]
+        assert upstream_edges(jobs).edges[3] == [(1, "a"), (2, "b")]
+
+    def test_a_quadratic_join_stops_at_the_limit(self) -> None:
+        jobs = [_edge_job(i, inputs=["a"], outputs=["a"]) for i in range(20_000)]
+
+        started = time.perf_counter()
+        graph = upstream_edges(jobs)
+        elapsed = time.perf_counter() - started
+        with memory_limit(100):
+            upstream_edges(jobs)
+
+        assert graph.truncated
+        assert sum(map(len, graph.edges.values())) == 100_000
+        assert elapsed < 5
+
+    def test_long_paths_stop_at_the_character_limit(self) -> None:
+        path = "a" * 4096
+        jobs = [_edge_job(i, inputs=[path], outputs=[path]) for i in range(317)]
+
+        graph = upstream_edges(jobs)
+
+        assert graph.truncated
+        kept = sum(len(p) for found in graph.edges.values() for _, p in found)
+        assert 10_000_000 - 4096 < kept <= 10_000_000
+
+    @pytest.mark.parametrize(
+        ("limit", "expected"),
+        [
+            pytest.param(
+                4,
+                (
+                    {1: [], 2: [(1, "a")], 3: [(1, "a"), (1, "b"), (2, "a")], 4: []},
+                    False,
+                ),
+                id="exactly-the-limit",
+            ),
+            pytest.param(
+                3,
+                ({1: [], 2: [(1, "a")], 3: [(1, "a"), (2, "a")], 4: []}, True),
+                id="cut-in-path-then-producer-order",
+            ),
+            pytest.param(
+                1,
+                ({1: [], 2: [(1, "a")], 3: [], 4: []}, True),
+                id="later-jobs-keep-an-empty-entry",
+            ),
+        ],
+    )
+    def test_the_limit(
+        self,
+        limit: int,
+        expected: tuple[dict[int, list[tuple[int, str]]], bool],
+    ) -> None:
+        jobs = [
+            _edge_job(1, outputs=["b", "a"]),
+            _edge_job(2, inputs=["a"], outputs=["a"]),
+            _edge_job(3, inputs=["b", "./a", "a"]),
+            _edge_job(4),
+        ]
+        assert upstream_edges(jobs, max_edges=limit) == expected

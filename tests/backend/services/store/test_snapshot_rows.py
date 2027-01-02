@@ -1,6 +1,7 @@
 """The rows a snapshot may hold, and the merge of a proposal's rows into the hub's."""
 
 import re
+import time
 
 import pytest
 from pydantic import ValidationError
@@ -8,6 +9,7 @@ from pydantic import ValidationError
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.store import SnapshotEntry, SnapshotFile
 from pypsa_app.backend.services.store import snapshots
+from tests.support.memory import memory_limit
 
 
 def _row(path: str, spec: str) -> SnapshotFile | SnapshotEntry:
@@ -275,3 +277,62 @@ def test_an_entry_whose_target_does_not_fit_its_kind_is_refused(
 ) -> None:
     with pytest.raises(ValidationError, match="a link needs a target and a dir has"):
         SnapshotEntry(path="l", **entry)
+
+
+def _deep_dirs(
+    count: int, segments: int, top: str = ""
+) -> dict[str, SnapshotFile | SnapshotEntry]:
+    """Folder rows as deep as a path's length allows."""
+    tail = "/a" * (segments - 1)
+    return {
+        path: SnapshotEntry(path=path, kind="dir")
+        for path in (f"{top}{i:05d}{tail}" for i in range(count))
+    }
+
+
+def test_checking_many_deep_rows_builds_no_ancestor_lists() -> None:
+    entries = list(_deep_dirs(100_000, 254).values())
+
+    start = time.perf_counter()
+    snapshots._check_files([], entries)
+    elapsed = time.perf_counter() - start
+
+    with memory_limit(200):
+        snapshots._check_files([], entries)
+
+    assert elapsed < 5, f"{elapsed:.1f} s"
+
+
+def test_holding_many_deep_rows_builds_no_ancestor_set() -> None:
+    rows = _deep_dirs(100_000, 253, top="h/")
+
+    start = time.perf_counter()
+    kept, held = snapshots._hold(rows, rows, ["h"])
+    elapsed = time.perf_counter() - start
+
+    with memory_limit(100):
+        snapshots._hold(rows, rows, ["h"])
+
+    assert len(kept) == len(held) == 100_000
+    assert elapsed < 10, f"{elapsed:.1f} s"
+
+
+@pytest.mark.parametrize("run_wins", [True, False])
+def test_a_leaf_over_many_deep_rows_resolves_fast(*, run_wins: bool) -> None:
+    merged = _deep_dirs(50_000, 253, top="h/")
+    merged["h"] = _row("h", "1")
+    from_run = {"h"} if run_wins else set()
+    again = dict(merged)
+
+    start = time.perf_counter()
+    conflicts: set[str] = set()
+    snapshots._resolve_subtrees(merged, from_run, conflicts)
+    elapsed = time.perf_counter() - start
+
+    with memory_limit(20):
+        snapshots._resolve_subtrees(again, from_run, set())
+
+    assert conflicts == {"h"}
+    assert len(merged) == (1 if run_wins else 50_000)
+    assert ("h" in merged) is run_wins
+    assert elapsed < 5, f"{elapsed:.1f} s"

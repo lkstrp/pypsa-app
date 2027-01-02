@@ -2,7 +2,6 @@
 
 import contextlib
 import uuid
-from bisect import bisect_left
 from collections import defaultdict, deque
 from collections.abc import Callable, Generator, Mapping, Sequence
 from typing import Any
@@ -43,6 +42,12 @@ from pypsa_app.backend.schemas.store import (
     SnapshotResponse,
 )
 from pypsa_app.backend.services.store import index
+from pypsa_app.backend.services.store.paths import (
+    MAX_HOPS,
+    LinkIndex,
+    PathIndex,
+    rows_below,
+)
 from pypsa_app.backend.services.store.pending import claim_digests, clear_pending
 from pypsa_app.backend.services.store.tier import BlobTier
 from pypsa_app.backend.services.store.verify_evidence import record_proposal_evidence
@@ -54,9 +59,6 @@ from runner.plugin.pypsa_app_snapshot import (
     link_inside,
     path_problem,
 )
-
-# Links followed to resolve one destination, as the walk bounds them.
-_MAX_HOPS = 40
 
 _Row = SnapshotFile | SnapshotEntry
 _RowKey = tuple[str, str, str | int | None, str | int | None, int | None, int | None]
@@ -121,8 +123,9 @@ def _check_files(files: list[SnapshotFile], entries: list[SnapshotEntry]) -> Non
         _check_path(path)
     # A restore writes a row beneath a file or link through it.
     leaves = {f.path for f in files} | {e.path for e in entries if e.kind == "link"}
+    above_leaf = PathIndex(leaves)
     for path in paths:
-        if any(parent in leaves for parent in _parents(path)):
+        if above_leaf.above(path) is not None:
             msg = f"snapshot path {path!r} lies beneath a file or link"
             raise UnprocessableError(msg)
     for e in entries:
@@ -205,16 +208,17 @@ def _flag_tracked(
 ) -> dict[str, _Row]:
     """Flag each file of `rows` by `tracked`, but leave those at or under `held`."""
     held_set = set(held)
+    above_held = PathIndex(held_set)
     return {
         path: row.model_copy(update={"tracked": path in tracked})
-        if isinstance(row, SnapshotFile) and not _is_held(path, held_set)
+        if isinstance(row, SnapshotFile) and not _is_held(path, held_set, above_held)
         else row
         for path, row in rows.items()
     }
 
 
-def _is_held(path: str, held: set[str]) -> bool:
-    return path in held or any(a in held for a in _parents(path))
+def _is_held(path: str, held: set[str], above_held: PathIndex) -> bool:
+    return path in held or above_held.above(path) is not None
 
 
 def _header(db: Session, project_id: uuid.UUID, version: int) -> StoreSnapshot | None:
@@ -521,7 +525,7 @@ def _merge(
     merged = {
         path: row
         for path, row in merged.items()
-        if not (_is_dir(row) and _has_below(paths, path))
+        if not (_is_dir(row) and rows_below(paths, path))
     }
     _drop_dangling(merged, conflicts)
     return merged, sorted(conflicts)
@@ -548,12 +552,16 @@ def _hold(
     if not held:
         return proposal, {}
     held_set = set(held)
-    from_base = {path: row for path, row in base.items() if _is_held(path, held_set)}
-    above = {a for path in from_base for a in _parents(path)}
+    above_held = PathIndex(held_set)
+    from_base = {
+        path: row for path, row in base.items() if _is_held(path, held_set, above_held)
+    }
+    held_paths = sorted(from_base)
     kept = {
         path: row
         for path, row in proposal.items()
-        if not _is_held(path, held_set) and (path not in above or _is_dir(row))
+        if not _is_held(path, held_set, above_held)
+        and (_is_dir(row) or not rows_below(held_paths, path))
     }
     rows = kept | from_base
     _check_files(
@@ -575,70 +583,73 @@ def _kept_blobs(rows: dict[str, _Row], earlier: dict[str, _Row]) -> dict[str, in
     }
 
 
-def _has_below(sorted_paths: list[str], path: str) -> bool:
-    """Whether a path lies under `path`."""
-    prefix = path + "/"
-    i = bisect_left(sorted_paths, prefix)
-    return i < len(sorted_paths) and sorted_paths[i].startswith(prefix)
-
-
 def _drop_dangling(merged: dict[str, _Row], conflicts: set[str]) -> None:
-    """Drop links whose destination the merge left out, and list them.
-
-    A destination beneath a link resolves through that link's own destination. A
-    drop can leave another link dangling, so each drop rechecks only the links it
-    can affect: those whose resolution passed through the dropped path, and those
-    aiming at a folder the drop left empty.
-    """
-    dests = {
-        path: link_destination(path, row.target or "")
+    """Drop links whose destination the merge left out, and list them."""
+    targets = {
+        path: row.target or ""
         for path, row in merged.items()
         if isinstance(row, SnapshotEntry) and row.kind == "link"
     }
-    below: dict[str, int] = defaultdict(int)
-    for path in merged:
-        for a in _parents(path):
-            below[a] += 1
-
-    def resolve(path: str) -> tuple[bool, list[str]]:
-        """Whether link `path` has a destination, and the paths that decide it."""
-        dest = dests[path]
-        seen: list[str] = []
-        for _ in range(_MAX_HOPS):
-            if dest is None:
-                return False, seen
-            seen.append(dest)
-            # Only a link above `dest` can drop and take `dest` with it, so only the
-            # followed one is watched: indexing every ancestor costs memory
-            # quadratic in the target's depth.
-            link = next((a for a in _parents(dest) if a in dests), None)
-            if link is None:
-                return dest in merged or below[dest] > 0, seen
-            seen.append(link)
-            if link not in merged:
-                return False, seen
-            rest, nxt = dest[len(link) + 1 :], dests[link]
-            dest = None if nxt is None else f"{nxt}/{rest}"
-        # A loop of links is left to the reader, as a link to a link is.
-        return True, seen
-
-    watch: dict[str, list[str]] = defaultdict(list)
-    for path in dests:
-        for key in resolve(path)[1]:
-            watch[key].append(path)
-
-    queue = deque(dests)
+    if not targets:
+        return
+    dangling, watch, below = _follow_links(merged, LinkIndex(targets))
+    longest = max(map(len, below), default=0)
+    queue = deque(dangling)
     while queue:
         path = queue.popleft()
-        if path not in merged or resolve(path)[0]:
+        if path not in merged:
             continue
         del merged[path]
         conflicts.add(path)
-        queue.extend(watch[path])
-        for a in _parents(path):
-            below[a] -= 1
-            if below[a] == 0:
-                queue.extend(watch[a])
+        queue.extend(watch.get(path, ()))
+        cut = path.find("/")
+        while 0 <= cut <= longest:
+            above = path[:cut]
+            if above in below:
+                below[above] -= 1
+                if below[above] == 0:
+                    queue.extend(watch.get(above, ()))
+            cut = path.find("/", cut + 1)
+
+
+def _follow_links(
+    merged: dict[str, _Row], links: LinkIndex
+) -> tuple[list[str], dict[str, list[str]], dict[str, int]]:
+    """Resolve each link once against the rows of `merged`.
+
+    Returns the links without a destination, the links that each followed link or
+    final destination would break, and the count of rows beneath each final
+    destination that is a folder.
+    """
+    paths = sorted(merged)
+    dangling: list[str] = []
+    watch: dict[str, list[str]] = defaultdict(list)
+    below: dict[str, int] = {}
+    for path, first in links.dests.items():
+        dest = first
+        watched: set[str] = set()
+        for _ in range(MAX_HOPS):
+            if dest is None:
+                break
+            link = links.above(dest)
+            if link is None:
+                watched.add(dest)
+                if dest not in merged:
+                    count = len(rows_below(paths, dest))
+                    if count:
+                        below[dest] = count
+                    else:
+                        dest = None
+                break
+            watched.add(link)
+            dest = links.through(link, dest)
+        # A loop still unresolved after the last hop is left to the reader.
+        if dest is None:
+            dangling.append(path)
+        else:
+            for key in watched:
+                watch[key].append(path)
+    return dangling, watch, below
 
 
 def _resolve_subtrees(
@@ -649,27 +660,26 @@ def _resolve_subtrees(
     Each side's tree is valid alone, so a file or link with rows beneath it pairs
     one side's row with the other side's subtree. The run's side wins.
     """
-    leaves = {path for path, row in merged.items() if not _is_dir(row)}
-    for path in sorted(merged):
-        if path not in merged:
+    paths = sorted(merged)
+    # Sorted, so the topmost leaf of a nest comes first.
+    for leaf in [path for path in paths if not _is_dir(merged[path])]:
+        if leaf not in merged:
             continue
-        leaf = next((a for a in _parents(path) if a in leaves and a in merged), None)
-        if leaf is None:
+        beneath = (paths[i] for i in rows_below(paths, leaf))
+        left = (path for path in beneath if path in merged)
+        first = next(left, None)
+        if first is None:
             continue
         conflicts.add(leaf)
         if leaf in from_run:
-            del merged[path]
+            for path in [first, *left]:
+                del merged[path]
         else:
             del merged[leaf]
 
 
 def _is_dir(row: _Row) -> bool:
     return isinstance(row, SnapshotEntry) and row.kind == "dir"
-
-
-def _parents(path: str) -> list[str]:
-    parts = path.split("/")[:-1]
-    return ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
 
 
 def _write_merged(  # noqa: PLR0913 one writer for both commit paths

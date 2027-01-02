@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import time
 import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -36,6 +37,7 @@ from pypsa_app.backend.workdir.paths import (
     rebuild_marker,
 )
 from tests.support.git import add_worktree, checkout_state, git, history_ref_of
+from tests.support.memory import memory_limit
 from tests.support.settings import settings_override
 from tests.support.users import add_user
 
@@ -63,6 +65,40 @@ def test_idmap_remaps_ids_inside_json() -> None:
     id_map.add(other_old, other_new)
     assert id_map.remap(other_old) == other_new
     assert IdMap().remap({"x": "y"}) == {"x": "y"}
+
+
+def test_idmap_leaves_an_unknown_id_beside_a_known_one() -> None:
+    old, new, other = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    id_map = IdMap()
+    id_map.add(old, new)
+    assert id_map.remap(f"{other} {old}") == f"{other} {new}"
+
+
+def test_idmap_replaces_an_id_directly_after_hex_characters() -> None:
+    old, new = str(uuid.uuid4()), str(uuid.uuid4())
+    id_map = IdMap()
+    id_map.add(old, new)
+    assert id_map.remap(f"deadbeef0{old}ff") == f"deadbeef0{new}ff"
+
+
+def test_idmap_remaps_many_ids_over_long_hex_text_fast() -> None:
+    ids = [str(uuid.uuid5(uuid.NAMESPACE_OID, str(n))) for n in range(5_000)]
+    new = str(uuid.uuid5(uuid.NAMESPACE_OID, "new"))
+    id_map = IdMap()
+    for old in ids:
+        id_map.add(old, new)
+    filler = "0123456789abcdef" * 12_500
+    texts = [filler + ids[-1] for _ in range(10)]
+
+    start = time.perf_counter()
+    remapped = id_map.remap(texts)
+    elapsed = time.perf_counter() - start
+
+    with memory_limit(20):
+        id_map.remap(texts)
+
+    assert remapped == [filler + new] * 10
+    assert elapsed < 2
 
 
 def _source(db: Session, tmp_path: Path):

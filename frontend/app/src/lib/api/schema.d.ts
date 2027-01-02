@@ -6998,6 +6998,11 @@ export interface components {
          * @description ``GET /runs/{run_id}/jobs`` payload: rows, per-rule aggregates, DAG.
          */
         RunJobsResponse: {
+            /**
+             * Graph Truncated
+             * @default false
+             */
+            graph_truncated: boolean;
             /** Jobs */
             jobs: components["schemas"]["RunJobResponse"][];
             /** Rulegraph */

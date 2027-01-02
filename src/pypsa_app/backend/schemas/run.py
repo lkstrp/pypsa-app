@@ -198,6 +198,7 @@ class RunJobsResponse(BaseModel):
     jobs: list[RunJobResponse]
     rules: list[RuleAggregate]
     rulegraph: Any | None = None
+    graph_truncated: bool = False
 
 
 class RunWork(BaseModel):

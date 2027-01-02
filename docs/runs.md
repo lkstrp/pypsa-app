@@ -168,7 +168,9 @@ with three tiers of detail, plus a console.
 - **Glance.** One row per stage of the workflow (jobs of the same depth), one bar per job. The
   toolbar filters by rule, dims cached jobs and shows badges; the chart marks failed jobs. Hovering a
   row label shows the rule's jobs, how many were cached or failed, the longest wall time, peak
-  memory and the rule count.
+  memory and the rule count. A run whose files join its jobs with more than 100,000 links, or whose
+  links repeat more than 10 million characters of file paths, shows every job but not every link,
+  and a line above the chart says so.
 - **Peek.** Picking a bar opens a strip under its row with the job's status, rule, wildcards, wall
   time, threads and peak memory, then its input files, an arrow and its output files as cards. A
   failed job adds its error line. Details opens the sheet.

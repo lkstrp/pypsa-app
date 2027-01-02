@@ -297,6 +297,7 @@ describe("ExplorerView", () => {
     stub.route("/api/v1/runs/r1/jobs", {
       jobs: [{ ...RUN_JOBS.jobs[0], rule: "solve_network", status: "RUNNING" }],
       rules: [],
+      graph_truncated: false,
     })
     await open()
     await waitFor(() =>

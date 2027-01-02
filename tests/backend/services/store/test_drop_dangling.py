@@ -1,3 +1,4 @@
+import time
 import tracemalloc
 
 import pytest
@@ -5,6 +6,7 @@ from pydantic import ValidationError
 
 from pypsa_app.backend.schemas.store import SnapshotEntry, SnapshotFile
 from pypsa_app.backend.services.store import snapshots
+from tests.support.memory import memory_limit
 
 
 def _link(path: str, target: str) -> SnapshotEntry:
@@ -94,6 +96,29 @@ def _file(path: str) -> SnapshotFile:
             set(),
             id="a-link-loop-beneath-a-destination-keeps-the-link",
         ),
+        pytest.param(
+            {"l": _link("l", "l/a"), "y": _link("y", "l/f")},
+            {"l", "y"},
+            set(),
+            id="a-short-self-loop-keeps-the-link",
+        ),
+        pytest.param(
+            {"l": _link("l", "l/" + "a" * 30), "y": _link("y", "l/f")},
+            set(),
+            {"l", "y"},
+            id="a-loop-that-outgrows-the-limit-drops",
+        ),
+        pytest.param(
+            {
+                "d/e/l": _link("d/e/l", "../../gone"),
+                "x": _link("x", "d/e"),
+                "y": _link("y", "d"),
+                "z": _link("z", "y"),
+            },
+            set(),
+            {"d/e/l", "x", "y", "z"},
+            id="emptied-nested-folders-drop-their-watchers",
+        ),
     ],
 )
 def test_only_links_without_a_destination_are_dropped(
@@ -126,3 +151,69 @@ def test_deep_link_destinations_index_in_bounded_memory() -> None:
 def test_a_link_target_longer_than_the_bound_is_refused() -> None:
     with pytest.raises(ValidationError):
         _link("l", "a/" * 600)
+
+
+def _dropped(merged: dict[str, SnapshotEntry | SnapshotFile]) -> set[str]:
+    conflicts: set[str] = set()
+    snapshots._drop_dangling(merged, conflicts)
+    return conflicts
+
+
+def test_a_self_referencing_link_with_a_long_target_is_dropped() -> None:
+    target = ("l/" + "a/" * 511)[:1024]
+    assert len(target) == 1024
+
+    assert _dropped({"l": _link("l", target)}) == {"l"}
+
+
+@pytest.mark.parametrize(("length", "stays"), [(512, True), (513, False)])
+def test_a_destination_over_the_path_limit_dangles(*, length: int, stays: bool) -> None:
+    dest = "d/" + "a" * (length - 2)
+    # Only `model_construct` can name a row past the limit.
+    row = SnapshotFile.model_construct(path=dest, hash="a" * 64, size=1)
+    merged = {
+        dest: row,
+        "direct": _link("direct", dest),
+        "x": _link("x", "d"),
+        "via": _link("via", "x/" + dest[2:]),
+    }
+
+    assert _dropped(merged) == (set() if stays else {"direct", "via"})
+
+
+def _chain_into(links: int) -> dict[str, SnapshotEntry]:
+    merged = {f"c{i}": _link(f"c{i}", f"c{i + 1}" + "/x" * 6) for i in range(39)}
+    merged["c39"] = _link("c39", "end")
+    for i in range(links):
+        merged[f"l{i:06d}"] = _link(f"l{i:06d}", f"c0/s{i}")
+    return merged
+
+
+def test_many_links_into_a_long_chain_resolve_fast() -> None:
+    merged = _chain_into(100_000)
+
+    start = time.perf_counter()
+    _dropped(merged)
+    elapsed = time.perf_counter() - start
+
+    assert elapsed < 30, f"{elapsed:.1f} s"
+
+
+def test_links_into_a_long_chain_resolve_in_bounded_memory() -> None:
+    merged = _chain_into(10_000)
+
+    with memory_limit(50):
+        _dropped(merged)
+
+
+def test_many_deep_folders_beside_a_link_build_no_ancestor_lists() -> None:
+    merged: dict[str, SnapshotEntry] = {
+        path: SnapshotEntry(path=path, kind="dir")
+        for path in (f"{i:05d}" + "/a" * 253 for i in range(100_000))
+    }
+    merged["l"] = _link("l", "gone")
+
+    with memory_limit(200):
+        dropped = _dropped(merged)
+
+    assert dropped == {"l"}

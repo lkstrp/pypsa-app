@@ -795,6 +795,7 @@ def test_jobs_carry_workdir_relative_files_and_edges(app: FastAPI, db: Session) 
     res = TestClient(app).get(f"/runs/{run.id}/jobs")
 
     assert res.status_code == 200
+    assert res.json()["graph_truncated"] is False
     first, second = res.json()["jobs"]
     assert first["inputs"] == ["raw/in.csv"]
     assert first["outputs"] == ["results/b.nc", "results/a.nc"]

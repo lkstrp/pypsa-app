@@ -330,11 +330,21 @@ def _left_alone(run: Run, path: str) -> bool:
     return written < run.started_at.replace(tzinfo=UTC).timestamp()
 
 
+def _by_path(entries: list[NetworkEntry]) -> dict[str, list[NetworkEntry]]:
+    """Index `entries` by `path` and `source_path`, each list in listing order."""
+    index: dict[str, list[NetworkEntry]] = {}
+    for entry in entries:
+        for path in {entry.path, entry.source_path}:
+            if path is not None:
+                index.setdefault(path, []).append(entry)
+    return index
+
+
 def _delivery_records(
     db: Session,
     run: Run,
     study_run: StudyRun,
-    listings: dict[uuid.UUID, list[NetworkEntry]],
+    listings: dict[uuid.UUID, dict[str, list[NetworkEntry]]],
     listing: Listing,
 ) -> list[dict[str, Any]]:
     """Return one record per verify path of `study_run` from the live listing.
@@ -342,29 +352,33 @@ def _delivery_records(
     A path with no entry from this run is `converting`. A ready entry of an earlier run
     counts for a file this run left alone.
 
-    `listings` caches `listing` per project for one evaluate pass.
+    `listings` caches the indexed `listing` per project for one evaluate pass.
     """
     if run.project_id not in listings:
-        listings[run.project_id] = listing(db, run.project)
-    entries = listings[run.project_id]
+        listings[run.project_id] = _by_path(listing(db, run.project))
+    index = listings[run.project_id]
+
+    def match(path: str) -> NetworkEntry | None:
+        left_alone: bool | None = None
+        for e in index.get(path, ()):
+            # Only ready entries carry a run id, a pending or failed one has none.
+            # An unready upload is listed at the same path but is not the run's.
+            if e.run_id == run.id or (e.state != "ready" and e.origin != "upload"):
+                return e
+            if e.state == "ready":
+                if left_alone is None:
+                    left_alone = _left_alone(run, path)
+                if left_alone:
+                    return e
+        return None
+
+    matched: dict[str, NetworkEntry | None] = {}
     records: list[dict[str, Any]] = []
     for item in study_run.verify or []:
         path = item["path"]
-        entry = next(
-            (
-                e
-                for e in entries
-                # Only ready entries carry a run id, a pending or failed one has none.
-                # An unready upload is listed at the same path but is not the run's.
-                if path in (e.path, e.source_path)
-                and (
-                    e.run_id == run.id
-                    or (e.state != "ready" and e.origin != "upload")
-                    or (e.state == "ready" and _left_alone(run, path))
-                )
-            ),
-            None,
-        )
+        if path not in matched:
+            matched[path] = match(path)
+        entry = matched[path]
         records.append(
             {
                 "path": path,
@@ -482,7 +496,7 @@ def _apply_run_decision(
     db: Session,
     monitor: AgentMonitor,
     now: datetime,
-    listings: dict[uuid.UUID, list[NetworkEntry]],
+    listings: dict[uuid.UUID, dict[str, list[NetworkEntry]]],
     listing: Listing,
 ) -> None:
     run = db.get(Run, monitor.subject_id)
@@ -639,7 +653,7 @@ def evaluate_armed(*, listing: Listing = live_entries) -> set[uuid.UUID]:
                 select(AgentMonitor).where(AgentMonitor.state == MonitorState.ARMED)
             )
         ).all()
-        listings: dict[uuid.UUID, list[NetworkEntry]] = {}
+        listings: dict[uuid.UUID, dict[str, list[NetworkEntry]]] = {}
         cleared: dict[uuid.UUID, list[str]] = {}
         for monitor in monitors:
             try:

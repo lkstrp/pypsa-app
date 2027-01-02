@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -27,8 +28,13 @@ from pypsa_app.backend.services.networks.scan import (
 )
 from pypsa_app.backend.services.networks.verdicts import set_verdict
 from pypsa_app.backend.workdir import uploads as workdir_uploads
-from pypsa_app.backend.workdir.networks import scan_networks
+from pypsa_app.backend.workdir.networks import (
+    NetworkScan,
+    ScannedRecord,
+    scan_networks,
+)
 from pypsa_app.backend.workdir.paths import project_dir, store_dir
+from pypsa_app.backend.workdir.record import ConversionStamp
 from pypsa_app.backend.workdir.uploads import (
     finish_staged_upload,
     partial_upload_path,
@@ -37,6 +43,7 @@ from pypsa_app.backend.workdir.uploads import (
 from runner.plugin.pypsa_app_snapshot._walk import save_state
 from runner.sitetier import tier_root
 from tests.support.git import mark_checkout
+from tests.support.memory import memory_limit
 from tests.support.networks import (
     add_network,
     age_partial,
@@ -354,6 +361,24 @@ def test_a_stamp_cannot_make_a_file_outside_the_visible_project_count(
     listing = scan(db, project, live=False)
 
     assert listing.orphans == ["kept.record"]
+    assert listing.entries == []
+
+
+def test_a_scan_of_many_orphan_records_stays_linear(env) -> None:
+    db, project, _root = env
+    stamp = ConversionStamp(format=1, name="r", origin="converted")
+    records = [ScannedRecord(f"r{i}.record", stamp, "0") for i in range(100_000)]
+
+    def walk(_: Project) -> NetworkScan:
+        return NetworkScan(records, [])
+
+    started = time.perf_counter()
+    listing = scan(db, project, live=False, walk=walk)
+
+    assert time.perf_counter() - started < 10
+    with memory_limit(100):
+        scan(db, project, live=False, walk=walk)
+    assert listing.orphans == [record.path for record in records]
     assert listing.entries == []
 
 

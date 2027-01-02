@@ -46,7 +46,7 @@ beforeEach(() => {
     data: [run("bad1", "FAILED"), run("live1", "RUNNING")],
     meta: { ...LIST_META, total: 2, count: 2 },
   })
-  stub.route("/api/v1/runs/live1/jobs", { jobs: [], rules: [] })
+  stub.route("/api/v1/runs/live1/jobs", { jobs: [], rules: [], graph_truncated: false })
   stub.route("/api/v1/projects/A/contents", EMPTY_CONTENTS)
   stub.route("/api/v1/projects/A/documents", [])
   stub.route("/api/v1/projects/A/networks", { data: [] })

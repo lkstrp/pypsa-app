@@ -25,6 +25,7 @@ from pypsa_app.backend.workflows.profile import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from datetime import datetime
 
     from sqlalchemy.orm import Session
@@ -264,9 +265,15 @@ def _scan_uploads(
     return entries, due, stale
 
 
-def scan(db: Session, project: Project, *, live: bool) -> NetworkListing:
+def scan(
+    db: Session,
+    project: Project,
+    *,
+    live: bool,
+    walk: Callable[[Project], NetworkScan] = workdir_networks.scan_networks,
+) -> NetworkListing:
     """List the networks and the work due, none while a run is `live`."""
-    found = workdir_networks.scan_networks(project)
+    found = walk(project)
     verdicts = read_verdicts(db, project)
     now = db_clock(db)
     sources = {source.path for source in found.sources}
@@ -274,6 +281,7 @@ def scan(db: Session, project: Project, *, live: bool) -> NetworkListing:
     orphans = [
         r.path for r in found.records if _is_orphan(project, r, sources, source_records)
     ]
+    orphan_paths = set(orphans)
     pending, due_sources, superseded = _scan_sources(found, verdicts, now)
     own_failures = {entry.source_path for entry in pending if entry.source_path}
     # A crash after the record is published leaves the source's own claim behind.
@@ -287,7 +295,7 @@ def scan(db: Session, project: Project, *, live: bool) -> NetworkListing:
     ready = [
         ready_entry(r)
         for r in found.records
-        if r.path not in superseded and r.path not in orphans
+        if r.path not in superseded and r.path not in orphan_paths
     ]
     profile = profile_for_project(project)
     pattern = result_pattern(profile) if profile is not None else None

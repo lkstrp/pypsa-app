@@ -1,13 +1,16 @@
 """Unit tests for the exec event pump in `runner._vm.stream`, with no VM."""
 
 import asyncio
+import time
 from collections.abc import AsyncIterator
 
 import pytest
+from microsandbox import ExecEventType
 
 from runner._vm import stream as vmstream
 from runner._vm.handle import VmExec
-from tests.support.fakes.sdk import FakeExecHandle
+from tests.support.fakes.sdk import FakeExecEvent, FakeExecHandle
+from tests.support.memory import memory_limit
 
 
 class _Exec(VmExec):
@@ -208,3 +211,45 @@ async def test_pump_never_kills_on_a_normal_finish() -> None:
     assert not outcome.truncated
     assert not outcome.timed_out
     assert handle.kill_calls == 0
+
+
+def _stdout(data: bytes) -> FakeExecEvent:
+    return FakeExecEvent(ExecEventType.STDOUT, data=data)
+
+
+async def _lines(events: list[FakeExecEvent]) -> list[str]:
+    handle = VmExec(FakeExecHandle(events))
+    outcome = vmstream.StreamOutcome()
+    return [
+        line
+        async for line in vmstream.stream_events(handle, 1 << 20, bytearray(), outcome)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("chunks", "lines"),
+    [
+        pytest.param([b"ab", b"cd", b"ef\n"], ["abcdef"], id="split-line"),
+        pytest.param([b"a\nb\n\nc\n"], ["a", "b", "", "c"], id="many-lines"),
+        pytest.param([b"ab", b"\ncd", b"\n"], ["ab", "cd"], id="newline-first"),
+        pytest.param([b"abcdef", b"\ng\nh"], ["abcdef", "g", "h"], id="rest"),
+    ],
+)
+async def test_stream_events_splits_lines_across_events(
+    chunks: list[bytes], lines: list[str]
+) -> None:
+    assert await _lines([_stdout(chunk) for chunk in chunks]) == lines
+
+
+async def test_small_writes_without_a_newline_cost_linear_time() -> None:
+    events = [_stdout(b"x")] * 2_000_000
+
+    start = time.perf_counter()
+    lines = await _lines(events)
+    elapsed = time.perf_counter() - start
+
+    with memory_limit(100):
+        await _lines(events)
+
+    assert lines == ["x" * 2_000_000]
+    assert elapsed < 3

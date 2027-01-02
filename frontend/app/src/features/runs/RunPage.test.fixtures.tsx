@@ -189,6 +189,7 @@ export const setup = ({
     jobs: [],
     rules: [],
     rulegraph: null,
+    graph_truncated: false,
   })
   routeConfig(RUN_ID, config)
   routeDeviations(RUN_ID, deviations)

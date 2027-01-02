@@ -71,11 +71,14 @@ async def stream_events(
         if event.event_type == ExecEventType.STDOUT:
             if not event.data or sent > drop_after:
                 continue
+            # The bytes carried over hold no newline, so search only the new ones.
+            start = len(stdout_carry)
             stdout_carry.extend(event.data)
-            while (idx := stdout_carry.find(b"\n")) != -1 and sent <= drop_after:
+            while (idx := stdout_carry.find(b"\n", start)) != -1 and sent <= drop_after:
                 yield bytes(stdout_carry[:idx]).decode(errors="replace")
                 del stdout_carry[: idx + 1]
                 sent += idx + 1
+                start = 0
             if sent > drop_after:
                 stdout_carry.clear()
             if len(stdout_carry) > STREAM_LINE_CAP:

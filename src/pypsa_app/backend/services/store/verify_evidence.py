@@ -8,7 +8,7 @@ earlier run left behind, so a stale network still counts as present.
 """
 
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from posixpath import normpath
 from typing import Any
 
@@ -16,17 +16,17 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend.errors import ForbiddenError, NotFoundError
 from pypsa_app.backend.models import Project, StudyRun
+from pypsa_app.backend.schemas.limits import PATH_MAX
 from pypsa_app.backend.schemas.store import SnapshotEntry, SnapshotFile
+from pypsa_app.backend.services.store.paths import MAX_HOPS, LinkIndex
 from pypsa_app.backend.workdir.tree import (
     is_lazy_link,
     resolve_workdir_file,
     tier_blob_digest,
 )
-from runner.plugin.pypsa_app_snapshot import link_destination, path_problem
+from runner.plugin.pypsa_app_snapshot import path_problem
 
 Evidence = list[dict[str, Any]]
-# Links followed to resolve one verify path, as the snapshot walk bounds them.
-_MAX_HOPS = 40
 
 
 def _entry(
@@ -38,18 +38,6 @@ def _entry(
         "present": present,
         "hash": hash_,
     }
-
-
-def _ancestors(path: str) -> Iterator[str]:
-    """Return `path`'s parent directories, shortest first.
-
-    They are built one at a time so a deep link target costs only as many
-    prefixes as the lookup reaches.
-    """
-    start = 0
-    while (cut := path.find("/", start)) != -1:
-        yield path[:cut]
-        start = cut + 1
 
 
 def _hidden(path: str) -> bool:
@@ -65,25 +53,19 @@ def _row(path: str, hashes: dict[str, str]) -> str | None:
     return None if _hidden(path) else hashes.get(path)
 
 
-def _resolve(
-    path: str, hashes: dict[str, str], links: dict[str, str | None]
-) -> str | None:
+def _resolve(path: str, hashes: dict[str, str], links: LinkIndex) -> str | None:
     """Return the hash `path` names in the proposal, following its own links.
 
-    None when a link leaves the project, dangles, loops past `_MAX_HOPS` or lands
-    on a hidden row.
+    None when a link leaves the project, dangles, grows the path over `PATH_MAX`,
+    loops past `MAX_HOPS` or lands on a hidden row.
     """
-    for _ in range(_MAX_HOPS):
+    for _ in range(MAX_HOPS):
         if path in hashes:
             return _row(path, hashes)
-        if path in links:
-            dest = links[path]
-        else:
-            link = next((a for a in _ancestors(path) if a in links), None)
-            if link is None:
-                return None
-            above = links[link]
-            dest = None if above is None else f"{above}/{path[len(link) + 1 :]}"
+        link = path if path in links.dests else links.above(path)
+        if link is None:
+            return None
+        dest = links.through(link, path)
         if dest is None:
             return None
         path = dest
@@ -94,15 +76,17 @@ def _resolve(
 def _lookup_key(declared: str) -> str | None:
     """Return `declared` as a snapshot path.
 
-    None when it is absolute, has a `..` or a dot-prefixed segment, or is one the
-    store refuses. Only `./` and repeated
+    None when it is absolute, has a `..` or a dot-prefixed segment, is over
+    `PATH_MAX`, or is one the store refuses. Only `./` and repeated
     separators collapse, so a declaration the workdir check refuses never passes
     against another row.
     """
     if not declared or ".." in declared.split("/"):
         return None
     path = normpath(declared)
-    if path == "." or _hidden(path) or path_problem(path) is not None:
+    if path == "." or len(path) > PATH_MAX or _hidden(path):
+        return None
+    if path_problem(path) is not None:
         return None
     return path
 
@@ -119,11 +103,7 @@ def proposal_evidence(
     path is looked up normalised and kept as declared.
     """
     hashes = {f.path: f.hash for f in files}
-    links = {
-        e.path: link_destination(e.path, e.target or "")
-        for e in entries
-        if e.kind == "link"
-    }
+    links = LinkIndex({e.path: e.target or "" for e in entries if e.kind == "link"})
     evidence = []
     for v in verify:
         key = _lookup_key(str(v.get("path", "")))

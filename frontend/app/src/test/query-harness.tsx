@@ -287,6 +287,7 @@ export const RUN_JOBS: components["schemas"]["RunJobsResponse"] = {
     },
   ],
   rulegraph: null,
+  graph_truncated: false,
 }
 
 export const EMPTY_CONTENTS: components["schemas"]["ProjectContentsResponse"] = {
