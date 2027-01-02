@@ -9,12 +9,15 @@ with.
 """
 
 import asyncio
+import contextlib
 import enum
+import fcntl
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import (
@@ -26,6 +29,7 @@ from sqlalchemy import (
     event,
     text,
 )
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session, SessionTransaction, sessionmaker
 from sqlalchemy.sql.compiler import SQLCompiler
@@ -166,6 +170,25 @@ def begin_write(db: Session) -> None:
     db.connection().exec_driver_sql("BEGIN IMMEDIATE")
 
 
+@contextlib.contextmanager
+def savepoint(db: Session) -> Generator[SessionTransaction]:
+    """Open a savepoint that a rollback of the caller undoes too.
+
+    SQLite's driver begins a transaction only before a write, so a savepoint that
+    comes first would commit on release. It gets ``BEGIN IMMEDIATE``, because after a
+    plain ``BEGIN`` one that reads first fails its later write at once on a held
+    write lock.
+    """
+    if db.get_bind().dialect.name == "sqlite":
+        connection = db.connection()
+        # A session that has only read counts as begun, its driver does not.
+        driver: Any = connection.connection.dbapi_connection
+        if not driver.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+    with db.begin_nested() as transaction:
+        yield transaction
+
+
 def check_database() -> Check:
     """Health verdict from a `SELECT 1` through a fresh session."""
     try:
@@ -241,6 +264,13 @@ def for_update_skip_locked[S: Select[Any]](stmt: S) -> S:
     return stmt.with_for_update(skip_locked=True)
 
 
+def upsert(db: Session, model: type[Any]) -> postgresql.Insert | sqlite.Insert:
+    """Return an insert into ``model``'s table that takes ``on_conflict_do_update``."""
+    if db.get_bind().dialect.name == "postgresql":
+        return postgresql.insert(model)
+    return sqlite.insert(model)
+
+
 class SweepLock(enum.IntEnum):
     """Advisory lock keys, fixed int64s so every instance contends on the same ones."""
 
@@ -258,6 +288,8 @@ STORE_JOIN_NAMESPACE = 0x7079736A  # "pysj", per project
 STORE_PENDING_NAMESPACE = 0x70797370  # "pysp", per run
 FORK_NAMESPACE = 0x70796672  # "pyfr", per user
 SIGNUP_NAMESPACE = 0x70797375  # "pysu", per email address
+WORKDIR_NAMESPACE = 0x70797073  # "pyps", per project
+HISTORY_NAMESPACE = 0x70796869  # "pyhi", per project
 
 
 @dataclass(frozen=True)
@@ -283,6 +315,48 @@ def advisory_xact_lock(db: Session, key: SweepLock | OwnerLock) -> None:
         return
     args, params = _lock_args(key)
     db.execute(text(f"SELECT pg_advisory_xact_lock({args})"), params)
+
+
+@contextlib.contextmanager
+def try_session_lock(key: OwnerLock, lock_dir: Path) -> Generator[bool]:
+    """Try once for a lock that outlives transactions, yielding whether it is held here.
+
+    SQLite locks a file in ``lock_dir``, which excludes only within this machine.
+    Postgres keeps the lock on a connection of its own, across machines.
+    """
+    engine = get_engine()
+    if engine.dialect.name != "postgresql":
+        lock_dir.mkdir(parents=True, exist_ok=True)
+        name = f"{key.namespace:08x}-{key.owner_id}.lock"
+        with (lock_dir / name).open("a") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                held = False
+            else:
+                held = True
+            try:
+                yield held
+            finally:
+                if held:
+                    fcntl.flock(handle, fcntl.LOCK_UN)
+        return
+    args, params = _lock_args(key)
+    with engine.connect() as conn:
+        taken = conn.execute(text(f"SELECT pg_try_advisory_lock({args})"), params)
+        held = bool(taken.scalar_one())
+        try:
+            # The lock outlives the transaction, which must not stay open for the body.
+            conn.commit()
+            yield held
+        finally:
+            # A failed unlock must not hide the body's error, a dead connection drops
+            # the lock anyway.
+            if held:
+                with contextlib.suppress(Exception):
+                    conn.rollback()
+                    conn.execute(text(f"SELECT pg_advisory_unlock({args})"), params)
+                    conn.commit()
 
 
 def _lock_args(key: SweepLock | OwnerLock) -> tuple[str, dict[str, int]]:

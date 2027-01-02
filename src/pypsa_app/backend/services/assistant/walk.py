@@ -6,7 +6,7 @@ import logging
 from functools import partial
 from typing import TYPE_CHECKING
 
-from pypsa_app.backend.database import after_commit
+from pypsa_app.backend.database import after_commit, savepoint
 from pypsa_app.backend.observability import telemetry
 from pypsa_app.backend.observability.telemetry import StepWalk
 from pypsa_app.backend.services.assistant.graph import chat_engine
@@ -72,7 +72,7 @@ def try_step_walk(
     The savepoint keeps a failed read from taking the caller's writes with it.
     """
     try:
-        with db.begin_nested():
+        with savepoint(db):
             return step_walk(session, graph, step_id, gates=gates)
     except Exception:
         logger.warning(

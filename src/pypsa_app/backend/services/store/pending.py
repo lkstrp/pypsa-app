@@ -19,6 +19,7 @@ from pypsa_app.backend.database import (
     STORE_PENDING_NAMESPACE,
     OwnerLock,
     advisory_xact_lock,
+    savepoint,
 )
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import (
@@ -81,7 +82,7 @@ def record_pending(
         _check_room(db, run_id, len(new))
     for digest in sorted(new):
         try:
-            with db.begin_nested():
+            with savepoint(db):
                 db.add(StorePendingUpload(digest=digest, run_id=run_id))
         except IntegrityError:
             continue  # a concurrent presign recorded the same row

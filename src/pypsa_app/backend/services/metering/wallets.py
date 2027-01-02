@@ -11,7 +11,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.database import new_session
+from pypsa_app.backend.database import new_session, savepoint
 from pypsa_app.backend.errors import BudgetExhaustedError
 from pypsa_app.backend.models import (
     LedgerEntry,
@@ -50,7 +50,7 @@ def wallet_for(db: Session, user_id: uuid.UUID) -> Wallet:
         return wallet
     default = current().billing.default_monthly_credit
     try:
-        with db.begin_nested():
+        with savepoint(db):
             wallet = Wallet(
                 user_id=user_id,
                 monthly_credit=None if default is None else round(default * _MICRO),

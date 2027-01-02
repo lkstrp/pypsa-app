@@ -6,10 +6,11 @@ import re
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, cast
 
-from sqlalchemy import false, func, or_, select, tuple_, update
+from sqlalchemy import func, or_, select, tuple_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import defer
 
+from pypsa_app.backend.database import savepoint
 from pypsa_app.backend.errors import NotFoundError, UnprocessableError
 from pypsa_app.backend.models import AgentMessage, Document, DocumentVersion, utcnow
 from pypsa_app.backend.schemas.limits import json_bytes
@@ -105,9 +106,6 @@ def add(  # noqa: PLR0913 - one keyword per column a new document takes
     """
     stored = _sized(kind, body)
     base = _slug_base(name) if KINDS[kind].slugged else None
-    # pysqlite begins a transaction only before a write, and a savepoint that opens
-    # one itself commits on release, out of reach of the caller's rollback.
-    db.execute(update(Document).where(false()).values(name=Document.name))
     for attempt in range(_SLUG_ATTEMPTS):
         document = Document(
             project_id=project_id,
@@ -117,7 +115,7 @@ def add(  # noqa: PLR0913 - one keyword per column a new document takes
             listed=listed,
         )
         try:
-            with db.begin_nested():
+            with savepoint(db):
                 db.add(document)
                 db.flush()
         except IntegrityError:

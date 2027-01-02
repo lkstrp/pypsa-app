@@ -388,16 +388,10 @@ def claim_job(
     front. The returned row is detached with its values loaded, so reading it never
     begins a transaction.
     """
-    sqlite = db.get_bind().dialect.name == "sqlite"
     begin_write(db)
-    candidate = _next_job(kinds, exclude)
-    if not sqlite:
-        candidate = for_update_skip_locked(candidate)
     stmt = (
         update(Job)
-        .where(
-            Job.id == candidate.scalar_subquery() if sqlite else Job.id.in_(candidate)
-        )
+        .where(Job.id.in_(for_update_skip_locked(_next_job(kinds, exclude))))
         .values(
             claimed_by=claimed_by,
             lease_until=case(

@@ -8,7 +8,6 @@ project row lock, so no change is lost between a walk and the job's mark-done.
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import logging
 import os
@@ -18,11 +17,17 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
-from sqlalchemy import and_, or_, select, text, true, update
+from sqlalchemy import and_, or_, select, true, update
 
 from pypsa_app.backend.bucket import bucket
 from pypsa_app.backend.bucket.client import BUCKET_ERRORS
-from pypsa_app.backend.database import get_engine, new_session
+from pypsa_app.backend.database import (
+    HISTORY_NAMESPACE,
+    WORKDIR_NAMESPACE,
+    OwnerLock,
+    new_session,
+    try_session_lock,
+)
 from pypsa_app.backend.errors import (
     BlobGoneError,
     NotFoundError,
@@ -494,11 +499,6 @@ def _publish(
     )
 
 
-# The first key of the two-int advisory locks.
-_WORKDIR_NAMESPACE = 0x70797073  # "pyps"
-_HISTORY_NAMESPACE = 0x70796869  # "pyhi"
-
-
 # How long a request waits for the workdir lock, in seconds.
 REQUEST_LOCK_WAIT = 10.0
 _FIRST_PAUSE = 0.05
@@ -515,7 +515,7 @@ def workdir_lock(
     `UnavailableError` when it is still held after `wait` seconds, None waits
     without a limit.
     """
-    return _project_lock(project_id, _WORKDIR_NAMESPACE, f"{project_id}.lock", wait)
+    return _project_lock(OwnerLock(WORKDIR_NAMESPACE, project_id), wait)
 
 
 def history_lock(project_id: uuid.UUID) -> AbstractContextManager[None]:
@@ -523,20 +523,16 @@ def history_lock(project_id: uuid.UUID) -> AbstractContextManager[None]:
 
     Taken inside `workdir_lock` by a caller that needs both.
     """
-    return _project_lock(
-        project_id, _HISTORY_NAMESPACE, f"{project_id}.history.lock", None
-    )
+    return _project_lock(OwnerLock(HISTORY_NAMESPACE, project_id), None)
 
 
 @contextlib.contextmanager
-def _project_lock(
-    project_id: uuid.UUID, namespace: int, file_name: str, wait: float | None
-) -> Generator[None]:
+def _project_lock(key: OwnerLock, wait: float | None) -> Generator[None]:
     """Poll for the lock, so a waiter holds no database connection between tries."""
     deadline = None if wait is None else time.monotonic() + wait
     pause = _FIRST_PAUSE
     while True:
-        with _try_project_lock(project_id, namespace, file_name) as held:
+        with try_session_lock(key, workdir_locks_dir()) as held:
             if held:
                 yield
                 return
@@ -551,47 +547,6 @@ def _project_lock(
             pause = min(pause, left)
         time.sleep(pause)
         pause = min(pause * 2, _LONGEST_PAUSE)
-
-
-@contextlib.contextmanager
-def _try_project_lock(
-    project_id: uuid.UUID, namespace: int, file_name: str
-) -> Generator[bool]:
-    """Try the lock once, yielding whether this call holds it."""
-    engine = get_engine()
-    if engine.dialect.name != "postgresql":
-        lock_dir = workdir_locks_dir()
-        lock_dir.mkdir(parents=True, exist_ok=True)
-        with (lock_dir / file_name).open("a") as handle:
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                held = False
-            else:
-                held = True
-            try:
-                yield held
-            finally:
-                if held:
-                    fcntl.flock(handle, fcntl.LOCK_UN)
-        return
-    key = int.from_bytes(project_id.bytes[:4], "big", signed=True)
-    params = {"ns": namespace, "key": key}
-    with engine.connect() as conn:
-        taken = conn.execute(text("SELECT pg_try_advisory_lock(:ns, :key)"), params)
-        held = bool(taken.scalar_one())
-        try:
-            # The lock outlives the transaction, which must not stay open for the body.
-            conn.commit()
-            yield held
-        finally:
-            # A failed unlock must not hide the body's error, a dead connection drops
-            # the lock anyway.
-            if held:
-                with contextlib.suppress(Exception):
-                    conn.rollback()
-                    conn.execute(text("SELECT pg_advisory_unlock(:ns, :key)"), params)
-                    conn.commit()
 
 
 def _marker_version(workdir: Path) -> int | None:

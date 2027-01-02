@@ -8,10 +8,10 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from sqlalchemy import BigInteger, Numeric, cast, func, select
-from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from pypsa_app.backend.database import savepoint, upsert
 from pypsa_app.backend.models import (
     AgentMessage,
     LedgerEntry,
@@ -97,30 +97,16 @@ def _write_for_project[T](
     """Run `write` in a savepoint, again without the project when that is gone."""
     # The caller's pending rows must not fail inside the savepoint of this one.
     db.flush()
-    _begin_sqlite(db)
     try:
-        with db.begin_nested():
+        with savepoint(db):
             return write(project_id)
     except IntegrityError:
         if project_id is None or db.scalar(
             select(Project.id).where(Project.id == project_id)
         ):
             raise
-    _begin_sqlite(db)
-    with db.begin_nested():
+    with savepoint(db):
         return write(None)
-
-
-def _begin_sqlite(db: Session) -> None:
-    """Open the transaction a savepoint nests in. A no-op on Postgres.
-
-    pysqlite begins one only before DML, so releasing a first savepoint would commit.
-    """
-    if db.get_bind().dialect.name != "sqlite":
-        return
-    connection = db.connection().connection.dbapi_connection
-    if connection is not None and not connection.in_transaction:
-        connection.execute("BEGIN")
 
 
 def record_sample(  # noqa: PLR0913
@@ -150,10 +136,9 @@ def record_sample(  # noqa: PLR0913
     # price, computes with the same numbers as the first look.
     quantity = Decimal(quantity).quantize(_QUANTITY_SCALE, rounding=ROUND_HALF_UP)
     unit_price = Decimal(unit_price).quantize(_PRICE_SCALE, rounding=ROUND_HALF_UP)
-    dialect = postgresql if db.get_bind().dialect.name == "postgresql" else sqlite
 
-    def upsert(project_id: uuid.UUID | None) -> uuid.UUID | None:
-        statement = dialect.insert(LedgerEntry).values(
+    def write_row(project_id: uuid.UUID | None) -> uuid.UUID | None:
+        statement = upsert(db, LedgerEntry).values(
             user_id=user_id,
             project_id=project_id,
             kind=LedgerKind.USAGE,
@@ -178,7 +163,7 @@ def record_sample(  # noqa: PLR0913
         )
 
     try:
-        if quantity and _write_for_project(db, project_id, upsert) is not None:
+        if quantity and _write_for_project(db, project_id, write_row) is not None:
             return True
     except IntegrityError:
         logger.warning(

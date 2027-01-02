@@ -18,7 +18,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.bucket.client import Bucket
-from pypsa_app.backend.database import SweepLock, new_session, try_advisory_xact_lock
+from pypsa_app.backend.database import (
+    SweepLock,
+    new_session,
+    savepoint,
+    try_advisory_xact_lock,
+)
 from pypsa_app.backend.errors import ConflictError, UnprocessableError
 from pypsa_app.backend.models import (
     Project,
@@ -102,7 +107,7 @@ def _restore_pointers(db: Session, bucket: Bucket, report: ReindexReport) -> Non
         runs = _known_runs(db, {doc.run_id} if doc.run_id else set())
         try:
             # A publisher may commit the same name meanwhile, its row stands.
-            with db.begin_nested():
+            with savepoint(db):
                 db.add(StoreName(tier=StoreTier(doc.tier), name=doc.key))
                 db.add_all(
                     StorePointer(
@@ -206,7 +211,7 @@ def _restore_one(
         report.incomplete.append(key)
         return
     try:
-        with db.begin_nested():
+        with savepoint(db):
             _insert_snapshot(db, doc, cause, kinds)
     except IntegrityError:
         db.commit()  # a writer committed this version meanwhile, its row stands

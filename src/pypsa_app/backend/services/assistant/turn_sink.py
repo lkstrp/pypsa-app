@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, assert_never
 
 from sqlalchemy import select
 
-from pypsa_app.backend.database import begin_write, new_session
+from pypsa_app.backend.database import begin_write, new_session, savepoint
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     OPEN_STATUSES,
@@ -288,7 +288,7 @@ def _request_turn_publish(db: Session, row: AgentMessage) -> None:
     if session is None:
         return
     try:
-        with db.begin_nested():
+        with savepoint(db):
             request_publish(db, session.project_id, cause="turn")
     except Exception:
         logger.warning(
