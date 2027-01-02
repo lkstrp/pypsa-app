@@ -184,6 +184,7 @@ include = [
     "src/runner",
     "src/recordstats",
     "src/contextgraph",
+    "src/boundedyaml",
 ]
 
 [tool.ty.rules]
@@ -213,7 +214,14 @@ addopts = "--strict-markers -m 'not integration and not scale and not benchmark 
 
 [tool.coverage.run]
 branch = true
-source = ["pypsa_app", "knowledge", "runner", "recordstats", "contextgraph"]
+source = [
+    "pypsa_app",
+    "knowledge",
+    "runner",
+    "recordstats",
+    "contextgraph",
+    "boundedyaml",
+]
 omit = ["tests/*", "src/pypsa_app/backend/alembic/*"]
 
 [tool.coverage.report]
@@ -224,7 +232,14 @@ exclude_also = [
 [tool.importlinter]
 # The import-direction rules between the top-level packages.
 # Run via the local `lint-imports` pre-commit hook.
-root_packages = ["pypsa_app", "knowledge", "runner", "recordstats", "contextgraph"]
+root_packages = [
+    "pypsa_app",
+    "knowledge",
+    "runner",
+    "recordstats",
+    "contextgraph",
+    "boundedyaml",
+]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
@@ -354,6 +369,19 @@ forbidden_modules = [
     "sqlalchemy",
     "httpx",
     "pydantic_ai",
+]
+unmatched_ignore_imports_alerting = "error"
+
+[[tool.importlinter.contracts]]
+name = "boundedyaml-standalone"
+type = "forbidden"
+source_modules = ["boundedyaml"]
+forbidden_modules = [
+    "pypsa_app",
+    "knowledge",
+    "runner",
+    "recordstats",
+    "contextgraph",
 ]
 unmatched_ignore_imports_alerting = "error"
 

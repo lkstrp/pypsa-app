@@ -28,6 +28,7 @@ from runner._transports.ssh import SshTarget
 from tests.runner.helpers import write_executable
 from tests.runner.transport_slurm_ssh.helpers import JOB_ID, _rctl
 from tests.support.slurm_shim import write_slurm_profile
+from tests.support.yaml_bombs import YAML_BOMBS
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -413,6 +414,35 @@ def test_parse_profile_resources(text: str, expected: ProfileResources) -> None:
 def test_parse_profile_resources_rejects_a_non_mapping() -> None:
     with pytest.raises(ProfileError):
         parse_profile_resources("- a\n")
+
+
+@pytest.mark.parametrize("bomb", YAML_BOMBS)
+def test_parse_profile_resources_refuses_a_bomb(bomb: str) -> None:
+    with pytest.raises(ProfileError):
+        parse_profile_resources(YAML_BOMBS[bomb])
+
+
+def test_parse_profile_resources_refuses_over_64_kib() -> None:
+    with pytest.raises(ProfileError):
+        parse_profile_resources("jobs: 3\n#" + "x" * 65 * 1024)
+
+
+async def test_resolve_profile_refuses_a_file_one_byte_over_the_limit(
+    make_transport: Callable[..., SlurmSshTransport], tmp_path: Path
+) -> None:
+    path = write_slurm_profile(tmp_path / "xdg", partition="p")
+    text = path.read_text() + "#"
+    path.write_text(text + "x" * (64 * 1024 - len(text)))
+    assert (await make_transport().resolve_profile()).partition == "p"
+
+    # Cut off at the limit, this file would read as a valid profile.
+    path.write_text(path.read_text() + "x")
+    with pytest.raises(ProfileError) as info:
+        await make_transport().resolve_profile()
+
+    assert str(info.value) == REASON_PROFILE_INVALID.format(
+        name="slurm", host="cluster"
+    )
 
 
 async def test_soft_terminate_stays_within_the_cancel_budget(

@@ -98,7 +98,8 @@ async def create_run(
             "backend": backend.name,
         },
     )
-    return run_response(db, run, access)
+    # Deriving the run folder reads the project's config files.
+    return await run_in_threadpool(run_response, db, run, access)
 
 
 @router.get("/")

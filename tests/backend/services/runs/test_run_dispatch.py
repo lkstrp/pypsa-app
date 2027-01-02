@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
 import subprocess
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
 import yaml
+from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from pypsa_app.backend.api.routes.runs import router as runs_router
 from pypsa_app.backend.errors import (
     ConflictError,
     DeliveryPendingError,
@@ -32,6 +36,7 @@ from pypsa_app.backend.services.assistant.turn_sink import TurnSink
 from pypsa_app.backend.services.projects import fork
 from pypsa_app.backend.services.projects.history import commit_pending
 from pypsa_app.backend.services.projects.workdir import write_workdir_file
+from pypsa_app.backend.services.runs import queries
 from pypsa_app.backend.services.runs.config_deviations import run_config_deviations
 from pypsa_app.backend.services.runs.dispatch import (
     RunCreateParams,
@@ -66,11 +71,13 @@ from tests.support.settings import EXEC_HOST_SETTINGS, settings_override
 from tests.support.study import add_backend, local_git_repo, registered_project
 from tests.support.template import downloads_fail
 from tests.support.turns import add_prompt, add_reply, own_paths
-from tests.support.users import add_user, editor_access
+from tests.support.users import add_user, admin_user, editor_access
+from tests.support.yaml_bombs import YAML_BOMBS
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from fastapi import APIRouter, FastAPI
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import Project, User
@@ -311,6 +318,83 @@ async def test_a_missing_config_file_refuses_and_leaves_nothing(
     assert db.query(Run).count() == 0
     assert not (repo / "runs").exists()
     assert history.tip(project) == git("rev-parse", "HEAD", cwd=repo)
+
+
+@pytest.fixture
+def routers() -> tuple[tuple[APIRouter, str], ...]:
+    return ((runs_router, "/runs"),)
+
+
+def _post_run(app: FastAPI, db: Session, project: Project, configfile: str):
+    add_backend(db)
+    body = {"project_id": str(project.id), "configfile": configfile}
+    return TestClient(app).post(
+        "/runs/", headers={"Accept": "application/json"}, json=body
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [*YAML_BOMBS.values(), "a: 1\n" + "#" * 1024 * 1024],
+    ids=[*YAML_BOMBS, "over-1-mib"],
+)
+def test_a_config_over_budget_refuses_the_run(
+    app: FastAPI, db: Session, tmp_path: Path, text: str
+) -> None:
+    repo = local_git_repo(tmp_path)
+    project = registered_project(db, admin_user(db), repo)
+    (repo / "config" / "bomb.yaml").write_text(text)
+
+    res = _post_run(app, db, project, "config/bomb.yaml")
+
+    assert res.status_code == 422, res.text
+    detail = res.json()["detail"]
+    assert detail.startswith("The config file config/bomb.yaml is too large to load")
+    assert db.query(Run).count() == 0
+
+
+def test_a_config_with_a_syntax_error_is_still_accepted(
+    app: FastAPI, db: Session, tmp_path: Path
+) -> None:
+    repo = local_git_repo(tmp_path)
+    project = registered_project(db, admin_user(db), repo)
+    (repo / "config" / "broken.yaml").write_text("a: [1, 2\n")
+
+    res = _post_run(app, db, project, "config/broken.yaml")
+
+    assert res.status_code == 201, res.text
+
+
+def test_a_created_run_derives_its_folder_off_the_event_loop(
+    app: FastAPI, db: Session, tmp_path: Path
+) -> None:
+    repo = local_git_repo(tmp_path)
+    project = registered_project(db, admin_user(db), repo)
+    on_loop: list[bool] = []
+
+    def record(*_: object) -> None:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            on_loop.append(False)
+        else:
+            on_loop.append(True)
+
+    # Watches every thread's calls without replacing the function.
+    monitoring = sys.monitoring
+    tool, event = monitoring.PROFILER_ID, monitoring.events.PY_START
+    monitoring.use_tool_id(tool, "on-loop")
+    try:
+        monitoring.register_callback(tool, event, record)
+        monitoring.set_local_events(tool, queries.run_folder_of.__code__, event)
+        res = _post_run(app, db, project, "config/config.default.yaml")
+    finally:
+        monitoring.set_local_events(tool, queries.run_folder_of.__code__, 0)
+        monitoring.register_callback(tool, event, None)
+        monitoring.free_tool_id(tool)
+
+    assert res.status_code == 201, res.text
+    assert on_loop == [False]
 
 
 async def test_a_linked_runs_folder_is_refused_and_nothing_is_written_through_it(

@@ -29,6 +29,7 @@ flags:
     - src/knowledge
     - src/runner
     - src/recordstats
+    - src/boundedyaml
     carryforward: true
   frontend:
     # Matches the repo-root paths the frontend job rebases its lcov onto before

@@ -1,5 +1,6 @@
 """The pure bundle checks: cross-field, config-static and citations."""
 
+import json
 import uuid
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,7 @@ from pypsa_app.backend.services.study.checks.citations import (
 )
 from pypsa_app.backend.services.study.checks.config_static import (
     check_config_static,
+    has_bounded_alternatives,
     schema_nodes,
     type_compatible,
 )
@@ -35,6 +37,10 @@ from pypsa_app.backend.services.study.checks.workflow_code import (
 from tests.support.knowledge import fixture_knowledge
 from tests.support.study import fail_codes, make_bundle, make_change
 
+STOCK_SCHEMA = (
+    Path(__file__).resolve().parents[4]
+    / "workflows/pypsa-eur/config/schema.default.json"
+)
 KEY = "renewable.onwind.capacity_per_sqkm"
 DEFAULT_CFG: dict[str, Any] = {"renewable": {"onwind": {"capacity_per_sqkm": 3.0}}}
 SCHEMA: dict[str, Any] = {
@@ -293,6 +299,167 @@ def test_a_schema_anyof_branch_admits_a_string_over_a_false_default() -> None:
     )
 
     assert verdict.failed is False
+
+
+def _alternatives(count: int) -> dict[str, Any]:
+    return {"properties": {"k": {"anyOf": [{"type": "string"}] * count}}}
+
+
+def _chain(levels: int) -> dict[str, Any]:
+    node: dict[str, Any] = {"type": "string"}
+    for _ in range(levels):
+        node = {"oneOf": [node]}
+    return {"properties": {"k": node}}
+
+
+@pytest.mark.parametrize(
+    ("schema", "bounded"),
+    [
+        (_alternatives(100), True),
+        (_alternatives(101), False),
+        (_chain(50), True),
+        (_chain(51), False),
+        # Each walk splits a ref again at every alternative that holds it.
+        ({"properties": {"k": {"$ref": "#" + "/a" * 101}}}, False),
+        # Each ref is short enough, all of them together are not.
+        (
+            {str(i): {"anyOf": [{"$ref": "#" + "/a" * 99}] * 90} for i in range(100)},
+            False,
+        ),
+        # Unresolved refs are still iterated by every walk.
+        (
+            {
+                "anyOf": [{"$ref": "#/$defs/wide"}] * 2,
+                "$defs": {"wide": {"anyOf": [{"$ref": "#/no"}] * 60}},
+            },
+            False,
+        ),
+        # Recursion through properties ends with the key, so it stays allowed.
+        (
+            {"$defs": {"n": {"anyOf": [{"properties": {"a": {"$ref": "#/$defs/n"}}}]}}},
+            True,
+        ),
+    ],
+    ids=[
+        "100",
+        "101",
+        "chain-50",
+        "chain-51",
+        "long-ref",
+        "many-refs",
+        "unresolved",
+        "recursive-properties",
+    ],
+)
+def test_the_schema_alternatives_bound(
+    schema: dict[str, Any], *, bounded: bool
+) -> None:
+    assert has_bounded_alternatives(schema) is bounded
+
+
+def test_a_key_that_walks_too_much_of_the_schema_is_refused() -> None:
+    # Every segment lands on each of the 100 nodes, with 99 alternatives each.
+    nodes = {str(i): {"properties": {"a": {"$ref": f"#/wide/{i}"}}} for i in range(100)}
+    wide = {
+        str(i): {"anyOf": [{"$ref": f"#/nodes/{j}"} for j in range(99)]}
+        for i in range(100)
+    }
+    schema = {**nodes["0"], "nodes": nodes, "wide": wide}
+    assert has_bounded_alternatives(schema)
+
+    verdict = check_config_static(
+        [make_change(".".join("a" * 100), 1)],
+        schema=schema,
+        default_cfg=None,
+        consumers=None,
+    )
+
+    assert fail_codes(verdict) == ["schema-too-complex"]
+
+
+@pytest.mark.parametrize(
+    ("key", "wide"),
+    [
+        ("a.zz", {"properties": {f"k{i}": {} for i in range(1000)}}),
+        ("a", {"enum": list(range(1000))}),
+        ("a", {"type": ["null"] * 1000}),
+    ],
+    ids=["properties", "enum", "type"],
+)
+def test_the_names_a_check_reads_at_many_nodes_are_bounded(
+    key: str, wide: dict[str, Any]
+) -> None:
+    # 1,000 distinct branches, each reading the same 1,000 entries.
+    nodes = [
+        {"properties": {"a": {"anyOf": [dict(wide) for _ in range(20)]}}}
+        for _ in range(50)
+    ]
+    schema = {"anyOf": nodes}
+    assert has_bounded_alternatives(schema)
+
+    verdict = check_config_static(
+        [make_change(key, "x")],
+        schema=schema,
+        default_cfg={"a": 1},
+        consumers=None,
+    )
+
+    assert "schema-too-complex" in fail_codes(verdict)
+
+
+@pytest.mark.parametrize(
+    "branch",
+    [{"enum": [["x"] * 1000 + [i] for i in range(20)]}, {"const": ["x"] * 1001}],
+    ids=["enum", "const"],
+)
+def test_comparing_a_large_value_with_the_schema_is_bounded(
+    branch: dict[str, Any],
+) -> None:
+    # Each listed entry differs from the value only in its last element.
+    keys = [f"k{i}" for i in range(30)]
+    wide = {"anyOf": [dict(branch) for _ in range(20)]}
+
+    verdict = check_config_static(
+        [make_change(key, ["x"] * 1000 + ["y"]) for key in keys],
+        schema={"properties": dict.fromkeys(keys, wide)},
+        default_cfg=dict.fromkeys(keys, 1),
+        consumers=None,
+    )
+
+    assert "schema-too-complex" in fail_codes(verdict)
+
+
+@pytest.mark.parametrize(("refs", "admitted"), [(8, True), (9, False)])
+def test_a_ref_chain_is_followed_only_so_far(refs: int, *, admitted: bool) -> None:
+    defs: dict[str, Any] = {
+        str(i): {"$ref": f"#/$defs/{i + 1}"} for i in range(1, refs)
+    }
+    defs[str(refs)] = {"type": "string"}
+    schema = {"properties": {"k": {"$ref": "#/$defs/1"}}, "$defs": defs}
+
+    assert bool(schema_nodes(schema, "k")) is admitted
+
+
+@pytest.mark.fork
+def test_the_stock_schema_is_within_the_bound() -> None:
+    if not STOCK_SCHEMA.exists():
+        pytest.skip("no fork checkout; run make deps")
+
+    assert has_bounded_alternatives(json.loads(STOCK_SCHEMA.read_text()))
+
+
+def test_a_type_mismatch_shortens_large_values() -> None:
+    default = {"renewable": {"onwind": {"capacity_per_sqkm": list(range(10_000))}}}
+
+    verdict = check_config_static(
+        [make_change(KEY, "x" * 10_000)],
+        schema=None,
+        default_cfg=default,
+        consumers=LIVE,
+    )
+
+    assert "type-mismatch" in fail_codes(verdict)
+    assert all(len(f.msg) < 300 for f in verdict.findings)
 
 
 def test_no_schema_and_no_default_checks_only_the_consumer() -> None:

@@ -19,6 +19,7 @@ from pypsa_app.backend.services.study.checks.workflow_code import MAX_CODE_SIZE
 from pypsa_app.backend.workflows.profile import WorkflowProfile
 from tests.support.git import git
 from tests.support.study import fail_codes, nested_aliases, registered_project
+from tests.support.yaml_bombs import YAML_BOMBS, schema_bomb
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -235,6 +236,23 @@ def _commit_schema(project: Project, **properties: Any) -> None:
     schema = {**SCHEMA, "properties": {**SCHEMA["properties"], **properties}}
     (checkout / "config" / "schema.json").write_text(json.dumps(schema))
     git("commit", "-qam", "schema", cwd=checkout)
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        schema_bomb(),
+        {"properties": {"key": {"anyOf": [{"$ref": "#/properties/key"}]}}},
+    ],
+    ids=["fan-out", "self-reference"],
+)
+def test_a_schema_with_unbounded_alternatives_is_refused(
+    project: Project, schema: dict[str, Any]
+) -> None:
+    assert project.path is not None
+    (Path(project.path) / "config" / "schema.json").write_text(json.dumps(schema))
+
+    assert "schema-too-complex" in fail_codes(_check(project, {"key": "x"}))
 
 
 def test_a_dotted_entry_of_a_fixed_map_read_as_a_literal_passes(
@@ -750,6 +768,36 @@ def test_nested_aliases_in_the_checkout_config_are_refused(project: Project) -> 
     verdict = _check(project, {"solar": {"cap": 2}})
 
     assert fail_codes(verdict) == ["config-too-large"]
+
+
+def test_a_too_large_checkout_config_names_the_limit_it_broke(
+    project: Project,
+) -> None:
+    _edit(project, "config/config.yaml", YAML_BOMBS["depth"])
+
+    verdict = _check(project, {"solar": {"cap": 2}})
+
+    assert "nest" in verdict.fail_lines()
+    assert "alias" not in verdict.fail_lines()
+
+
+@pytest.mark.parametrize("bomb", YAML_BOMBS.values(), ids=YAML_BOMBS.keys())
+@pytest.mark.parametrize(
+    ("name", "codes"),
+    [
+        ("config.default.yaml", ["config-default-unparseable", "config-too-large"]),
+        ("config.yaml", ["config-too-large"]),
+    ],
+    ids=["default", "installed"],
+)
+def test_a_bomb_in_a_checkout_config_is_refused(
+    project: Project, name: str, codes: list[str], bomb: str
+) -> None:
+    _edit(project, f"config/{name}", bomb)
+
+    verdict = _check(project, {"solar": {"cap": 2}})
+
+    assert fail_codes(verdict) == codes
 
 
 def test_changed_keys_descends_into_new_blocks_and_keeps_year_keys() -> None:

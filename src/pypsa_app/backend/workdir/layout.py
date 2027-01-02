@@ -8,9 +8,11 @@ from __future__ import annotations
 import yaml
 from pydantic import BaseModel, ConfigDict
 
+from boundedyaml import YamlBudgetError, load_yaml
 from pypsa_app.backend.errors import UnprocessableError
 
 LAYOUT_FILE = "workdir-layout.yaml"
+LAYOUT_MAX_BYTES = 64 * 1024
 _LIST_KEYS = ("keep",)
 
 
@@ -25,7 +27,10 @@ class WorkflowLayout(BaseModel):
 def parse_layout(text: str) -> WorkflowLayout:
     """Parse the file's text. An empty file is a declared, empty layout."""
     try:
-        data = yaml.safe_load(text)
+        data = load_yaml(text, max_bytes=LAYOUT_MAX_BYTES)
+    except YamlBudgetError as e:
+        msg = f"{LAYOUT_FILE}: {e}"
+        raise UnprocessableError(msg) from e
     except yaml.YAMLError as e:
         msg = f"{LAYOUT_FILE} is not valid YAML"
         raise UnprocessableError(msg) from e

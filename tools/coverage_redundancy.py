@@ -31,6 +31,7 @@ AREAS = {
     "tests/backend/api": "api",
     "tests/backend/services": "services",
     "tests/backend": "backend-rest",
+    "tests/boundedyaml": "leaf",
     "tests/runner": "runner",
     "tests/worker": "worker",
     "tests/recordstats": "leaf",

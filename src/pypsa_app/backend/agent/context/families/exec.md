@@ -16,7 +16,9 @@ series = {
 }
 keep = [
     key in series
-    for key in zip(c.index.get_level_values("component"), c.index.get_level_values("name"))
+    for key in zip(
+        c.index.get_level_values("component"), c.index.get_level_values("name")
+    )
 ]
 c = c[keep].groupby([level for level in c.index.names if level != "name"]).sum()
 ```

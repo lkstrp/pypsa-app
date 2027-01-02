@@ -11,6 +11,7 @@ from datetime import UTC
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal, NamedTuple
 
+from boundedyaml import YamlBudgetError, read_bounded
 from pypsa_app.backend.errors import (
     BlobGoneError,
     ConflictError,
@@ -23,6 +24,7 @@ from pypsa_app.backend.utils.uploads import stream_to_file_with_limit
 from pypsa_app.backend.utils.validation import validate_path
 from pypsa_app.backend.workdir.layout import (
     LAYOUT_FILE,
+    LAYOUT_MAX_BYTES,
     WorkflowLayout,
     parse_layout,
 )
@@ -73,7 +75,11 @@ def read_workflow_layout(project: Project) -> WorkflowLayout | None:
         msg = f"{LAYOUT_FILE} must be a regular file inside the workflow"
         raise UnprocessableError(msg) from e
     try:
-        text = path.read_text(encoding="utf-8")
+        with open_verified(path) as handle:
+            text = read_bounded(handle, LAYOUT_MAX_BYTES).decode()
+    except YamlBudgetError as e:
+        msg = f"{LAYOUT_FILE}: {e}"
+        raise UnprocessableError(msg) from e
     except FileNotFoundError:
         return None
     except UnicodeDecodeError as e:

@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 import yaml
 
+from boundedyaml import load_yaml
 from runner import _control as control
 from runner._errors import TransportError
 from runner._transfer import Site
@@ -72,8 +73,8 @@ REASON_PROFILE_MISSING = (
     "  - slurm_account=<account>"
 )
 REASON_PROFILE_INVALID = (
-    "Snakemake profile {name!r} on {host} is not a valid YAML mapping: fix its"
-    " config.v8+.yaml or config.yaml"
+    "Snakemake profile {name!r} on {host} is not a valid YAML mapping or is too"
+    " large: fix its config.v8+.yaml or config.yaml, and keep it under 64 KiB"
 )
 
 # Where Snakemake looks after the user's config dir; tests point it elsewhere.
@@ -81,6 +82,7 @@ SYSTEM_PROFILE_ROOT = "/etc/xdg/snakemake"
 # Snakemake >= 8 reads the v8+ file in preference to `config.yaml`.
 _PROFILE_FILES = ("config.v8+.yaml", "config.yaml")
 _PROFILE_MISSING_EXIT = 3
+_MAX_PROFILE_BYTES = 64 * 1024
 
 # `timeout` exits 124 on expiry. 137 is any SIGKILL, an OOM kill included.
 _TIMEOUT_EXIT = 124
@@ -123,7 +125,7 @@ def _literal(value: object) -> str | None:
 def parse_profile_resources(text: str) -> ProfileResources:
     """Partition and account from a profile's YAML, `ProfileError` if not a mapping."""
     try:
-        doc = yaml.safe_load(text)
+        doc = load_yaml(text, max_bytes=_MAX_PROFILE_BYTES)
     except yaml.YAMLError as exc:
         msg = "not valid YAML"
         raise ProfileError(msg) from exc
@@ -626,7 +628,8 @@ class SlurmSshTransport(Transport):
             'for d in "${XDG_CONFIG_HOME:-$HOME/.config}"/snakemake/'
             f"{name} {shlex.quote(SYSTEM_PROFILE_ROOT)}/{name}; do "
             f'for f in {files}; do if [ -f "$d/$f" ]; then '
-            'cat "$d/$f"; exit 0; fi; done; '
+            # One byte past the limit, so an oversized file is still refused.
+            f'head -c {_MAX_PROFILE_BYTES + 1} "$d/$f"; exit 0; fi; done; '
             "done; exit 3",
             check=False,
         )

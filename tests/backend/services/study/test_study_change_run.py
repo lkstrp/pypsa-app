@@ -23,6 +23,7 @@ from tests.support.study import (
     nested_aliases,
 )
 from tests.support.workdir import put_file
+from tests.support.yaml_bombs import YAML_BOMBS
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -248,6 +249,37 @@ async def test_a_config_that_aliases_blow_up_is_refused(
     with pytest.raises(UnprocessableError, match="too large"):
         await setup.start()
 
+    assert setup.rows() == ([], [])
+
+
+@pytest.mark.parametrize("bomb", YAML_BOMBS.values(), ids=YAML_BOMBS.keys())
+@pytest.mark.parametrize(
+    "name",
+    [STUDY_CONFIG_FILE, "config/config.default.yaml", "config/config.yaml"],
+    ids=["study", "default", "installed"],
+)
+async def test_a_bomb_refuses_the_change_run(
+    db: Session, tmp_path: Path, name: str, bomb: str
+) -> None:
+    setup = _Setup(db, tmp_path, STUDY_CONFIG)
+    put_file(setup.project, name, bomb.encode())
+
+    with pytest.raises(UnprocessableError, match="too large"):
+        await setup.start()
+
+    assert setup.rows() == ([], [])
+
+
+async def test_an_unparseable_study_config_is_refused_without_its_text(
+    db: Session, tmp_path: Path
+) -> None:
+    setup = _Setup(db, tmp_path, STUDY_CONFIG)
+    put_file(setup.project, STUDY_CONFIG_FILE, b"secret: hunter2: x\n")
+
+    with pytest.raises(UnprocessableError, match="ScannerError") as refusal:
+        await setup.start()
+
+    assert "hunter2" not in str(refusal.value)
     assert setup.rows() == ([], [])
 
 

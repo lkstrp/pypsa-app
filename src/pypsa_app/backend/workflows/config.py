@@ -10,7 +10,7 @@ import functools
 import posixpath
 from typing import TYPE_CHECKING, Any
 
-import yaml
+from boundedyaml import load_yaml, read_bounded
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping, Sequence
@@ -22,69 +22,22 @@ if TYPE_CHECKING:
 MISSING: object = object()
 
 
-class _ConfigLoader(yaml.SafeLoader):
-    """`SafeLoader` that stays fast on nested merge keys."""
-
-    def flatten_mapping(self, node: yaml.MappingNode) -> None:
-        """Inline the merge keys, keeping the last pair of each key as the parsed dict does.
-
-        PyYAML keeps every duplicate, so its list doubles at each nested merge.
-        """
-        super().flatten_mapping(node)
-        pairs: dict[Any, tuple[yaml.Node, yaml.Node]] = {}
-        for key, value in node.value:
-            scalar = isinstance(key, yaml.ScalarNode)
-            pairs[(key.tag, key.value) if scalar else id(key)] = (key, value)
-        node.value = list(pairs.values())
-
-
-def load_yaml(text: str) -> Any:
-    """Parse YAML text as `yaml.safe_load` does, also when its merge keys nest."""
-    return yaml.load(text, Loader=_ConfigLoader)  # noqa: S506 - a SafeLoader subclass
-
-
-# Far above a real workflow config, low enough to merge and compare at once.
-MAX_CONFIG_NODES = 100_000
-
-
-def is_oversized(config: Any, limit: int = MAX_CONFIG_NODES) -> bool:
-    """Whether a config with every YAML alias written out holds `limit` nodes or more.
-
-    Nested aliases double it at each level, which `deep_merge` and
-    `changed_leaves` would walk. Each shared node is counted once here. Every ten
-    characters or digits of a scalar count as a node more, as a dump repeats them.
-    """
-    sizes: dict[int, int] = {}
-
-    def size(node: Any) -> int:
-        if isinstance(node, str | bytes):
-            return 1 + len(node) // 10
-        if isinstance(node, int):
-            return 1 + node.bit_length() // 33
-        if not isinstance(node, dict | list | tuple):
-            return 1
-        if id(node) not in sizes:
-            # Until it is counted, so that a node holding itself ends at the limit.
-            sizes[id(node)] = limit
-            children = (*node, *node.values()) if isinstance(node, dict) else node
-            sizes[id(node)] = min(limit, 1 + sum(map(size, children)))
-        return sizes[id(node)]
-
-    return size(config) >= limit
-
-
 def deep_merge(base: Mapping[str, Any], overlay: Mapping[str, Any]) -> dict[str, Any]:
     """Merge `overlay` over `base` the way snakemake's `update_config` does.
 
-    Dicts merge recursively, anything else is replaced by a deep copy of the
-    overlay value.
+    Dicts merge recursively, anything else is replaced by the overlay value. The
+    result shares nothing with either input.
     """
-    out = copy.deepcopy(dict(base))
+    return copy.deepcopy(_merged(base, overlay))
+
+
+def _merged(base: Mapping[str, Any], overlay: Mapping[str, Any]) -> dict[str, Any]:
+    out = dict(base)
     for key, value in overlay.items():
         if isinstance(value, dict) and isinstance(out.get(key), dict):
-            out[key] = deep_merge(out[key], value)
+            out[key] = _merged(out[key], value)
         else:
-            out[key] = copy.deepcopy(value)
+            out[key] = value
     return out
 
 
@@ -137,8 +90,7 @@ def deep_get(cfg: Any, dotted: str) -> Any:
 def layered_get(layers: Sequence[Mapping[str, Any]], dotted: str) -> Any:
     """Return `deep_get` of the merged `layers`, lowest first, without merging them.
 
-    `deep_merge` takes exponential time on nested YAML aliases. A mapping at the
-    path is the top layer's own, not merged with those below it.
+    A mapping at the path is the top layer's own, not merged with those below it.
     """
     nodes: list[Any] = list(layers)
     for part in dotted.split("."):
@@ -251,9 +203,13 @@ def _stamps(workdir: Path, layout: ConfigLayout) -> tuple[tuple[str, int, int], 
 def _loaded(
     workdir: Path, stamps: tuple[tuple[str, int, int], ...]
 ) -> tuple[dict[str, Any], ...]:
-    return tuple(
-        _mapping(load_yaml((workdir / rel).read_text())) for rel, _, _ in stamps
-    )
+    return tuple(_mapping(load_config_file(workdir / rel)) for rel, _, _ in stamps)
+
+
+def load_config_file(path: Path) -> Any:
+    """Parse the YAML file at `path`, within the limits of `boundedyaml`."""
+    with path.open("rb") as handle:
+        return load_yaml(read_bounded(handle))
 
 
 @functools.lru_cache(maxsize=64)

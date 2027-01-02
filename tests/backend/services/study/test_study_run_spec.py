@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from yaml.constructor import BaseConstructor
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.study import (
@@ -13,6 +14,7 @@ from pypsa_app.backend.schemas.study import (
 )
 from pypsa_app.backend.services.study.run_spec import (
     build_run_spec,
+    checked_config,
     effective_config,
     refuse_oversized_paths,
     render_templates,
@@ -27,6 +29,7 @@ from pypsa_app.backend.workflows.profile import (
     get_profile,
 )
 from tests.support.study import make_bundle, make_change
+from tests.support.yaml_bombs import YAML_BOMBS
 
 MODEL = "pypsa-eur"
 
@@ -83,9 +86,11 @@ def test_effective_config_reads_the_config_files_again_only_when_they_change(
     default.parent.mkdir()
     default.write_text(yaml.safe_dump({"run": {"name": "first"}}))
     loads = []
-    real_load = yaml.load
+    real_load = BaseConstructor.get_single_data
     monkeypatch.setattr(
-        yaml, "load", lambda text, **kw: loads.append(text) or real_load(text, **kw)
+        BaseConstructor,
+        "get_single_data",
+        lambda loader: loads.append(loader) or real_load(loader),
     )
 
     first = effective_config(tmp_path, "", GENERIC_CONFIG)
@@ -356,6 +361,15 @@ def test_the_run_folder_is_canonical(tmp_path: Path, name: str) -> None:
     assert run_folder(tmp_path, _eur(), {"run": {"name": name}}) == "alpha/"
 
 
+def test_an_unprofiled_overlay_has_no_run_folder_however_large_its_dump(
+    tmp_path: Path,
+) -> None:
+    # Under 1 MiB as written, over it once a dump escapes each letter.
+    overlay = {"name": "\u00e9" * 300_000}
+
+    assert run_folder(tmp_path, None, overlay) == ""
+
+
 def test_a_non_mapping_default_config_is_skipped(tmp_path: Path) -> None:
     (tmp_path / "config").mkdir()
     (tmp_path / "config" / "config.default.yaml").write_text("[one, two]\n")
@@ -425,3 +439,28 @@ def test_a_config_value_with_braces_is_literal_text() -> None:
     cfg = {"run": {"name": "{other.key}"}, "other": {"key": "expanded"}}
 
     assert render_templates(["out/{run.name}.nc"], cfg) == ["out/{other.key}.nc"]
+
+
+@pytest.mark.parametrize("bomb", YAML_BOMBS.values(), ids=YAML_BOMBS.keys())
+@pytest.mark.parametrize("name", ["config.default.yaml", "config.yaml"])
+def test_a_bomb_in_a_project_config_gives_no_run_spec(
+    tmp_path: Path, name: str, bomb: str
+) -> None:
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / name).write_text(bomb)
+
+    with pytest.raises(UnprocessableError, match="project's config is too large"):
+        build_run_spec(tmp_path, _eur(), make_bundle(make_change()))
+
+
+@pytest.mark.parametrize("bomb", YAML_BOMBS.values(), ids=YAML_BOMBS.keys())
+def test_a_bomb_as_overlay_is_refused(tmp_path: Path, bomb: str) -> None:
+    with pytest.raises(UnprocessableError, match="run's config is too large"):
+        checked_config(tmp_path, bomb, GENERIC_CONFIG)
+
+
+def test_an_unreadable_overlay_is_refused_without_its_text(tmp_path: Path) -> None:
+    with pytest.raises(UnprocessableError) as refusal:
+        checked_config(tmp_path, "secret: hunter2: x\n", GENERIC_CONFIG)
+
+    assert "hunter2" not in str(refusal.value)

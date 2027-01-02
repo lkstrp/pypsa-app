@@ -6,10 +6,12 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from boundedyaml import YamlBudgetError
 from knowledge import GENERIC_CONFIG
 from pypsa_app.backend.schemas.study import Verdict
 from pypsa_app.backend.services.study.checks.config_static import (
     ConfigMaps,
+    bounded_walks,
     check_leaves,
     refuse_unbounded,
 )
@@ -25,10 +27,8 @@ from pypsa_app.backend.services.study.gate import (
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.backend.workflows.config import (
     base_config,
-    base_layers,
     changed_leaves,
     deep_merge,
-    is_oversized,
 )
 
 if TYPE_CHECKING:
@@ -60,15 +60,14 @@ def check_changed_keys(
     )
     schema = load_default_schema(model_root, layout, verdict)
     try:
-        # Ahead of `base_config`, which merges them.
-        if any(map(is_oversized, base_layers(model_root, layout))):
-            verdict.fail(
-                "config-too-large",
-                "the checkout's config is too large with its aliases written out",
-            )
-            return verdict
         base = base_config(model_root, layout)
-    except (OSError, ValueError, yaml.YAMLError) as e:
+    except YamlBudgetError as e:
+        verdict.fail(
+            "config-too-large",
+            f"the checkout's config is too large to load: {e}",
+        )
+        return verdict
+    except (OSError, yaml.YAMLError) as e:
         # The text of `e` can hold a host path or a line of a linked file.
         verdict.fail(
             "config-unparseable",
@@ -92,5 +91,6 @@ def check_changed_keys(
         edits.newly_reading,
         edits.newly_quoting,
     )
-    check_leaves("config", compared, merged, leaves, maps, verdict)
+    with bounded_walks(verdict):
+        check_leaves("config", compared, merged, leaves, maps, verdict)
     return verdict

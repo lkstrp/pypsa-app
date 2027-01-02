@@ -15,13 +15,17 @@ from typing import TYPE_CHECKING, Any
 import yaml
 from pydantic import ValidationError
 
+from boundedyaml import YamlBudgetError, read_bounded
 from knowledge import GENERIC_CONFIG
-from pypsa_app.backend.errors import UnavailableError
+from pypsa_app.backend.errors import UnavailableError, UnprocessableError
 from pypsa_app.backend.schemas.study import Bundle, Verdict
 from pypsa_app.backend.services.projects.project import current_workflow
 from pypsa_app.backend.services.projects.source import fill_project
 from pypsa_app.backend.services.projects.template import is_unfilled
 from pypsa_app.backend.services.study.bundle import check_bundle
+from pypsa_app.backend.services.study.checks.config_static import (
+    has_bounded_alternatives,
+)
 from pypsa_app.backend.services.study.checks.reference import (
     Reference,
     resolve_reference,
@@ -32,10 +36,15 @@ from pypsa_app.backend.services.study.checks.workflow_code import (
 )
 from pypsa_app.backend.services.study.checks.workflow_edits import WorkflowEdits
 from pypsa_app.backend.services.study.lifecycle import prior_run_ids
-from pypsa_app.backend.services.study.run_spec import fold_config, run_folder
+from pypsa_app.backend.services.study.run_spec import (
+    checked_config,
+    dump_config,
+    fold_config,
+    run_folder,
+)
 from pypsa_app.backend.services.study.specs import check_specs
 from pypsa_app.backend.workdir.paths import has_source, no_source_detail, project_dir
-from pypsa_app.backend.workflows.config import first_present, load_yaml
+from pypsa_app.backend.workflows.config import first_present, load_config_file
 from pypsa_app.backend.workflows.profile import knowledge_for, profile_for_project
 
 if TYPE_CHECKING:
@@ -46,6 +55,8 @@ if TYPE_CHECKING:
     from knowledge import ConfigLayout
     from pypsa_app.backend.models import Project, Study
     from pypsa_app.backend.workflows.profile import WorkflowProfile
+
+_MAX_SCHEMA_BYTES = 4 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -87,8 +98,13 @@ def load_default_config(
     rel = first_present(model_root, candidates)
     if rel is not None:
         try:
-            doc = load_yaml((model_root / rel).read_text())
-        except (ValueError, yaml.YAMLError) as e:
+            doc = load_config_file(model_root / rel)
+        except YamlBudgetError as e:
+            verdict.fail(
+                "config-default-unparseable", f"{rel} is too large to load: {e}"
+            )
+            return None
+        except (OSError, yaml.YAMLError) as e:
             # The text of `e` can hold a line of a linked file.
             verdict.fail(
                 "config-default-unparseable",
@@ -115,15 +131,36 @@ def load_default_config(
     return None
 
 
+def _read_schema(path: Path, rel: str, verdict: Verdict) -> dict[str, Any] | None:
+    """Return the schema file's JSON object, else fail `schema-unparseable`."""
+    try:
+        with path.open("rb") as handle:
+            doc = json.loads(read_bounded(handle, _MAX_SCHEMA_BYTES))
+    except YamlBudgetError:
+        verdict.fail("schema-unparseable", f"{rel} is too large to load")
+        return None
+    except (OSError, ValueError, RecursionError) as e:
+        # The text of `e` can hold a host path.
+        verdict.fail(
+            "schema-unparseable",
+            f"{rel} could not be read as JSON ({type(e).__name__})",
+        )
+        return None
+    if not isinstance(doc, dict):
+        verdict.fail("schema-unparseable", f"{rel}: top level is not an object")
+        return None
+    return doc
+
+
 def load_default_schema(
     model_root: Path, layout: ConfigLayout, verdict: Verdict
 ) -> dict[str, Any] | None:
     """Return the workflow's config JSON schema, None when none is declared.
 
-    It is also None when absent or unreadable.
+    It is also None when absent, unreadable or too complex to walk.
 
     An absent declared one records `schema-skip`, an unreadable one fails
-    `schema-unparseable`.
+    `schema-unparseable` and one with unbounded alternatives `schema-too-complex`.
     """
     rel = layout.schema_file
     if rel is None:
@@ -136,13 +173,15 @@ def load_default_schema(
             "checked against the default config instead",
         )
         return None
-    try:
-        doc = json.loads(candidate.read_text())
-    except (OSError, ValueError) as e:
-        verdict.fail("schema-unparseable", f"{rel}: {e}")
+    doc = _read_schema(candidate, rel, verdict)
+    if doc is None:
         return None
-    if not isinstance(doc, dict):
-        verdict.fail("schema-unparseable", f"{rel}: top level is not an object")
+    if not has_bounded_alternatives(doc):
+        verdict.fail(
+            "schema-too-complex",
+            f"{rel}: its anyOf/oneOf alternatives expand too far or refer back "
+            "to themselves, or its $refs are too long or too many",
+        )
         return None
     return doc
 
@@ -204,11 +243,23 @@ def gate(db: Session, study: Study, project: Project) -> Gated:
     config = reference.run.config if reference and reference.run else None
     run_dir = None
     if model_root.is_dir():
-        # An unparseable config already failed above; the folder check then skips.
-        with contextlib.suppress(ValueError, yaml.YAMLError):
-            run_dir = run_folder(
-                model_root, profile, fold_config(profile, bundle, config)
-            )
+        # `check_bundle` judges the key that makes folding raise ValueError.
+        with contextlib.suppress(ValueError):
+            try:
+                if profile is None:
+                    # No folder to derive, but `build_run_spec` reads this config.
+                    defaults = checked_config(model_root, "", GENERIC_CONFIG)
+                    folded = fold_config(None, bundle, config, defaults)
+                    checked_config(model_root, dump_config(folded), GENERIC_CONFIG)
+                else:
+                    run_dir = run_folder(
+                        model_root, profile, fold_config(profile, bundle, config)
+                    )
+            except UnprocessableError as e:
+                if "config-default-unparseable" not in {
+                    finding.code for finding in verdict.findings
+                }:
+                    verdict.fail("config-unparseable", str(e))
 
     specs = study.specs or {}
     verdict.merge(

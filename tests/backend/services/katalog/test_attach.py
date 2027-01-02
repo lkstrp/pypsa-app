@@ -50,6 +50,7 @@ from tests.support.katalog import FakeKatalog, age_copy, write_run
 from tests.support.settings import settings_override
 from tests.support.users import add_project, editor_access
 from tests.support.workdir import add_live_run
+from tests.support.yaml_bombs import YAML_BOMBS
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -790,14 +791,13 @@ def test_a_replace_cut_short_leaves_nothing_behind(
     [
         "garbage",
         "outside",
-        "alias",
         "oversized",
         "bool",
         "timestamp",
         "int",
         "nul",
         "float",
-        "base-60",
+        *YAML_BOMBS,
     ],
 )
 def test_an_unreadable_entry_is_not_attached(
@@ -812,17 +812,15 @@ def test_an_unreadable_entry_is_not_attached(
     elif plant == "outside":
         (tmp_path / "elsewhere.yaml").write_text(text)
         entry.symlink_to(tmp_path / "elsewhere.yaml")
-    elif plant == "alias":
-        entry.write_text(text + "extra: &a [1]\nagain: *a\n")
+    elif plant in YAML_BOMBS:
+        # Readable otherwise, as an unknown key is ignored.
+        entry.write_text(text + YAML_BOMBS[plant])
     elif plant in ("bool", "timestamp"):
         entry.write_text(f"id: !!{plant} x\n")
     elif plant == "int":
         entry.write_text("id: !!int ''\n")
     elif plant == "float":
         entry.write_text(f"id: {'1:' * 200}1.0\n")
-    elif plant == "base-60":
-        # Readable otherwise, as an unknown key is ignored.
-        entry.write_text(text + "extra: 1:30\n")
     elif plant == "nul":
         entry.write_text(text.replace(f"path: {FIRST}", 'path: "a\\0/b.nc"'))
         assert "\\0" in entry.read_text()
@@ -831,6 +829,24 @@ def test_an_unreadable_entry_is_not_attached(
 
     assert attached.attached_run(project_dir(project), "alpha") is None
     assert attached.attached_runs(project_dir(project)) == []
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "extra: &a [1]\nagain: *a\n",
+        "extra: 1:30\n",
+        # More nodes than a config may have, as an entry lists many files.
+        f"extra: [{'x,' * 150_000}]\n",
+    ],
+    ids=["alias", "base-60", "many-nodes"],
+)
+def test_an_entry_within_the_limits_is_read(tmp_path: Path, extra: str) -> None:
+    entry = tmp_path / BASE / "entry.yaml"
+    entry.parent.mkdir(parents=True)
+    entry.write_text(write_run(tmp_path / "source", "alpha").read_text() + extra)
+
+    assert attached.attached_entry(tmp_path, "alpha") is not None
 
 
 def test_standing_without_an_index_is_unknown(

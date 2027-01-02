@@ -6,7 +6,6 @@ import functools
 from typing import TYPE_CHECKING, Any
 
 import pytest
-import yaml
 
 from pypsa_app.backend.workflows.config import (
     MISSING,
@@ -15,7 +14,6 @@ from pypsa_app.backend.workflows.config import (
     deep_set,
     first_present,
     layered_get,
-    load_yaml,
 )
 
 if TYPE_CHECKING:
@@ -164,15 +162,21 @@ def test_layered_get_reads_what_the_merge_holds(layers: tuple[dict, ...]) -> Non
         assert layered_get(layers, path) == deep_get(merged, path)
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "a: &a {x: 1, y: 2}\nb: {<<: *a, y: 3}\n",
-        "a: &a {x: 1}\nb: &b {x: 2, z: 3}\nc: {<<: [*a, *b], w: 4}\n",
-        "a: &a {1: x, '1': y}\nb: {<<: *a, 1: z}\n",
-        "a: 1\na: 2\n",
-    ],
-    ids=["override", "first-merge-wins", "int-and-string-keys", "duplicate-key"],
-)
-def test_load_yaml_reads_what_safe_load_reads(text: str) -> None:
-    assert load_yaml(text) == yaml.safe_load(text)
+def _nested(leaf: int, levels: int = 50) -> dict[str, Any]:
+    config: dict[str, Any] = {"leaf": [leaf]}
+    for _ in range(levels):
+        config = {"a": config, "kept": [leaf]}
+    return config
+
+
+def test_merge_of_two_deep_configs_mutates_neither() -> None:
+    base, overlay = _nested(1), _nested(2)
+
+    merged = deep_merge(base, overlay)
+    node = merged
+    while "a" in node:
+        node["kept"].append(0)
+        node = node["a"]
+    node["leaf"].append(0)
+
+    assert (base, overlay) == (_nested(1), _nested(2))

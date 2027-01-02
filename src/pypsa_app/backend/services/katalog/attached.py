@@ -1,7 +1,7 @@
 """The Katalog runs a project holds, read from its `katalog/` folder.
 
-A guest can write there, so an entry is read with a size cap, without aliases and
-through no link but one into the content store.
+A guest can write there, so an entry is read with a size cap, through the bounded
+YAML loader and through no link but one into the content store.
 """
 
 from __future__ import annotations
@@ -13,10 +13,11 @@ import stat
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import yaml
 
+from boundedyaml import load_yaml
 from pypsa_app.backend.errors import DomainError, UnavailableError
 from pypsa_app.backend.models import ProjectRole
 from pypsa_app.backend.schemas.katalog import KatalogRun
@@ -37,6 +38,8 @@ logger = logging.getLogger(__name__)
 
 ENTRY_FILE = "entry.yaml"
 _MAX_ENTRY_BYTES = 1024 * 1024
+# An entry lists every file of its run.
+_MAX_ENTRY_NODES = 300_000
 _RUN_ID = re.compile(r"[a-z0-9][a-z0-9-]*")
 
 
@@ -86,25 +89,6 @@ def holds(path: Path, obj: NamedObject) -> bool:
     return object_digest(path, (obj.size,)) == obj.sha256
 
 
-class _Loader(yaml.SafeLoader):
-    """Refuses what makes a small file expensive: aliases and base-60 integers."""
-
-    def compose_node(self, parent: Any, index: Any) -> Any:
-        if self.check_event(yaml.AliasEvent):
-            msg = "an alias"
-            raise yaml.YAMLError(msg)
-        node = super().compose_node(parent, index)
-        if (
-            isinstance(node, yaml.ScalarNode)
-            and node.tag == "tag:yaml.org,2002:int"
-            and ":" in node.value
-        ):
-            # Built in quadratic time, and never written by an attach.
-            msg = "a base-60 number"
-            raise yaml.YAMLError(msg)
-        return node
-
-
 def _read(workdir: Path, leaf: Path) -> bytes:
     path = leaf.parent.resolve() / leaf.name
     if not path.is_relative_to(workdir.resolve()):
@@ -140,7 +124,7 @@ def attached_entry(workdir: Path, run_id: str) -> KatalogRun | None:
     if not os.path.lexists(leaf):
         return None
     try:
-        data = yaml.load(_read(workdir, leaf), Loader=_Loader)  # noqa: S506
+        data = load_yaml(_read(workdir, leaf), max_nodes=_MAX_ENTRY_NODES)
         run = KatalogRun.model_validate(data)
         if run.id != run_id:
             msg = f"the entry names {run.id}"
@@ -151,11 +135,6 @@ def attached_entry(workdir: Path, run_id: str) -> KatalogRun | None:
     except (
         OSError,
         ValueError,
-        ArithmeticError,
-        TypeError,
-        LookupError,
-        AttributeError,
-        RecursionError,
         yaml.YAMLError,
         DomainError,
     ):

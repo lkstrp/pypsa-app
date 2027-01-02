@@ -17,11 +17,13 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from boundedyaml import YamlBudgetError
 from knowledge import GENERIC_CONFIG
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.study import VerifyNetwork
 from pypsa_app.backend.workflows.config import (
     MISSING,
+    base_config,
     deep_get,
     deep_merge,
     deep_set,
@@ -34,7 +36,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from pathlib import Path
 
-    from knowledge import VerifyStage
+    from knowledge import ConfigLayout, VerifyStage
     from pypsa_app.backend.schemas.study import Bundle, Invocation
     from pypsa_app.backend.workflows.profile import WorkflowProfile
 
@@ -215,6 +217,34 @@ def fold_config(
     return overlay
 
 
+def checked_config(
+    workdir: Path, overlay_text: str, layout: ConfigLayout
+) -> dict[str, Any]:
+    """Return `effective_config`, refusing a config that cannot be read."""
+    subject = "the project's config"
+    try:
+        # Loaded first, and cached, to tell which of the two is refused.
+        base_config(workdir, layout)
+        subject = "the run's config"
+        return effective_config(workdir, overlay_text, layout)
+    except YamlBudgetError as e:
+        msg = f"{subject} is too large to load: {e}"
+        raise UnprocessableError(msg) from e
+    except (yaml.YAMLError, ValueError, OSError) as e:
+        # The text of `e` can hold a host path or a line of a linked file.
+        msg = f"{subject} could not be read as YAML ({type(e).__name__})"
+        raise UnprocessableError(msg) from e
+
+
+def dump_config(overlay: Mapping[str, Any]) -> str:
+    """Return `overlay` as YAML, refusing one nested too deeply to write."""
+    try:
+        return yaml.safe_dump(dict(overlay))
+    except RecursionError as e:
+        msg = "the bundle's config is nested too deeply"
+        raise UnprocessableError(msg) from e
+
+
 def run_folder(
     workdir: Path, profile: WorkflowProfile | None, overlay: Mapping[str, Any]
 ) -> str:
@@ -224,7 +254,7 @@ def run_folder(
     """
     if profile is None:
         return ""
-    cfg = effective_config(workdir, yaml.safe_dump(dict(overlay)), profile.config)
+    cfg = checked_config(workdir, dump_config(overlay), profile.config)
     folder = run_folder_in(cfg, profile.run.run_dir)
     return f"{folder}/" if folder else ""
 
@@ -248,12 +278,12 @@ def build_run_spec(
     run_dir_keys = profile.run.run_dir if profile is not None else ()
     # The workflow's own config types the keys a change creates: a year becomes
     # the int key the defaults hold, not the string a JSON bundle carries.
-    defaults = effective_config(workdir, "", layout) if workdir.is_dir() else {}
+    defaults = checked_config(workdir, "", layout) if workdir.is_dir() else {}
     config_text = yaml.safe_dump(
         fold_config(profile, bundle, reference_config, defaults)
     )
 
-    cfg = effective_config(workdir, config_text, layout)
+    cfg = checked_config(workdir, config_text, layout)
     target_templates = run_targets(profile, bundle.invocation)
     pairs = verify_pairs(profile, bundle.invocation)
     refuse_oversized_paths(
@@ -271,6 +301,8 @@ def build_run_spec(
 __all__ = [
     "RunSpec",
     "build_run_spec",
+    "checked_config",
+    "dump_config",
     "effective_config",
     "fold_config",
     "refuse_oversized_paths",

@@ -6,10 +6,32 @@ the stock default, as dotted paths.
 
 from __future__ import annotations
 
-import pytest
+import uuid
+from pathlib import Path
+from typing import TYPE_CHECKING
 
+import pytest
+from fastapi.testclient import TestClient
+
+from boundedyaml import MAX_YAML_BYTES
+from pypsa_app.backend.api.routes.runs import router as runs_router
 from pypsa_app.backend.errors import UnprocessableError
+from pypsa_app.backend.models import Run, RunStatus
 from pypsa_app.backend.services.runs.config_deviations import compute_deviations
+from tests.support.git import git
+from tests.support.study import local_git_repo, registered_project
+from tests.support.users import admin_user
+from tests.support.yaml_bombs import YAML_BOMBS
+
+if TYPE_CHECKING:
+    from fastapi import APIRouter, FastAPI
+    from sqlalchemy.orm import Session
+
+DEFAULT_CONFIG = "config/config.default.yaml"
+STOCK_CONFIG = (
+    Path(__file__).resolve().parents[4]
+    / "workflows/pypsa-eur/config/config.default.yaml"
+)
 
 
 @pytest.mark.parametrize(
@@ -96,3 +118,96 @@ def test_unparseable_yaml_raises_config_parse_error() -> None:
 def test_non_mapping_top_level_raises_config_parse_error() -> None:
     with pytest.raises(UnprocessableError, match="config must be a YAML mapping"):
         compute_deviations("- just\n- a\n- list\n", "a: 1\n")
+
+
+@pytest.fixture
+def routers() -> tuple[tuple[APIRouter, str], ...]:
+    return ((runs_router, "/runs"),)
+
+
+@pytest.mark.parametrize("side", ["snapshot", "default"])
+@pytest.mark.parametrize("bomb", YAML_BOMBS)
+def test_the_deviations_route_refuses_a_bomb(
+    app: FastAPI, db: Session, tmp_path: Path, bomb: str, side: str
+) -> None:
+    repo = local_git_repo(tmp_path)
+    project = registered_project(db, admin_user(db), repo)
+    if side == "default":
+        (repo / DEFAULT_CONFIG).write_text(YAML_BOMBS[bomb])
+        git("commit", "-am", "bomb", cwd=repo)
+    run = Run(
+        id=uuid.uuid4(),
+        project_id=project.id,
+        workflow=project.path,
+        configfile=DEFAULT_CONFIG,
+        config_snapshot=YAML_BOMBS[bomb] if side == "snapshot" else "a: 1\n",
+        user_head_sha=git("rev-parse", "HEAD", cwd=repo),
+        status=RunStatus.COMPLETED,
+    )
+    db.add(run)
+    db.commit()
+
+    res = TestClient(app).get(f"/runs/{run.id}/config/deviations")
+
+    assert res.status_code == 422, res.text
+    detail = res.json()["detail"]
+    assert detail.startswith("invalid YAML: ")
+    # The rule, not the file's text or a bare error type.
+    assert " YAML " in detail.removeprefix("invalid YAML: ")
+
+
+def test_an_oversized_default_is_refused_before_it_is_read(
+    app: FastAPI, db: Session, tmp_path: Path
+) -> None:
+    repo = local_git_repo(tmp_path)
+    project = registered_project(db, admin_user(db), repo)
+    (repo / DEFAULT_CONFIG).write_text("#" * (MAX_YAML_BYTES + 1))
+    git("commit", "-am", "large", cwd=repo)
+    # Git can still tell the size of a truncated object, but not read it.
+    sha = git("rev-parse", f"HEAD:{DEFAULT_CONFIG}", cwd=repo)
+    blob = repo / ".git" / "objects" / sha[:2] / sha[2:]
+    data = blob.read_bytes()
+    blob.unlink()
+    blob.write_bytes(data[: len(data) // 2])
+    run = Run(
+        id=uuid.uuid4(),
+        project_id=project.id,
+        workflow=project.path,
+        configfile=DEFAULT_CONFIG,
+        config_snapshot="a: 1\n",
+        user_head_sha=git("rev-parse", "HEAD", cwd=repo),
+        status=RunStatus.COMPLETED,
+    )
+    db.add(run)
+    db.commit()
+
+    res = TestClient(app).get(f"/runs/{run.id}/config/deviations")
+
+    assert res.status_code == 422, res.text
+    assert "the YAML is too large" in res.json()["detail"]
+
+
+def test_a_parse_error_does_not_quote_the_file() -> None:
+    with pytest.raises(UnprocessableError) as exc:
+        compute_deviations("", "password: hunter2: x\n")
+
+    assert exc.value.detail == "invalid YAML: ScannerError"
+
+
+def test_one_long_key_above_many_leaves_is_refused() -> None:
+    leaves = ", ".join(f"k{i}: 0" for i in range(200))
+    config = f"? {'x' * 10_000}\n: {{{leaves}}}\n"
+
+    with pytest.raises(UnprocessableError, match="too long"):
+        compute_deviations("", config)
+
+
+@pytest.mark.fork
+def test_the_stock_config_lists_only_what_a_small_override_changes() -> None:
+    if not STOCK_CONFIG.exists():
+        pytest.skip("no fork checkout; run make deps")
+    stock = STOCK_CONFIG.read_text()
+
+    found = compute_deviations(stock, "solving:\n  solver:\n    name: highs\n")
+
+    assert [(d.path, d.current) for d in found] == [("solving.solver.name", "highs")]

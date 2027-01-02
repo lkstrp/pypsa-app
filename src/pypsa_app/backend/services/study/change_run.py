@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 import yaml
 from starlette.concurrency import run_in_threadpool
 
+from boundedyaml import YamlBudgetError, load_yaml
 from knowledge import GENERIC_CONFIG
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import ProjectRole, StudyRun, utcnow
@@ -28,6 +29,7 @@ from pypsa_app.backend.services.study.checks.reference import (
 )
 from pypsa_app.backend.services.study.lifecycle import open_study_of
 from pypsa_app.backend.services.study.run_spec import (
+    checked_config,
     refuse_oversized_paths,
     render_templates,
     run_folder,
@@ -37,9 +39,6 @@ from pypsa_app.backend.services.study.run_spec import (
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.backend.workflows.config import (
     deep_merge,
-    effective_config,
-    is_oversized,
-    load_yaml,
 )
 from pypsa_app.backend.workflows.profile import profile_for_project
 
@@ -138,14 +137,15 @@ def _reference_config(project: Project, name: str | None) -> dict[str, Any]:
 def _mapping(configfile: str, text: str | None) -> dict[str, Any]:
     try:
         config = load_yaml(text or "") or {}
-    except (ValueError, yaml.YAMLError) as e:
-        msg = f"the config file {configfile} is not valid YAML: {e}"
+    except YamlBudgetError as e:
+        msg = f"the config file {configfile} is too large to load: {e}"
+        raise UnprocessableError(msg) from e
+    except yaml.YAMLError as e:
+        # The text of `e` can hold a line of the file.
+        msg = f"the config file {configfile} is not valid YAML ({type(e).__name__})"
         raise UnprocessableError(msg) from e
     if not isinstance(config, dict):
         msg = f"the config file {configfile} must hold a mapping"
-        raise UnprocessableError(msg)
-    if is_oversized(config):
-        msg = f"the config file {configfile} is too large with its aliases written out"
         raise UnprocessableError(msg)
     return config
 
@@ -181,7 +181,7 @@ def _render(
         text = yaml.safe_dump(config)
     layout = profile.config if profile is not None else GENERIC_CONFIG
     run_dir_keys = profile.run.run_dir if profile is not None else ()
-    cfg = effective_config(workdir, text, layout)
+    cfg = checked_config(workdir, text, layout)
     if profile is not None and writes_many_folders(profile.run, [cfg]):
         msg = (
             "the config runs several scenarios at once, and a study run is verified "

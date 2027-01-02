@@ -1120,6 +1120,13 @@ def _holds_file(root: Path, path: str) -> bool:
     return stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode)
 
 
+def file_size(project: Project, committish: str, path: str) -> int | None:
+    """Bytes of a file at a commit or tree, or None when the path is absent."""
+    spec = f"{committish}:{path}"
+    result = _git(project, "cat-file", "-s", spec, check=False)
+    return int(result.stdout) if result.returncode == 0 else None
+
+
 def show_file(project: Project, committish: str, path: str) -> str | None:
     """File content at a commit or tree, or None when the path is absent."""
     result = _git(project, "show", f"{committish}:{path}", check=False)

@@ -16,7 +16,9 @@ from pypsa_app.backend.models import (
     StudyRun,
     User,
 )
+from pypsa_app.backend.schemas.study import Bundle
 from pypsa_app.backend.services.katalog import attach
+from pypsa_app.backend.services.study import edit
 from pypsa_app.backend.services.study.gate import gate
 from tests.support.hubstore import private_bucket  # noqa: F401
 from tests.support.katalog import FakeKatalog, katalog, publish_reference  # noqa: F401
@@ -35,6 +37,7 @@ from tests.support.study import (
     study_run,
 )
 from tests.support.users import editor_access
+from tests.support.yaml_bombs import YAML_BOMBS, schema_bomb
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -166,6 +169,47 @@ def test_the_workflows_schema_decides_which_keys_exist(
     assert codes(CHANGE_KEY) == []
 
 
+@pytest.mark.parametrize(
+    "schema",
+    [
+        schema_bomb(),
+        {"properties": {"key": {"anyOf": [{"$ref": "#/properties/key"}]}}},
+    ],
+    ids=["fan-out", "self-reference"],
+)
+def test_write_bundle_refuses_a_schema_with_unbounded_alternatives(
+    db: Session, tmp_path: Path, schema: dict[str, Any]
+) -> None:
+    project, study = _study(db, tmp_path, None)
+    (Path(project.path) / "config" / "schema.default.json").write_text(
+        json.dumps(schema)
+    )
+    user = db.scalar(select(User).where(User.username == "system"))
+    session = db.get(AgentSession, study.session_id)
+    bundle = Bundle.model_validate(bundle_doc(key="key"))
+
+    verdict = edit.write_bundle(db, editor_access(project, user), session, bundle)
+
+    assert "schema-too-complex" in fail_codes(verdict)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ['{"x": "' + "y" * (4 * 1024 * 1024) + '"}', "[" * 100_000],
+    ids=["over-4-MiB", "too-deep"],
+)
+def test_an_unreadable_schema_is_a_finding(
+    db: Session, tmp_path: Path, text: str
+) -> None:
+    project, study = _study(db, tmp_path, bundle_doc())
+    (Path(project.path) / "config" / "schema.default.json").write_text(text)
+
+    verdict = gate(db, study, project).verdict
+
+    assert "schema-unparseable" in fail_codes(verdict)
+    assert str(tmp_path) not in verdict.fail_lines()
+
+
 def test_a_bundle_may_change_a_key_that_a_workflow_edit_reads(
     db: Session, tmp_path: Path
 ) -> None:
@@ -190,6 +234,96 @@ def test_an_impossible_date_in_the_default_config_is_a_finding(
     verdict = gate(db, study, project).verdict
 
     assert "config-default-unparseable" in fail_codes(verdict)
+
+
+@pytest.mark.parametrize("bomb", YAML_BOMBS.values(), ids=YAML_BOMBS.keys())
+@pytest.mark.parametrize(
+    ("name", "code"),
+    [
+        ("config.default.yaml", "config-default-unparseable"),
+        ("config.yaml", "config-unparseable"),
+    ],
+    ids=["default", "installed"],
+)
+def test_a_bomb_in_a_project_config_fails_the_gate_once(
+    db: Session, tmp_path: Path, name: str, code: str, bomb: str
+) -> None:
+    project, study = _study(db, tmp_path, bundle_doc())
+    (Path(project.path) / "config" / name).write_text(bomb)
+
+    verdict = gate(db, study, project).verdict
+
+    assert [c for c in fail_codes(verdict) if c.startswith("config-")] == [code]
+    assert "is too large to load: " in verdict.fail_lines()
+
+
+def test_a_broken_installed_config_fails_the_gate(db: Session, tmp_path: Path) -> None:
+    project, study = _study(db, tmp_path, bundle_doc())
+    (Path(project.path) / "config" / "config.yaml").write_text("secret: hunter2: x\n")
+
+    verdict = gate(db, study, project).verdict
+
+    assert "config-unparseable" in fail_codes(verdict)
+    assert "hunter2" not in verdict.fail_lines()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [*YAML_BOMBS.values(), "secret: hunter2: x\n"],
+    ids=[*YAML_BOMBS.keys(), "syntax"],
+)
+def test_a_broken_installed_config_fails_the_unprofiled_gate(
+    db: Session, tmp_path: Path, text: str
+) -> None:
+    project, study = _study(
+        db,
+        tmp_path,
+        bundle_doc(model="workflow"),
+        workflow_url=FIXTURE_URL,
+        specs=CORE_SPECS,
+    )
+    (Path(project.path) / "config" / "config.yaml").write_text(text)
+
+    verdict = gate(db, study, project).verdict
+
+    assert fail_codes(verdict) == ["config-unparseable"]
+    assert "hunter2" not in verdict.fail_lines()
+
+
+def test_an_unprofiled_bundle_too_deep_to_submit_fails_the_gate(
+    db: Session, tmp_path: Path
+) -> None:
+    value: Any = 1
+    for _ in range(55):
+        value = [value]
+    bundle = bundle_doc(model="workflow", justified_by=SPECS_CITATION)
+    bundle["changes"][0]["value"] = value
+    project, study = _study(
+        db, tmp_path, bundle, workflow_url=FIXTURE_URL, specs=CORE_SPECS
+    )
+
+    assert fail_codes(gate(db, study, project).verdict) == ["config-unparseable"]
+
+
+@pytest.mark.parametrize("profiled", [False, True], ids=["unprofiled", "profiled"])
+def test_a_key_too_deep_to_dump_is_a_verdict(
+    db: Session, tmp_path: Path, *, profiled: bool
+) -> None:
+    model = "alpha" if profiled else "workflow"
+    bundle = bundle_doc(model=model, justified_by=SPECS_CITATION)
+    bundle["changes"][0]["key"] = ".".join(["a"] * 400)
+    project, study = _study(
+        db,
+        tmp_path,
+        bundle,
+        workflow_url=None if profiled else FIXTURE_URL,
+        specs=None if profiled else CORE_SPECS,
+    )
+
+    codes = fail_codes(gate(db, study, project).verdict)
+
+    assert "config-unparseable" in codes
+    assert "key-too-long" in codes
 
 
 def test_a_bundle_model_differing_from_the_bound_model_fails(

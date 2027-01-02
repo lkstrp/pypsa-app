@@ -14,6 +14,7 @@ from pypsa_app.backend.workdir.layout import (
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.backend.workdir.tree import read_workflow_layout
 from tests.support.settings import settings_override
+from tests.support.yaml_bombs import YAML_BOMBS
 
 
 @pytest.mark.parametrize(
@@ -131,3 +132,29 @@ def test_layout_symlink_to_a_hidden_or_dangling_target_is_a_422(
         read_workflow_layout(project)
 
     assert exc.value.status_code == 422
+
+
+@pytest.mark.parametrize("bomb", YAML_BOMBS)
+def test_a_bomb_as_layout_file_is_a_422(
+    workdir: tuple[Project, Path], bomb: str
+) -> None:
+    project, root = workdir
+    (root / LAYOUT_FILE).write_text(YAML_BOMBS[bomb])
+
+    with pytest.raises(UnprocessableError) as exc:
+        read_workflow_layout(project)
+
+    assert exc.value.detail.startswith("workdir-layout.yaml: ")
+    assert "unknown key" not in exc.value.detail
+
+
+def test_a_layout_file_over_64_kib_is_a_422(workdir: tuple[Project, Path]) -> None:
+    project, root = workdir
+    (root / LAYOUT_FILE).write_text("keep: [a]\n" + "#" * (65 * 1024))
+
+    with pytest.raises(UnprocessableError) as exc:
+        read_workflow_layout(project)
+
+    assert exc.value.detail == (
+        "workdir-layout.yaml: the YAML is too large: more than 65536 bytes"
+    )

@@ -8,6 +8,7 @@ import pytest
 from pypsa_app.backend.models import Project, Run
 from pypsa_app.backend.services.runs.folder import run_folder_for, run_folder_of
 from tests.support.study import nested_aliases
+from tests.support.yaml_bombs import YAML_BOMBS
 
 
 def _run(
@@ -100,26 +101,12 @@ def test_the_folder_is_read_across_the_config_layers(tmp_path: Path) -> None:
     assert run_folder_of(_run(tmp_path, "run: off\n")) is None
 
 
-def test_nested_aliases_in_the_project_configs_do_not_hang(tmp_path: Path) -> None:
-    # Merging the two files takes 2**60 steps.
+def test_nested_aliases_in_the_project_configs_are_refused(tmp_path: Path) -> None:
+    # Merging the two files would take 2**60 steps.
     for name in ("config.default.yaml", "config.yaml"):
         _project_config(tmp_path, name, nested_aliases(60))
 
-    assert run_folder_of(_run(tmp_path, "run:\n  name: test\n")) == "test"
-
-
-def _nested_merges(levels: int) -> str:
-    lines = ["l0: &l0 {a: 1}"]
-    lines += [f"l{i}: &l{i} {{<<: [*l{i - 1}, *l{i - 1}]}}" for i in range(1, levels)]
-    return "\n".join(lines) + "\n"
-
-
-def test_nested_merge_keys_do_not_hang(tmp_path: Path) -> None:
-    # A plain safe_load doubles the pairs at each of the 60 levels.
-    text = _nested_merges(60)
-    _project_config(tmp_path, "config.yaml", text)
-
-    assert run_folder_of(_run(tmp_path, f"{text}run:\n  name: test\n")) == "test"
+    assert run_folder_of(_run(tmp_path, "run:\n  name: test\n")) is None
 
 
 @pytest.mark.parametrize("where", ["snapshot", "project"])
@@ -132,3 +119,18 @@ def test_a_too_deeply_nested_config_has_no_run_folder(
     snapshot = deep if where == "snapshot" else "run:\n  name: test\n"
 
     assert run_folder_of(_run(tmp_path, snapshot)) is None
+
+
+@pytest.mark.parametrize("bomb", YAML_BOMBS.values(), ids=YAML_BOMBS.keys())
+@pytest.mark.parametrize("where", ["snapshot", "project"])
+def test_a_bomb_has_no_run_folder_and_warns(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, where: str, bomb: str
+) -> None:
+    if where == "project":
+        _project_config(tmp_path, "config.yaml", bomb)
+    snapshot = bomb if where == "snapshot" else "run:\n  name: test\n"
+
+    with caplog.at_level(logging.WARNING):
+        assert run_folder_of(_run(tmp_path, snapshot)) is None
+
+    assert "does not parse" in caplog.text

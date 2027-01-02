@@ -7,13 +7,13 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from boundedyaml import load_yaml
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.backend.workflows.config import (
     MISSING,
     base_layers,
     deep_set,
     layered_get,
-    load_yaml,
     run_folder_in,
 )
 from pypsa_app.backend.workflows.profile import profile_for_project
@@ -48,11 +48,9 @@ def run_folder_for(project: Project, config_text: str | None) -> str | None:
     profile = profile_for_project(project)
     if profile is None or not profile.run.run_dir or config_text is None:
         return None
-    # PyYAML raises a plain ValueError for an impossible date such as 2013-02-30.
-    # Deep nesting ends in a RecursionError.
     try:
         overlay = load_yaml(config_text)
-    except (yaml.YAMLError, ValueError, RecursionError):
+    except yaml.YAMLError:
         logger.warning(
             "Project %s: config snapshot does not parse", project.id, exc_info=True
         )
@@ -61,7 +59,7 @@ def run_folder_for(project: Project, config_text: str | None) -> str | None:
         return None
     try:
         base = base_layers(project_dir(project), profile.config)
-    except (yaml.YAMLError, ValueError, RecursionError, OSError):
+    except (yaml.YAMLError, OSError):
         logger.warning(
             "Project %s: project config does not parse", project.id, exc_info=True
         )

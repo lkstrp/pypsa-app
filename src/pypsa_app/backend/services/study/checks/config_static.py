@@ -9,9 +9,18 @@ type must match the default's, and the key's name must have a live consumer
 change). The caller builds the index from a `WorkflowCode`.
 """
 
+import contextlib
 import re
+import reprlib
 from bisect import bisect_left
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import (
+    Callable,
+    Generator,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from difflib import get_close_matches
 from functools import cache
 from itertools import islice
@@ -52,6 +61,14 @@ _MAX_MATCHED = 64
 _MAX_PATHS = 1000
 # Characters of known names one check compares for its hints, about a second's work.
 _MAX_COMPARED = 500_000
+# Levels of alternatives nested in alternatives, which `_branches` recurses into.
+_MAX_ALTERNATIVE_DEPTH = 50
+# Every walk splits and follows a `$ref` again at each place that holds it.
+_MAX_REF_LENGTH = 200
+_MAX_REF_HOPS = 8
+# Schema nodes, `$ref` segments, listed names and compared values one check visits.
+# Changing all 1,100 defaults of a large workflow takes under 20,000.
+_MAX_SCHEMA_STEPS = 500_000
 _NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
 
 # Each runs once over the workflow code and captures every name read that way. That
@@ -104,25 +121,129 @@ def type_compatible(default: Any, value: Any) -> bool:
     return type(default) is type(value)
 
 
+class _SchemaBudgetError(Exception):
+    """A check visited more of the schema than `_MAX_SCHEMA_STEPS`."""
+
+
+class _MeteredSchema(dict[str, Any]):
+    """A schema that counts the steps taken through it, over all its walks."""
+
+    steps = 0
+
+    def spend(self, steps: int) -> None:
+        self.steps += steps
+        if self.steps > _MAX_SCHEMA_STEPS:
+            raise _SchemaBudgetError
+
+
+def _spend(schema: dict[str, Any], steps: int) -> None:
+    """Count `steps` where the schema is metered."""
+    if isinstance(schema, _MeteredSchema):
+        schema.spend(steps)
+
+
+@contextlib.contextmanager
+def bounded_walks(verdict: Verdict) -> Generator[None]:
+    """Fail `schema-too-complex` once the checks inside walk the schema too far."""
+    try:
+        yield
+    except _SchemaBudgetError:
+        verdict.fail(
+            "schema-too-complex",
+            "config: the changed keys take too many steps through the config "
+            "schema to check",
+        )
+
+
 def _resolve_ref(schema: dict[str, Any], node: Any) -> dict[str, Any] | None:
     """Return the node with its local `$ref` chain followed.
 
-    The result is None when it is not a schema object or the ref does not
-    resolve.
+    The result is None when it is not a schema object, the ref does not resolve
+    or the chain is longer than `_MAX_REF_HOPS`.
     """
-    for _ in range(32):
+    for _ in range(_MAX_REF_HOPS + 1):
         if not isinstance(node, dict):
             return None
         ref = node.get("$ref")
-        if not isinstance(ref, str):
+        parts = ref.removeprefix("#/").split("/") if isinstance(ref, str) else []
+        _spend(schema, 1 + len(parts))
+        if not parts:
             return node
         target: Any = schema
-        for part in ref.removeprefix("#/").split("/"):
+        for part in parts:
             if not isinstance(target, dict) or part not in target:
                 return None
             target = target[part]
         node = target
     return None
+
+
+def _alternatives(node: dict[str, Any]) -> list[Any]:
+    """Return the node's own anyOf/oneOf list."""
+    alts = node.get("anyOf") or node.get("oneOf")
+    return alts if isinstance(alts, list) else []
+
+
+def _objects(document: Any) -> Iterator[dict[str, Any]]:
+    """Yield every object in a JSON document."""
+    stack = [document]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            yield item
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+
+
+def has_bounded_alternatives(schema: dict[str, Any], limit: int = 100) -> bool:
+    """Whether no schema object flattens into more than `limit` alternatives.
+
+    Also False for alternatives that lead back to themselves or nest too deep,
+    for an overlong `$ref` and for refs that take too many steps to follow.
+    """
+    try:
+        return _bounded_alternatives(_MeteredSchema(schema), limit)
+    except _SchemaBudgetError:
+        return False
+
+
+def _bounded_alternatives(schema: _MeteredSchema, limit: int) -> bool:
+    # Per object: its flattened alternatives and the longest chain of them.
+    sizes: dict[int, tuple[int, int]] = {}
+    expanding: set[int] = set()
+    # Checked before any ref is followed.
+    refs = (node.get("$ref") for node in _objects(schema))
+    if any(isinstance(ref, str) and len(ref) > _MAX_REF_LENGTH for ref in refs):
+        return False
+    for root in _objects(schema):
+        stack = [root]
+        while stack:
+            node = stack[-1]
+            if id(node) in sizes:
+                stack.pop()
+                continue
+            alts = _alternatives(node)
+            if len(alts) > limit:
+                return False
+            resolved = (_resolve_ref(schema, alt) for alt in alts)
+            children = [child for child in resolved if child is not None]
+            pending = [child for child in children if id(child) not in sizes]
+            if pending:
+                expanding.add(id(node))
+                if any(id(child) in expanding for child in pending):
+                    return False
+                stack.extend(pending)
+                continue
+            # Unresolved alternatives count too, as every walk iterates them.
+            count = len(alts) + sum(sizes[id(child)][0] for child in children)
+            depth = max((sizes[id(child)][1] + 1 for child in children), default=0)
+            if count > limit or depth > _MAX_ALTERNATIVE_DEPTH:
+                return False
+            sizes[id(node)] = (count, depth)
+            expanding.discard(id(node))
+            stack.pop()
+    return True
 
 
 def _branches(schema: dict[str, Any], node: dict[str, Any]) -> list[dict[str, Any]]:
@@ -131,11 +252,17 @@ def _branches(schema: dict[str, Any], node: dict[str, Any]) -> list[dict[str, An
     Refs are resolved and nested alternatives flattened.
     """
     out = [node]
-    for alt in node.get("anyOf") or node.get("oneOf") or []:
+    for alt in _alternatives(node):
         resolved = _resolve_ref(schema, alt)
         if resolved is not None:
             out.extend(_branches(schema, resolved))
     return out
+
+
+def _properties(branch: dict[str, Any]) -> dict[str, Any]:
+    """Return the properties a branch names."""
+    props = branch.get("properties")
+    return props if isinstance(props, dict) else {}
 
 
 def _child_node(
@@ -222,13 +349,26 @@ def _branch_allows(branch: dict[str, Any], value: Any) -> bool:
         return value in branch["enum"]
     types = branch.get("type")
     for name in types if isinstance(types, list) else [types]:
-        accepted = _JSON_TYPES.get(str(name), ())
+        accepted = _JSON_TYPES.get(name, ()) if isinstance(name, str) else ()
         if isinstance(value, bool):
             if bool in accepted:
                 return True
         elif accepted and isinstance(value, accepted) and bool not in accepted:
             return True
     return False
+
+
+def _size(value: Any) -> int:
+    """Count the nodes of a JSON value."""
+    count, stack = 0, [value]
+    while stack:
+        item = stack.pop()
+        count += 1
+        if isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    return count
 
 
 def _schema_allows(
@@ -238,14 +378,26 @@ def _schema_allows(
 
     A branch's `const` or `enum` decides before its `type`.
     """
+    # By identity, as comparing a large value with the same branch again adds up.
+    tried: set[int] = set()
+    size = _size(value)
     for node in nodes:
         if node is _OPEN:
             return True
         if node is _GATED:
             continue
-        for alt in node.get("anyOf") or node.get("oneOf") or []:
+        for alt in _alternatives(node):
             branch = _resolve_ref(schema, alt)
-            if branch is not None and _branch_allows(branch, value):
+            if branch is None or id(branch) in tried:
+                continue
+            tried.add(id(branch))
+            enum, types = branch.get("enum"), branch.get("type")
+            entries = [*(enum if isinstance(enum, list) else ()), branch.get("const")]
+            # Only two collections are compared node by node.
+            large = sum(isinstance(entry, list | dict) for entry in entries)
+            names = len(types) if isinstance(types, list) else 0
+            _spend(schema, len(entries) + large * size + names)
+            if _branch_allows(branch, value):
                 return True
     return False
 
@@ -279,7 +431,7 @@ def _map_block(
     walk = _walk(schema, parts, gated=default_cfg is not None)
     for depth, (part, children) in enumerate(zip(parts, walk, strict=True), start=1):
         if any(
-            part in (branch.get("properties") or {})
+            part in _properties(branch)
             for parent in parents
             for branch in _branches(schema, parent)
         ):
@@ -323,7 +475,9 @@ def _known_names(
     if schema is not None:
         for node in schema_nodes(schema, path, default_cfg) if path else [schema]:
             for branch in _branches(schema, node):
-                names.update(dict.fromkeys(branch.get("properties") or ()))
+                props = _properties(branch)
+                _spend(schema, len(props))
+                names.update(dict.fromkeys(props))
     return names
 
 
@@ -342,7 +496,7 @@ class ConfigMaps:
         newly_quoted: QuoteIndex | None = None,
     ) -> None:
         """Hold what the caller loaded, None for what the checkout lacks."""
-        self.schema = schema
+        self.schema = None if schema is None else _MeteredSchema(schema)
         self.default_cfg = default_cfg
         self.consumers = consumers
         self.newly_read = newly_read
@@ -536,7 +690,9 @@ def _check_declared(
                 f"{_suggestion(key, maps)}",
             )
             return
-        verdict.ok("key-exists", f"{addr}: '{key}' found (default: {default!r})")
+        verdict.ok(
+            "key-exists", f"{addr}: '{key}' found (default: {reprlib.repr(default)})"
+        )
 
     if default is MISSING:
         return
@@ -546,7 +702,7 @@ def _check_declared(
         verdict.fail(
             "type-mismatch",
             f"{addr}: '{key}' default is {type(default).__name__} but "
-            f"new value {value!r} is {type(value).__name__}",
+            f"new value {reprlib.repr(value)} is {type(value).__name__}",
         )
 
 
@@ -841,10 +997,13 @@ def check_config_static(
     if refuse_unbounded(verdict, checked, default_cfg):
         return verdict
     maps = ConfigMaps(schema, default_cfg, consumers, newly_read, newly_quoted)
-    for index, change in enumerate(changes):
-        addr = f"changes/{index}"
-        if leaves[index]:
-            check_leaves(addr, defaults, nested[index], leaves[index], maps, verdict)
-        else:
-            check_key(addr, change.key, change.value, maps, verdict)
+    with bounded_walks(verdict):
+        for index, change in enumerate(changes):
+            addr = f"changes/{index}"
+            if leaves[index]:
+                check_leaves(
+                    addr, defaults, nested[index], leaves[index], maps, verdict
+                )
+            else:
+                check_key(addr, change.key, change.value, maps, verdict)
     return verdict
