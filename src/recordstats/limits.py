@@ -9,6 +9,8 @@ MAX_FILTER_VALUES = 500
 # Callers name every bus carrier of a network, which can be one per zone.
 MAX_BUS_CARRIERS = 10_000
 MAX_OPTION_VALUES = 100
+# One kept table of an opened record, estimated before it is built.
+MAX_TABLE_BYTES = 128 * 1024 * 1024
 # What the DuckDB connection reading one record may use.
 READ_MEMORY = "3GB"
 READ_THREADS = 8

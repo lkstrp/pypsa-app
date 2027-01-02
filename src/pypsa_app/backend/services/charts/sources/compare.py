@@ -456,15 +456,31 @@ def _bridge(changes: pd.DataFrame, notes: list[str]) -> None:
     if changes.empty:
         return
     start = float(changes[VALUE].sum() - changes[CHANGE].sum())
-    steps = sorted(changes[CHANGE].dropna(), key=abs, reverse=True)
+    steps = list(_largest_first(changes[CHANGE].dropna()))
     if waterfall_crosses_zero(start, steps):
         notes.append(CROSSES_ZERO)
+
+
+def _largest_first(changes: pd.Series) -> pd.Series:
+    """Sort by magnitude, an increase before a decrease of the same tier."""
+    keys = pd.DataFrame({"tier": _tiers(changes.abs()), "falls": changes <= 0})
+    return changes.loc[keys.sort_values(["tier", "falls"], kind="stable").index]
+
+
+def _tiers(sizes: pd.Series) -> pd.Series:
+    """Return each size's rank, one for all a rounding error apart, largest first."""
+    ordered = sizes.sort_values(ascending=False, kind="stable")
+    smaller = ordered.diff() < -_NOISE * max(1.0, ordered.max())
+    return smaller.cumsum().reindex(sizes.index)
 
 
 def _group_rank(
     frame: pd.DataFrame, group: str | None, key: str, *, by_sector: bool
 ) -> dict[str, int]:
-    """Group in `SECTORS` order for sectors, else by peak value, `Other` last."""
+    """Group in `SECTORS` order for sectors, else by peak value, `Other` last.
+
+    Peaks of one tier go by label.
+    """
     if group is None or frame.empty:
         return {}
     names = list(dict.fromkeys(frame[group]))
@@ -473,8 +489,8 @@ def _group_rank(
         names.sort(key=lambda n: sectors.get(str(n), len(sectors)))
     else:
         peaks = frame.groupby([group, NETWORK])[key].sum().abs()
-        peak = peaks.groupby(level=group).max()
-        names.sort(key=lambda n: -float(peak[n]))
+        tier = _tiers(peaks.groupby(level=group).max())
+        names.sort(key=lambda n: (int(tier[n]), str(n)))
     names.sort(key=lambda n: n == OTHER)
     return {str(n): i for i, n in enumerate(names)}
 
@@ -513,9 +529,7 @@ def _ordered(
         and facet is None
         and query.relative != "percent_change"
     ):
-        frame = frame.sort_values(
-            CHANGE, key=lambda s: s.abs(), ascending=False, kind="stable"
-        )
+        frame = frame.loc[_largest_first(frame[CHANGE]).index]
     return frame.drop(columns=["_m", "_g", "_f"]).reset_index(drop=True)
 
 

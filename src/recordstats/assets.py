@@ -1,22 +1,25 @@
 """The asset-port layer: one row per (component, scenario, name, port).
 
 `prepare` builds the `stat_ports` table on a record's DuckDB connection for one
-query. A view's window over a union of joins leaves the planner guessing its
-size, so it hashed every metric join on the time-series side; the table gives
-it the exact row count. Every statistic starts from these rows, so the filters
+query, selected from the record's table of all ports (`RecordTables.ports`). It
+is a table, not a view, so DuckDB plans each metric join on its exact row count.
+Every statistic starts from these rows, so the filters
 pypsa applies before it computes (the active-asset mask, `at_port`,
 `bus_carrier`, `carrier`) live here once, and a metric only adds the values it
 multiplies in.
 
-`stat_ports` carries `pid` (a number unique to the row, which a metric joins
-and groups by in place of the string columns), `component`, `scenario` (NULL on
+`stat_ports` carries `pid` (the port's number in the record, which a metric
+joins and groups by in place of the string columns, unique to the row unless
+`at_port` names a port twice), `component`, `scenario` (NULL on
 a deterministic record), `name`, `port_index` and `port` (`""` for a one-port),
 `bus` (`""` for a link's unused port), its `bid`, `bus_carrier` (NULL for an
 unused port, so a `bus_carrier` filter never matches it), `carrier` (`""` when
 the type has none), `active`, `build_year`, `lifetime`, `efficiency` and `sign`.
 `efficiency` is pypsa's static `port_efficiency`, which reads as the attribute
 default where the record keeps no static value (a series attribute, an unused
-port). `sign` is -1 for every branch, else the static `sign`.
+port). `sign` is -1 for every branch, else the static `sign`. `aid` is the `pid`
+of the asset's port 0, and `gid` numbers each (component, scenario, carrier,
+bus_carrier, port_index).
 
 `stat_buses` is the buses' static view with one row per name, for the groupers
 that read through the bus. A port carries its bus's `bid` (NULL for an unused
@@ -25,30 +28,40 @@ port) so a join on the bus hashes an integer.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 import pandas as pd
 
-from recordstats.errors import RecordReadError, StatisticsQueryError
+from recordstats.errors import (
+    RecordReadError,
+    RecordStatsError,
+    StatisticsQueryError,
+)
 from recordstats.groupers import GROUPERS
+from recordstats.record import read_error
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from recordstats.query import StatisticsQuery
     from recordstats.reader import RecordReader
+    from recordstats.views import RecordViews
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "BRANCH_COMPONENTS",
     "ONE_PORT_COMPONENTS",
     "STAT_PORTS_ANY",
     "Computation",
+    "buses_select",
     "check_bus_columns",
     "component_ports",
     "lit",
-    "names_of",
     "period_expansion",
+    "ports_select",
     "prepare",
     "same_key",
     "scenario_scope",
@@ -77,7 +90,7 @@ def lit(value: str) -> str:
 
 
 def scenario_scope(
-    reader: RecordReader, view: str, alias: str = "s"
+    reader: RecordReader | RecordViews, view: str, alias: str = "s"
 ) -> tuple[str, str]:
     """Return the scenario of `view`'s rows.
 
@@ -103,15 +116,6 @@ def in_scenario(column: str, scenario: str, *, stochastic: bool = True) -> str:
     if not stochastic:
         return "TRUE"
     return f"({column} IS NULL OR {column} IS NOT DISTINCT FROM {scenario})"
-
-
-def names_of(ctx: Computation, c: str) -> str:
-    """Return a subquery of the names of `c`'s ports, to restrict a series `c` joins to.
-
-    DuckDB cannot push the other side's keys into a series scan under a left
-    join, so this restricts the scan itself.
-    """
-    return f"(SELECT name FROM {ctx.ports} WHERE component = {lit(c)})"  # noqa: S608
 
 
 def component_ports(ctx: Computation, c: str) -> list[int]:
@@ -170,6 +174,10 @@ class Computation:
     components: tuple[str, ...]
     groupby: tuple[str, ...] | None
     single_port: frozenset[str]
+    # Whether `stat_ports` holds a port twice, which `at_port` asked for.
+    repeated_ports: bool = False
+    # Whether `pid` is the number of the port in the record's table of all ports.
+    shared_ports: bool = True
 
     @property
     def ports(self) -> str:
@@ -213,12 +221,27 @@ def prepare(
     single = frozenset(c for c, p in requested.items() if p == [0])
     ports = {c: _existing(reader, c, p) for c, p in requested.items()}
 
-    parts: list[str] = []
-    for c in present:
-        parts.extend(_component_parts(reader, c, ports[c]))
-    if not parts:
-        parts = [_empty_ports()]
-    base = " UNION ALL ".join(parts)
+    # A one-port type has its one row however often port 0 is named.
+    for c in ONE_PORT_COMPONENTS & ports.keys():
+        ports[c] = [0] if 0 in ports[c] else []
+    wanted = [(c, p) for c, indices in ports.items() for p in indices]
+    shared = True
+    try:
+        table = reader.tables.ports()
+    except RecordStatsError:
+        # The table may need a file the asked ports do not, so read only those.
+        logger.warning("ports is not kept, reading the asked ones", exc_info=True)
+        shared = False
+        buses = reader.tables.buses()
+        table = f"({_select_wanted(reader, buses, wanted)})"
+    if wanted:
+        values = ", ".join(f"({lit(c)}, {p})" for c, p in wanted)
+        base = (
+            f"SELECT t.* FROM {table} t JOIN (VALUES {values}) r(c, k) "  # noqa: S608
+            "ON r.c = t.component AND r.k = t.port_index"
+        )
+    else:
+        base = f"SELECT * FROM {table} WHERE FALSE"  # noqa: S608
 
     bus_filter = _bus_carrier_filter(reader, filters.bus_carrier)
     carrier_filter = _carrier_filter(reader, filters.carrier, present)
@@ -234,10 +257,10 @@ def prepare(
         )
     reader.query(
         f"CREATE OR REPLACE TEMP TABLE {STAT_PORTS} AS "  # noqa: S608
-        "SELECT * FROM (SELECT (row_number() OVER (ORDER BY component, scenario, "
-        f"name, port_index))::BIGINT AS pid, * FROM ({final})) ORDER BY pid"
+        f"SELECT * FROM ({final}) ORDER BY pid"
     )
-    return Computation(reader, query, present, groupby, single)
+    repeated = len(set(wanted)) < len(wanted)
+    return Computation(reader, query, present, groupby, single, repeated, shared)
 
 
 def transmission_branches(
@@ -289,14 +312,22 @@ def check_bus_columns(reader: RecordReader, groupby: tuple[str, ...] | None) -> 
             raise StatisticsQueryError(msg)
 
 
-def _port_count(reader: RecordReader, component: str) -> int:
+def _port_count(
+    source: RecordReader | RecordViews,
+    component: str,
+    scalar: Callable[[str], float | None],
+) -> int:
+    """How many ports `component` has, `scalar` running a one-value query."""
     if component in ONE_PORT_COMPONENTS:
         return 1
-    row = reader.query(
-        f'SELECT max(order_key) AS k FROM "{reader.connections_view(component)}"'  # noqa: S608
+    top = scalar(
+        f'SELECT max(order_key) AS k FROM "{source.connections_view(component)}"'  # noqa: S608
     )
-    top = row["k"].iloc[0]
-    return 0 if pd.isna(top) else int(top) + 1
+    return 0 if top is None or pd.isna(top) else int(top) + 1
+
+
+def _scalar(reader: RecordReader) -> Callable[[str], float | None]:
+    return lambda sql: reader.query(sql).iloc[0, 0]
 
 
 def _port_list(
@@ -307,7 +338,7 @@ def _port_list(
     They are for `component`.
     """
     if at_port == "all":
-        return list(range(_port_count(reader, component)))
+        return list(range(_port_count(reader, component, _scalar(reader))))
     if isinstance(at_port, int):
         return [at_port]
     return list(at_port)
@@ -315,7 +346,7 @@ def _port_list(
 
 def _existing(reader: RecordReader, component: str, ports: list[int]) -> list[int]:
     """`ports` the component type has, as pypsa skips the others (`IndexError`)."""
-    count = _port_count(reader, component)
+    count = _port_count(reader, component, _scalar(reader))
     return [p for p in ports if p < count]
 
 
@@ -330,10 +361,53 @@ def _empty_ports() -> str:
     )
 
 
-def _component_parts(reader: RecordReader, c: str, ports: list[int]) -> list[str]:
+def ports_select(
+    views: RecordViews,
+    buses: str,
+    scalar: Callable[[str], float | None],
+    wanted: Sequence[tuple[str, int]] | None = None,
+) -> str:
+    """Return the select of every asset port of the record, numbered.
+
+    `buses` is the bus table and `scalar` runs a one-value query. `wanted`
+    restricts it to those `(component, port)`, and reads only what they need.
+    """
+    parts: list[str] = []
+    for c in sorted(
+        (BRANCH_COMPONENTS | ONE_PORT_COMPONENTS) & views.connected & views.components
+    ):
+        if wanted is None:
+            ports = list(range(_port_count(views, c, scalar)))
+        else:
+            ports = sorted({p for component, p in wanted if component == c})
+        if ports:
+            parts.extend(_component_parts(views, c, ports, buses))
+    union = " UNION ALL ".join(parts or [_empty_ports()])
+    return (
+        "SELECT *, min(pid) OVER (PARTITION BY component, scenario, name) AS aid, "  # noqa: S608
+        "(dense_rank() OVER (ORDER BY component, scenario, carrier, bus_carrier, "
+        "port_index))::BIGINT AS gid FROM (SELECT (row_number() OVER (ORDER BY "
+        f"component, scenario, name, port_index))::BIGINT AS pid, * FROM ({union})) "
+        "ORDER BY pid"
+    )
+
+
+def _select_wanted(
+    reader: RecordReader, buses: str, wanted: Sequence[tuple[str, int]]
+) -> str:
+    """`ports_select` of `wanted`, refusing as a failed table build does."""
+    try:
+        return ports_select(reader.views, buses, _scalar(reader), wanted)
+    except RecordStatsError:
+        raise
+    except Exception as exc:
+        raise read_error(exc, "the record could not be queried") from exc
+
+
+def _component_parts(
+    reader: RecordViews, c: str, ports: list[int], buses: str
+) -> list[str]:
     """Return the selects giving `c`'s asset-port rows for the ports in `ports`."""
-    if not ports or (c in ONE_PORT_COMPONENTS and 0 not in ports):
-        return []
     columns = reader.static_columns(c)
     static = reader.static_view(c)
     conn = reader.connections_view(c)
@@ -372,12 +446,12 @@ def _component_parts(reader: RecordReader, c: str, ports: list[int]) -> list[str
             f"{active} AS active, {build_year} AS build_year, {lifetime} AS lifetime, "
             f"{efficiency} AS efficiency, {sign} AS sign "
             f'FROM "{static}" s {cross} {ends} '
-            f"LEFT JOIN {STAT_BUSES} bb ON bb.name = {bus} {join}"
+            f"LEFT JOIN {buses} bb ON bb.name = {bus} {join}"
         )
     return parts
 
 
-def _active_expr(reader: RecordReader, columns: dict[str, str]) -> str:
+def _active_expr(reader: RecordViews, columns: dict[str, str]) -> str:
     """PyPSA's active-asset mask: `active`, and some period's window if multi-period."""
     active = "s.active" if "active" in columns else "TRUE"
     meta = reader.meta
@@ -391,7 +465,7 @@ def _active_expr(reader: RecordReader, columns: dict[str, str]) -> str:
 
 
 def _efficiency_parts(
-    reader: RecordReader, c: str, ports: list[int], scenario: str
+    reader: RecordViews, c: str, ports: list[int], scenario: str
 ) -> list[tuple[str, str, list[int]]]:
     """(efficiency expression, extra join, order keys it covers) for `c`'s ports."""
     if c in ONE_PORT_COMPONENTS:
@@ -424,20 +498,28 @@ def _coefficient(c: str, port: int) -> str:
     return f"rate{port}"
 
 
-def _create_buses(reader: RecordReader) -> None:
-    """`stat_buses`: the buses' static columns, one row per name, numbered `bid`."""
-    columns = reader.static_columns("Bus")
+def buses_select(views: RecordViews) -> str:
+    """Return the buses' static columns, one row per name, numbered `bid`."""
+    columns = views.static_columns("Bus")
     selected = ", ".join(
         f"{col} AS {col}" if col in columns else f"NULL::VARCHAR AS {col}"
         for col in ("carrier", "country", "location", "unit")
     )
-    view = reader.static_view("Bus")
-    shared = "scenario" not in reader.view_columns(view)
+    view = views.static_view("Bus")
+    shared = "scenario" not in views.view_columns(view)
     order = "name" if shared else "name, scenario"
+    return (
+        "SELECT (row_number() OVER (ORDER BY name))::BIGINT AS bid, * FROM ("  # noqa: S608
+        f'SELECT DISTINCT ON (name) name, {selected} FROM "{view}" ORDER BY {order}) '
+        "ORDER BY bid"
+    )
+
+
+def _create_buses(reader: RecordReader) -> None:
+    """`stat_buses`: the record's bus table under its query name."""
     reader.query(
-        f"CREATE OR REPLACE TEMP VIEW {STAT_BUSES} AS SELECT "  # noqa: S608
-        "(row_number() OVER (ORDER BY name))::BIGINT AS bid, * FROM ("
-        f'SELECT DISTINCT ON (name) name, {selected} FROM "{view}" ORDER BY {order})'
+        f"CREATE OR REPLACE TEMP VIEW {STAT_BUSES} AS "  # noqa: S608
+        f"SELECT * FROM {reader.tables.buses()}"
     )
 
 

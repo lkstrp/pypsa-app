@@ -154,8 +154,13 @@ def _loads(reader: RecordReader) -> pd.DataFrame:
     return merged.groupby("bus", as_index=False)["load"].sum()
 
 
-def bus_carrier_summaries(reader: RecordReader) -> tuple[BusCarrierSummary, ...]:
-    """One summary per bus carrier, sorted by name."""
+def bus_carrier_summaries(
+    reader: RecordReader, *, loads: bool = True
+) -> tuple[BusCarrierSummary, ...]:
+    """One summary per bus carrier, sorted by name.
+
+    Without `loads` every `load` is 0 and the Load series is not read.
+    """
     buses = _bus_table(reader).dropna(subset=["carrier"])
     if buses.empty:
         return ()
@@ -165,8 +170,10 @@ def bus_carrier_summaries(reader: RecordReader) -> tuple[BusCarrierSummary, ...]
         for _, carrier, bus in _asset_ports(reader, component).itertuples(index=False):
             if isinstance(carrier, str) and carrier and bus in carrier_of:
                 used.setdefault(carrier_of[bus], set()).add(carrier)
-    loads = _loads(reader)
-    load_by_bus = dict(zip(loads["bus"], loads["load"], strict=True))
+    load_by_bus: dict[str, float] = {}
+    if loads:
+        totals = _loads(reader)
+        load_by_bus = dict(zip(totals["bus"], totals["load"], strict=True))
     summaries = []
     for name, group in buses.groupby("carrier", sort=True):
         units = sorted({u for u in map(_text, group["unit"]) if u})

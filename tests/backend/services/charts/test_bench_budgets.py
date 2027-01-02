@@ -22,6 +22,7 @@ ALL_CASE_IDS: tuple[str, ...] = (
     *case_ids.EXPORT,
     *case_ids.MAP,
     *case_ids.CHART_RENDER,
+    *case_ids.PAGE,
 )
 
 

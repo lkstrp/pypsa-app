@@ -1,11 +1,10 @@
 """The process-wide cache of opened records behind `open_record`.
 
-A record's views are expensive to build and immutable once written, so one
-`RecordViews` is shared by every reader of a record. The key carries the
-manifest's mtime, so a record rewritten in place is a plain miss and the old
-entry ages out. A record that lacks store files is kept until one of them is filled
-in. An entry evicted while a reader still holds it is closed by the last release,
-never under it.
+A record's views are expensive to build and immutable once written, so one `RecordViews`
+is shared by every reader of a record. The key carries the manifest's mtime, so a record
+rewritten in place is a plain miss, and the new entry evicts the old one. A record that
+lacks store files is kept until one of them is filled in. An entry evicted while a
+reader still holds it is closed by the last release, never under it.
 
 A record is opened outside the cache's lock, as that can copy files. Only readers of
 the same record wait for it.
@@ -18,6 +17,8 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from weakref import WeakValueDictionary
+
+from recordstats.limits import MAX_TABLE_BYTES
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -48,8 +49,9 @@ def _stamp(path: Path) -> int | None:
 class RecordCache:
     """An LRU of `RecordViews` keyed by record path and manifest stamp."""
 
-    def __init__(self, capacity: int = 8) -> None:
+    def __init__(self, capacity: int = 8, table_bytes: int = MAX_TABLE_BYTES) -> None:
         self._capacity = capacity
+        self._table_bytes = table_bytes
         self._entries: OrderedDict[_Key, _Entry] = OrderedDict()
         self._lock = threading.Lock()
         # Held while a record is opened, and kept only as long as a reader uses it.
@@ -77,9 +79,16 @@ class RecordCache:
                 if (entry := self._hit(key)) is not None:
                     return self._reader(entry, RecordReader)
             record = open_datarecord(path)
-            entry = _Entry(RecordViews(record), users=1, missing=missing_files(record))
+            entry = _Entry(
+                RecordViews(record, self._table_bytes),
+                users=1,
+                missing=missing_files(record),
+            )
             with self._lock:
                 self.misses += 1
+                # A rewritten record's old entry is never hit again.
+                for old in [k for k in self._entries if k[0] == key[0]]:
+                    self._evict(self._entries.pop(old))
                 self._entries[key] = entry
                 self._trim()
                 return self._reader(entry, RecordReader)

@@ -6,10 +6,7 @@ The conversion runs in a child of that spawned process, so the peak is the large
 
 from __future__ import annotations
 
-import multiprocessing
 import os
-import resource
-import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -18,29 +15,22 @@ import pytest
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.workdir.conversion import convert_to_record
-from tests.support.bench import Timing, check_budget
+from tests.support.bench import (
+    check_budget,
+    peak_rss_mb,
+    run_spawned,
+    single_timing,
+)
 from tests.support.scale_network import build_scale_network
 
 if TYPE_CHECKING:
     from multiprocessing.connection import Connection
 
+    from tests.support.bench import Timing
+
 pytestmark = pytest.mark.benchmark
 
 NETWORK_ENV = "PYPSA_APP_BENCH_NETWORK"
-_BYTES_PER_MB = 1024 * 1024
-_KIB_PER_MB = 1024
-
-
-def _peak_rss_mb() -> float:
-    """The peak RSS in MB of this process or of a child it waited for.
-
-    `ru_maxrss` is bytes on macOS, KiB elsewhere.
-    """
-    peak = max(
-        resource.getrusage(who).ru_maxrss
-        for who in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)
-    )
-    return peak / (_BYTES_PER_MB if sys.platform == "darwin" else _KIB_PER_MB)
 
 
 def _convert_child(source: Path, work: Path, conn: Connection) -> None:
@@ -59,7 +49,7 @@ def _convert_child(source: Path, work: Path, conn: Connection) -> None:
             currency=None,
         )
         elapsed = time.perf_counter() - started
-        conn.send(("ok", elapsed, _peak_rss_mb()))
+        conn.send(("ok", elapsed, peak_rss_mb()))
     except UnprocessableError as exc:
         conn.send(("refused", exc.detail))
     finally:
@@ -68,29 +58,11 @@ def _convert_child(source: Path, work: Path, conn: Connection) -> None:
 
 def _run_convert(source: Path, work: Path) -> Timing:
     """Convert `source` in a spawned child and build the case's `Timing`."""
-    ctx = multiprocessing.get_context("spawn")
-    parent, child = ctx.Pipe(duplex=False)
-    proc = ctx.Process(target=_convert_child, args=(source, work, child))
-    proc.start()
-    child.close()
-    try:
-        message = parent.recv()
-    except EOFError:
-        proc.join()
-        pytest.fail(f"convert child died with exit code {proc.exitcode}", pytrace=False)
-    proc.join()
+    message = run_spawned("convert", _convert_child, source, work)
     if message[0] == "refused":
         pytest.fail(f"convert refused the network: {message[1]}", pytrace=False)
     _, elapsed, peak = message
-    return Timing(
-        case=f"convert.nc.{source.stem}",
-        n=1,
-        p50=elapsed,
-        p95=elapsed,
-        min=elapsed,
-        max=elapsed,
-        peak_rss_mb=peak,
-    )
+    return single_timing(f"convert.nc.{source.stem}", elapsed, peak)
 
 
 def test_convert_scale(tmp_path: Path) -> None:

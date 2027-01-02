@@ -69,6 +69,9 @@ BUDGETS: dict[str, float] = {
     "render.dispatch_generator.scale": 32,
     "render.dispatch_storage.small": 3.8,
     "render.dispatch_generator.small": 3.8,
+    # Every figure of the network page (test_network_page.py), 10.06 s the
+    # highest of three passes
+    "page.network.year": 31,
     # Multi-network renders and bare compute_statistics, 1 to 8 networks
     "multi.statistics_bar.1.scale": 2,
     "multi.statistics_bar.2.scale": 3.9,

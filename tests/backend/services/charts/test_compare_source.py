@@ -23,7 +23,7 @@ from pypsa_app.backend.services.charts.registry import (
 )
 from pypsa_app.backend.services.charts.sectors import SECTORS
 from pypsa_app.backend.services.charts.sources.compare import waterfall_crosses_zero
-from pypsa_app.backend.workdir.conversion import convert_to_record
+from pypsa_app.backend.workdir.record import write_network_record
 from tests.backend.services.charts.helpers import (
     WIND_SUPPLY,
     bound_over,
@@ -227,7 +227,10 @@ def test_a_bridge_that_crosses_zero_is_noted(stats_fixtures: FixtureStore) -> No
     payload = render(f.networks, f.records, form="delta", query=query)
     out = frame(payload)
     start = out["value"].sum() - out["change"].sum()
-    steps = sorted(out["change"], key=abs, reverse=True)
+    steps = list(out["change"])
+    # The two changes tie up to rounding, so the increase is drawn first.
+    assert steps == [pytest.approx(-steps[1]), pytest.approx(-steps[0])]
+    assert steps[0] > 0
     assert waterfall_crosses_zero(start, steps)
     assert "the bridge would cross zero; drawn as stacked change" in payload.notes
     faceted = render(
@@ -325,7 +328,7 @@ def _one_bus_record(
     start: str = "2030-01-01",
     idle: int = 0,
 ) -> Path:
-    """Convert a one-bus network that burns gas, or runs on free wind when asked.
+    """Write a one-bus network that burns gas, or runs on free wind when asked.
 
     `spare_bus` adds a second bus that nothing is attached to. `committable` gives
     the gas plant unit commitment, so the solve returns no prices. `idle` adds that
@@ -357,20 +360,9 @@ def _one_bus_record(
     if solve:
         status = n.optimize(solver_name="highs", log_to_console=False)
         assert status == ("ok", "optimal")
-    source = folder / f"{name}.nc"
-    n.export_to_netcdf(source)
     record = folder / f"{name}.record"
-    convert_to_record(
-        source,
-        record,
-        staging_root=folder / "staging",
-        origin="converted",
-        source_path=None,
-        run_id=None,
-        display_name=name,
-        replace=True,
-        currency=None,
-    )
+    # In this process: `convert_to_record` starts a child for each network.
+    write_network_record(n, record)
     return record
 
 

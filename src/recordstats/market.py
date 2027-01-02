@@ -20,37 +20,60 @@ where a bus no asset withdraws from counts 1 and a bus that withdraws nothing
 has no price, and 1 under `time`. A group's price combines its buses as
 `sum(price * b) / sum(b)` with `b = sum(objective * w)`. With a `step` the
 numerator and denominator are bucketed first and divided per bucket.
+
+Load-weighted prices keep two tables per record: `bus_withdrawal`, the
+withdrawal per bus and snapshot, and `bus_price_sums`, the numerator and
+denominator of the whole axis. A step joins the former to the prices, a window
+scans the record.
 """
 
 from __future__ import annotations
 
+import logging
+from functools import partial
 from typing import TYPE_CHECKING
 
 import numpy as np
 
-from recordstats import operation
+from recordstats import operation, sums
 from recordstats.aggregate import (
     bucketed_weightings,
     dimension_columns,
-    empty_values,
+    fine_sum,
     group_sql,
+    window_is_set,
+    window_sql,
 )
 from recordstats.assets import (
     STAT_PORTS_ANY,
     Computation,
-    component_ports,
     lit,
     prepare,
     same_key,
 )
+from recordstats.errors import RecordReadError
 from recordstats.query import COMPONENTS, StatisticsQuery
 from recordstats.vocabulary import StatisticsFilters
 
 if TYPE_CHECKING:
     import pandas as pd
+    from duckdb import DuckDBPyConnection
 
+    from recordstats.aggregate import TimeMode
+    from recordstats.reader import RecordReader
+    from recordstats.sums import Members
 
-__all__ = ["market_value", "market_value_unit", "prices", "prices_unit", "revenue"]
+logger = logging.getLogger(__name__)
+
+__all__ = [
+    "bus_price_sums",
+    "bus_withdrawal",
+    "market_value",
+    "market_value_unit",
+    "prices",
+    "prices_unit",
+    "revenue",
+]
 
 # Clip of the signed dispatch `x` before the price multiplies it.
 _DIRECTION_CLIP = {
@@ -61,32 +84,50 @@ _DIRECTION_CLIP = {
 
 
 STAT_PRICE = "stat_price"
+_STAT_PRICE_SUMS = "stat_price_sums"
+
+# bid, scenario, sid and w.
+_WITHDRAWAL_ROW_BYTES = 40
+# bid, scenario, period, a and b.
+_PRICE_SUM_ROW_BYTES = 40
+# The fixed-point grid of a withdrawal and the magnitude it holds.
+_W_SCALE = 2.0**80
+_W_LIMIT = 2.0**30
 
 
-def _price_view(ctx: Computation) -> str:
-    """Return the `stat_price` view: every bus price, its scenario never shared (NULL).
-
-    A price row shared by every scenario is crossed with the scenario list, as
-    an `OR` in the join condition makes DuckDB plan a nested loop.
-    """
-    reader = ctx.reader
+def _price_rows(reader: RecordReader) -> str:
+    """Return every bus price, its scenario never shared (NULL)."""
     output = reader.output_view("marginal_price")
     if reader.meta.stochastic:
-        body = (
+        # A union, as an `OR` in a join condition makes DuckDB plan a nested loop.
+        return (
             "SELECT name, snapshot, period, scenario, value "  # noqa: S608
             f'FROM "{output}" WHERE scenario IS NOT NULL UNION ALL '
             "SELECT m.name, m.snapshot, m.period, sc.scenario, m.value "
             f'FROM "{output}" m CROSS JOIN "{reader.scenario_weightings}" sc '
             "WHERE m.scenario IS NULL"
         )
-    else:
-        body = (
-            "SELECT name, snapshot, period, NULL::VARCHAR AS scenario, value "  # noqa: S608
-            f'FROM "{output}"'
-        )
-    reader.query(
+    return (
+        "SELECT name, snapshot, period, NULL::VARCHAR AS scenario, value "  # noqa: S608
+        f'FROM "{output}"'
+    )
+
+
+def _bus_prices(reader: RecordReader, buses: str) -> str:
+    """Return `bid, scenario, sid, value`: the stored bus prices on numbers."""
+    period = same_key("r.period", "t.period", varies=reader.meta.multi_period)
+    return (
+        "SELECT b.bid AS bid, r.scenario AS scenario, t.sid AS sid, r.value AS value "  # noqa: S608
+        f"FROM ({_price_rows(reader)}) r JOIN {buses} b ON b.name = r.name "
+        f"JOIN {reader.tables.snapshots()} t ON t.snapshot = r.snapshot AND {period}"
+    )
+
+
+def _price_view(ctx: Computation) -> str:
+    """Return the `stat_price` view: every bus price with its bus number."""
+    ctx.reader.query(
         f"CREATE OR REPLACE TEMP VIEW {STAT_PRICE} AS SELECT b.bid, s.* "  # noqa: S608
-        f"FROM ({body}) s JOIN {ctx.buses} b ON b.name = s.name"
+        f"FROM ({_price_rows(ctx.reader)}) s JOIN {ctx.buses} b ON b.name = s.name"
     )
     return STAT_PRICE
 
@@ -102,40 +143,105 @@ def _same_period_scenario(ctx: Computation, left: str, right: str) -> str:
     return f"{period} AND {scenario}"
 
 
-def _revenue_pieces(ctx: Computation) -> list[str]:
-    """Return the priced dispatch of every asset port, as one relation.
+def _priced(
+    reader: RecordReader,
+    ports: str,
+    buses: str,
+    members: Members,
+    *,
+    window: str = "",
+) -> str:
+    """Return `pid, sid, period, x, price, w` of the dispatch of `members`.
 
-    The ports are unioned first and the price joined once over the port number,
-    since a join per port type would probe the whole price series each time.
+    `x` is the signed dispatch, `price` the one at the port's bus and `w` the
+    `objective` weighting. The price joins once over the port number.
     """
-    price = _price_view(ctx)
-    clip = _DIRECTION_CLIP[ctx.query.direction or "both"]
-    pieces = []
-    for c in ctx.components:
-        for port in component_ports(ctx, c):
-            signed = clip.format(x="p.sign * o.value")
-            pieces.append(
-                operation.dispatch(
-                    ctx, c, operation.dispatch_variable(c, port), signed, port
-                )
-            )
-    if not pieces:
+    scans = [
+        sums.matched(
+            reader,
+            record,
+            f"(SELECT * FROM {ports} p WHERE {sums.restriction(held)})",  # noqa: S608
+            "m.pid AS pid, t.sid AS sid, t.period AS period, s.value AS value, "
+            "t.objective AS w",
+            window=window,
+        )
+        for record, held in members.items()
+    ]
+    union = " UNION ALL ".join(scans)
+    price = _bus_prices(reader, buses)
+    scenario = same_key("mp.scenario", "p.scenario", varies=reader.meta.stochastic)
+    return (
+        "SELECT x.pid AS pid, x.sid AS sid, x.period AS period, "  # noqa: S608
+        "p.sign * x.value AS x, COALESCE(mp.value, 0.0) AS price, x.w AS w "
+        f"FROM ({union}) x "
+        # `at_port` may hold a port twice, which the scan has counted once.
+        f"JOIN {ports} p ON p.pid = x.pid "
+        # Materialized, as DuckDB 2.0.0 fails on this join with an internal error.
+        f"LEFT JOIN (WITH q AS MATERIALIZED ({price}) SELECT * FROM q) mp "
+        f"ON mp.bid = p.bid AND mp.sid = x.sid AND {scenario}"
+    )
+
+
+def _revenue_pieces(ctx: Computation) -> list[str]:
+    """Return the priced dispatch of every asset port, as one relation."""
+    members = operation.dispatch_ports(ctx)
+    if not members:
         return []
-    union = " UNION ALL ".join(f"SELECT * FROM ({p})" for p in pieces)  # noqa: S608
+    clip = _DIRECTION_CLIP[ctx.query.direction or "both"]
+    priced = _priced(
+        ctx.reader,
+        ctx.ports,
+        ctx.buses,
+        members,
+        window=window_sql(ctx, ctx.query.window),
+    )
     return [
         (
-            "SELECT u.pid AS pid, u.period AS period, u.snapshot AS snapshot, "  # noqa: S608
-            "u.value * COALESCE(mp.value, 0.0) AS value "
-            f"FROM ({union}) u LEFT JOIN {price} mp "
-            "ON mp.bid = u.bid AND mp.snapshot = u.snapshot "
-            f"AND {_same_period_scenario(ctx, 'mp', 'u')}"
+            "SELECT u.pid AS pid, t.period AS period, t.snapshot AS snapshot, "  # noqa: S608
+            f"{clip.format(x='u.x')} * u.price AS value FROM ({priced}) u "
+            f"JOIN {ctx.reader.tables.snapshots()} t ON t.sid = u.sid"
         )
     ]
 
 
+def _kept_revenue(reader: RecordReader) -> str:
+    """Return the weighted revenue of every port, one column per direction."""
+    ports = reader.tables.ports()
+    members = sums.port_members(reader, ports)
+    if not members:
+        return (
+            "SELECT NULL::BIGINT AS pid, NULL::BIGINT AS period, "
+            + ", ".join(f"NULL::DOUBLE AS d_{d}" for d in _DIRECTION_CLIP)
+            + " WHERE FALSE"
+        )
+    columns = ", ".join(
+        f"{clip.format(x='x')} * price * w AS d_{direction}"
+        for direction, clip in _DIRECTION_CLIP.items()
+    )
+    priced = _priced(reader, ports, reader.tables.buses(), members)
+    return f"SELECT pid, period, {columns} FROM ({priced})"  # noqa: S608
+
+
+def _grouped_revenue(ctx: Computation, default: TimeMode) -> pd.DataFrame:
+    """Revenue per group, from the kept sums where they hold the query's reduction."""
+    if ctx.shared_ports and sums.answers(ctx):
+        table = sums.product_sums(
+            ctx.reader, "revenue", partial(_kept_revenue, ctx.reader), total=fine_sum
+        )
+        if table is not None:
+            direction = ctx.query.direction or "both"
+            mine = sums.restriction([(c, None) for c in ctx.components])
+            part = (table, f"s.d_{direction}", "p.pid", f"({mine or 'FALSE'})")
+            mode = ctx.query.groupby_time or default
+            relation = operation.from_sums(ctx, [part], mode, "objective")
+            return ctx.reader.query(group_sql(ctx, relation))
+    pieces = _revenue_pieces(ctx)
+    return operation.grouped(ctx, pieces, default, "objective", total=fine_sum)
+
+
 def revenue(ctx: Computation) -> pd.DataFrame:
     """Net revenue per asset port, the dispatch priced at its bus."""
-    return operation.grouped(ctx, _revenue_pieces(ctx), "sum", "objective")
+    return _grouped_revenue(ctx, "sum")
 
 
 def _denominator_query(ctx: Computation) -> StatisticsQuery:
@@ -145,20 +251,9 @@ def _denominator_query(ctx: Computation) -> StatisticsQuery:
     return ctx.query.model_copy(update={"filters": filters, "groupby": groupby})
 
 
-def _operation_frame(ctx: Computation) -> pd.DataFrame:
-    """`|operation|` over the denominator's own `stat_ports`, `generators` weighted."""
-    pieces = [
-        operation.dispatch(
-            ctx, c, operation.operation_variable(ctx, c), "abs(o.value)", None
-        )
-        for c in ctx.components
-    ]
-    return operation.grouped(ctx, pieces, "mean")
-
-
 def market_value(ctx: Computation) -> pd.DataFrame:
     """Revenue over the operation of the same group, mean over time by default."""
-    numerator = operation.grouped(ctx, _revenue_pieces(ctx), "mean", "objective")
+    numerator = _grouped_revenue(ctx, "mean")
     # `prepare` rebuilds `stat_ports`, so the numerator is fetched first.
     denominator_ctx = prepare(
         ctx.reader,
@@ -167,7 +262,8 @@ def market_value(ctx: Computation) -> pd.DataFrame:
         None,
         check_groupby=False,
     )
-    denominator = _operation_frame(denominator_ctx)
+    operated, _ = operation.operation_frame(denominator_ctx, total=fine_sum)
+    denominator = ctx.reader.query(operated)
     keys = [c for c in numerator.columns if c != "value"]
     both = numerator.merge(denominator, on=keys, suffixes=("_revenue", "_operation"))
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -188,19 +284,19 @@ def _bus_carriers(bus_carrier: str | list[str] | None) -> list[str] | None:
     return [bus_carrier] if isinstance(bus_carrier, str) else list(bus_carrier)
 
 
-def _priced_spine(ctx: Computation) -> str:
-    """Every (bus, scenario, snapshot) with its objective weight and price.
+def _carrier_where(bus_carrier: str | list[str] | None) -> str:
+    """Return the `WHERE` clause keeping the buses of the asked carriers."""
+    wanted = _bus_carriers(bus_carrier)
+    if wanted is None:
+        return ""
+    return f" WHERE carrier IN ({', '.join(lit(c) for c in wanted) or 'NULL'})"
 
-    Only the query's window, and `bucket` is the step bucket (`0` without a step).
-    """
+
+def _priced_spine(ctx: Computation) -> str:
+    """Every (bus, scenario, snapshot) of the query's window with its price."""
     reader = ctx.reader
     query = ctx.query
-    wanted = _bus_carriers(query.filters.bus_carrier)
-    where = (
-        ""
-        if wanted is None
-        else f" WHERE carrier IN ({', '.join(lit(c) for c in wanted) or 'NULL'})"
-    )
+    where = _carrier_where(query.filters.bus_carrier)
     scenario = "sc.scenario" if reader.meta.stochastic else "NULL::VARCHAR"
     cross = (
         f'CROSS JOIN "{reader.scenario_weightings}" sc'
@@ -209,12 +305,10 @@ def _priced_spine(ctx: Computation) -> str:
     )
     price = _price_view(ctx)
     return (
-        "SELECT s.bus AS bus, s.bus_carrier AS bus_carrier, s.scenario AS scenario, "  # noqa: S608
-        "s.period AS period, s.snapshot AS snapshot, s.bucket AS bucket, "
-        "s.objective AS objective, COALESCE(mp.value, 0.0) AS price FROM ("
-        "SELECT b.name AS bus, b.bid AS bid, b.carrier AS bus_carrier, "
-        f"{scenario} AS scenario, sw.period AS period, sw.snapshot AS snapshot, "
-        "sw.objective AS objective, sw.bucket AS bucket "
+        "SELECT s.bus AS bus, s.scenario AS scenario, s.period AS period, "  # noqa: S608
+        "s.snapshot AS snapshot, COALESCE(mp.value, 0.0) AS price FROM ("
+        "SELECT b.name AS bus, b.bid AS bid, "
+        f"{scenario} AS scenario, sw.period AS period, sw.snapshot AS snapshot "
         f"FROM (SELECT name, bid, carrier FROM {ctx.buses}{where}) b CROSS JOIN "
         f"({bucketed_weightings(ctx, query.step, query.window)}) sw {cross}) s "
         f"LEFT JOIN {price} mp ON mp.bid = s.bid AND mp.snapshot = s.snapshot "
@@ -222,37 +316,247 @@ def _priced_spine(ctx: Computation) -> str:
     )
 
 
-def _withdrawal_weights(ctx: Computation, spine: str) -> str:
-    """`spine` with `w`: a bus's withdrawal, or 1 where no asset can withdraw."""
-    query = ctx.query
-    wanted = _bus_carriers(query.filters.bus_carrier)
-    withdrawn = prepare(
-        ctx.reader,
-        StatisticsQuery(
-            metric="withdrawal",
-            networks=query.networks,
-            groupby=["bus"],
-            filters=StatisticsFilters(bus_carrier=wanted, at_port="all"),
-            groupby_time="none",
-        ),
-        COMPONENTS,
-        ("bus",),
-        check_groupby=False,
+def _withdrawals(reader: RecordReader, ports: str, *, window: str = "") -> str:
+    """Return `bid, scenario, sid, w`: what `ports` withdraw per bus and snapshot.
+
+    `ports` are rows of `RecordTables.ports` or `stat_ports`. Only rows with a
+    `w` other than 0 are kept.
+    """
+    selects = [
+        sums.matched(
+            reader,
+            record,
+            # `owner`, as the join has a `scenario` of its own.
+            f"(SELECT *, scenario AS owner FROM {ports} p "  # noqa: S608
+            f"WHERE {sums.restriction(members)})",
+            "m.bid AS bid, m.owner AS scenario, t.sid AS sid, "
+            "GREATEST(-(m.sign * s.value), 0.0) AS v",
+            window=window,
+            carried=("bid", "sign", "owner"),
+        )
+        for record, members in sums.port_members(reader, ports).items()
+    ]
+    union = " UNION ALL ".join(selects) or (
+        "SELECT NULL::BIGINT AS bid, NULL::VARCHAR AS scenario, "
+        "NULL::BIGINT AS sid, NULL::DOUBLE AS v WHERE FALSE"
     )
-    pieces = operation.balance_pieces(withdrawn, "withdrawal")
-    union = (
-        " UNION ALL ".join(f"SELECT * FROM ({p})" for p in pieces)  # noqa: S608
-        if pieces
-        else empty_values(withdrawn)
-    )
+    # `exact_sum` without its tiers, which cost twice as much over these rows.
+    scale = repr(_W_SCALE)
     return (
-        "SELECT s.*, CASE WHEN s.bus IN "  # noqa: S608
-        f"(SELECT DISTINCT bus FROM {STAT_PORTS_ANY}) "
-        "THEN COALESCE(wd.w, 0.0) ELSE 1.0 END AS w "
-        f"FROM ({spine}) s LEFT JOIN (SELECT scenario, period, bus, snapshot, "
-        f"SUM(value) AS w FROM ({union}) GROUP BY ALL) wd "
-        "ON wd.bus = s.bus AND wd.snapshot = s.snapshot "
-        f"AND {_same_period_scenario(ctx, 'wd', 's')}"
+        "SELECT * FROM (SELECT bid, scenario, sid, CASE WHEN bool_or(q IS NULL) "  # noqa: S608
+        f"THEN SUM(v) ELSE CAST(SUM(q) AS DOUBLE) / {scale} END AS w FROM ("
+        f"SELECT bid, scenario, sid, v, CASE WHEN v < {_W_LIMIT!r} "
+        f"THEN CAST(v * {scale} AS HUGEINT) END AS q FROM ({union}) WHERE v <> 0) "
+        "GROUP BY bid, scenario, sid) WHERE w <> 0"
+    )
+
+
+def _connected(ports: str) -> str:
+    """Return the `bid` of every bus a port of `ports` sits on."""
+    return f"SELECT bid FROM {ports} WHERE bid IS NOT NULL"  # noqa: S608
+
+
+def _active_on(ports: str, buses: str) -> str:
+    """Return the ports of `ports` that can withdraw from `buses`."""
+    return f"(SELECT * FROM {ports} WHERE active AND bid IN ({buses}))"  # noqa: S608
+
+
+def _price_sums(
+    reader: RecordReader,
+    weights: str,
+    buses: str,
+    withdrawals: tuple[str, str] | None,
+) -> str:
+    """Return `bid, scenario, period, bucket, a, b` of every bus of `buses`.
+
+    `weights` selects `sid, period, bucket, objective` and `buses` the `bid`.
+    `withdrawals` is the relation `bid, scenario, sid, w` and the select of the
+    buses an asset sits on: those weigh `w`, all others 1. `None` weighs every
+    bus 1.
+    """
+    meta = reader.meta
+    scenarios = (
+        f'SELECT scenario FROM "{reader.scenario_weightings}"'  # noqa: S608
+        if meta.stochastic
+        else "SELECT NULL::VARCHAR AS scenario"
+    )
+    nothing = (
+        "SELECT NULL::BIGINT AS bid, NULL::VARCHAR AS scenario, "
+        "NULL::BIGINT AS sid, NULL::DOUBLE AS w WHERE FALSE"
+    )
+    rows, connected = withdrawals or (
+        f"({nothing})",
+        "SELECT NULL::BIGINT AS bid WHERE FALSE",
+    )
+
+    def on(other: str) -> str:
+        scenario = same_key(f"{other}.scenario", "s.scenario", varies=meta.stochastic)
+        period = same_key(f"{other}.period", "s.period", varies=meta.multi_period)
+        return (
+            f"{other}.bid = s.bid AND {other}.bucket = s.bucket "
+            f"AND {scenario} AND {period}"
+        )
+
+    priced = same_key("p.scenario", "w.scenario", varies=meta.stochastic)
+    return (
+        f"WITH sw AS ({weights}), n AS ({buses}), c AS ({connected}), "  # noqa: S608
+        f"p AS (SELECT * FROM ({_bus_prices(reader, reader.tables.buses())}) "
+        "WHERE bid IN (SELECT bid FROM n)), "
+        "s AS (SELECT n.bid, sc.scenario, k.period, k.bucket, k.total, "
+        "n.bid IN (SELECT bid FROM c) AS held FROM n "
+        f"CROSS JOIN ({scenarios}) sc CROSS JOIN (SELECT period, bucket, "
+        f"{fine_sum('objective')} AS total FROM sw GROUP BY period, bucket) k), "
+        # The buses that weigh 1.
+        "u AS (SELECT p.bid, p.scenario, sw.period, sw.bucket, "
+        f"{fine_sum('sw.objective * p.value')} AS a FROM p JOIN sw ON sw.sid = p.sid "
+        "WHERE p.bid NOT IN (SELECT bid FROM c) GROUP BY ALL), "
+        "h AS (SELECT w.bid, w.scenario, sw.period, sw.bucket, "
+        f"{fine_sum('sw.objective * w.w * COALESCE(p.value, 0.0)')} AS a, "
+        f"{fine_sum('sw.objective * w.w')} AS b FROM {rows} w "
+        "JOIN sw ON sw.sid = w.sid "
+        f"LEFT JOIN p ON p.bid = w.bid AND p.sid = w.sid AND {priced} "
+        "WHERE w.bid IN (SELECT bid FROM n) GROUP BY ALL) "
+        "SELECT s.bid, s.scenario, s.period, s.bucket, "
+        "COALESCE(CASE WHEN s.held THEN h.a ELSE u.a END, 0.0) AS a, "
+        "CASE WHEN s.held THEN COALESCE(h.b, 0.0) ELSE s.total END AS b FROM s "
+        f"LEFT JOIN u ON {on('u')} LEFT JOIN h ON {on('h')}"
+    )
+
+
+def bus_withdrawal(reader: RecordReader) -> str | None:
+    """Return the table `bid, scenario, sid, w` of the active ports' withdrawal.
+
+    `w` is what a bus's assets withdraw in a snapshot, and a row without
+    withdrawal is absent. `None` when the table is over the limit or some file
+    it reads cannot be read.
+    """
+    try:
+        ports = reader.tables.ports()
+        snapshots = reader.tables.snapshots()
+        rows = reader.query(
+            "SELECT (SELECT count(*) FROM (SELECT DISTINCT bid, scenario "  # noqa: S608
+            f"FROM {ports} WHERE active AND bid IS NOT NULL)) "
+            f"* (SELECT count(*) FROM {snapshots}) AS n"
+        )
+
+        def build(cursor: DuckDBPyConnection, table: str) -> None:
+            asked = _active_on(ports, _connected(ports))
+            cursor.execute(f"CREATE TABLE {table} AS {_withdrawals(reader, asked)}")
+
+        return reader.tables.kept(
+            "bus_withdrawal", int(rows["n"].iloc[0]), _WITHDRAWAL_ROW_BYTES, build
+        )
+    except RecordReadError:
+        logger.warning("bus_withdrawal is not kept, scanning instead", exc_info=True)
+        return None
+
+
+def bus_price_sums(reader: RecordReader) -> str | None:
+    """Return the table `bid, scenario, period, a, b` of every bus.
+
+    `a / b` is the load-weighted price over the whole axis. `None` as for
+    `bus_withdrawal`.
+    """
+    try:
+        buses = reader.tables.buses()
+        periods = max(1, len(reader.meta.periods))
+        scenarios = (
+            f'(SELECT count(*) FROM "{reader.scenario_weightings}")'  # noqa: S608
+            if reader.meta.stochastic
+            else "1"
+        )
+        count = reader.query(f"SELECT count(*) * {scenarios} AS n FROM {buses}")  # noqa: S608
+
+        def build(cursor: DuckDBPyConnection, table: str) -> None:
+            ports = reader.tables.ports()
+            rows = bus_withdrawal(reader)
+            if rows is None:
+                asked = _active_on(ports, _connected(ports))
+                rows = f"({_withdrawals(reader, asked)})"
+            weights = (
+                "SELECT sid, period, 0 AS bucket, objective "  # noqa: S608
+                f"FROM {reader.tables.snapshots()}"
+            )
+            priced = _price_sums(
+                reader,
+                weights,
+                f"SELECT bid FROM {buses}",  # noqa: S608
+                (rows, _connected(ports)),
+            )
+            cursor.execute(
+                f"CREATE TABLE {table} AS "  # noqa: S608
+                f"SELECT bid, scenario, period, a, b FROM ({priced})"
+            )
+
+        return reader.tables.kept(
+            "bus_price_sums",
+            int(count["n"].iloc[0]) * periods,
+            _PRICE_SUM_ROW_BYTES,
+            build,
+        )
+    except RecordReadError:
+        logger.warning("bus_price_sums is not kept, scanning instead", exc_info=True)
+        return None
+
+
+def _scanned_withdrawals(ctx: Computation, buses: str) -> tuple[str, str]:
+    """`_price_sums`' withdrawals of the query's window, from one scan."""
+    reader = ctx.reader
+    window = window_sql(ctx, ctx.query.window)
+    if ctx.shared_ports:
+        ports = reader.tables.ports()
+        asked, on_any = _active_on(ports, buses), ports
+    else:
+        # Reads the ports of the asked buses only, so a file of another does not
+        # refuse the query.
+        asked = prepare(
+            reader,
+            StatisticsQuery(
+                metric="withdrawal",
+                networks=ctx.query.networks,
+                filters=StatisticsFilters(
+                    bus_carrier=_bus_carriers(ctx.query.filters.bus_carrier),
+                    at_port="all",
+                ),
+            ),
+            COMPONENTS,
+            ("bus",),
+            check_groupby=False,
+        ).ports
+        on_any = STAT_PORTS_ANY
+    return f"({_withdrawals(reader, asked, window=window)})", _connected(on_any)
+
+
+def _per_bus(ctx: Computation) -> str:
+    """Return `period, scenario, bus, bus_carrier, bucket, a, b` of the asked buses."""
+    reader = ctx.reader
+    query = ctx.query
+    where = _carrier_where(query.filters.bus_carrier)
+    buses = f"SELECT bid FROM {ctx.buses}{where}"  # noqa: S608
+    # Refuses a step or window the axis cannot take, before anything is built.
+    bucketed = bucketed_weightings(
+        ctx, query.step, query.window, reader.tables.snapshots()
+    )
+    weights = f"SELECT sid, period, bucket, objective FROM ({bucketed})"  # noqa: S608
+    load = query.weighting == "load"
+
+    found = None
+    if load and ctx.shared_ports and not window_is_set(query.window):
+        if query.step is None:
+            table = bus_price_sums(reader)
+            if table is not None:
+                found = f"SELECT *, 0 AS bucket FROM {table} WHERE bid IN ({buses})"  # noqa: S608
+        else:
+            table = bus_withdrawal(reader)
+            if table is not None:
+                connected = _connected(reader.tables.ports())
+                found = _price_sums(reader, weights, buses, (table, connected))
+    if found is None:
+        withdrawals = _scanned_withdrawals(ctx, buses) if load else None
+        found = _price_sums(reader, weights, buses, withdrawals)
+    return (
+        "SELECT s.period, s.scenario, b.name AS bus, b.carrier AS bus_carrier, "  # noqa: S608
+        f"s.bucket, s.a, s.b FROM ({found}) s JOIN {ctx.buses} b ON b.bid = s.bid"
     )
 
 
@@ -301,16 +605,7 @@ def prices(ctx: Computation) -> pd.DataFrame:
     if query.groupby_time == "none":
         return _series(ctx)
 
-    spine = _priced_spine(ctx)
-    if query.weighting == "load":
-        spine = _withdrawal_weights(ctx, spine)
-    else:
-        spine = f"SELECT *, 1.0 AS w FROM ({spine})"  # noqa: S608
-    per_bus = (
-        "SELECT period, scenario, bus, bus_carrier, bucket, "  # noqa: S608
-        "SUM(objective * w * price) AS a, SUM(objective * w) AS b "
-        f"FROM ({spine}) GROUP BY ALL"
-    )
+    per_bus = _per_bus(ctx)
     lead = _per_bus_columns(ctx)
     step = _step_column(ctx)
     if ctx.groupby is None:
@@ -323,6 +618,9 @@ def prices(ctx: Computation) -> pd.DataFrame:
             ]
         )
         return ctx.reader.query(f"SELECT {select} FROM ({per_bus}) ORDER BY ALL")  # noqa: S608
+    # Both the numerator and the denominator read it, so it is computed once.
+    ctx.reader.query(f"CREATE OR REPLACE TEMP TABLE {_STAT_PRICE_SUMS} AS {per_bus}")
+    per_bus = f"SELECT * FROM {_STAT_PRICE_SUMS}"  # noqa: S608
     relation = {c: _mean_relation(per_bus, c, step=step is not None) for c in "ab"}
     numerator = ctx.reader.query(group_sql(ctx, relation["a"], step))
     denominator = ctx.reader.query(group_sql(ctx, relation["b"], step))

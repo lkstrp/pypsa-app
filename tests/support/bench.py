@@ -7,13 +7,17 @@ print a table and write `results.json`, whether or not a case passed.
 from __future__ import annotations
 
 import json
+import multiprocessing
 import os
 import platform
+import resource
 import statistics
+import sys
 import time
 from dataclasses import asdict, dataclass
 from importlib.metadata import version
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -21,9 +25,17 @@ from tests.benchmarks import budgets
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
-__all__ = ["TIMINGS", "Timing", "check_budget", "measure", "write_results"]
+__all__ = [
+    "TIMINGS",
+    "Timing",
+    "check_budget",
+    "measure",
+    "peak_rss_mb",
+    "run_spawned",
+    "single_timing",
+    "write_results",
+]
 
 # Percentile grid: n=20 cuts give p5..p95, so the last cut is p95.
 _P95_SAMPLES = 20
@@ -31,7 +43,10 @@ _P95_SAMPLES = 20
 
 @dataclass(frozen=True)
 class Timing:
-    """Seconds over `n` timed calls of one case; `peak_rss_mb` when measured."""
+    """Seconds over `n` timed calls of one case; `peak_rss_mb` when measured.
+
+    `parts` are the seconds of the case's named steps, when it times them.
+    """
 
     case: str
     n: int
@@ -40,9 +55,60 @@ class Timing:
     min: float
     max: float
     peak_rss_mb: float | None = None
+    parts: dict[str, float] | None = None
 
 
 TIMINGS: list[Timing] = []
+
+
+def peak_rss_mb() -> float:
+    """The peak RSS in MB of this process or of a child it waited for.
+
+    Linux carries the own `ru_maxrss` over from the spawning parent, so read `VmHWM`
+    there. `ru_maxrss` is bytes on macOS, KiB elsewhere.
+    """
+    children = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    if sys.platform == "darwin":
+        own = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return max(own, children) / (1024 * 1024)
+    status = Path("/proc/self/status").read_text()
+    own = int(status.split("VmHWM:")[1].split()[0])
+    return max(own, children) / 1024
+
+
+def run_spawned(name: str, target: Callable[..., None], *args: object) -> Any:
+    """Run `target(*args, conn)` in a fresh spawned child and return what it sends.
+
+    Fails the test when the child dies before it sends.
+    """
+    ctx = multiprocessing.get_context("spawn")
+    parent, child = ctx.Pipe(duplex=False)
+    proc = ctx.Process(target=target, args=(*args, child))
+    proc.start()
+    child.close()
+    try:
+        message = parent.recv()
+    except EOFError:
+        proc.join()
+        pytest.fail(f"{name} child died with exit code {proc.exitcode}", pytrace=False)
+    proc.join()
+    return message
+
+
+def single_timing(
+    case: str, seconds: float, peak_mb: float, parts: dict[str, float] | None = None
+) -> Timing:
+    """The `Timing` of a case run once."""
+    return Timing(
+        case=case,
+        n=1,
+        p50=seconds,
+        p95=seconds,
+        min=seconds,
+        max=seconds,
+        peak_rss_mb=peak_mb,
+        parts=parts,
+    )
 
 
 def measure(

@@ -184,6 +184,12 @@ workers skew the timings. The `scale` record (8760-snapshot full-year network) i
 gitignored `.pytest_cache/d/statistics-scale` on first use, which takes minutes, and its export
 peaks near 46 GB of memory. A full run takes 70 to 90 minutes.
 
+The case `page.network.year` (`tests/benchmarks/test_network_page.py`) renders every figure of the
+network page once, in a fresh process with a cold record cache, so its `peak_rss_mb` is its own. Its
+record is the same year in 2,190 steps of 4 hours, cached beside the `scale` record (about 13 s and
+1.7 GB of memory to write). Map tiles are switched off. Each query's time is in the case's
+`parts`, and the case fails when the page no longer issues 22 queries.
+
 Every run merges its cases into `.pytest_cache/d/benchmarks/results.json`; `make bench` clears the
 file first. Budgets are literals in `tests/benchmarks/budgets.py`; a case without one is measured
 and never fails.

@@ -6,6 +6,7 @@ import os
 import re
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.error import HTTPError
 from urllib.request import urlretrieve
 
@@ -14,6 +15,9 @@ import pypsa
 import pypsa.examples
 from datarecord import Workspace
 from datarecord.tools.pypsa import PyPSA
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
 
 _RECORD_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 
@@ -222,3 +226,17 @@ def solved(network: pypsa.Network) -> pypsa.Network:
     if "obj" in network.sub_networks.columns:
         network.sub_networks = network.sub_networks.drop(columns=["obj"])
     return network
+
+
+def plain_network() -> pypsa.Network:
+    """The solved dispatch network with weightings that differ."""
+    return solved(with_weightings(dispatch_network()))
+
+
+def write_networks(
+    builders: Mapping[str, Callable[[], pypsa.Network]], out: Path
+) -> dict[str, Path]:
+    """Write each built network as a record under `out`, by name."""
+    for name, build in builders.items():
+        write_record_dir(exportable(build()), out / name)
+    return {name: out / name for name in builders}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import multiprocessing
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -10,7 +11,7 @@ import pytest
 
 from tests.benchmarks import budgets
 from tests.support import bench
-from tests.support.bench import Timing, check_budget, measure
+from tests.support.bench import Timing, check_budget, measure, peak_rss_mb
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -107,6 +108,14 @@ def test_results_file_merges_earlier_sessions(tmp_path: Path) -> None:
         ("t.b", 0.3),
         ("t.c", 0.4),
     ]
+
+
+def test_a_spawned_child_reports_its_own_peak_not_its_parents() -> None:
+    # Written, so the pages are resident.
+    held = bytearray(b"x") * (600 * 1024 * 1024)
+    with multiprocessing.get_context("spawn").Pool(1) as pool:
+        child = pool.apply(peak_rss_mb)
+    assert child < len(held) / (1024 * 1024) <= peak_rss_mb()
 
 
 def test_results_file_serialises_peak_rss_when_set(tmp_path: Path) -> None:

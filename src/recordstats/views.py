@@ -28,6 +28,7 @@ from recordstats.errors import (
     CorruptRecordError,
     RecordReadError,
 )
+from recordstats.limits import MAX_TABLE_BYTES
 from recordstats.record import (
     close_datarecord,
     corrupt,
@@ -35,8 +36,11 @@ from recordstats.record import (
     read_error,
     record_name,
 )
+from recordstats.tables import RecordTables
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     import pandas as pd
     from datarecord import AttributeSpec, PropertySpec, Record
     from duckdb import DuckDBPyRelation
@@ -253,12 +257,15 @@ class RecordViews:
     ...) are read on first use too.
     """
 
-    def __init__(self, record: Record) -> None:
+    def __init__(self, record: Record, table_bytes: int = MAX_TABLE_BYTES) -> None:
         self._record = record
         self.con = record.con
         self.lock = threading.RLock()
         self._internal: set[str] = set()
         self._views: set[str] = set()
+        self.tables = RecordTables(self, table_bytes)
+        # By branch type, filled by `operation`: whether only its `p0` is stored.
+        self.p_unstored: dict[str, bool] = {}
 
     @cached_property
     def components(self) -> frozenset[str]:
@@ -520,6 +527,54 @@ class RecordViews:
         """
         return self._long_view("input", attribute)
 
+    def series_view(self, record_attribute: str) -> str:
+        """Return the name of the view over `record_attribute`'s own frame.
+
+        Columns `name`, `port` (NULL for an attribute without one), `scenario`,
+        `snapshot`, `period` and `value`, one row per stored value, with no join to
+        the network. Zero rows when the record holds no such attribute.
+        """
+        if not record_attribute.isidentifier():
+            msg = f"Attribute '{record_attribute}' is not a valid view name"
+            raise RecordReadError(msg)
+        view = f"{_INTERNAL_PREFIX}series_{record_attribute}"
+        with self.lock:
+            if view not in self._views:
+                self._create(view, self._series_sql(record_attribute))
+        return view
+
+    def series_address(
+        self, component: str, attribute: str
+    ) -> tuple[str, int | None] | None:
+        """Return the record attribute and port of `component`'s output `attribute`.
+
+        `None` when the record declares no such output for the type.
+        """
+        if component not in self.components:
+            return None
+        for col in self._columns.get(component, ()):
+            if (
+                col.output
+                and col.pypsa == attribute
+                and self._holds(component, col.record)
+            ):
+                return col.record, col.port
+        return None
+
+    def series_ports(self, record_attribute: str) -> list[tuple[str, int | None]]:
+        """Return the `(component, port)` whose outputs `record_attribute` holds.
+
+        The port is `None` for an attribute without one.
+        """
+        return [
+            (ctype, col.port)
+            for ctype, columns in self._columns.items()
+            for col in columns
+            if col.output
+            and col.record == record_attribute
+            and self._holds(ctype, col.record)
+        ]
+
     @property
     def snapshot_axis(self) -> str:
         """The `dim_snapshot` view name, the record's whole snapshot axis.
@@ -551,7 +606,8 @@ class RecordViews:
             if view not in self._views:
                 axis = self._frame(
                     f"{_INTERNAL_PREFIX}snapshot",
-                    self._record.dimensions["snapshot"],
+                    self._record.dimensions,
+                    "snapshot",
                     "SELECT snapshot",
                 )
                 period = (
@@ -564,7 +620,8 @@ class RecordViews:
                     attribute = f"snapshot_weighting_{column}"
                     raw = self._frame(
                         f"{_INTERNAL_PREFIX}{attribute}",
-                        self._record.attributes[attribute],
+                        self._record.attributes,
+                        attribute,
                         "SELECT snapshot, value",
                         key=("snapshot",),
                         label=attribute,
@@ -599,17 +656,20 @@ class RecordViews:
             if view not in self._views:
                 axis = self._frame(
                     f"{_INTERNAL_PREFIX}period",
-                    self._record.dimensions["period"],
+                    self._record.dimensions,
+                    "period",
                     "SELECT period",
                 )
                 objective = self._frame(
                     f"{_INTERNAL_PREFIX}period_weighting_objective",
-                    self._record.attributes["period_weighting_objective"],
+                    self._record.attributes,
+                    "period_weighting_objective",
                     "SELECT period, value",
                 )
                 years = self._frame(
                     f"{_INTERNAL_PREFIX}period_weighting_years",
-                    self._record.attributes["period_weighting_years"],
+                    self._record.attributes,
+                    "period_weighting_years",
                     "SELECT period, value",
                 )
                 self._create(
@@ -634,12 +694,14 @@ class RecordViews:
             if view not in self._views:
                 axis = self._frame(
                     f"{_INTERNAL_PREFIX}scenario",
-                    self._record.dimensions["scenario"],
+                    self._record.dimensions,
+                    "scenario",
                     "SELECT scenario",
                 )
                 weights = self._frame(
                     f"{_INTERNAL_PREFIX}scenario_weight",
-                    self._record.attributes["scenario_weight"],
+                    self._record.attributes,
+                    "scenario_weight",
                     "SELECT scenario, value",
                 )
                 self._create(
@@ -764,7 +826,8 @@ class RecordViews:
         """
         return self._frame(
             f"{_INTERNAL_PREFIX}entity",
-            self._record.properties["entity"],
+            self._record.properties,
+            "entity",
             "SELECT *, row_number() OVER () AS _member_order",
         )
 
@@ -774,7 +837,7 @@ class RecordViews:
         Its columns are `connection` and `bus`.
         """
         return self._frame(
-            f"{_INTERNAL_PREFIX}connection", self._record.properties["connection"]
+            f"{_INTERNAL_PREFIX}connection", self._record.properties, "connection"
         )
 
     def _attribute_frame(self, record: str) -> str:
@@ -786,7 +849,8 @@ class RecordViews:
             key = (owner, "scenario") if "scenario" in spec.dims else (owner,)
         return self._frame(
             f"{_INTERNAL_PREFIX}at_{record}",
-            self._record.attributes[record],
+            self._record.attributes,
+            record,
             key=key,
             label=record,
         )
@@ -832,7 +896,8 @@ class RecordViews:
     def _frame(
         self,
         view: str,
-        relation: object,
+        source: Mapping[str, object],
+        name: str,
         select: str = "SELECT *",
         tail: str = "",
         *,
@@ -844,13 +909,14 @@ class RecordViews:
         A frame without a timestep column scales with the entities, not the
         snapshots, so it is copied into a table: DuckDB would otherwise
         re-bind the record's relation tree at every reference, which costs a
-        statistics query most of its time.
+        statistics query most of its time. The frame is `source[name]`, read
+        only to make the view, as building a relation is slow too.
 
         With `key`, the frame is refused unless it has one row per key; `label`
         names the record table in that error.
         """
         if view not in self._internal:
-            native = cast("DuckDBPyRelation", relation)
+            native = cast("DuckDBPyRelation", source[name])
             raw = f"{view}_raw"
             with corrupt(f"the {view.removeprefix(_INTERNAL_PREFIX)} frame"):
                 if "snapshot" in native.columns:
@@ -898,7 +964,8 @@ class RecordViews:
             if owner == "entity"
             else self._frame(
                 f"{_INTERNAL_PREFIX}own_{owner}",
-                self._record.properties[owner],
+                self._record.properties,
+                owner,
                 "SELECT *, row_number() OVER () AS _member_order",
             )
         )
@@ -958,7 +1025,7 @@ class RecordViews:
 
     def _scenarios(self) -> str:
         return self._frame(
-            f"{_INTERNAL_PREFIX}scenario_dim", self._record.dimensions["scenario"]
+            f"{_INTERNAL_PREFIX}scenario_dim", self._record.dimensions, "scenario"
         )
 
     def _static_attributes(self, component: str) -> list[tuple[str, AttributeSpec]]:
@@ -1034,7 +1101,6 @@ class RecordViews:
         self, attribute: str, record: str, port: int | None, types: list[str]
     ) -> str:
         """One select of a long view: `record`'s rows of `types`, as `LONG_COLUMNS`."""
-        nulls = self._null_types
         spec = self._record.schema.attributes[record]
         owner = _attribute_owner(spec)
         if owner is None:
@@ -1061,29 +1127,62 @@ class RecordViews:
                 f"AND e.ctype IN ({', '.join(_literal(t) for t in types)})"
             )
 
-        def column(source: str, target: str) -> str:
-            if source in present:
-                return f"CAST(t.{source} AS {nulls[target]}) AS {target}"
-            return f"CAST(NULL AS {nulls[target]}) AS {target}"
-
-        if "snapshot" in present:
-            snapshot = f"CAST(t.snapshot.timestep AS {nulls['snapshot']}) AS snapshot"
-            period = (
-                "CAST(t.snapshot.period AS BIGINT) AS period"
-                if self.multi_period
-                else column("period", "period")
-            )
-        else:
-            snapshot = column("snapshot", "snapshot")
-            period = column("period", "period")
+        snapshot, period = self._time_columns(present)
         select = [
             f"{name} AS name",
             f"{bus} AS bus",
             snapshot,
             period,
-            column("scenario", "scenario"),
+            self._column(present, "scenario", "scenario"),
             f"CAST({_literal(attribute)} AS VARCHAR) AS attribute",
-            column("breakpoint", "breakpoint"),
+            self._column(present, "breakpoint", "breakpoint"),
             "TRY_CAST(t.value AS DOUBLE) AS value",
         ]
         return f"SELECT {', '.join(select)} FROM {frame} t{joins}"  # noqa: S608
+
+    def _column(self, present: set[str], source: str, target: str) -> str:
+        """Select `t.source` as `target`, NULL when the frame lacks it."""
+        kind = self._null_types[target]
+        if source in present:
+            return f"CAST(t.{source} AS {kind}) AS {target}"
+        return f"CAST(NULL AS {kind}) AS {target}"
+
+    def _time_columns(self, present: set[str]) -> tuple[str, str]:
+        """Return the `snapshot` and `period` selects of a frame `t`."""
+        if "snapshot" not in present:
+            return (
+                self._column(present, "snapshot", "snapshot"),
+                self._column(present, "period", "period"),
+            )
+        kind = self._null_types["snapshot"]
+        snapshot = f"CAST(t.snapshot.timestep AS {kind}) AS snapshot"
+        period = (
+            "CAST(t.snapshot.period AS BIGINT) AS period"
+            if self.multi_period
+            else self._column(present, "period", "period")
+        )
+        return snapshot, period
+
+    def _series_sql(self, record: str) -> str:
+        spec = self._record.schema.attributes.get(record)
+        owner = None if spec is None else _attribute_owner(spec)
+        if owner is None:
+            nulls = self._null_types
+            return (
+                "SELECT CAST(NULL AS VARCHAR) AS name, CAST(NULL AS BIGINT) AS port, "
+                "CAST(NULL AS VARCHAR) AS scenario, "
+                f"CAST(NULL AS {nulls['snapshot']}) AS snapshot, "
+                "CAST(NULL AS BIGINT) AS period, CAST(NULL AS DOUBLE) AS value "
+                "WHERE FALSE"
+            )
+        frame = self._attribute_frame(record)
+        present = set(self.con.table(frame.strip('"')).columns)
+        name, port = f"t.{_quoted(owner)}", "NULL"
+        if owner == "connection":
+            name, port = "t.connection.entity", "t.connection.port"
+        snapshot, period = self._time_columns(present)
+        return (
+            f"SELECT {name} AS name, CAST({port} AS BIGINT) AS port, "  # noqa: S608
+            f"{self._column(present, 'scenario', 'scenario')}, {snapshot}, {period}, "
+            f"TRY_CAST(t.value AS DOUBLE) AS value FROM {frame} t"
+        )

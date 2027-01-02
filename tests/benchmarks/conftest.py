@@ -27,6 +27,12 @@ def scale_record_path(request: pytest.FixtureRequest) -> Path:
 
 
 @pytest.fixture(scope="session")
+def page_record_path(request: pytest.FixtureRequest) -> Path:
+    """The full year in 2,190 steps of 4 hours, built on first use."""
+    return scale_record_fixture(request, snapshots=2190, weight=4)
+
+
+@pytest.fixture(scope="session")
 def small_record_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """`eur_mini.nc` written as a record into a session temp dir."""
     network = load_source_network(SMALL_SOURCE)

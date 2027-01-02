@@ -13,6 +13,7 @@ KS = (1, 2, 4, 8)
 # One network has no `network` column to facet by; the render refuses it.
 FACET_KS = tuple(k for k in KS if k > 1)
 
+PAGE: tuple[str, ...] = ("page.network.year",)
 RECORD_OPEN: tuple[str, ...] = tuple(
     f"{case}.{scale}"
     for scale in SCALES

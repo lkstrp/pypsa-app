@@ -27,6 +27,8 @@ from recordstats.groupers import GROUPERS
 from recordstats.time import Window, step_expr, to_naive_utc
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import pandas as pd
 
     from recordstats.assets import Computation
@@ -37,6 +39,8 @@ __all__ = [
     "bucketed_weightings",
     "dimension_columns",
     "empty_values",
+    "exact_sum",
+    "fine_sum",
     "first_buckets",
     "group_ports",
     "group_sql",
@@ -77,6 +81,61 @@ _SAFE_SUM = (
     f"COALESCE(CASE WHEN bool_or(isinf({_CLEAN})) THEN SUM({_CLEAN}) "
     f"ELSE fsum({_CLEAN} ORDER BY {_CLEAN}) END, 0.0)"
 )
+
+
+# (scale in bits, magnitude the values stay under so the HUGEINT holds the sum)
+_FINE = (60, 2.0**44)
+_COARSE = (20, 2.0**80)
+
+
+# The grids of `fine_sum`, in the same terms.
+_SMALL = (92, 2.0**12)
+_LARGE = (48, 2.0**56)
+
+
+def _fixed_sum(value: str, bits: int, limit: float) -> str:
+    """Return an aggregate adding the values under `limit` as multiples of 2^-bits."""
+    scale = repr(2.0**bits)
+    # Every branch of a `CASE` aggregates every row, so a value out of range is NULL.
+    inside = f"CASE WHEN abs({value}) < {limit!r} THEN {value} * {scale} END"
+    return f"CAST(SUM(CAST({inside} AS HUGEINT)) AS DOUBLE) / {scale}"
+
+
+def fine_sum(expression: str) -> str:
+    """`exact_sum` on a finer grid, for sums whose ratio is read.
+
+    It keeps four aggregate states a group, so a sum per port and bucket stays
+    cheap. A group rounds to 2^-92, one holding a magnitude of 2^12 or more to
+    2^-48, and one holding 2^56 or more takes the plain `SUM`.
+    """
+    value = f"CAST(({expression}) AS DOUBLE)"
+    largest = f"max(abs({value}))"
+
+    # NaN compares above every number, so it takes the plain `SUM` too.
+    return (
+        f"CASE WHEN {largest} < {_SMALL[1]!r} THEN {_fixed_sum(value, *_SMALL)} "
+        f"WHEN {largest} < {_LARGE[1]!r} THEN {_fixed_sum(value, *_LARGE)} "
+        f"ELSE SUM({value}) END"
+    )
+
+
+def exact_sum(expression: str) -> str:
+    """Return an aggregate summing `expression` to the same bits on every run.
+
+    Each value is rounded to a multiple of 2^-60 and added as `HUGEINT`. A group
+    holding a magnitude of 2^44 or more rounds to 2^-20 instead, and one holding
+    2^80 or more, or a non-finite value, takes the plain `SUM`. NULL values add
+    nothing, and a group without values is NULL.
+    """
+    value = f"CAST(({expression}) AS DOUBLE)"
+    largest = f"max(abs({value}))"
+
+    return (
+        f"CASE WHEN bool_or(NOT isfinite({value})) OR {largest} >= {_COARSE[1]!r} "
+        f"THEN SUM({value}) "
+        f"WHEN {largest} >= {_FINE[1]!r} THEN {_fixed_sum(value, *_COARSE)} "
+        f"ELSE {_fixed_sum(value, *_FINE)} END"
+    )
 
 
 def dimension_columns(ctx: Computation, time_col: str | None = None) -> list[str]:
@@ -126,7 +185,7 @@ def group_ports(
     return ctx.reader.query(group_sql(ctx, relation, time_col))
 
 
-def weight_time(
+def weight_time(  # noqa: PLR0913
     ctx: Computation,
     values: str,
     *,
@@ -135,6 +194,7 @@ def weight_time(
     step: Literal["M", "W", "D", "snapshot"] | None = None,
     window: SnapshotWindow | None = None,
     keys: tuple[str, ...] = PORT_COLUMNS,
+    total: Callable[[str], str] = exact_sum,
 ) -> tuple[str, str | None]:
     """Reduce `values`' snapshot axis, and name the time column left over.
 
@@ -158,7 +218,7 @@ def weight_time(
         time_col = None if step is None else "step"
         time_expr = None if step is None else "ws.bucket"
         wsum = ", SUM(w) OVER (PARTITION BY period, bucket) AS wsum"
-        weighted = "SUM(v.value * ws.w)"
+        weighted = total("v.value * ws.w")
         value = weighted if mode == "sum" else f"{weighted} / max(ws.wsum)"
         reduce = " GROUP BY ALL"
     port = ", ".join(f"v.{col}" for col in keys)
@@ -182,6 +242,7 @@ def weight_time_ports(
     mode: TimeMode,
     step: Literal["M", "W", "D", "snapshot"] | None = None,
     window: SnapshotWindow | None = None,
+    total: Callable[[str], str] = exact_sum,
 ) -> tuple[str, str | None]:
     """`weight_time` of `values` per port, as a relation of `PORT_COLUMNS`.
 
@@ -194,16 +255,21 @@ def weight_time_ports(
         f"SELECT pid, period, snapshot, value FROM ({values})",  # noqa: S608
         weighting=weighting,
         mode=mode,
+        total=total,
         step=step,
         window=window,
         keys=("pid", "period"),
     )
     time = "" if time_col is None else f", r.{time_col} AS {time_col}"
+    # A port held twice was summed twice above, so it joins back once.
+    ports = (
+        f"(SELECT DISTINCT * FROM {ctx.ports})" if ctx.repeated_ports else ctx.ports  # noqa: S608
+    )
     return (
         "SELECT p.component AS component, p.scenario AS scenario, "  # noqa: S608
         "r.period AS period, p.name AS name, p.bus AS bus, "
         f"p.bus_carrier AS bus_carrier, p.carrier AS carrier{time}, r.value AS value "
-        f"FROM ({narrow}) r JOIN {ctx.ports} p ON p.pid = r.pid"
+        f"FROM ({narrow}) r JOIN {ports} p ON p.pid = r.pid"
     ), time_col
 
 
@@ -220,16 +286,21 @@ def empty_values(ctx: Computation) -> str:
 
 
 def bucketed_weightings(
-    ctx: Computation, step: Step | None, window: SnapshotWindow | None
+    ctx: Computation,
+    step: Step | None,
+    window: SnapshotWindow | None,
+    table: str | None = None,
 ) -> str:
     """Return SQL of the snapshot weightings inside `window`, with each row's `bucket`.
+
+    `table` reads them from a table with those columns instead of the record's view.
 
     A bucket is the first snapshot (per period) of the row's calendar step, the
     snapshot itself for `snapshot`, and the constant `0` without a step. An
     integer axis supports only `snapshot`.
     """
     base = (
-        f'SELECT * FROM "{ctx.reader.snapshot_weightings}"'  # noqa: S608
+        f"SELECT * FROM {table or f'"{ctx.reader.snapshot_weightings}"'}"  # noqa: S608
         f"{window_sql(ctx, window)}"
     )
     if step is None:

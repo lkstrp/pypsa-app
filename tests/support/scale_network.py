@@ -1,15 +1,17 @@
-"""A full-year hourly record for the statistics scale gate.
+"""Full-year records for the statistics scale gate and the benchmarks.
 
 The `eur-validation-run` network, pinned in `tests/fixtures/networks/remote.toml`, is a
 solved PyPSA-Eur network on 24 snapshots, each weighing 365 h. The scale record
 tiles it to 8760 hourly snapshots with unit weightings and no noise, so every
 series is its 24-step pattern repeated 365 times: about 280M series cells, the
 size of a real full-resolution record. Nothing is solved, the tiled
-outputs are the seed's own.
+outputs are the seed's own. A caller can ask for fewer, longer snapshots, each
+weighing its length in hours, which is what the network-page benchmark does.
 
 Writing the record takes minutes, so `scale_record` builds it once into a cache
-directory keyed on the seed's pinned hash, `pypsa.__version__` and the datarecord
-build: a repeat run reuses it, and a new seed or version builds a fresh one.
+directory keyed on the seed's pinned hash, `pypsa.__version__`, the datarecord
+build and, off the default, the snapshots and their weight: a repeat run reuses
+it, and a new seed or version builds a fresh one.
 """
 
 from __future__ import annotations
@@ -60,23 +62,28 @@ def _datarecord_build() -> str:
     return version("datarecord")
 
 
-def scale_key() -> str:
+def scale_key(snapshots: int = SCALE_SNAPSHOTS, weight: int = 1) -> str:
     """The cache key: the seed's hash, pypsa and datarecord builds, the layout."""
     digest = pinned_sha256(SEED_KEY)[:16]
     pypsa_version = pypsa.__version__.replace("+", "-")
-    return f"{digest}-{pypsa_version}-datarecord{_datarecord_build()}-{_LAYOUT}"
+    key = f"{digest}-{pypsa_version}-datarecord{_datarecord_build()}-{_LAYOUT}"
+    if (snapshots, weight) != (SCALE_SNAPSHOTS, 1):
+        key += f"-{snapshots}x{weight}h"
+    return key
 
 
-def build_scale_network() -> pypsa.Network:
-    """The seed network tiled to `SCALE_SNAPSHOTS` hourly snapshots, weights 1."""
+def build_scale_network(
+    snapshots: int = SCALE_SNAPSHOTS, weight: int = 1
+) -> pypsa.Network:
+    """The seed network tiled to `snapshots` snapshots of `weight` hours each."""
     network = pypsa.Network(str(remote_network(SEED_KEY)))
     steps = len(network.snapshots)
     index = pd.date_range(
-        "2013-01-01", periods=SCALE_SNAPSHOTS, freq="h", name="snapshot"
+        "2013-01-01", periods=snapshots, freq=f"{weight}h", name="snapshot"
     )
-    pattern = np.arange(SCALE_SNAPSHOTS) % steps
+    pattern = np.arange(snapshots) % steps
     # Keep the 24-step frames and empty the originals, so `set_snapshots`
-    # reindexes nothing and only one full-year copy is ever held.
+    # reindexes nothing and only one tiled copy is ever held.
     seeds = {}
     for c in network.components:
         for attr, frame in c.dynamic.items():
@@ -89,28 +96,34 @@ def build_scale_network() -> pypsa.Network:
             index
         )
     for column in _WEIGHTINGS:
-        network.snapshot_weightings[column] = 1.0
+        network.snapshot_weightings[column] = float(weight)
     return exportable(network)
 
 
-def scale_record(cache_dir: Path) -> Path:
+def scale_record(
+    cache_dir: Path, snapshots: int = SCALE_SNAPSHOTS, weight: int = 1
+) -> Path:
     """The scale record under `cache_dir`, written on first use.
 
     `write_record_dir` renames its staging directory into place, so a
     `record` that exists is complete.
     """
-    dest = cache_dir / scale_key() / "record"
+    dest = cache_dir / scale_key(snapshots, weight) / "record"
     if not dest.exists():
         dest.parent.mkdir(parents=True, exist_ok=True)
-        write_record_dir(build_scale_network(), dest)
+        write_record_dir(build_scale_network(snapshots, weight), dest)
     return dest
 
 
-def scale_record_fixture(request: pytest.FixtureRequest) -> Path:
+def scale_record_fixture(
+    request: pytest.FixtureRequest,
+    snapshots: int = SCALE_SNAPSHOTS,
+    weight: int = 1,
+) -> Path:
     """The scale record in pytest's cache, shared by the scale gate and the benchmarks.
 
     Both share the `statistics-scale` cache directory, so the record is built once.
     """
     cache = request.config.cache
     assert cache is not None
-    return scale_record(cache.mkdir("statistics-scale"))
+    return scale_record(cache.mkdir("statistics-scale"), snapshots, weight)

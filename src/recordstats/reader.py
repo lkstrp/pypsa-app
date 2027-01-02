@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from recordstats.axis import Horizon, StepAxis
     from recordstats.composition import BusCarrierSummary, SnapshotSummary
     from recordstats.query import StatisticsFrame, StatisticsQuery
+    from recordstats.tables import RecordTables
     from recordstats.time import Step
     from recordstats.views import RecordMeta, RecordViews, SourceSpec
 
@@ -112,6 +113,10 @@ class RecordReader:
     @property
     def snapshot_axis(self) -> str:
         return self.views.snapshot_axis
+
+    @property
+    def tables(self) -> RecordTables:
+        return self.views.tables
 
     @property
     def snapshot_weightings(self) -> str:
@@ -284,9 +289,14 @@ class RecordReader:
         )
         return [str(carrier) for carrier in frame["carrier"]]
 
-    def bus_carrier_summaries(self) -> tuple[BusCarrierSummary, ...]:
-        """One summary per bus carrier: unit, buses, asset carriers and load."""
-        return composition.bus_carrier_summaries(self)
+    def bus_carrier_summaries(
+        self, *, loads: bool = True
+    ) -> tuple[BusCarrierSummary, ...]:
+        """One summary per bus carrier: unit, buses, asset carriers and load.
+
+        Without `loads` every `load` is 0 and the Load series is not read.
+        """
+        return composition.bus_carrier_summaries(self, loads=loads)
 
     def asset_carriers(
         self, component: str, *, energy_only: bool = False

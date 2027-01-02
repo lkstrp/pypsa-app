@@ -25,8 +25,11 @@ A static metric gets one row per period an asset is active in, as capacity does.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Literal
 
+from recordstats import operation, sums
 from recordstats.aggregate import (
     dimension_columns,
     empty_values,
@@ -35,9 +38,9 @@ from recordstats.aggregate import (
     group_sql,
     weight_time_ports,
     window_is_set,
+    window_sql,
 )
 from recordstats.assets import (
-    component_ports,
     in_scenario,
     lit,
     period_expansion,
@@ -52,12 +55,15 @@ from recordstats.capacity import (
 from recordstats.errors import StatisticsQueryError
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     import pandas as pd
 
     from recordstats.aggregate import TimeMode, Weighting
     from recordstats.assets import Computation
     from recordstats.query import StatisticsQuery
     from recordstats.reader import RecordReader
+    from recordstats.sums import Members
     from recordstats.vocabulary import CostType
 
 __all__ = [
@@ -399,131 +405,314 @@ def _opex_mode(ctx: Computation) -> TimeMode:
 def _opex_values(ctx: Computation, mode: TimeMode) -> tuple[str, str | None]:
     """Return the opex relation and its time column, ready for `group_sql`."""
     query = ctx.query
+    reader = ctx.reader
     wanted = query.cost_types if query.cost_types is not None else _ALL_COST_TYPES
-    terms: list[tuple[str, Weighting]] = []
-    for c in ctx.components:
-        if c not in OPEX_COMPONENTS:
-            continue
-        for cost_type in _ALL_COST_TYPES:
-            if cost_type in wanted:
-                terms.extend(_terms(ctx, c, cost_type))
+    components = [c for c in ctx.components if c in OPEX_COMPONENTS]
+    types = [t for t in _ALL_COST_TYPES if t in wanted]
+    whole = (
+        ctx.shared_ports
+        and mode != "none"
+        and query.step is None
+        and not window_is_set(query.window)
+    )
+    window = window_sql(ctx, query.window)
+    kept: list[str] = []
     reduced: list[str] = []
     time_col: str | None = None
-    for relation, weighting in terms or [(empty_values(ctx), "objective")]:
+    scanned: dict[str, Members] = {}
+    for cost_type in types:
+        if cost_type in _COMMITTABLE_VARIABLE and not any(
+            _commits(reader, c) for c in components
+        ):
+            continue
+        # A kept table answers without asking what the cost type prices.
+        if whole:
+            table = sums.product_sums(
+                reader, f"opex_{cost_type}", partial(_kept_opex, reader, cost_type)
+            )
+            if table is not None:
+                mine = sums.restriction([(c, None) for c in components])
+                part = (table, "s.value", "p.pid", f"({mine or 'FALSE'})")
+                weighting = _weighting(cost_type)
+                kept.append(
+                    operation.from_sums(
+                        ctx, [part], mode, weighting, per_period="objective"
+                    )
+                )
+                continue
+        priced = _priced_ports(reader, ctx.ports, cost_type, components)
+        if not priced.members:
+            continue
+        if (
+            cost_type == "marginal_cost_quadratic"
+            and scanned.get("marginal_cost") == priced.members
+            and not _varies(reader, priced)
+        ):
+            # Only zeros, for rows the scan of the marginal cost holds already.
+            continue
+        scanned[cost_type] = priced.members
+        weighting = priced.weighting
+        passed = _pass(reader, priced, window=window)
         weighted, time_col = weight_time_ports(
             ctx,
-            relation,
+            "SELECT o.pid AS pid, t.period AS period, t.snapshot AS snapshot, "  # noqa: S608
+            f"o.value AS value FROM ({passed}) o "
+            f"JOIN {reader.tables.snapshots()} t ON t.sid = o.sid",
             weighting=weighting,
             mode=mode,
             step=query.step,
             window=query.window,
         )
         reduced.append(weighted)
-    union = " UNION ALL ".join(f"SELECT * FROM ({r})" for r in reduced)  # noqa: S608
-    if ctx.reader.meta.multi_period:
-        union = (
-            f"SELECT v.* REPLACE (v.value * pwt.objective AS value) FROM ({union}) v "  # noqa: S608
-            f'JOIN "{ctx.reader.period_weightings}" pwt ON pwt.period = v.period'
+    if not kept and not reduced:
+        reduced_empty, time_col = weight_time_ports(
+            ctx,
+            empty_values(ctx),
+            weighting="objective",
+            mode=mode,
+            step=query.step,
+            window=query.window,
         )
+        reduced.append(reduced_empty)
+    if reduced and reader.meta.multi_period:
+        union = " UNION ALL ".join(f"SELECT * FROM ({r})" for r in reduced)  # noqa: S608
+        weighed = (
+            f"SELECT v.* REPLACE (v.value * pwt.objective AS value) FROM ({union}) v "  # noqa: S608
+            f'JOIN "{reader.period_weightings}" pwt ON pwt.period = v.period'
+        )
+        reduced = [weighed]
+    union = " UNION ALL ".join(f"SELECT * FROM ({r})" for r in kept + reduced)  # noqa: S608
     return union, time_col
 
 
-def _terms(
-    ctx: Computation, c: str, cost_type: CostType
-) -> list[tuple[str, Weighting]]:
-    """Return the (values relation, weighting) terms of `cost_type` on component `c`."""
-    reader = ctx.reader
-    columns = reader.static_columns(c)
-    specs = reader.attribute_specs(c)
-    if cost_type not in columns and cost_type not in specs:
-        return []
-    squared = cost_type == "marginal_cost_quadratic"
-    weighting: Weighting = "objective"
-    committable = False
-    if cost_type in _COMMITTABLE_VARIABLE:
-        variable, weighting = _COMMITTABLE_VARIABLE[cost_type]
-        committable = True
-        if "committable" not in columns:
-            return []
-    else:
-        variable = _PRICED_VARIABLE[cost_type].get(c, "")
-        if not variable:
-            return []
-    spec = specs.get(cost_type)
-    default = None if spec is None else spec["default"]
-    static = (
-        f"CAST(s.{cost_type} AS DOUBLE)"
-        if cost_type in columns
-        else "0.0"
-        if default is None
-        else repr(float(default))
-    )
-    ports = component_ports(ctx, c) if "{port}" in variable else [0]
-    return [
-        (
-            _term(
-                ctx,
-                c,
-                cost_type,
-                variable.format(port=port),
-                port,
-                static,
-                squared=squared,
-                committable=committable,
-            ),
-            weighting,
-        )
-        for port in ports
-    ]
+@dataclass(frozen=True)
+class _Priced:
+    """The ports one cost type prices, over a table of ports."""
+
+    cost_type: str
+    ports: str
+    # Record attribute to the ports whose dispatch it holds.
+    members: Members
+    # `pid, aid, name, scenario, component, port_index, cost`: the static cost.
+    facts: str
+    weighting: Weighting
 
 
-def _term(  # noqa: PLR0913 - one SQL builder, the arguments are its parts
-    ctx: Computation,
-    c: str,
-    cost_type: str,
-    variable: str,
-    port: int,
-    static: str,
-    *,
-    squared: bool,
-    committable: bool,
-) -> str:
-    reader = ctx.reader
-    cost = reader.attribute_view(cost_type)
-    piece = reader.output_view(f"{cost_type}_piecewise_opt")
-    out = reader.output_view(variable)
-    scenario = "p.scenario"
+def _weighting(cost_type: str) -> Weighting:
+    """Return the snapshot weighting of `cost_type`."""
+    committed = _COMMITTABLE_VARIABLE.get(cost_type)
+    return "objective" if committed is None else committed[1]
+
+
+def _commits(reader: RecordReader, c: str) -> bool:
+    """Whether `c` has a committable asset."""
+    if "committable" not in reader.static_columns(c):
+        return False
+    view = reader.static_view(c)
+    return not reader.query(f'SELECT 1 FROM "{view}" WHERE committable LIMIT 1').empty  # noqa: S608
+
+
+def _priced_ports(
+    reader: RecordReader, ports: str, cost_type: CostType, components: Sequence[str]
+) -> _Priced:
+    """Return what `cost_type` prices among the rows of `ports` of `components`."""
     stochastic = reader.meta.stochastic
-    power = "o.value * o.value" if squared else "o.value"
-    only = ""
-    if committable:
-        only = (
-            " AND p.name IN (SELECT name FROM "  # noqa: S608
-            f'"{reader.static_view(c)}" WHERE committable)'
+    scenario = "p.scenario"
+    members: Members = {}
+    facts: list[str] = []
+    for c in components:
+        columns = reader.static_columns(c)
+        specs = reader.attribute_specs(c)
+        if cost_type not in columns and cost_type not in specs:
+            continue
+        committable = cost_type in _COMMITTABLE_VARIABLE
+        if committable:
+            variable = _COMMITTABLE_VARIABLE[cost_type][0]
+            # A type without a committable asset needs no series.
+            if not _commits(reader, c):
+                continue
+        else:
+            variable = _PRICED_VARIABLE[cost_type].get(c, "")
+            if not variable:
+                continue
+        spec = specs.get(cost_type)
+        default = None if spec is None else spec["default"]
+        static = (
+            f"CAST(s.{cost_type} AS DOUBLE)"
+            if cost_type in columns
+            else "0.0"
+            if default is None
+            else repr(float(default))
         )
-    multi_period = reader.meta.multi_period
-    # Per-asset statics join before the series multiply the rows.
-    return (
-        "SELECT b.pid AS pid, o.period AS period, o.snapshot AS snapshot, "  # noqa: S608
-        f"{power} * (COALESCE(ts.value, b.cost_static) "
-        "+ COALESCE(pc.value, 0.0)) AS value FROM ("
-        "SELECT p.pid, p.name, p.scenario, "
-        f"COALESCE(st.value, {static}) AS cost_static "
-        f'FROM {ctx.ports} p LEFT JOIN "{cost}" st ON st.name = p.name '
-        f"AND st.snapshot IS NULL "
-        f"AND {in_scenario('st.scenario', scenario, stochastic=stochastic)} "
-        f'LEFT JOIN "{reader.static_view(c)}" s ON s.name = p.name '
-        f"AND {in_scenario('s.scenario', scenario, stochastic=stochastic)} "
-        f"WHERE p.component = {lit(c)} AND p.port_index = {port}{only}) b "
-        f'JOIN "{out}" o ON o.name = b.name '
-        f"AND {in_scenario('o.scenario', 'b.scenario', stochastic=stochastic)} "
-        f'LEFT JOIN "{cost}" ts ON ts.name = o.name AND ts.snapshot = o.snapshot '
-        f"AND {same_key('ts.period', 'o.period', varies=multi_period)} "
-        f"AND {in_scenario('ts.scenario', 'b.scenario', stochastic=stochastic)} "
-        f'LEFT JOIN "{piece}" pc ON pc.name = o.name AND pc.snapshot = o.snapshot '
-        f"AND {same_key('pc.period', 'o.period', varies=multi_period)} "
-        f"AND {in_scenario('pc.scenario', 'b.scenario', stochastic=stochastic)}"
+        indices = [0]
+        if "{port}" in variable:
+            found = reader.query(
+                f"SELECT DISTINCT port_index FROM {ports} "  # noqa: S608
+                f"WHERE component = {lit(c)} ORDER BY port_index"
+            )
+            indices = [int(port) for port in found["port_index"]]
+        read = []
+        for port in indices:
+            address = reader.views.series_address(c, variable.format(port=port))
+            if address is not None:
+                read.append((address[0], port))
+        if not read:
+            continue
+        view = reader.static_view(c)
+        only = (
+            f' WHERE p.name IN (SELECT name FROM "{view}" WHERE committable)'  # noqa: S608
+            if committable
+            else ""
+        )
+        cost = reader.attribute_view(cost_type)
+        held = sums.restriction([(c, port) for _, port in read])
+        select = (
+            "SELECT p.pid, p.aid, p.name, p.scenario, p.component, p.port_index, "  # noqa: S608
+            f"COALESCE(st.value, {static}) AS cost "
+            f"FROM (SELECT * FROM {ports} p WHERE {held}) p "
+            f'LEFT JOIN "{cost}" st ON st.name = p.name AND st.snapshot IS NULL '
+            f"AND {in_scenario('st.scenario', scenario, stochastic=stochastic)} "
+            f'LEFT JOIN "{view}" s ON s.name = p.name '
+            f"AND {in_scenario('s.scenario', scenario, stochastic=stochastic)}{only}"
+        )
+        facts.append(select)
+        for record, port in read:
+            members.setdefault(record, []).append((c, port))
+    select = " UNION ALL ".join(facts)
+    return _Priced(cost_type, ports, members, select, _weighting(cost_type))
+
+
+def _varying(reader: RecordReader, priced: _Priced) -> str:
+    """Return the condition on `facts` rows that only a pass can multiply.
+
+    Those have a cost per snapshot or a piecewise output, or a quadratic cost
+    other than 0.
+    """
+    views = (
+        reader.attribute_view(priced.cost_type),
+        reader.output_view(f"{priced.cost_type}_piecewise_opt"),
     )
+    terms = [
+        f'name IN (SELECT name FROM "{view}" WHERE snapshot IS NOT NULL)'  # noqa: S608
+        for view in views
+    ]
+    if priced.cost_type == "marginal_cost_quadratic":
+        terms.append("cost <> 0")
+    return f"COALESCE({' OR '.join(terms)}, FALSE)"
+
+
+def _varies(reader: RecordReader, priced: _Priced) -> bool:
+    """Whether some row of `priced` meets `_varying`."""
+    sql = f"SELECT 1 FROM ({priced.facts}) WHERE {_varying(reader, priced)} LIMIT 1"  # noqa: S608
+    return not reader.query(sql).empty
+
+
+def _pass(
+    reader: RecordReader,
+    priced: _Priced,
+    *,
+    window: str = "",
+    only: str = "TRUE",
+) -> str:
+    """Return `pid, sid, period, value, w`: the dispatch times its cost.
+
+    `only` restricts the `facts` rows, and `w` is the weighting of `priced`.
+    """
+    weight = "1.0" if priced.weighting == "unit" else f"t.{priced.weighting}"
+    # Inlined, each use would plan the joins of `facts` again.
+    given = (
+        "WITH wanted AS MATERIALIZED "  # noqa: S608
+        f"(SELECT * FROM ({priced.facts}) WHERE {only})"
+    )
+    scans = [
+        sums.matched(
+            reader,
+            record,
+            f"(SELECT * FROM {priced.ports} p WHERE ({sums.restriction(held)}) "  # noqa: S608
+            "AND pid IN (SELECT pid FROM wanted))",
+            "m.pid AS pid, t.sid AS sid, t.period AS period, s.value AS value, "
+            f"{weight} AS w",
+            window=window,
+            given=given,
+        )
+        for record, held in priced.members.items()
+    ]
+    assets = "SELECT DISTINCT aid, name, scenario FROM wanted"
+    cost = sums.asset_series(reader, reader.attribute_view(priced.cost_type), assets)
+    piece = sums.asset_series(
+        reader,
+        reader.output_view(f"{priced.cost_type}_piecewise_opt"),
+        assets,
+    )
+    power = (
+        "x.value * x.value"
+        if priced.cost_type == "marginal_cost_quadratic"
+        else "x.value"
+    )
+    return (
+        f"{given} SELECT x.pid, x.sid, x.period, "  # noqa: S608
+        f"{power} * (COALESCE(ts.value, f.cost) + COALESCE(pc.value, 0.0)) AS value, "
+        f"x.w FROM ({' UNION ALL '.join(scans)}) x "
+        "JOIN wanted f ON f.pid = x.pid "
+        f"LEFT JOIN ({cost}) ts ON ts.aid = f.aid AND ts.sid = x.sid "
+        f"LEFT JOIN ({piece}) pc ON pc.aid = f.aid AND pc.sid = x.sid"
+    )
+
+
+def _kept_opex(reader: RecordReader, cost_type: CostType) -> str:
+    """Return the weighted cost of `cost_type` for every port it prices.
+
+    A port with a constant cost multiplies its kept sum of the dispatch.
+    """
+    priced = _priced_ports(
+        reader,
+        reader.tables.ports(),
+        cost_type,
+        [c for c in OPEX_COMPONENTS if c in reader.components],
+    )
+    if not priced.members:
+        return (
+            "SELECT NULL::BIGINT AS pid, NULL::BIGINT AS period, "
+            "NULL::DOUBLE AS value WHERE FALSE"
+        )
+    # Only a quadratic cost of 0 lets a port multiply a kept sum.
+    varying = _varying(reader, priced)
+    found = reader.query(
+        f"SELECT DISTINCT component, port_index, {varying} AS varies "  # noqa: S608
+        f"FROM ({priced.facts})"
+    )
+    kinds = zip(
+        found["component"],
+        found["port_index"].astype(int),
+        found["varies"].astype(bool),
+        strict=True,
+    )
+    constant: set[tuple[str, int]] = set()
+    passing = False
+    for c, port, varies in kinds:
+        if varies:
+            passing = True
+        else:
+            constant.add((c, port))
+    facts = f"SELECT * FROM ({priced.facts}) WHERE NOT ({varying})"  # noqa: S608
+    selects: list[str] = []
+    for record, held in priced.members.items():
+        if constant.isdisjoint(held):
+            continue
+        table = sums.port_sums(reader, record, priced.weighting)
+        if table is None:
+            selects.clear()
+            varying, passing = "TRUE", True
+            break
+        selects.append(
+            f"SELECT s.pid, s.period, s.net * p.cost AS value FROM {table} s "  # noqa: S608
+            f"JOIN ({facts}) p ON p.pid = s.pid WHERE {sums.restriction(held)}"
+        )
+    # Without a row to sum, the empty pass gives the table its columns.
+    if passing or not selects:
+        passed = _pass(reader, priced, only=varying)
+        selects.append(f"SELECT pid, period, value * w AS value FROM ({passed})")  # noqa: S608
+    return " UNION ALL ".join(selects)
 
 
 def system_cost(ctx: Computation) -> pd.DataFrame:
