@@ -100,9 +100,9 @@ def get_component_data(
     search: Annotated[str | None, Query()] = None,
     name_eq: Annotated[str | None, Query()] = None,
 ) -> ComponentDataResponse:
-    """One page of a component's static table, read straight from the record.
+    """One page of a component's complete table.
 
-    No network is built for this. The record answers the page out of parquet.
+    A cell that holds a time series is `null` and listed in `series`.
     """
     return component_page(
         record,

@@ -40,9 +40,6 @@ dependencies = [
     "datarecord==0.1.0a5",
     # datarecord pins a narrow duckdb range that recordstats.views builds on.
     "duckdb>=2.0,<3",
-    # recordstats/reader.py and services/networks/tables.py import it; it
-    # no longer arrives except through plotly.
-    "narwhals>=2,<3",
     # Declared directly so the range is ours to bump; pypsa also requires it.
     "pyarrow>=21,<28",
     # Already installed transitively via pypsa, declared directly since

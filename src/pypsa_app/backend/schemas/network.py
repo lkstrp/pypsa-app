@@ -24,8 +24,9 @@ class DimensionsInfo(BaseModel):
 
 
 class ColumnAttribute(BaseModel):
-    """What the registry knows about one table column."""
+    """What is known about one table column, `own` meaning PyPSA does not know it."""
 
+    group: Literal["input", "result", "own"]
     unit: str | None = None
     description: str | None = None
     default: float | str | bool | None = None
@@ -38,7 +39,11 @@ class ComponentDataResponse(BaseModel):
     columns: list[str]
     dtypes: dict[str, str]
     index: list[str]
+    # The scenario of each row, null in a network without scenarios.
+    scenarios: list[str] | None = None
     data: list[list[Any]]
+    # Column to the positions in this page whose cell holds a time series.
+    series: dict[str, list[int]]
     total: int
     offset: int
     limit: int

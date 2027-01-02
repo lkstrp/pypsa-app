@@ -97,6 +97,7 @@ const CARRIERS: ComponentDataResponse = {
   attributes: {},
   columns: [],
   dtypes: {},
+  series: {},
   index: [],
   data: [],
   limit: 500,

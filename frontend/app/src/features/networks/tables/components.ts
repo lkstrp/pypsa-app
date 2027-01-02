@@ -1,188 +1,12 @@
-export interface ComponentSpec {
-  /** Presentation grouping of columns for tables/inspector. Ungrouped columns land in "Other". */
-  fieldGroups: Record<string, string[]>
-}
+import type { ComponentDataResponse } from "@/lib/api/types"
 
-const UNKNOWN_SPEC: ComponentSpec = { fieldGroups: {} }
+type Attributes = ComponentDataResponse["attributes"]
 
-const COMPONENT_REGISTRY: Record<string, ComponentSpec> = {
-  Bus: {
-    fieldGroups: {
-      Identity: ["carrier", "type", "unit"],
-      Position: ["x", "y", "location"],
-      Electrical: ["v_nom", "v_mag_pu_set", "v_mag_pu_min", "v_mag_pu_max", "control"],
-    },
-  },
-  Carrier: {
-    fieldGroups: {
-      Identity: ["nice_name", "color"],
-      Emissions: ["co2_emissions", "max_growth", "max_relative_growth"],
-    },
-  },
-  Generator: {
-    fieldGroups: {
-      Identity: ["bus", "carrier", "type", "control"],
-      Capacity: [
-        "p_nom",
-        "p_nom_opt",
-        "p_nom_extendable",
-        "p_nom_min",
-        "p_nom_max",
-        "e_sum_min",
-        "e_sum_max",
-      ],
-      Dispatch: ["p_set", "q_set", "p_min_pu", "p_max_pu", "sign", "efficiency", "committable"],
-      Costs: [
-        "capital_cost",
-        "marginal_cost",
-        "marginal_cost_quadratic",
-        "start_up_cost",
-        "shut_down_cost",
-        "stand_by_cost",
-      ],
-      Commitment: [
-        "min_up_time",
-        "min_down_time",
-        "up_time_before",
-        "down_time_before",
-        "ramp_limit_up",
-        "ramp_limit_down",
-        "ramp_limit_start_up",
-        "ramp_limit_shut_down",
-      ],
-      Build: ["build_year", "lifetime"],
-    },
-  },
-  Load: {
-    fieldGroups: {
-      Identity: ["bus", "carrier", "type"],
-      Dispatch: ["p_set", "q_set", "sign"],
-    },
-  },
-  Line: {
-    fieldGroups: {
-      Identity: ["bus0", "bus1", "carrier", "type"],
-      Electrical: ["x", "r", "g", "b", "v_ang_min", "v_ang_max", "v_nom"],
-      Capacity: [
-        "s_nom",
-        "s_nom_opt",
-        "s_nom_extendable",
-        "s_nom_min",
-        "s_nom_max",
-        "s_max_pu",
-        "num_parallel",
-      ],
-      Costs: ["capital_cost"],
-      Geometry: ["length", "terrain_factor"],
-      Build: ["build_year", "lifetime"],
-    },
-  },
-  Link: {
-    fieldGroups: {
-      Identity: ["bus0", "bus1", "carrier", "type"],
-      Capacity: [
-        "p_nom",
-        "p_nom_opt",
-        "p_nom_extendable",
-        "p_nom_min",
-        "p_nom_max",
-        "p_min_pu",
-        "p_max_pu",
-      ],
-      Dispatch: ["p_set", "efficiency", "committable"],
-      Costs: ["capital_cost", "marginal_cost", "stand_by_cost"],
-      Geometry: ["length", "terrain_factor"],
-      Build: ["build_year", "lifetime"],
-    },
-  },
-  Transformer: {
-    fieldGroups: {
-      Identity: ["bus0", "bus1", "type", "model"],
-      Electrical: ["x", "r", "g", "b", "tap_ratio", "tap_side", "tap_position", "phase_shift"],
-      Capacity: [
-        "s_nom",
-        "s_nom_opt",
-        "s_nom_extendable",
-        "s_nom_min",
-        "s_nom_max",
-        "s_max_pu",
-        "num_parallel",
-      ],
-      Costs: ["capital_cost"],
-      Build: ["build_year", "lifetime"],
-    },
-  },
-  StorageUnit: {
-    fieldGroups: {
-      Identity: ["bus", "carrier", "type", "control"],
-      Capacity: ["p_nom", "p_nom_opt", "p_nom_extendable", "p_nom_min", "p_nom_max", "max_hours"],
-      State: [
-        "state_of_charge_initial",
-        "state_of_charge_initial_per_period",
-        "cyclic_state_of_charge",
-        "cyclic_state_of_charge_per_period",
-      ],
-      Dispatch: [
-        "p_set",
-        "q_set",
-        "p_min_pu",
-        "p_max_pu",
-        "sign",
-        "efficiency_store",
-        "efficiency_dispatch",
-        "standing_loss",
-        "inflow",
-        "spill_cost",
-      ],
-      Costs: ["capital_cost", "marginal_cost", "marginal_cost_storage"],
-      Build: ["build_year", "lifetime"],
-    },
-  },
-  Store: {
-    fieldGroups: {
-      Identity: ["bus", "carrier", "type"],
-      Capacity: [
-        "e_nom",
-        "e_nom_opt",
-        "e_nom_extendable",
-        "e_nom_min",
-        "e_nom_max",
-        "e_min_pu",
-        "e_max_pu",
-      ],
-      State: ["e_initial", "e_initial_per_period", "e_cyclic", "e_cyclic_per_period"],
-      Dispatch: ["p_set", "q_set", "sign", "standing_loss"],
-      Costs: ["capital_cost", "marginal_cost", "marginal_cost_storage"],
-      Build: ["build_year", "lifetime"],
-    },
-  },
-  ShuntImpedance: {
-    fieldGroups: {
-      Identity: ["bus", "carrier"],
-      Electrical: ["g", "b"],
-    },
-  },
-  GlobalConstraint: {
-    fieldGroups: {
-      Definition: ["type", "carrier_attribute", "sense", "constant", "investment_period"],
-      Result: ["mu"],
-    },
-  },
-  Shape: {
-    fieldGroups: {
-      Identity: ["component", "idx", "type"],
-    },
-  },
-  SubNetwork: {
-    fieldGroups: {
-      Identity: ["carrier", "slack_bus"],
-    },
-  },
-}
-
-/** Spec for a component name, with a generic fallback for unknown types. */
-export function getComponentSpec(name: string): ComponentSpec {
-  return Object.hasOwn(COMPONENT_REGISTRY, name) ? COMPONENT_REGISTRY[name]! : UNKNOWN_SPEC
+/** The heading of each group the API names, in the order they are shown. */
+export const GROUP_LABELS: Record<Attributes[string]["group"], string> = {
+  input: "Inputs",
+  result: "Results",
+  own: "Own columns",
 }
 
 /**
@@ -198,16 +22,10 @@ export function componentCounts(
   return Object.fromEntries(Object.entries(raw).map(([name, n]) => [name, Number(n) || 0]))
 }
 
-/** Split the present columns into the spec's field groups, ungrouped ones into "Other". */
-export function groupFields(spec: ComponentSpec, columns: string[]): [string, string[]][] {
-  const groups: [string, string[]][] = []
-  const used = new Set<string>()
-  for (const [group, fields] of Object.entries(spec.fieldGroups)) {
-    const present = fields.filter((f) => columns.includes(f))
-    present.forEach((f) => used.add(f))
-    if (present.length) groups.push([group, present])
-  }
-  const rest = columns.filter((c) => !used.has(c))
-  if (rest.length) groups.push(["Other", rest])
-  return groups
+/** The columns under each group's heading, in the API's column order within a group. */
+export function groupColumns(columns: string[], attributes: Attributes): [string, string[]][] {
+  return Object.entries(GROUP_LABELS).flatMap(([group, label]): [string, string[]][] => {
+    const members = columns.filter((c) => attributes[c]?.group === group)
+    return members.length ? [[label, members]] : []
+  })
 }

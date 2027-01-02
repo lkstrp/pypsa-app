@@ -26,7 +26,7 @@ import { ComponentValue } from "@/components/ComponentValue"
 import { isNumericDtype } from "@/lib/dtype"
 import { useNetworkDetail, useComponentData } from "@/lib/api/queries"
 import { useCarrierColors } from "@/lib/registry/carriers"
-import { componentCounts, getComponentSpec, groupFields } from "./components"
+import { componentCounts, GROUP_LABELS, groupColumns } from "./components"
 import { useDebounced } from "@/lib/use-debounced"
 import { useOffsetGuard } from "@/components/use-list-state"
 import { cn } from "@/lib/utils"
@@ -118,32 +118,30 @@ function ComponentTable({
     },
   )
 
-  const spec = getComponentSpec(component)
-
-  const columnGroups = useMemo(() => (data ? groupFields(spec, data.columns) : []), [data, spec])
-
-  const columnGroupOf = useMemo(() => {
-    const map = new Map<string, string>()
-    for (const [group, fields] of columnGroups) for (const field of fields) map.set(field, group)
-    return map
-  }, [columnGroups])
-
   const columnOptions = useMemo(
     () =>
-      columnGroups.flatMap(([group, fields]) =>
-        fields.map((f) => ({
-          value: f,
-          label: <span className="font-mono text-xs">{f}</span>,
-          group,
-        })),
-      ),
-    [columnGroups],
+      data
+        ? groupColumns(data.columns, data.attributes).flatMap(([group, fields]) =>
+            fields.map((f) => ({
+              value: f,
+              label: <span className="font-mono text-xs">{f}</span>,
+              group,
+            })),
+          )
+        : [],
+    [data],
   )
 
   // [name, index] pairs so the cell loop does not indexOf() per cell.
   const visibleColumns = useMemo(
     () => data?.columns.flatMap((c, i) => (hiddenCols.has(c) ? [] : [[c, i] as const])) ?? [],
     [data, hiddenCols],
+  )
+
+  // Sets, so the cell loop does not search a column's row positions per cell.
+  const seriesRows = useMemo(
+    () => new Map(Object.entries(data?.series ?? {}).map(([col, rows]) => [col, new Set(rows)])),
+    [data],
   )
 
   const toggleSort = (col: string) => {
@@ -201,8 +199,8 @@ function ComponentTable({
           <span className="truncate text-xs text-muted-foreground">{data.description}</span>
         )}
         <SearchInput
-          className="w-56"
-          inputClassName="h-8"
+          className="w-55"
+          inputClassName="h-7 text-foreground"
           placeholder="Search…"
           value={search}
           onChange={(v) => {
@@ -221,9 +219,18 @@ function ComponentTable({
             <TableHeader variant="sticky">
               <TableRow className="group/row">
                 <TableHead className={cn(PINNED_CELL, "z-pinned")}>
-                  <SortButton field="index" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort}>
+                  <SortButton
+                    field="index"
+                    sortBy={sortBy}
+                    sortDir={sortDir}
+                    onSort={toggleSort}
+                    className="inline-flex"
+                  >
                     name
                   </SortButton>
+                  {data?.scenarios && (
+                    <span className="ml-2 text-xs text-muted-foreground">scenario</span>
+                  )}
                 </TableHead>
                 {visibleColumns.map(([col]) => {
                   const meta = data?.attributes?.[col]
@@ -253,7 +260,8 @@ function ComponentTable({
                           <div className="flex flex-col gap-1">
                             {meta?.description && <div>{meta.description}</div>}
                             <div className="whitespace-nowrap">
-                              {columnGroupOf.get(col)} · {data?.dtypes[col]}
+                              {meta && `${GROUP_LABELS[meta.group]} · `}
+                              {data?.dtypes[col]}
                             </div>
                             {hasDefault && <div>Default: {String(meta?.default)}</div>}
                           </div>
@@ -270,7 +278,8 @@ function ComponentTable({
                 const activate = () => !isPlaceholderData && select(component, rowId)
                 return (
                   <TableRow
-                    key={rowId}
+                    // By position, since a network with scenarios repeats names.
+                    key={data.offset + i}
                     variant="canvas"
                     role="button"
                     tabIndex={0}
@@ -286,18 +295,29 @@ function ComponentTable({
                     }}
                     className="cursor-pointer focus-visible:-outline-offset-2"
                   >
-                    <TableCell className={cn(PINNED_CELL_CANVAS, "font-medium")}>{rowId}</TableCell>
+                    <TableCell className={cn(PINNED_CELL_CANVAS, "font-medium")}>
+                      {rowId}
+                      {data.scenarios && (
+                        <span className="ml-2 text-xs font-normal text-muted-foreground">
+                          {data.scenarios[i]}
+                        </span>
+                      )}
+                    </TableCell>
                     {visibleColumns.map(([col, ci]) => (
                       <TableCell
                         key={col}
                         className={cn(isNumericDtype(data.dtypes[col]) && "text-right")}
                       >
-                        <ComponentValue
-                          value={data.data[i][ci]}
-                          dtype={data.dtypes[col]}
-                          column={col}
-                          colorFor={colorFor}
-                        />
+                        {seriesRows.get(col)?.has(i) ? (
+                          <span className="text-muted-foreground">series</span>
+                        ) : (
+                          <ComponentValue
+                            value={data.data[i][ci]}
+                            dtype={data.dtypes[col]}
+                            column={col}
+                            colorFor={colorFor}
+                          />
+                        )}
                       </TableCell>
                     ))}
                   </TableRow>

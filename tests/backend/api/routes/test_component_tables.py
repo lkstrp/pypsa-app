@@ -53,6 +53,8 @@ def _network() -> pypsa.Network:
     n.add("Carrier", ["AC", "DC", "wind"])
     for i in range(BUS_COUNT):
         n.add("Bus", f"b{i:02d}", carrier="AC" if i % 2 == 0 else "DC", v_nom=380 + i)
+    # A column PyPSA does not know.
+    n.buses["rank"] = range(BUS_COUNT)
     n.add(
         "Generator",
         [f"g{i}" for i in range(GENERATOR_COUNT)],
@@ -233,21 +235,91 @@ def test_an_input_column_carries_its_unit_description_and_default(
     assert attributes["p_nom"]["unit"] == "MW"
     assert attributes["p_nom"]["description"]
     assert attributes["p_nom"]["default"] == 0.0
-    assert set(attributes) <= set(body["columns"])
+    assert set(attributes) == set(body["columns"])
 
 
 def _solved_network() -> pypsa.Network:
+    """Solved, with an hourly cost on every second generator."""
     network = _network()
     network.add("Load", "l0", bus="b00", p_set=5.0)
     network.generators["marginal_cost"] = 1.0
+    for name in ("g1", "g3"):
+        network.generators_t.marginal_cost[name] = [1.0, 2.0, 3.0]
     return solved(network)
 
 
-def test_a_solved_tables_output_columns_carry_no_description(app: FastAPI) -> None:
-    body = Tables(TestClient(app), recorded_copy(_solved_network)).page("Generator")
+@pytest.fixture
+def solved_tables(app: FastAPI) -> Tables:
+    return Tables(TestClient(app), recorded_copy(_solved_network))
 
-    outputs = [
-        entry for name, entry in body["attributes"].items() if name.endswith("_opt")
-    ]
-    assert all(entry["description"] is None for entry in outputs)
-    assert all(entry["unit"] for entry in outputs)
+
+def _scenario_network() -> pypsa.Network:
+    network = _network()
+    network.set_scenarios({"low": 0.5, "high": 0.5})
+    network.generators.loc[("high", "g0"), "p_nom"] = 15.0
+    return network
+
+
+def test_each_row_says_its_scenario(app: FastAPI) -> None:
+    tables = Tables(TestClient(app), recorded_copy(_scenario_network))
+    body = tables.page("Generator", name_eq="g0", sort_by="p_nom")
+
+    assert body["scenarios"] == ["low", "high"]
+    nominal = body["columns"].index("p_nom")
+    assert [row[nominal] for row in body["data"]] == [10.0, 15.0]
+
+
+def test_a_network_without_scenarios_names_none(tables: Tables) -> None:
+    assert tables.page("Generator")["scenarios"] is None
+
+
+@pytest.mark.parametrize(
+    ("column", "group", "unit"),
+    [
+        ("bus", "input", None),
+        ("marginal_cost", "input", "currency/MWh"),
+        ("p_nom_opt", "result", "MW"),
+    ],
+)
+def test_a_column_carries_its_group_unit_and_description(
+    solved_tables: Tables, column: str, group: str, unit: str | None
+) -> None:
+    body = solved_tables.page("Generator")
+
+    assert column in body["columns"]
+    entry = body["attributes"][column]
+    assert entry["group"] == group
+    assert entry["unit"] == unit
+    assert entry["description"]
+
+
+def test_the_group_of_a_bus_column_says_whether_pypsa_knows_it(
+    tables: Tables,
+) -> None:
+    body = tables.page("Bus")
+
+    groups = {name: entry["group"] for name, entry in body["attributes"].items()}
+    assert {groups[c] for c in ("carrier", "type", "x", "y")} == {"input"}
+    assert groups["rank"] == "own"
+    assert body["dtypes"]["rank"] == "int64"
+    assert body["data"][3][body["columns"].index("rank")] == 3
+
+
+def test_a_series_cell_is_empty_and_named_by_its_position_in_the_page(
+    solved_tables: Tables,
+) -> None:
+    body = solved_tables.page("Generator", offset=1, limit=3)
+
+    column = body["columns"].index("marginal_cost")
+    assert body["index"] == ["g1", "g2", "g3"]
+    assert [row[column] for row in body["data"]] == [None, 1.0, None]
+    assert body["series"] == {"marginal_cost": [0, 2]}
+
+
+def test_an_infinite_value_and_default_are_null(tables: Tables) -> None:
+    body = tables.page("Generator")
+
+    column = body["columns"].index("p_nom_max")
+    assert body["data"][0][column] is None
+    assert body["attributes"]["p_nom_max"]["default"] is None
+    assert body["series"] == {}

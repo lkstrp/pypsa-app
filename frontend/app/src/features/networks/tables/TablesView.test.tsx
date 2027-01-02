@@ -16,11 +16,15 @@ import TablesView from "./TablesView"
 
 const NETWORK_ID = "n1"
 
-const generatorTable = {
+type Table = components["schemas"]["ComponentDataResponse"]
+
+const attribute = (group: "input" | "result" | "own") => ({ group })
+
+const generatorTable: Table = {
   component: "Generator",
   limit: 50,
   offset: 0,
-  attributes: {},
+  attributes: { bus: attribute("input"), carrier: attribute("input"), p_nom: attribute("input") },
   columns: ["bus", "carrier", "p_nom"],
   index: ["gen1", "gen2"],
   data: [
@@ -28,6 +32,7 @@ const generatorTable = {
     ["bus2", "wind", 50],
   ],
   dtypes: { bus: "object", carrier: "object", p_nom: "float64" },
+  series: {},
   total: 2,
 }
 
@@ -49,6 +54,7 @@ const emptyTable = {
   index: [],
   data: [],
   dtypes: {},
+  series: {},
   total: 0,
 }
 
@@ -201,8 +207,8 @@ describe("TablesView", () => {
         ...generatorTable,
         description: "Power generator.",
         attributes: {
-          p_nom: { unit: "MW", description: "Nominal power", default: 0 },
-          bus: { unit: null, description: null, default: "" },
+          p_nom: { group: "input", unit: "MW", description: "Nominal power", default: 0 },
+          bus: { group: "input", unit: null, description: null, default: "" },
         },
       })
 
@@ -230,6 +236,157 @@ describe("TablesView", () => {
       await screen.findByText("gen1")
       expect(screen.queryByText("Power generator.")).not.toBeInTheDocument()
     })
+  })
+})
+
+/** The Attributes menu in reading order, each heading followed by its columns. */
+async function openAttributesMenu() {
+  await userEvent.click(screen.getByRole("button", { name: "Attributes" }))
+  const menu = await screen.findByRole("menu")
+  const entries = menu.querySelectorAll(
+    '[data-slot="dropdown-menu-label"], [role="menuitemcheckbox"]',
+  )
+  return [...entries].map((e) => e.textContent)
+}
+
+describe("TablesView column groups", () => {
+  const flywheel: Table = {
+    component: "Flywheel",
+    limit: 100,
+    offset: 0,
+    // Interleaved, as no PyPSA list in the client could predict.
+    columns: ["notes", "bus", "p", "inertia", "owner"],
+    attributes: {
+      notes: attribute("own"),
+      bus: attribute("input"),
+      p: attribute("result"),
+      inertia: attribute("input"),
+      owner: attribute("own"),
+    },
+    index: ["fw1"],
+    data: [["a", "bus1", 1, 2, "b"]],
+    dtypes: { notes: "object", bus: "object", p: "float64", inertia: "float64", owner: "object" },
+    series: {},
+    total: 1,
+  }
+
+  beforeEach(() => {
+    http.route(`/api/v1/projects/p1/networks/detail`, {
+      ...network,
+      components_count: { Flywheel: 1 },
+    })
+    http.route(`/api/v1/projects/p1/networks/components/Flywheel`, flywheel)
+  })
+
+  it("heads the menu with the groups the API names, once each, for an unknown type", async () => {
+    setup()
+    await screen.findByText("fw1")
+
+    expect(await openAttributesMenu()).toEqual([
+      "Inputs",
+      "bus",
+      "inertia",
+      "Results",
+      "p",
+      "Own columns",
+      "notes",
+      "owner",
+    ])
+  })
+
+  it("keeps the API's column order in the table", async () => {
+    setup()
+    await screen.findByText("fw1")
+
+    expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
+      "name",
+      ...flywheel.columns,
+    ])
+  })
+
+  it("names the group in a column's hint", async () => {
+    setup()
+    await userEvent.hover(await screen.findByRole("button", { name: /^notes/ }))
+
+    expect(await screen.findByText("Own columns · object")).toBeInTheDocument()
+  })
+})
+
+describe("TablesView series cells", () => {
+  it("writes 'series' where the API marks one and keeps the dash in an empty cell", async () => {
+    http.route(`/api/v1/projects/p1/networks/components/Generator`, {
+      ...generatorTable,
+      data: [
+        ["bus1", "gas", null],
+        ["bus2", null, null],
+      ],
+      series: { p_nom: [1] },
+    })
+    setup()
+    await screen.findByText("gen1")
+
+    const cells = (name: string) =>
+      [...rowFor(name).querySelectorAll("td")].map((td) => td.textContent)
+    expect(cells("gen1")).toEqual(["gen1", "bus1", "gas", "–"])
+    expect(cells("gen2")).toEqual(["gen2", "bus2", "–", "series"])
+    expect(screen.getByText("series")).toHaveClass("text-muted-foreground")
+  })
+})
+
+describe("TablesView repeated names", () => {
+  it("names the scenario of each row beside its name", async () => {
+    http.route(`/api/v1/projects/p1/networks/components/Generator`, {
+      ...generatorTable,
+      index: ["wind1", "wind1"],
+      scenarios: ["low", "high"],
+    })
+    setup()
+
+    expect((await screen.findByText("low")).closest("td")).toHaveTextContent("wind1low")
+    expect(screen.getByText("high").closest("td")).toHaveTextContent("wind1high")
+  })
+
+  it("renders every row of the page, also after the rows change", async () => {
+    const path = `/api/v1/projects/p1/networks/components/Generator`
+    const page = (index: string[], buses: string[]): Table => ({
+      ...generatorTable,
+      columns: ["bus"],
+      index,
+      data: buses.map((b) => [b]),
+      total: index.length,
+    })
+    http.route(path, page(["gen1", "gen1", "gen2"], ["low", "high", "other"]))
+    setup()
+    await screen.findByText("low")
+    const body = () => [...document.querySelectorAll("tbody tr")].map((r) => r.textContent)
+    expect(body()).toEqual(["gen1low", "gen1high", "gen2other"])
+
+    http.route(path, page(["gen2", "gen1", "gen1"], ["other", "low", "high"]))
+    await userEvent.click(screen.getByRole("button", { name: "bus" }))
+
+    await waitFor(() => expect(body()).toEqual(["gen2other", "gen1low", "gen1high"]))
+  })
+})
+
+describe("TablesView carrier swatches", () => {
+  it("colours a carrier cell from the network's Carrier table", async () => {
+    http.route(`/api/v1/projects/p1/networks/components/Carrier`, {
+      ...emptyTable,
+      attributes: { color: attribute("input") },
+      columns: ["color"],
+      index: ["gas"],
+      data: [["#123456"]],
+      dtypes: { color: "object" },
+      total: 1,
+    })
+    setup()
+
+    const cell = (await screen.findByText("gas")).closest("td") as HTMLElement
+    await waitFor(() =>
+      expect(cell.querySelector<HTMLElement>('[data-slot="swatch"]')?.style.cssText).toContain(
+        "#123456",
+      ),
+    )
   })
 })
 

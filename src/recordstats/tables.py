@@ -65,13 +65,16 @@ class RecordTables:
         rows: int,
         row_bytes: int,
         build: Callable[[DuckDBPyConnection, str], object],
+        *,
+        text_bytes: int = 0,
     ) -> str | None:
         """Return the table `name`, which `build(cursor, table)` creates.
 
-        `rows` is the most rows it can have. `None`, without building, when
-        `rows * row_bytes` is over the record's limit.
+        `rows` is the most rows it can have, `text_bytes` the length of its text.
+        `None`, without building, when `rows * row_bytes + text_bytes` is over the
+        record's limit.
         """
-        if rows * row_bytes > self._table_bytes:
+        if rows * row_bytes + text_bytes > self._table_bytes:
             return None
         return self._once(name, build)
 

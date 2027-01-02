@@ -1624,9 +1624,9 @@ export interface paths {
         };
         /**
          * Get Component Data
-         * @description One page of a component's static table, read straight from the record.
+         * @description One page of a component's complete table.
          *
-         *     No network is built for this. The record answers the page out of parquet.
+         *     A cell that holds a time series is `null` and listed in `series`.
          */
         get: operations["get_component_data_api_v1_projects__project_id__networks_components__component_name__get"];
         put?: never;
@@ -3849,13 +3849,18 @@ export interface components {
         };
         /**
          * ColumnAttribute
-         * @description What the registry knows about one table column.
+         * @description What is known about one table column, `own` meaning PyPSA does not know it.
          */
         ColumnAttribute: {
             /** Default */
             default?: number | string | boolean | null;
             /** Description */
             description?: string | null;
+            /**
+             * Group
+             * @enum {string}
+             */
+            group: "input" | "result" | "own";
             /** Unit */
             unit?: string | null;
         };
@@ -4020,6 +4025,12 @@ export interface components {
             limit: number;
             /** Offset */
             offset: number;
+            /** Scenarios */
+            scenarios?: string[] | null;
+            /** Series */
+            series: {
+                [key: string]: number[];
+            };
             /** Total */
             total: number;
         };

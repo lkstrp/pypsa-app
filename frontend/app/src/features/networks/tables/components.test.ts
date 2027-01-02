@@ -1,52 +1,15 @@
 /**
- * These three decide what the tables, the inspector and the outline actually
- * show. Each has a contract stated only in a docstring: unknown columns sweep
- * into "Other", an unknown component gets an empty grouping, and
- * components_count is an untyped bag that has to be coerced exactly once.
+ * components_count is an untyped bag that has to be coerced exactly once. The
+ * column grouping is covered through the rendered table in TablesView.test.tsx.
  */
 import { describe, expect, it } from "vitest"
-import { componentCounts, getComponentSpec, groupFields, type ComponentSpec } from "./components"
+import { componentCounts, groupColumns } from "./components"
 
-describe("getComponentSpec", () => {
-  it("returns the registered spec for a known component", () => {
-    const spec = getComponentSpec("Generator")
-    expect(spec.fieldGroups.Identity).toContain("carrier")
-    expect(spec).not.toHaveProperty("label")
-  })
-
-  it("falls back to an empty grouping for a component this build has never heard of", () => {
-    expect(getComponentSpec("Flywheel")).toEqual({ fieldGroups: {} })
-  })
-})
-
-describe("getComponentSpec with an inherited property name", () => {
-  it.each(["constructor", "__proto__"])("gives the unknown spec for %s", (name) => {
-    expect(getComponentSpec(name)).toEqual({ fieldGroups: {} })
-  })
-})
-
-describe("groupFields", () => {
-  const spec = {
-    fieldGroups: { Topology: ["bus0", "bus1"], Capacity: ["p_nom", "p_max"] },
-  } as unknown as ComponentSpec
-
-  it("keeps only the columns actually present", () => {
-    expect(groupFields(spec, ["bus0", "p_nom"])).toEqual([
-      ["Topology", ["bus0"]],
-      ["Capacity", ["p_nom"]],
+describe("groupColumns", () => {
+  it("leaves out a group without columns", () => {
+    expect(groupColumns(["bus", "x"], { bus: { group: "input" }, x: { group: "input" } })).toEqual([
+      ["Inputs", ["bus", "x"]],
     ])
-  })
-
-  it("sweeps ungrouped columns into Other, last", () => {
-    const groups = groupFields(spec, ["bus0", "carrier", "v_nom"])
-    expect(groups).toEqual([
-      ["Topology", ["bus0"]],
-      ["Other", ["carrier", "v_nom"]],
-    ])
-  })
-
-  it("returns nothing for no columns", () => {
-    expect(groupFields(spec, [])).toEqual([])
   })
 })
 

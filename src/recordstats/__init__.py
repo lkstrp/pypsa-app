@@ -26,6 +26,7 @@ if TYPE_CHECKING:
         record_cache_misses,
         set_cache_capacity,
     )
+    from recordstats.component_table import ComponentPage, TableColumn
     from recordstats.composition import (
         BusCarrierSummary,
         SnapshotSummary,
@@ -61,7 +62,7 @@ if TYPE_CHECKING:
         StatisticsQuery,
         parse_query,
     )
-    from recordstats.reader import RecordReader, sliced
+    from recordstats.reader import RecordReader
     from recordstats.record import load_network
     from recordstats.time import Window, to_naive_utc
     from recordstats.views import (
@@ -89,6 +90,7 @@ _EXPORTS: dict[str, str] = {
     "CAPACITY_METRICS": "recordstats.query",
     "COMPONENTS": "recordstats.query",
     "ComponentNotFoundError": "recordstats.errors",
+    "ComponentPage": "recordstats.component_table",
     "CorruptRecordError": "recordstats.errors",
     "CostType": "recordstats.vocabulary",
     "FlatRecordRequired": "recordstats.errors",
@@ -114,6 +116,7 @@ _EXPORTS: dict[str, str] = {
     "StatisticsQueryError": "recordstats.errors",
     "Step": "recordstats.vocabulary",
     "StepAxis": "recordstats.axis",
+    "TableColumn": "recordstats.component_table",
     "Window": "recordstats.time",
     "clear_record_cache": "recordstats.cache",
     "compute_statistics": "recordstats.engine",
@@ -131,7 +134,6 @@ _EXPORTS: dict[str, str] = {
     "set_cache_capacity": "recordstats.cache",
     "set_record_link_roots": "recordstats.confine",
     "set_record_pin_dir": "recordstats.pin",
-    "sliced": "recordstats.reader",
     "to_naive_utc": "recordstats.time",
 }
 
@@ -148,6 +150,7 @@ __all__ = [
     "AttributeValues",
     "BusCarrierSummary",
     "ComponentNotFoundError",
+    "ComponentPage",
     "CorruptRecordError",
     "CostType",
     "FlatRecordRequired",
@@ -172,6 +175,7 @@ __all__ = [
     "StatisticsQueryError",
     "Step",
     "StepAxis",
+    "TableColumn",
     "Window",
     "atmosphere_carrier",
     "clear_record_cache",
@@ -187,7 +191,6 @@ __all__ = [
     "set_cache_capacity",
     "set_record_link_roots",
     "set_record_pin_dir",
-    "sliced",
     "to_naive_utc",
 ]
 

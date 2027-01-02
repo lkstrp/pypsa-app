@@ -24,7 +24,6 @@ from recordstats.errors import (
     RecordReadError,
     StatisticsQueryError,
 )
-from recordstats.reader import sliced
 from recordstats.time import Window
 from tests.recordstats.fixtures import multi_period_cost_network
 from tests.recordstats.networks import (
@@ -162,6 +161,46 @@ def test_static_refuses_an_unknown_column_and_an_unheld_component(
         reader.static("Generator", ["nonesuch"])
     with pytest.raises(ComponentNotFoundError):
         reader.static("Transformerless")
+
+
+def test_own_columns_of_a_type_with_its_own_dimension_are_static(
+    reader_of: Any,
+) -> None:
+    n = _network()
+    n.add("Carrier", "AC", my_cost=7.5)
+    n.add("Bus", ["b0", "b1"], carrier="AC")
+    n.buses["my_float"] = [1.5, float("nan")]
+    n.buses["my_bool"] = [True, False]
+    n.buses["my_int"] = [3, 4]
+    n.buses["my_text"] = ["north", "south"]
+    reader = reader_of(n)
+
+    names = ["my_float", "my_bool", "my_int", "my_text"]
+    buses = reader.static("Bus", names).set_index("name")
+    assert buses.loc["b0"].tolist() == [1.5, True, 3, "north"]
+    assert pd.isna(buses.loc["b1", "my_float"])
+    assert buses.loc["b1", ["my_bool", "my_int", "my_text"]].tolist() == [
+        False,
+        4,
+        "south",
+    ]
+    specs = reader.attribute_specs("Bus")
+    assert [specs[name]["dtype"] for name in names] == [
+        "DOUBLE",
+        "BOOLEAN",
+        "BIGINT",
+        "VARCHAR",
+    ]
+    assert reader.static("Carrier", ["my_cost"])["my_cost"].tolist() == [7.5]
+
+
+def test_bus_results_are_no_own_columns(shared: Shared) -> None:
+    reader = shared("solved")
+
+    columns = reader.static_columns("Bus")
+
+    assert not {"marginal_price", "v_ang"} & set(columns)
+    assert not {"marginal_price", "v_ang"} & set(reader.attribute_specs("Bus"))
 
 
 def test_text_bytes_counts_bytes_and_reads_nulls_as_zero(reader_of: Any) -> None:
@@ -667,7 +706,7 @@ def test_totals_refuse_a_categorical_attribute(shared: Shared) -> None:
         shared("dispatch").attribute_totals("Generator", "carrier")
 
 
-# --- ranges, ports, relation ------------------------------------------------
+# --- ranges and ports -------------------------------------------------------
 
 
 def test_range_reads_a_negative_minimum_from_a_static_column(
@@ -734,49 +773,6 @@ def test_positive_members_reads_scalar_and_varying_values(
 
     assert reader.positive_members("StorageUnit", "inflow") == {"scalar", "series"}
     assert reader.positive_members("Generator", "inflow") == frozenset()
-
-
-def test_relation_pages_with_duckdb_limit(shared: Shared) -> None:
-    reader = shared("dispatch")
-
-    relation = reader.relation("Bus")
-    page = relation.head(2).collect()
-
-    assert relation.collect_schema().names()[0] == "name"
-    assert "order_key" not in relation.collect_schema().names()
-    assert page.shape[0] == 2
-    with pytest.raises(ComponentNotFoundError):
-        reader.relation("NoSuchType")
-
-
-def _bus_names() -> list[str]:
-    return ["b1", "b2", "b3", "b4"]
-
-
-@pytest.mark.parametrize(
-    ("offset", "expected"), [(1, ["b2", "b3"]), (10, [])], ids=["window", "past-end"]
-)
-def test_sliced_returns_the_offset_limit_window(
-    reader_of: Any, offset: int, expected: list[str]
-) -> None:
-    n = _network()
-    for name in _bus_names():
-        n.add("Bus", name)
-    relation = reader_of(n).relation("Bus")
-
-    page = sliced(relation, offset=offset, limit=2).collect()
-
-    assert list(page["name"]) == expected
-
-
-def test_sliced_stays_lazy_with_the_same_columns(reader_of: Any) -> None:
-    n = _network()
-    n.add("Bus", "b1")
-    relation = reader_of(n).relation("Bus")
-
-    window = sliced(relation, offset=0, limit=1)
-
-    assert window.collect_schema().names() == relation.collect_schema().names()
 
 
 # --- flatness ---------------------------------------------------------------

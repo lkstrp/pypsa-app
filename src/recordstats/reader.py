@@ -9,12 +9,11 @@ connection and are built once per record.
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any, Self, cast
+from typing import TYPE_CHECKING, Any, Literal, Self, cast
 
-import narwhals as nw
 import pandas as pd
 
-from recordstats import attributes, axis, buses, composition
+from recordstats import attributes, axis, buses, component_table, composition
 from recordstats.attributes import AttributeValues
 from recordstats.errors import (
     ComponentNotFoundError,
@@ -23,17 +22,16 @@ from recordstats.errors import (
 )
 from recordstats.limits import require_within_cell_budget
 from recordstats.record import read_error
-from recordstats.views import BOOKKEEPING_COLUMNS, NAME_COLUMN, _quoted
+from recordstats.views import NAME_COLUMN, _quoted
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from datetime import datetime
     from types import TracebackType
 
-    from duckdb import DuckDBPyRelation
-
     from recordstats.attributes import ResolvedAttribute
     from recordstats.axis import Horizon, StepAxis
+    from recordstats.component_table import ComponentPage, TableColumn
     from recordstats.composition import BusCarrierSummary, SnapshotSummary
     from recordstats.query import StatisticsFrame, StatisticsQuery
     from recordstats.tables import RecordTables
@@ -57,6 +55,53 @@ class RecordReader:
         self._release = release
         self._closed = False
         self._cursor = views.con.cursor()
+
+    def component_columns(self, component: str) -> tuple[TableColumn, ...]:
+        """Return the columns of `component`'s complete table, reading no row of it.
+
+        Raises like `component_page`.
+        """
+        return component_table.component_columns(self, component)
+
+    def component_page(  # noqa: PLR0913
+        self,
+        component: str,
+        *,
+        offset: int,
+        limit: int,
+        sort_by: str | None = None,
+        sort_dir: Literal["asc", "desc"] = "asc",
+        search: str | None = None,
+        name_eq: str | None = None,
+        text_chars: int | None = None,
+    ) -> ComponentPage:
+        """One page of `component`'s complete table.
+
+        Each text comes back as its first `text_chars` characters, `None` for all.
+        Filters and sorting see the whole text.
+
+        Series cells match no `search` and sort last, other empty cells sort first.
+
+        Raises `ComponentNotFoundError` for a type the record does not hold.
+        """
+        return component_table.component_page(
+            self,
+            component,
+            offset=offset,
+            limit=limit,
+            sort_by=sort_by,
+            sort_dir=sort_dir,
+            search=search,
+            name_eq=name_eq,
+            text_chars=text_chars,
+        )
+
+    def rows(self, sql: str, params: dict[str, object]) -> list[tuple[Any, ...]]:
+        """Run `sql` on this reader's cursor and return its rows as tuples."""
+        try:
+            return self._cursor.execute(sql, params).fetchall()
+        except Exception as exc:
+            raise read_error(exc, "the record could not be queried") from exc
 
     def query(self, sql: str, params: dict[str, object] | None = None) -> pd.DataFrame:
         """Run `sql` on this reader's cursor, the record's views included."""
@@ -507,23 +552,6 @@ class RecordReader:
         )
         return frozenset(found["name"].astype(str))
 
-    def relation(self, component: str) -> nw.LazyFrame[Any]:
-        """`component`'s static frame as a lazy frame over the cursor, `name` first.
-
-        Bookkeeping columns are left out. Slicing it runs in DuckDB.
-        """
-        # duckdb 2's stubs match narwhals' eager protocol; a relation is lazy.
-        frame = cast(
-            "nw.LazyFrame[Any]",
-            nw.from_native(self._cursor.table(self.views.static_view(component))),
-        )
-        columns = [
-            name
-            for name in frame.collect_schema().names()
-            if name != NAME_COLUMN and name not in BOOKKEEPING_COLUMNS
-        ]
-        return frame.select(NAME_COLUMN, *columns)
-
     def transmission_branches(self, bus_carrier: str | None) -> pd.DataFrame:
         """Branches with at least two ports on one bus carrier, exact strings.
 
@@ -534,14 +562,3 @@ class RecordReader:
         from recordstats.assets import transmission_branches  # noqa: PLC0415
 
         return transmission_branches(self, bus_carrier)
-
-
-def sliced(frame: nw.LazyFrame[Any], *, offset: int, limit: int) -> nw.LazyFrame[Any]:
-    """`frame` narrowed to the `offset`/`limit` window, still unexecuted.
-
-    Uses the DuckDB LIMIT, since narwhals `head(offset + limit)` reads the whole table.
-    """
-    relation = cast("DuckDBPyRelation", frame.to_native())
-    return cast(
-        "nw.LazyFrame[Any]", nw.from_native(relation.limit(limit, offset=offset))
-    )

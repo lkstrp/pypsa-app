@@ -98,6 +98,7 @@ const setup = (path: string, extra?: (http: FetchStub) => void) => {
     component: "Carrier",
     data: [],
     dtypes: {},
+    series: {},
     index: [],
     limit: 50,
     offset: 0,

@@ -17,7 +17,7 @@ import math
 import threading
 from dataclasses import dataclass
 from functools import cache, cached_property
-from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict, cast
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypedDict, cast
 
 import pypsa
 from pypsa.components.types import all_components
@@ -145,6 +145,20 @@ class _Column(NamedTuple):
     output: bool
 
 
+class TableField(NamedTuple):
+    """One column of a component's complete table, and where the record keeps it."""
+
+    name: str
+    dtype: str
+    group: Literal["input", "result", "own"]
+    unit: str | None
+    description: str | None
+    default: bool | int | float | str | None
+    source: Literal["property", "bus", "attribute"]
+    record: str
+    port: int | None
+
+
 # The record dimension that owns each type outside the `entity` dimension.
 _OWN_DIMENSION = {
     "Bus": "bus",
@@ -245,6 +259,24 @@ def _nullable(value: float | None) -> str:
 _WEIGHTINGS = ("objective", "generators", "stores")
 
 
+def _registry_text(value: object) -> str | None:
+    """Return a registry cell as text, `None` for an empty one."""
+    return value if isinstance(value, str) and value not in ("", "n/a") else None
+
+
+def _registry_value(value: Any, dtype: str) -> bool | int | float | str | None:
+    """Return a registry default as a value of the DuckDB type `dtype`."""
+    if value is None or (isinstance(value, float) and math.isnan(value)):
+        return None
+    if dtype == "VARCHAR":
+        return value if isinstance(value, str) else None
+    if dtype == "BOOLEAN":
+        return bool(value)
+    if dtype == "BIGINT" and math.isfinite(value):
+        return int(value)
+    return float(value) if dtype == "DOUBLE" else None
+
+
 def _quoted(identifier: str) -> str:
     return '"' + identifier.replace('"', '""') + '"'
 
@@ -263,6 +295,9 @@ class RecordViews:
         self.lock = threading.RLock()
         self._internal: set[str] = set()
         self._views: set[str] = set()
+        self._table_fields: dict[str, list[TableField]] = {}
+        # Length of the text in each component table, measured once.
+        self.text_bytes: dict[str, int] = {}
         self.tables = RecordTables(self, table_bytes)
         # By branch type, filled by `operation`: whether only its `p0` is stored.
         self.p_unstored: dict[str, bool] = {}
@@ -291,7 +326,24 @@ class RecordViews:
     def _custom(self) -> dict[str, dict[str, str]]:
         custom = self._record.schema.meta.get("custom_columns") or {}
         # A custom column keeps its own name in the record.
-        return {ctype: {c: c for c in custom.get(ctype) or ()} for ctype in self._known}
+        return {
+            ctype: {c: c for c in (*(custom.get(ctype) or ()), *self._unlisted(ctype))}
+            for ctype in self._known
+        }
+
+    def _unlisted(self, ctype: str) -> list[str]:
+        """Return the own attributes of `ctype` that `custom_columns` does not list."""
+        # `custom_columns` lists entity types only.
+        dim = _OWN_DIMENSION.get(ctype)
+        if dim is None:
+            return []
+        columns = self._defaults[ctype].index
+        registry = set(columns) | {record_name(ctype, c)[0] for c in columns}
+        return [
+            name
+            for name, spec in self._record.schema.attributes.items()
+            if _attribute_owner(spec) == dim and name not in registry
+        ]
 
     @cached_property
     def _defaults(self) -> dict[str, pd.DataFrame]:
@@ -952,6 +1004,166 @@ class RecordViews:
             rows = relation.aggregate("count(*) AS n").fetchall()
         return int(rows[0][0]) if rows else 0
 
+    def table_fields(self, component: str) -> list[TableField]:
+        """Return the columns of `component`'s complete table, buses first, own last.
+
+        Raises `ComponentNotFoundError` for a type the record does not hold.
+        """
+        if component not in self.components or component not in self._known:
+            msg = f"Component '{component}' not found"
+            raise ComponentNotFoundError(msg)
+        with self.lock:
+            if component not in self._table_fields:
+                self._table_fields[component] = self._find_table_fields(component)
+            return self._table_fields[component]
+
+    def _find_table_fields(self, component: str) -> list[TableField]:
+        defaults = self._defaults[component]
+        owner = self._owner(component)
+        present = set(self.con.table(self._members(component).strip('"')).columns)
+        columns = {col.pypsa: col for col in self._columns[component]}
+        used = self._ports_by_type().get(component, set())
+        held = self._held_records(component)
+        properties = self._record.schema.properties[owner]
+        buses: list[tuple[int, TableField]] = []
+        registry: list[TableField] = []
+        for pcol in defaults.index:
+            if pcol == "name" or pcol.endswith("_piecewise_opt"):
+                continue
+            col = columns.get(pcol) or _Column(pcol, pcol, None, output=False)
+            # Ports 0 and 1 always show, a higher one only when the type uses it.
+            if col.port is not None and col.port > 1 and col.port not in used:
+                continue
+            status = str(defaults.loc[pcol, "status"])
+            group = "result" if status.startswith("Output") else "input"
+            if col.record == "bus" and col.port is not None:
+                field = self._table_field(component, col, group, "bus")
+                buses.append((col.port, field))
+            elif pcol in present and pcol in properties and not col.output:
+                registry.append(self._table_field(component, col, group, "property"))
+            else:
+                spec = self._record.schema.attributes.get(col.record)
+                if (
+                    spec is None
+                    or not self._holds(component, col.record)
+                    or ("connection" in spec.dims) != (col.port is not None)
+                    # A solved record omits outputs that equal their default.
+                    or (
+                        col.output
+                        and (
+                            "snapshot" in spec.dims
+                            or (col.record not in held and not self.meta.solved)
+                        )
+                    )
+                ):
+                    continue
+                registry.append(self._table_field(component, col, group, "attribute"))
+        # A type with its own dimension keeps its own columns as properties too.
+        own_properties = sorted(properties) if owner != "entity" else []
+        own: list[TableField] = []
+        for name in dict.fromkeys((*self._custom[component], *own_properties)):
+            if name in defaults.index:
+                continue
+            col = _Column(name, name, None, output=False)
+            if name in present and name in properties:
+                own.append(self._table_field(component, col, "own", "property"))
+            elif name in self._record.schema.attributes and self._holds(
+                component, name
+            ):
+                own.append(self._table_field(component, col, "own", "attribute"))
+        return [*(f for _, f in sorted(buses, key=lambda b: b[0])), *registry, *own]
+
+    def _table_field(
+        self,
+        component: str,
+        col: _Column,
+        group: Literal["input", "result", "own"],
+        source: Literal["property", "bus", "attribute"],
+    ) -> TableField:
+        """Return one field, unit and description from pypsa, else the record."""
+        schema = self._record.schema
+        spec: AttributeSpec | PropertySpec | None = None
+        if source == "property":
+            spec = schema.properties[self._owner(component)][col.pypsa]
+        elif source == "attribute":
+            spec = schema.attributes[col.record]
+        defaults = self._defaults[component]
+        registry: Any = defaults.loc[col.pypsa] if col.pypsa in defaults.index else None
+        dtype = "VARCHAR" if spec is None else _duckdb_type(spec.dtype)
+        # Types share a spec by name, so an own column can meet another type's.
+        if group == "own" and any(
+            col.record in ct.defaults.index for ct in all_components.values()
+        ):
+            spec = None
+        default = None if spec is None else self._default(spec, component)
+        if default is None and registry is not None:
+            default = _registry_value(registry.get("default"), dtype)
+        if isinstance(default, float) and math.isnan(default):
+            default = None
+        # The record keeps one spec per name, so its text may be another type's.
+        if registry is None:
+            unit = None if spec is None else spec.unit
+            description = None if spec is None else spec.description or None
+        else:
+            unit = _registry_text(registry.get("unit"))
+            description = self._registry_description(component, col.pypsa)
+        return TableField(
+            col.pypsa,
+            dtype,
+            group,
+            unit or None,
+            description,
+            default,
+            source,
+            col.record,
+            col.port,
+        )
+
+    def _held_records(self, component: str) -> set[str]:
+        """Return the attributes with a row for one of `component`'s type."""
+        with corrupt(f"the {component} attributes"):
+            # `flags(ctype=...)` refuses labels outside the entity dimension.
+            if component in _OWN_DIMENSION:
+                return set(self._record.flags())
+            return set(self._record.flags(ctype=component))
+
+    def _members(self, component: str) -> str:
+        """Return the view of `component`'s members, or of all entity members."""
+        owner = self._owner(component)
+        if owner == "entity":
+            return self._entities()
+        return self._frame(
+            f"{_INTERNAL_PREFIX}own_{owner}",
+            self._record.properties,
+            owner,
+            "SELECT *, row_number() OVER () AS _member_order",
+        )
+
+    def member_source(self, component: str) -> tuple[str, str, str | None]:
+        """Return `(view, name column, ctype filter)` of `component`'s members."""
+        owner = self._owner(component)
+        with self.lock:
+            view = self._members(component)
+        return view, owner, component if owner == "entity" else None
+
+    def scenario_source(self) -> str | None:
+        """Return the view of the scenarios, `None` on a deterministic record."""
+        with self.lock:
+            return self._scenarios() if self._stochastic else None
+
+    def attribute_source(self, record: str) -> tuple[str, str, set[str]]:
+        """Return `(view, owner dimension, columns)` of attribute `record`'s frame."""
+        with self.lock:
+            frame = self._attribute_frame(record)
+            present = set(self.con.table(frame.strip('"')).columns)
+        owner = _attribute_owner(self._record.schema.attributes[record])
+        return frame, cast("str", owner), present
+
+    def connection_source(self) -> str:
+        """Return the view of the connections, columns `connection` and `bus`."""
+        with self.lock:
+            return self._connections()
+
     def _static_sql(self, component: str) -> str:
         """Return the `static_<component>` select.
 
@@ -959,16 +1171,7 @@ class RecordViews:
         """
         schema = self._record.schema
         owner = self._owner(component)
-        members = (
-            self._entities()
-            if owner == "entity"
-            else self._frame(
-                f"{_INTERNAL_PREFIX}own_{owner}",
-                self._record.properties,
-                owner,
-                "SELECT *, row_number() OVER () AS _member_order",
-            )
-        )
+        members = self._members(component)
         defaults = self._defaults[component]
         wanted = set(defaults.index) | set(self._custom[component])
         if owner != "entity":

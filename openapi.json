@@ -3617,7 +3617,7 @@
     "type": "object"
    },
    "ColumnAttribute": {
-    "description": "What the registry knows about one table column.",
+    "description": "What is known about one table column, `own` meaning PyPSA does not know it.",
     "properties": {
      "default": {
       "anyOf": [
@@ -3647,6 +3647,15 @@
       ],
       "title": "Description"
      },
+     "group": {
+      "enum": [
+       "input",
+       "result",
+       "own"
+      ],
+      "title": "Group",
+      "type": "string"
+     },
      "unit": {
       "anyOf": [
        {
@@ -3659,6 +3668,9 @@
       "title": "Unit"
      }
     },
+    "required": [
+     "group"
+    ],
     "title": "ColumnAttribute",
     "type": "object"
    },
@@ -4078,6 +4090,30 @@
       "title": "Offset",
       "type": "integer"
      },
+     "scenarios": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Scenarios"
+     },
+     "series": {
+      "additionalProperties": {
+       "items": {
+        "type": "integer"
+       },
+       "type": "array"
+      },
+      "title": "Series",
+      "type": "object"
+     },
      "total": {
       "title": "Total",
       "type": "integer"
@@ -4089,6 +4125,7 @@
      "dtypes",
      "index",
      "data",
+     "series",
      "total",
      "offset",
      "limit"
@@ -21313,7 +21350,7 @@
   },
   "/api/v1/projects/{project_id}/networks/components/{component_name}": {
    "get": {
-    "description": "One page of a component's static table, read straight from the record.\n\nNo network is built for this. The record answers the page out of parquet.",
+    "description": "One page of a component's complete table.\n\nA cell that holds a time series is `null` and listed in `series`.",
     "operationId": "get_component_data_api_v1_projects__project_id__networks_components__component_name__get",
     "parameters": [
      {

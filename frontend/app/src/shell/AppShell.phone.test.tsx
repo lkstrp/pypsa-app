@@ -145,6 +145,7 @@ const routes = ({ agent = "ready", sessions = [] }: SetupOptions = {}) => {
     component: "Carrier",
     data: [],
     dtypes: {},
+    series: {},
     index: [],
     limit: 50,
     offset: 0,
