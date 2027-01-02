@@ -107,11 +107,18 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("pypsa_app.backend.services.charts.sources.sankey", "MAX_SANKEY_NODES"): 1,
     ("pypsa_app.backend.services.charts.sources.statistics", "compute_statistics"): 2,
     ("pypsa_app.backend.services.llm.catalogue", "probe_model"): 1,
+    # Lowered so a test reaches each map limit on the small example records.
+    ("pypsa_app.backend.services.map.catalog", "MAX_ATTRIBUTES"): 1,
+    ("pypsa_app.backend.services.map.geo", "MAX_GEOMETRY_BYTES"): 2,
+    ("pypsa_app.backend.services.map.snapshots", "MAX_MAP_SNAPSHOTS"): 2,
     ("pypsa_app.backend.services.networks.export", "FileResponse"): 1,
     ("pypsa_app.backend.services.networks.reconcile", "convert_to_record"): 4,
     ("pypsa_app.backend.services.networks.reconcile", "request_publish"): 1,
     ("pypsa_app.backend.services.networks.scan", "ORPHAN_GRACE_SECONDS"): 6,
     ("pypsa_app.backend.services.networks.scan", "enqueue_reconcile"): 1,
+    # Lowered so a test reaches each component page limit on a small record.
+    ("pypsa_app.backend.services.networks.tables", "MAX_CELL_CHARS"): 4,
+    ("pypsa_app.backend.services.networks.tables", "MAX_COLUMNS"): 2,
     ("pypsa_app.backend.services.projects.file_links", "tier_blob_digest"): 1,
     ("pypsa_app.backend.services.projects.file_links", "_zip_current_entries"): 1,
     ("pypsa_app.backend.services.projects.file_links", "load_state"): 1,
@@ -147,7 +154,11 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("pypsa_app.worker.loop", "spawn_service"): 1,
     ("pypsa_app.worker.loop.Worker", "_claim_one"): 1,
     ("pypsa_app.worker.loop.Worker", "_shutdown"): 1,
+    # These two spy on reads whose result is the same either way: a static minimum
+    # comes from the one bulk query, and an over-long axis is never read.
+    ("recordstats.RecordReader", "attribute_range"): 1,
     ("recordstats.RecordReader", "query"): 1,
+    ("recordstats.RecordReader", "snapshots"): 1,
     ("recordstats.assets", "prepare"): 1,
     ("recordstats.engine", "METRICS"): 1,
     ("recordstats.limits", "MAX_STEP_CELLS"): 5,

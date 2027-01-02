@@ -11,10 +11,12 @@ from pypsa_app.backend.schemas.boards import PlaceDefinition
 from pypsa_app.backend.schemas.documents import ChartBody
 from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.boards.compare import run_members
-from pypsa_app.backend.services.charts.recipes import RunSubject, outcomes
+from pypsa_app.backend.services.charts.recipes import outcomes
 from pypsa_app.backend.services.documents import service as documents
 from pypsa_app.backend.services.runs import control
+from pypsa_app.backend.workdir.paths import project_dir
 from tests.support.compare_runs import CompareWorld
+from tests.support.networks import break_record
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -23,7 +25,7 @@ if TYPE_CHECKING:
 def test_the_catalogue_appears_in_order_with_skips_reasoned(db: Session) -> None:
     world = CompareWorld(db)
     board = world.board()
-    expected = outcomes(RunSubject(tuple(run_members(db, world.project, world.run))))
+    expected = outcomes(run_members(db, world.project, world.run))
     drawn = [e.slug for e in expected if e.definition is not None]
     assert [f.slug for f in board.figures] == drawn
     assert [e.slug for e in board.skipped] == [
@@ -124,3 +126,21 @@ def test_the_version_follows_the_members(db: Session) -> None:
     world.stamp("m9", run=True)
 
     assert len({first, rewritten, world.board().version}) == 3
+
+
+def test_a_run_of_thirteen_records_is_skipped_without_opening_one(db: Session) -> None:
+    world = CompareWorld(db, count=13)
+    for i in range(13):
+        break_record(project_dir(world.project) / f"networks/m{i}.record")
+
+    board = world.board()
+
+    assert board.figures == []
+    assert {e.skipped for e in board.skipped} == {"TOO_MANY_MEMBERS"}
+
+
+def test_a_run_of_twelve_records_still_draws(db: Session) -> None:
+    board = CompareWorld(db, count=12).board()
+
+    assert board.figures
+    assert "TOO_MANY_MEMBERS" not in {e.skipped for e in board.skipped}

@@ -164,6 +164,42 @@ def test_static_refuses_an_unknown_column_and_an_unheld_component(
         reader.static("Transformerless")
 
 
+def test_text_bytes_counts_bytes_and_reads_nulls_as_zero(reader_of: Any) -> None:
+    n = _network()
+    n.add("Carrier", "AC")
+    n.add("Bus", ["b0", "b1"], carrier="AC", x=[1.5, 2.0])
+    n.buses["note"] = ["Zürich", "€"]
+    n.buses["blank"] = None
+    reader = reader_of(n)
+
+    # Zürich is 7 bytes in 6 characters, the euro sign 3 bytes in one.
+    assert reader.text_bytes("Bus", "note") == 10
+    # A float column counts as its text, 1.5 and 2.0.
+    assert reader.text_bytes("Bus", "x") == 6
+    assert reader.text_bytes("Bus", "blank") == 0
+    with pytest.raises(RecordReadError, match="nonesuch"):
+        reader.text_bytes("Bus", "nonesuch")
+
+
+def test_static_minimums_reads_negatives_and_maps_no_values_to_none(
+    reader_of: Any,
+) -> None:
+    n = _network()
+    n.add("Carrier", "AC")
+    n.add("Bus", ["b0", "b1"], carrier="AC", x=[1.5, -2.0], y=[3.0, 4.0])
+    n.add("Line", ["l0", "l1"], bus0="b0", bus1="b1", x=0.1)
+    n.buses["blank"] = None
+    n.lines["order"] = [7.0, 5.0]
+    reader = reader_of(n)
+
+    minimums = reader.static_minimums("Bus", ["x", "y", "blank"])
+
+    assert minimums == {"x": -2.0, "y": 3.0, "blank": None}
+    # A reserved word as a column name is quoted.
+    assert reader.static_minimums("Line", ["order"]) == {"order": 5.0}
+    assert reader.static_minimums("Bus", []) == {}
+
+
 def test_connections_list_roles_in_port_order(shared: Shared) -> None:
     reader = shared("dispatch")
 

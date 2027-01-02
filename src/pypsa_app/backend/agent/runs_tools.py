@@ -34,14 +34,17 @@ _TERMINAL_RUN_STATUSES = frozenset({"COMPLETED", "FAILED", "CANCELLED", "CRASHED
 
 
 def _compare_section(db: Any, access: Any, run_id: str) -> dict[str, Any]:
-    members, board = boards.compare_view(db, access, run_id)
-    return {
+    subject, board = boards.compare_view(db, access, run_id)
+    section = {
         "members": [
             {"id": m.id, "label": m.label, "scenario": m.scenario, "horizon": m.horizon}
-            for m in members
+            for m in subject.members
         ],
         "board": [{"entry_id": f.entry_id, "title": f.title} for f in board.figures],
     }
+    if subject.over_limit:
+        section["skipped"] = "TOO_MANY_MEMBERS"
+    return section
 
 
 def _inputs_section(db: Any, access: Any, run_id: str) -> dict[str, Any]:

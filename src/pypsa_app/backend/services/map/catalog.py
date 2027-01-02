@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeIs
 
 import pandas as pd
 
+from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.network import (
     MapSourcesResponse,
     MapTarget,
@@ -48,6 +49,9 @@ BRANCH_COMPONENTS = ("Line", "Link", "Transformer")
 _ENGINE_BRANCH_TYPES = frozenset({*BRANCH_COMPONENTS, "Process"})
 
 _NETWORK = "record"
+
+# The widest component type of a standard network has 46 attributes.
+MAX_ATTRIBUTES = 200
 
 
 def statistic_ref(metric: str) -> str:
@@ -171,20 +175,24 @@ def statistic_entries(
     return entries
 
 
-def attribute_signed(
-    reader: RecordReader, component: str, name: str, resolved: ResolvedAttribute
-) -> bool:
+def is_signed(resolved: ResolvedAttribute, low: float | None) -> bool:
     """Whether a numeric attribute can read negative: its default or range minimum."""
     if resolved.dtype != "numeric":
         return False
-    low = reader.attribute_range(component, name)[0]
     return _is_negative(resolved.default) or _is_negative(low)
 
 
-def _attribute_entry(reader: RecordReader, component: str, name: str) -> SourceEntry:
-    resolved = reader.resolve_attribute(component, name)
+def attribute_signed(
+    reader: RecordReader, component: str, name: str, resolved: ResolvedAttribute
+) -> bool:
+    """`is_signed` of one attribute, its range minimum read from the record."""
+    return is_signed(resolved, reader.attribute_range(component, name)[0])
+
+
+def _attribute_entry(
+    component: str, name: str, resolved: ResolvedAttribute, low: float | None
+) -> SourceEntry:
     numeric = resolved.dtype == "numeric"
-    signed = attribute_signed(reader, component, name, resolved)
     default = resolved.default
     return SourceEntry(
         name=name,
@@ -199,7 +207,7 @@ def _attribute_entry(reader: RecordReader, component: str, name: str) -> SourceE
             else (None if default is None else str(default))
         ),
         dtype=resolved.dtype,
-        signed=signed,
+        signed=is_signed(resolved, low),
         time_varying=resolved.time_varying,
         aggregation=resolved.aggregation if resolved.time_varying else None,
     )
@@ -212,7 +220,27 @@ def _component_attributes(reader: RecordReader, component: str) -> list[SourceEn
         *reader.static_columns(component),
         *reader.output_specs(component),
     }
-    return [_attribute_entry(reader, component, name) for name in sorted(names)]
+    if len(names) > MAX_ATTRIBUTES:
+        msg = (
+            f"{component} has {len(names)} attributes, "
+            f"over the map's limit of {MAX_ATTRIBUTES}"
+        )
+        raise UnprocessableError(msg)
+    resolved = {
+        name: reader.resolve_attribute(component, name) for name in sorted(names)
+    }
+    numeric = {n: r for n, r in resolved.items() if r.dtype == "numeric"}
+    # Static columns share one view, so one query reads every minimum.
+    lows = reader.static_minimums(
+        component, [n for n, r in numeric.items() if r.location == "static"]
+    )
+    for name, attribute in numeric.items():
+        if attribute.location != "static":
+            lows[name] = reader.attribute_range(component, name)[0]
+    return [
+        _attribute_entry(component, name, attribute, lows.get(name))
+        for name, attribute in resolved.items()
+    ]
 
 
 def network_map_sources(

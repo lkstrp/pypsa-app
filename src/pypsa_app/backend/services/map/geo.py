@@ -15,7 +15,11 @@ import shapely.wkt
 from shapely.geometry import LineString, MultiLineString
 from shapely.ops import linemerge
 
-from pypsa_app.backend.errors import ConflictError, NotFoundError
+from pypsa_app.backend.errors import (
+    ConflictError,
+    NotFoundError,
+    UnprocessableError,
+)
 from pypsa_app.backend.schemas.network import (
     MapConversion,
     MapEdges,
@@ -41,11 +45,28 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _static_frame(reader: RecordReader, component: str) -> pd.DataFrame:
-    """`component`'s static frame with `name` as a column, empty when absent."""
+# Bytes of WKT over all lines, at worst about 640 MB parsed (a vertex takes 4 bytes
+# of text and holds 128 bytes in Python).
+MAX_GEOMETRY_BYTES = 20_000_000
+
+
+def _static_frame(
+    reader: RecordReader, component: str, columns: tuple[str, ...]
+) -> pd.DataFrame:
+    """`name` and whichever of `columns` `component` has, empty when it is absent."""
     if component not in reader.components:
         return pd.DataFrame({"name": []})
-    return reader.static(component)
+    held = reader.static_columns(component)
+    return reader.static(component, [c for c in columns if c in held])
+
+
+def _require_drawable_geometry(reader: RecordReader) -> None:
+    """Refuse Line geometry too large to parse, before any of it is read."""
+    if "geometry" not in reader.static_columns("Line"):
+        return
+    if reader.text_bytes("Line", "geometry") > MAX_GEOMETRY_BYTES:
+        msg = f"The Line geometry is over the map's limit of {MAX_GEOMETRY_BYTES} bytes"
+        raise UnprocessableError(msg)
 
 
 # A record replaced mid-read is read again this many times before the request gives up.
@@ -242,7 +263,13 @@ def _branch_ends(reader: RecordReader) -> pd.DataFrame:
         pairs = _pair_ports(reader.connections(component))
         if pairs.empty:
             continue
-        pairs = pairs.merge(_static_frame(reader, component), on="name", how="left")
+        columns = ("length", "carrier")
+        # Only a Line's geometry is drawn.
+        if component == "Line":
+            _require_drawable_geometry(reader)
+            columns = (*columns, "geometry")
+        static = _static_frame(reader, component, columns)
+        pairs = pairs.merge(static, on="name", how="left")
         pairs["component"] = component
         for column in ("length", "carrier", "geometry"):
             if column not in pairs.columns:

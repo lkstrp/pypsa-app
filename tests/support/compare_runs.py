@@ -61,7 +61,8 @@ class CompareWorld:
         )
 
     def members(self) -> list[str]:
-        return [m.id for m in run_members(self.db, self.project, self.run)]
+        found = run_members(self.db, self.project, self.run)
+        return [m.id for m in found.members]
 
     def chart(self, networks: list[str], **kw: object) -> CompareChart:
         return CompareChart(

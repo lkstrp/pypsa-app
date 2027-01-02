@@ -12,10 +12,12 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from pypsa_app.backend.schemas.catalogue import SkipReason
-    from pypsa_app.backend.services.charts.recipes.types import ComparedMember
+    from pypsa_app.backend.services.charts.recipes.types import (
+        ComparedMember,
+        RunSubject,
+    )
 
 MIN_MEMBERS = 2
-MAX_MEMBERS = 12
 
 
 def _natural(text: str) -> list[tuple[int, int, str]]:
@@ -140,11 +142,12 @@ def mean_prices(members: Sequence[ComparedMember]) -> CompareChart | SkipReason:
     )
 
 
-def whole_skip(members: Sequence[ComparedMember]) -> SkipReason | None:
+def whole_skip(subject: RunSubject) -> SkipReason | None:
+    if subject.over_limit:
+        return "TOO_MANY_MEMBERS"
+    members = subject.members
     if len(members) < MIN_MEMBERS:
         return "FEW_MEMBERS"
-    if len(members) > MAX_MEMBERS:
-        return "TOO_MANY_MEMBERS"
     if not all(m.profile.solved for m in members):
         return "UNSOLVED"
     if any(m.profile.stochastic for m in members):

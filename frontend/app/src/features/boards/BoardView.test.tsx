@@ -571,9 +571,7 @@ describe("BoardView on a compare board without the few-members reason", () => {
       }),
     )
     renderApp(<BoardView projectId="p1" kind="compare" scopeId="r1" />, { stub: http })
-    expect(
-      await screen.findByText("The run has more than twelve solved networks."),
-    ).toBeInTheDocument()
+    expect(await screen.findByText("The run has more than twelve networks.")).toBeInTheDocument()
     expect(screen.queryByText("Needs two solved scenarios or horizons.")).not.toBeInTheDocument()
   })
 })

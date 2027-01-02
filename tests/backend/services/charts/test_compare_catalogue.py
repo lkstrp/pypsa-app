@@ -136,7 +136,6 @@ def test_mean_prices_takes_the_common_loaded_carriers_in_first_order() -> None:
     ("members", "reason"),
     [
         ([member("a")], "FEW_MEMBERS"),
-        ([member(f"m{i}") for i in range(13)], "TOO_MANY_MEMBERS"),
         ([member("a"), member("b", solved=False)], "UNSOLVED"),
         ([member("a"), member("b", stochastic=True)], "STOCHASTIC"),
         ([member("a", stochastic=True), member("b", solved=False)], "UNSOLVED"),
@@ -146,6 +145,12 @@ def test_whole_catalogue_skips(members, reason) -> None:
     entries = compare_catalogue(members)
     assert [e.slug for e in entries] == SLUGS
     assert {e.skipped for e in entries} == {reason}
+
+
+def test_a_run_over_the_limit_skips_every_recipe() -> None:
+    entries = compare_catalogue([], over_limit=True)
+    assert [e.slug for e in entries] == SLUGS
+    assert {e.skipped for e in entries} == {"TOO_MANY_MEMBERS"}
 
 
 def test_every_drawn_definition_validates() -> None:

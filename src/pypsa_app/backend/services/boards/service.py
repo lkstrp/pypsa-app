@@ -69,7 +69,7 @@ if TYPE_CHECKING:
     from pypsa_app.backend.schemas.charts import ChartDefinition
     from pypsa_app.backend.services.access.policy import Access
     from pypsa_app.backend.services.boards.kinds import View
-    from pypsa_app.backend.services.charts.recipes import ComparedMember
+    from pypsa_app.backend.services.charts.recipes import RunSubject
 
 __all__ = [
     "CompareView",
@@ -220,15 +220,15 @@ def board(db: Session, access: Access, kind: ScopeKind, scope_id: str) -> Board:
 
 
 class CompareView(NamedTuple):
-    members: list[ComparedMember]
+    subject: RunSubject
     board: Board
 
 
 def compare_view(db: Session, access: Access, run_id: str) -> CompareView:
     """Return a run's compare members and board, from one walk of its records."""
-    members = run_members(db, access.project, project_run(db, access.project, run_id))
-    view = open_compare(db, access, run_id, members)
-    return CompareView(members, _Scope(db, access, "compare", run_id, view).board())
+    subject = run_members(db, access.project, project_run(db, access.project, run_id))
+    view = open_compare(db, access, run_id, subject)
+    return CompareView(subject, _Scope(db, access, "compare", run_id, view).board())
 
 
 def _merged_match(

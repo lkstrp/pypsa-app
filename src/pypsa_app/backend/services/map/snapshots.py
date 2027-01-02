@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 import pandas as pd
 
+from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.network import (
     CalendarStep,
     MapHorizon,
@@ -20,6 +21,9 @@ if TYPE_CHECKING:
 
 
 CALENDAR_HOURS: dict[CalendarStep, int] = {"M": 720, "W": 168, "D": 24}
+
+# About 22 years of hours, or almost two years of 5-minute steps.
+MAX_MAP_SNAPSHOTS = 200_000
 
 
 def median_spacing_hours(snapshots: pd.Index) -> float:
@@ -51,6 +55,12 @@ def network_map_snapshots(record_path: Path) -> MapSnapshotsResponse:
     """
     with open_record(record_path) as reader:
         reader.require_flat()
+        if reader.snapshot_count > MAX_MAP_SNAPSHOTS:
+            msg = (
+                f"The network has more than {MAX_MAP_SNAPSHOTS} snapshots, "
+                "the limit of the map's time axis"
+            )
+            raise UnprocessableError(msg)
         is_datetime = reader.snapshot_is_timestamp
         horizon = reader.horizon()
         values = reader.snapshots()

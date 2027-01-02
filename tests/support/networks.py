@@ -24,6 +24,7 @@ from sqlalchemy import select, update
 
 from pypsa_app.backend.database import db_now, new_session
 from pypsa_app.backend.models import NetworkSourceVerdict, Project, Run, User
+from pypsa_app.backend.services.charts.profile import record_profile
 from pypsa_app.backend.services.networks.verdicts import set_verdict
 from pypsa_app.backend.workdir import uploads as workdir_uploads
 from pypsa_app.backend.workdir.paths import project_dir
@@ -39,6 +40,7 @@ from pypsa_app.backend.workdir.uploads import (
     partial_upload_path,
     stage_upload,
 )
+from recordstats import RecordStatsError
 from runner.contentstore import stream_digest
 from tests.recordstats.networks import (
     dispatch_network,
@@ -387,6 +389,15 @@ def stamp_run_record(
         project, rel, name=name, run_id=run.id, source_path=source, done=done
     )
     return rel
+
+
+def break_record(record_dir: Path) -> None:
+    """Garble the record's tables, so whatever profiles it raises, and assert that
+    it does. The stamp stays, so a scan still lists the record."""
+    for table in record_dir.rglob("*.parquet"):
+        table.write_bytes(b"not parquet")
+    with pytest.raises(RecordStatsError):
+        record_profile(record_dir)
 
 
 def corrupt_stamp(record_dir: Path, value: object) -> None:

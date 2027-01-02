@@ -65,7 +65,7 @@ def recipe(slug: str) -> Recipe:
 
 def outcomes(subject: Subject) -> list[CatalogueEntry]:
     """Every recipe over `subject`, drawn or skipped, in display order."""
-    whole = whole_skip(subject.members) if isinstance(subject, RunSubject) else None
+    whole = whole_skip(subject) if isinstance(subject, RunSubject) else None
     entries = []
     for r in recipes(_KIND_OF[type(subject)]):
         built = whole or r.build(subject)

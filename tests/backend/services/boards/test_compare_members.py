@@ -11,8 +11,9 @@ from pypsa_app.backend.errors import NotFoundError
 from pypsa_app.backend.models import AgentSession, Run, Study
 from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.boards.compare import run_members
+from pypsa_app.backend.workdir.paths import project_dir
 from tests.support.agent_monitors import add_run
-from tests.support.networks import stamp_run_record
+from tests.support.networks import break_record, stamp_run_record
 from tests.support.users import add_project, add_user, admin_user, editor_access
 
 if TYPE_CHECKING:
@@ -35,7 +36,7 @@ def _solved_path(scenario: str, horizon: str) -> str:
 
 
 def _labels(db: Session, project: Project, run: Run) -> list[str]:
-    return [m.label for m in run_members(db, project, run)]
+    return [m.label for m in run_members(db, project, run).members]
 
 
 def test_a_pathway_is_the_runs_own_results_by_horizon(db: Session) -> None:
@@ -48,7 +49,7 @@ def test_a_pathway_is_the_runs_own_results_by_horizon(db: Session) -> None:
     stamp_run_record(project, run, "resources/base/networks/composed_2030.nc")
     stamp_run_record(project, other, _solved_path("base", "2060"))
 
-    members = run_members(db, project, run)
+    members = run_members(db, project, run).members
 
     assert [m.label for m in members] == ["2030", "2040", "2050"]
     assert {m.scenario for m in members} == {"base"}
@@ -101,9 +102,23 @@ def test_no_profile_falls_back_to_stems(db: Session) -> None:
     stamp_run_record(project, run, "out/zed.nc")
     stamp_run_record(project, run, "out/abc.nc")
     stamp_run_record(project, run, "out/unsolved.nc", done=False)
-    members = run_members(db, project, run)
+    members = run_members(db, project, run).members
     assert [m.label for m in members] == ["abc", "zed"]
     assert all(m.scenario is None and m.horizon is None for m in members)
+
+
+def test_results_beside_many_intermediates_are_the_only_records_opened(
+    db: Session,
+) -> None:
+    project, run = _setup(db)
+    for h in ("2030", "2040"):
+        stamp_run_record(project, run, _solved_path("base", h), name=f"r{h}")
+    for i in range(12):
+        source = f"resources/base/networks/composed_{i}.nc"
+        rel = stamp_run_record(project, run, source)
+        break_record(project_dir(project) / rel)
+
+    assert _labels(db, project, run) == ["2030", "2040"]
 
 
 def test_unknown_run_is_404(db: Session) -> None:

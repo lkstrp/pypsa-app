@@ -14,9 +14,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from pypsa_app.backend.api.routes.project_networks import router as networks_router
+from pypsa_app.backend.services.map import snapshots as map_snapshots
 from pypsa_app.backend.services.map.snapshots import network_map_snapshots
 from pypsa_app.backend.services.map.values import network_source_values
-from recordstats import open_record
+from recordstats import RecordReader, open_record
 from tests.support.networks import (
     RecordedNetwork,
     dispatch_network,
@@ -81,6 +82,35 @@ def test_the_snapshot_body_is_the_services_axis_horizon_and_offered_steps(
     assert body["snapshots"] == [ts.isoformat() for ts in dispatched.network.snapshots]
     assert body["horizon"] == horizon
     assert body["offered"] == ["all", "M", "W", "D", "snapshot"]
+
+
+def test_an_axis_at_the_limit_is_served(
+    dispatched: Dispatched, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    count = len(dispatched.network.snapshots)
+    monkeypatch.setattr(map_snapshots, "MAX_MAP_SNAPSHOTS", count)
+
+    assert len(dispatched.solved.fetch()["snapshots"]) == count
+
+
+def test_an_axis_over_the_limit_is_refused_before_it_is_read(
+    dispatched: Dispatched, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    limit = len(dispatched.network.snapshots) - 1
+    monkeypatch.setattr(map_snapshots, "MAX_MAP_SNAPSHOTS", limit)
+
+    def _read(self: RecordReader) -> pd.Index:
+        msg = "the refused request read the axis"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(RecordReader, "snapshots", _read)
+
+    res = dispatched.solved.get()
+
+    assert res.status_code == 422, res.text
+    assert res.json()["detail"] == (
+        f"The network has more than {limit} snapshots, the limit of the map's time axis"
+    )
 
 
 @pytest.mark.parametrize("step", ["M", "W", "D"])

@@ -37,9 +37,10 @@ class NetworkSubject:
 
 @dataclass(frozen=True)
 class RunSubject:
-    """The members of one run."""
+    """The members of one run, none and `over_limit` when too many to read."""
 
     members: tuple[ComparedMember, ...]
+    over_limit: bool = False
 
 
 @dataclass(frozen=True)

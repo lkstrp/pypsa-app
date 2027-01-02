@@ -220,6 +220,38 @@ class RecordReader:
         )
         return self.query(f"SELECT {select} FROM {view}")  # noqa: S608
 
+    def text_bytes(self, component: str, column: str) -> int:
+        """Return the bytes `column` of `component`'s static view holds as text.
+
+        Raises like `static`.
+        """
+        view = self.views.static_view(component)
+        if column not in self.views.static_columns(component):
+            msg = f"'{component}' has no column {column!r}"
+            raise RecordReadError(msg)
+        total = f"coalesce(sum(strlen(CAST({_quoted(column)} AS VARCHAR))), 0)"
+        frame = self.query(f"SELECT {total} AS n FROM {view}")  # noqa: S608
+        return int(frame["n"].iloc[0])
+
+    def static_minimums(
+        self, component: str, columns: Sequence[str]
+    ) -> dict[str, float | None]:
+        """MIN of each numeric static column of `component`, all in one query.
+
+        A column without values maps to `None`.
+        """
+        if not columns:
+            return {}
+        select = ", ".join(
+            f"MIN({_quoted(name)}) AS m{i}" for i, name in enumerate(columns)
+        )
+        view = self.static_view(component)
+        row = self.query(f"SELECT {select} FROM {view}").iloc[0]  # noqa: S608
+        return {
+            name: None if pd.isna(row[f"m{i}"]) else float(row[f"m{i}"])
+            for i, name in enumerate(columns)
+        }
+
     def bus_locations(self) -> pd.DataFrame:
         """One row per bus with its location and coordinates, `NaN` when unplaced."""
         return buses.bus_locations(self)

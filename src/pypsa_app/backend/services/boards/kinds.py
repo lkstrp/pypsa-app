@@ -59,7 +59,6 @@ if TYPE_CHECKING:
     from pypsa_app.backend.schemas.chart_inputs import FileDescription
     from pypsa_app.backend.schemas.charts import ChartDefinition
     from pypsa_app.backend.services.access.policy import Access
-    from pypsa_app.backend.services.charts.recipes import ComparedMember
 
 __all__ = [
     "KINDS",
@@ -145,16 +144,16 @@ def open_compare(
     db: Session,
     access: Access,
     scope_id: str,
-    members: list[ComparedMember] | None = None,
+    subject: RunSubject | None = None,
 ) -> View:
-    """Open a run's Compare board; `members` hands over the ones already resolved."""
+    """Open a run's Compare board, from `subject` when already resolved."""
     run = project_run(db, access.project, scope_id)
-    found = run_members(db, access.project, run) if members is None else members
+    found = run_members(db, access.project, run) if subject is None else subject
     return View(
         str(run.id),
         run_label(run),
-        outcomes(RunSubject(tuple(found))),
-        lambda: _members_version(access.project, [m.id for m in found]),
+        outcomes(found),
+        lambda: _members_version(access.project, [m.id for m in found.members]),
     )
 
 

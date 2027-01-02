@@ -6,8 +6,9 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.models import Run, Study
+from pypsa_app.backend.schemas.charts import MAX_MEMBERS
 from pypsa_app.backend.services.charts.profile import record_profile
-from pypsa_app.backend.services.charts.recipes.types import ComparedMember
+from pypsa_app.backend.services.charts.recipes.types import ComparedMember, RunSubject
 from pypsa_app.backend.workdir.networks import network_record_dir, scan_networks
 from pypsa_app.backend.workflows.profile import profile_for_project, result_pattern
 
@@ -15,14 +16,12 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import Project
-    from pypsa_app.backend.schemas.catalogue import RecordProfile
 
 
 class _Candidate:
-    def __init__(self, path: str, source: str | None, profile: RecordProfile) -> None:
+    def __init__(self, path: str, source: str | None) -> None:
         self.path = path
         self.source = source
-        self.profile = profile
         self.stem = PurePosixPath(source or path).stem
         self.scenario: str | None = None
         self.horizon: str | None = None
@@ -31,11 +30,7 @@ class _Candidate:
 def _candidates(project: Project, run: Run) -> list[_Candidate]:
     run_id = str(run.id)
     return [
-        _Candidate(
-            rec.path,
-            rec.stamp.source_path,
-            record_profile(network_record_dir(project, rec.path)),
-        )
+        _Candidate(rec.path, rec.stamp.source_path)
         for rec in scan_networks(project).records
         if rec.stamp is not None and rec.stamp.run_id == run_id
     ]
@@ -104,26 +99,43 @@ def _label(cand: _Candidate, *, scenarios: bool, horizons: bool) -> str:
     return cand.stem
 
 
-def run_members(db: Session, project: Project, run: Run) -> list[ComparedMember]:
-    """Return the records a run's comparison draws, named and ordered."""
+def run_members(db: Session, project: Project, run: Run) -> RunSubject:
+    """Return the records a run's comparison draws, named and ordered.
+
+    With more than `MAX_MEMBERS` records to count, none is opened and the subject is
+    `over_limit`.
+    """
     candidates = _candidates(project, run)
     matched = _matched(run, candidates)
+    # Without a match, knowing which records are solved means opening each one.
+    counted = matched or candidates
+    if len(counted) > MAX_MEMBERS:
+        return RunSubject((), over_limit=True)
+    profiles = {
+        c.path: record_profile(network_record_dir(project, c.path)) for c in counted
+    }
     if matched:
         ordered = _order(db, run, matched)
     else:
         ordered = sorted(
-            (c for c in candidates if c.profile.solved and not c.profile.stochastic),
+            (
+                c
+                for c in candidates
+                if profiles[c.path].solved and not profiles[c.path].stochastic
+            ),
             key=lambda c: c.stem,
         )
     scenarios = len({c.scenario for c in ordered}) > 1
     horizons = len({c.horizon for c in ordered}) > 1
-    return [
-        ComparedMember(
-            id=c.path,
-            label=_label(c, scenarios=scenarios, horizons=horizons),
-            scenario=c.scenario,
-            horizon=c.horizon,
-            profile=c.profile,
+    return RunSubject(
+        tuple(
+            ComparedMember(
+                id=c.path,
+                label=_label(c, scenarios=scenarios, horizons=horizons),
+                scenario=c.scenario,
+                horizon=c.horizon,
+                profile=profiles[c.path],
+            )
+            for c in ordered
         )
-        for c in ordered
-    ]
+    )

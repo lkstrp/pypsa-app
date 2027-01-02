@@ -426,6 +426,56 @@ def test_an_edge_carries_the_geometry_of_its_line() -> None:
     assert _map(_sited_network)["edges"]["geometry"] == [None] * 3
 
 
+# --- the geometry limit ------------------------------------------------------
+
+# 21 bytes each.
+_WKT = ["LINESTRING (0 0, 1 1)", "LINESTRING (1 1, 0 0)"]
+
+
+def _geometry_network() -> pypsa.Network:
+    n = _two_bus_line_network()
+    n.add("Line", "l1", bus0="b0", bus1="b1", s_nom=100.0)
+    n.lines["geometry"] = _WKT
+    n.add("Carrier", "H2")
+    n.add("Bus", "h0", carrier="H2", x=0.0, y=1.0)
+    return n
+
+
+@pytest.mark.parametrize(("limit", "status"), [(41, 422), (42, 200)])
+def test_line_geometry_over_the_limit_is_refused(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch, limit: int, status: int
+) -> None:
+    monkeypatch.setattr(geo, "MAX_GEOMETRY_BYTES", limit)
+    record = recorded_copy(_geometry_network)
+
+    # No line joins H2 buses, and the limit still counts every line.
+    res = record.get(TestClient(app), "map", carrier="H2")
+
+    assert res.status_code == status, res.text
+    if status == 422:
+        assert res.json()["detail"] == (
+            "The Line geometry is over the map's limit of 41 bytes"
+        )
+
+
+def test_a_large_link_geometry_does_not_refuse_the_map(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def network() -> pypsa.Network:
+        n = _geometry_network()
+        n.add("Link", "k0", bus0="b0", bus1="b1", p_nom=1.0)
+        n.links["geometry"] = ["LINESTRING (0 0, 1 1, 2 2, 3 3)"]
+        return n
+
+    monkeypatch.setattr(geo, "MAX_GEOMETRY_BYTES", 42)
+
+    res = recorded_copy(network).get(TestClient(app), "map")
+
+    assert res.status_code == 200, res.text
+    edges = res.json()["edges"]
+    assert dict(zip(edges["name"], edges["geometry"], strict=True))["k0"] is None
+
+
 # --- multi-period and stochastic records are refused -----------------------
 
 _REFUSAL = (

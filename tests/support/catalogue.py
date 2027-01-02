@@ -57,6 +57,6 @@ def catalogue(profile: RecordProfile, network: str = "n") -> list[CatalogueEntry
     return outcomes(NetworkSubject(network, profile))
 
 
-def compare_catalogue(members) -> list[CatalogueEntry]:
+def compare_catalogue(members, *, over_limit: bool = False) -> list[CatalogueEntry]:
     """Return every run recipe's outcome over the compared `members`."""
-    return outcomes(RunSubject(tuple(members)))
+    return outcomes(RunSubject(tuple(members), over_limit=over_limit))

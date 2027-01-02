@@ -296,6 +296,26 @@ async def test_get_run_status_lists_the_compare_members_and_board(
     assert [m["label"] for m in members] == ["m0", "m1"]
     assert all(m["scenario"] is None and m["horizon"] is None for m in members)
     assert [f["title"] for f in result["compare"]["board"]]
+    assert "skipped" not in result["compare"]
+
+
+async def test_get_run_status_says_the_run_has_too_many_networks_to_compare(
+    deps: TurnDeps,
+    project_row: Project,
+    board_run: Run,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _view(monkeypatch, status="COMPLETED")
+    for i in range(13):
+        stamp_run_record(project_row, board_run, f"m{i}.nc", name=f"m{i}")
+
+    result = await runs_tools.get_run_status(run_context(deps), RUN_ID)
+
+    assert result["compare"] == {
+        "members": [],
+        "board": [],
+        "skipped": "TOO_MANY_MEMBERS",
+    }
 
 
 async def test_get_run_status_of_a_live_run_has_no_compare_section(

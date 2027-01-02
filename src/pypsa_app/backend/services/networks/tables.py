@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Literal
 
 import narwhals as nw
 
+from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.network import ColumnAttribute, ComponentDataResponse
 from pypsa_app.backend.utils.serializers import clean_float, is_nonfinite_float
 from recordstats import open_record, sliced
@@ -17,6 +18,8 @@ if TYPE_CHECKING:
 
     from recordstats import RecordReader
 
+MAX_COLUMNS = 200
+MAX_CELL_CHARS = 500
 
 # The table client switches on `bool` and on an `int`/`float` prefix, so the
 # dtype strings stay pandas' spelling rather than narwhals'.
@@ -47,7 +50,10 @@ def component_page(  # noqa: PLR0913
     Filtering, sorting and the slice run in the frame, never on a loaded network.
     Static means non-varying, so time-varying attributes are no column here.
 
-    Raises `ComponentNotFoundError` for a component type the record does not hold.
+    A text cell longer than `MAX_CELL_CHARS` comes back cut, ending in `…`.
+
+    Raises `ComponentNotFoundError` for a component type the record does not hold,
+    and `UnprocessableError` for a table wider than `MAX_COLUMNS`.
     """
     with open_record(record_path) as reader:
         return _component_page(
@@ -76,6 +82,12 @@ def _component_page(  # noqa: PLR0913
     frame = reader.relation(component)
     schema = frame.collect_schema()
     columns = schema.names()[1:]
+    if len(columns) > MAX_COLUMNS:
+        msg = (
+            f"The {component} table has {len(columns)} columns, "
+            f"more than the limit of {MAX_COLUMNS}."
+        )
+        raise UnprocessableError(msg)
 
     if name_eq is not None:
         frame = frame.filter(nw.col("name") == name_eq)
@@ -87,22 +99,39 @@ def _component_page(  # noqa: PLR0913
     if sort_by and (sort_by == "name" or sort_by in columns):
         frame = frame.sort(sort_by, descending=sort_dir == "desc")
 
-    rows = sliced(frame, offset=offset, limit=limit).collect().rows()
+    page = sliced(frame, offset=offset, limit=limit)
+    rows = page.with_columns(_cut_exprs(schema)).collect().rows()
     return ComponentDataResponse(
         component=component,
         description=reader.component_description(component),
         attributes=_column_attributes(reader, component, columns),
         columns=columns,
         dtypes={name: _dtype_name(schema[name]) for name in columns},
-        index=[str(row[0]) for row in rows],
-        data=[
-            [None if is_nonfinite_float(value) else value for value in row[1:]]
-            for row in rows
-        ],
+        index=[str(_cell(row[0])) for row in rows],
+        data=[[_cell(value) for value in row[1:]] for row in rows],
         total=total,
         offset=offset,
         limit=limit,
     )
+
+
+def _cut_exprs(schema: nw.Schema) -> list[nw.Expr]:
+    """Each column that can hold long text, read as text and cut.
+
+    One character over `MAX_CELL_CHARS` is kept, so `_cell` can tell a cut.
+    """
+    return [
+        nw.col(name).cast(nw.String).str.slice(0, MAX_CELL_CHARS + 1)
+        for name, dtype in schema.items()
+        if not (dtype.is_numeric() or dtype.is_temporal() or dtype == nw.Boolean)
+    ]
+
+
+def _cell(value: object) -> object:
+    """Return a frame value as the page sends it."""
+    if isinstance(value, str) and len(value) > MAX_CELL_CHARS:
+        return value[:MAX_CELL_CHARS] + "…"
+    return None if is_nonfinite_float(value) else value
 
 
 def _column_attributes(

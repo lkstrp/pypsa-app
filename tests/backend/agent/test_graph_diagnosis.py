@@ -35,6 +35,7 @@ from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
 from pypsa_app.backend.services.assistant.session_view import message_responses
 from pypsa_app.backend.services.assistant.turn_sink import TurnSink
 from pypsa_app.backend.services.assistant.turn_types import ProjectDirInfo
+from pypsa_app.backend.services.charts.recipes.types import RunSubject
 from runner.calls._runtime import CallSurface
 from tests.support.agent import (
     EXEC_CONFIG,
@@ -46,7 +47,7 @@ from tests.support.agent import (
     tool_results,
 )
 from tests.support.agent_llm import patch_build_model, seed_agent_models
-from tests.support.agent_monitors import add_session
+from tests.support.agent_monitors import add_run, add_session
 from tests.support.agent_services import stub_service
 from tests.support.fakes.envs import FakeEnvs
 from tests.support.fakes.executor import RecordingExecutor
@@ -125,6 +126,7 @@ class Script:
     job = False  # the agent also reads the failed job's lines
     cause_class = "resource-kill"
     returned: Any = None  # what the `diagnosis` tool handed chat
+    statuses: Any = None  # the `get_run_status` returns the agent read
     hold = False  # the agent stalls after its first tool result
     entered: asyncio.Event | None = None
 
@@ -152,6 +154,7 @@ async def _model(
         yield "diagnosed"
         return
     out = info.output_tools[0].name
+    SCRIPT.statuses = [p.content for p in returned(messages, "get_run_status")]
     returns = sum(isinstance(p, ToolReturnPart) for m in messages for p in m.parts)
     status = {"run_id": RUN_ID}
     if SCRIPT.hold and returns == 1:
@@ -200,6 +203,7 @@ class World:
         self.workdir = materialize(db.get(Project, project.id))
         (self.workdir / "config").mkdir(parents=True, exist_ok=True)
         (self.workdir / "config" / "config.yaml").write_text("time_limit: 10\n")
+        add_run(db, project=project, run_id=uuid.UUID(RUN_ID))
         row = add_session(db, user, project)
         row.graph_state = (
             Engine(chat_graph(), InMemoryStore())
@@ -238,7 +242,7 @@ class World:
             monkeypatch,
             boards,
             "compare_view",
-            returns=boards.CompareView([], EMPTY_BOARD),
+            returns=boards.CompareView(RunSubject(()), EMPTY_BOARD),
         )
         return stub_service(monkeypatch, turn_actions, "session_run_view", returns=view)
 
@@ -309,6 +313,7 @@ async def test_get_run_status_sees_the_failed_job_log(
 
     assert [kw["job"] for _, kw in view.calls] == [None, 1]
     assert len(tool_results(events, "get_run_status")) == 2
+    assert [s["compare"] for s in SCRIPT.statuses] == [{"members": [], "board": []}] * 2
     assert SCRIPT.returned["outcome"] == "done"
 
 

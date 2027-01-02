@@ -9,7 +9,10 @@ from typing import TYPE_CHECKING
 import pandas as pd
 import pypsa
 import pytest
+from fastapi.testclient import TestClient
 
+from pypsa_app.backend.api.routes.project_networks import router as networks_router
+from pypsa_app.backend.services.map import catalog as map_catalog
 from pypsa_app.backend.services.map.catalog import (
     BRANCH_COMPONENTS,
     EXCLUDED_METRICS,
@@ -22,19 +25,22 @@ from pypsa_app.backend.services.map.values import parse_source
 from pypsa_app.backend.workdir.record import write_network_record
 from recordstats import (
     METRICS,
+    RecordReader,
     ResolvedAttribute,
     open_record,
 )
 from tests.backend.services.map.helpers import (
     _catalog_network,
+    solved_dispatch,
 )
 from tests.recordstats.networks import timed_network
-from tests.support.networks import (
-    solved,
-)
+from tests.support.networks import solved
+from tests.support.record_copies import recorded_copy
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from fastapi import APIRouter, FastAPI
 
 
 # --- catalog section: network_map_sources -----------------------------------
@@ -42,6 +48,11 @@ if TYPE_CHECKING:
 
 # One worker writes the records.
 pytestmark = pytest.mark.xdist_group("map_records")
+
+
+@pytest.fixture
+def routers() -> tuple[tuple[APIRouter, str], ...]:
+    return ((networks_router, "/projects"),)
 
 
 @pytest.mark.parametrize(
@@ -250,41 +261,96 @@ def test_a_static_column_name_needing_quoting_does_not_break_the_catalog(
     assert entry.signed is True
 
 
-class _StubReader:
-    """The two reads `_attribute_entry` makes, with a chosen default and minimum."""
-
-    def __init__(self, default: float, low: float | None) -> None:
-        self.default = default
-        self.low = low
-
-    def resolve_attribute(self, component: str, attribute: str) -> ResolvedAttribute:
-        return ResolvedAttribute(
-            location="static",
-            dtype="numeric",
-            unit=None,
-            default=self.default,
-            time_varying=False,
-            connection=False,
-            aggregation="mean",
-        )
-
-    def attribute_range(
-        self, component: str, attribute: str
-    ) -> tuple[float | None, float | None]:
-        return self.low, None
+def _static_attribute(default: float) -> ResolvedAttribute:
+    return ResolvedAttribute(
+        location="static",
+        dtype="numeric",
+        unit=None,
+        default=default,
+        time_varying=False,
+        connection=False,
+        aggregation="mean",
+    )
 
 
 def test_a_negative_default_alone_marks_a_static_source_signed() -> None:
     """The default alone marks a source signed when every held value is non-negative."""
-    entry = _attribute_entry(_StubReader(-1.0, 5.0), "Bus", "x")
+    entry = _attribute_entry("Bus", "x", _static_attribute(-1.0), 5.0)
 
     assert entry.signed is True
 
 
 def test_a_non_negative_default_and_value_leaves_a_static_source_unsigned() -> None:
-    entry = _attribute_entry(_StubReader(0.0, 5.0), "Bus", "x")
+    entry = _attribute_entry("Bus", "x", _static_attribute(0.0), 5.0)
 
     assert entry.signed is False
+
+
+def test_the_dispatch_record_marks_exactly_these_attributes_signed(
+    dispatch_record_path: Path,
+) -> None:
+    sources = network_map_sources(dispatch_record_path, None)
+    signed = {
+        component: [e.name for e in entries if e.signed]
+        for component, entries in sources.attributes.items()
+    }
+
+    assert {c: len(e) for c, e in sources.attributes.items()} == {
+        "Bus": 13,
+        "Line": 32,
+        "Link": 44,
+    }
+    assert signed == {
+        "Bus": ["v_ang"],
+        "Line": ["p0", "v_ang_min"],
+        "Link": ["p", "p0", "p_min_pu"],
+    }
+
+
+def test_the_catalog_never_reads_the_range_of_a_static_attribute(
+    dispatch_record_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read: list[tuple[str, str]] = []
+    original = RecordReader.attribute_range
+
+    def _spy(
+        self: RecordReader, component: str, attribute: str
+    ) -> tuple[float | None, float | None]:
+        read.append((component, attribute))
+        return original(self, component, attribute)
+
+    monkeypatch.setattr(RecordReader, "attribute_range", _spy)
+
+    sources = network_map_sources(dispatch_record_path, None)
+
+    static = {
+        (component, e.name)
+        for component, entries in sources.attributes.items()
+        for e in entries
+        if e.location == "static"
+    }
+    assert read
+    assert not static & set(read)
+
+
+@pytest.mark.parametrize(
+    ("over", "status"),
+    [pytest.param(0, 200, id="at-the-limit"), pytest.param(1, 422, id="over-it")],
+)
+def test_a_component_is_refused_only_over_the_attribute_limit(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch, over: int, status: int
+) -> None:
+    record = recorded_copy(solved_dispatch)
+    # Link carries the most attributes of the dispatch record.
+    monkeypatch.setattr(map_catalog, "MAX_ATTRIBUTES", 44 - over)
+
+    res = record.get(TestClient(app), "map/sources")
+
+    assert res.status_code == status, res.text
+    if over:
+        assert res.json()["detail"] == (
+            "Link has 44 attributes, over the map's limit of 43"
+        )
 
 
 def test_marginal_price_is_a_mean_time_varying_output_source(
