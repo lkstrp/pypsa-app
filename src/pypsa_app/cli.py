@@ -864,36 +864,6 @@ def publish_all() -> None:
         raise click.ClickException(msg)
 
 
-@manage.command("reindex")
-def reindex_cmd() -> None:
-    """Rebuild cache pointers and snapshot versions from the bucket (server mode)."""
-    from pypsa_app.backend.bucket import require_bucket  # noqa: PLC0415
-    from pypsa_app.backend.database import new_session  # noqa: PLC0415
-    from pypsa_app.backend.errors import ConflictError  # noqa: PLC0415
-    from pypsa_app.backend.services.store import reindex  # noqa: PLC0415
-    from pypsa_app.backend.settings import settings  # noqa: PLC0415
-
-    if not settings.store_bucket_enabled:
-        msg = "reindex needs PYPSA_APP_MODE=server"
-        raise click.UsageError(msg)
-    _prepare_db()
-    try:
-        with new_session() as db:
-            report = reindex.reindex(db, require_bucket())
-    except ConflictError as exc:
-        raise click.ClickException(str(exc)) from exc
-    click.echo(
-        f"restored {report.pointers} pointers and {report.snapshots} snapshots, "
-        f"updated {report.projects_updated} projects"
-    )
-    for key in report.orphans:
-        click.echo(f"orphan (unknown project): {key}")
-    for key in report.unparseable:
-        click.echo(f"unparseable: {key}")
-    for key in report.incomplete:
-        click.echo(f"incomplete (blobs missing): {key}")
-
-
 _KATALOG_ENV = (
     "KATALOG_S3_ENDPOINT",
     "KATALOG_S3_BUCKET",

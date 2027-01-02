@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import uuid
 from contextlib import nullcontext
 from datetime import timedelta
@@ -44,7 +43,6 @@ from pypsa_app.backend.services.store import (
     apply_cache_cap,
     apply_retention,
     collect,
-    index,
     lookup_pointer,
 )
 from pypsa_app.backend.services.store.pending import claim_digests
@@ -514,6 +512,7 @@ def test_a_cited_runs_input_outlives_its_snapshot_until_the_study_goes(
         age=timedelta(days=30),
         files={"data/a": cited, "data/b": uncited},
     )
+    _snapshot(db, project, 2, cause=SnapshotCause.TURN, age=timedelta(days=20))
     study_run_row = _cited_run(db, project, a=cited, unhashed=None)
     plain = _run(db, project)
     # Settled, so neither run holds its base snapshot any more.
@@ -526,7 +525,7 @@ def test_a_cited_runs_input_outlives_its_snapshot_until_the_study_goes(
     apply_retention(db, utcnow())
     _two_passes(db, bkt)
 
-    assert _kept(db, project) == set()
+    assert _kept(db, project) == {2}
     assert _exists(bkt, cited)
     assert not _exists(bkt, uncited)
     assert _listed(db, study_run_row) == ["data/a", "data/unhashed"]
@@ -596,26 +595,20 @@ def test_non_digest_keys_are_never_touched(db: Session, bkt: Bucket) -> None:
     assert bkt.get_bytes("index/pointers/public/x.json") == b"{}"
 
 
-def _index_object(bkt: Bucket, project: Project, version: int) -> str:
-    key = index.snapshot_index_key(project.id, version)
-    bkt.put_bytes(key, json.dumps({"version": version}).encode())
-    return key
-
-
 def test_retention_keeps_current_k_runs_n_days_and_pinned(
     db: Session, bkt: Bucket
 ) -> None:
-    project = _project(db, 9)
+    project = _project(db, 8)
     day = timedelta(days=1)
+    # Each version is replaced when the next one is made, so at the next one's age.
     for v in (1, 2, 3, 4):  # runs, K=2 keeps 4 and 3
-        _snapshot(db, project, v, age=day * 30, files={f"v{v}": "a" * 64})
-    _snapshot(db, project, 5, cause=SnapshotCause.TURN, age=day * 20)  # old
-    _snapshot(db, project, 6, cause=SnapshotCause.UPLOAD, age=day * 2)  # young
-    _snapshot(db, project, 7, cause=SnapshotCause.WRITE, age=day * 40)  # old
-    _snapshot(db, project, 8, cause=SnapshotCause.BACKFILL, age=day * 3)  # young
-    _snapshot(db, project, 10, cause=SnapshotCause.TURN, age=day * 40, pinned=True)
-    _snapshot(db, project, 9, cause=SnapshotCause.TURN, age=day * 40)  # current
-    keys = {v: _index_object(bkt, project, v) for v in range(1, 11)}
+        _snapshot(db, project, v, age=day * 60, files={f"v{v}": "a" * 64})
+    _snapshot(db, project, 5, cause=SnapshotCause.TURN, age=day * 50)  # old
+    _snapshot(db, project, 6, cause=SnapshotCause.TURN, age=day * 45, pinned=True)
+    _snapshot(db, project, 7, cause=SnapshotCause.BACKFILL, age=day * 40)  # old
+    _snapshot(db, project, 8, cause=SnapshotCause.TURN, age=day * 30)  # current
+    _snapshot(db, project, 9, cause=SnapshotCause.UPLOAD, age=day * 20)  # young
+    _snapshot(db, project, 10, cause=SnapshotCause.WRITE, age=day * 2)  # not replaced
 
     result = apply_retention(db, utcnow())
 
@@ -626,8 +619,6 @@ def test_retention_keeps_current_k_runs_n_days_and_pinned(
     )
     assert kept == {3, 4, 6, 8, 9, 10}
     assert result.snapshots == 4
-    for v, key in keys.items():
-        assert (bkt.get_bytes(key) is not None) == (v in kept)
     assert set(db.scalars(select(StorePointer.key))) == {"v3", "v4"}
 
 
@@ -678,12 +669,42 @@ def test_retention_keeps_the_base_of_a_run_that_can_still_commit(
     day = timedelta(days=1)
     _snapshot(db, project, 4, cause=SnapshotCause.TURN, age=day * 40)
     _snapshot(db, project, 5, cause=SnapshotCause.TURN, age=day * 40)  # the base
-    _snapshot(db, project, 6, cause=SnapshotCause.TURN, age=day * 1)
-    _run(db, project, created_at=utcnow() - day * 5, **run_fields)
+    _snapshot(db, project, 6, cause=SnapshotCause.TURN, age=day * 12)
+    _run(db, project, created_at=utcnow() - day * 15, **run_fields)
 
     apply_retention(db, utcnow())
 
     assert _kept(db, project) == kept
+
+
+@pytest.mark.parametrize(
+    ("cause", "newer"),
+    [
+        pytest.param(SnapshotCause.TURN, 1, id="a-turn-version"),
+        pytest.param(SnapshotCause.RUN, 11, id="a-run-version-past-the-newest-ten"),
+    ],
+)
+def test_retention_counts_from_the_day_a_version_was_replaced(
+    db: Session, bkt: Bucket, cause: SnapshotCause, newer: int
+) -> None:
+    settings_override(store={"retention_runs": 10, "retention_days": 30})
+    project = _project(db, newer + 1)
+    day = timedelta(days=1)
+    digest = _blob(bkt, b"old content")
+    _snapshot(db, project, 1, cause=cause, age=day * 60, files={"a": digest})
+    for version in range(2, newer + 2):
+        _snapshot(db, project, version, cause=cause)
+    replaced = utcnow()
+
+    for days in range(30):
+        apply_retention(db, replaced + day * days)
+        collect(db, bkt, replaced + day * days)
+    assert 1 in _kept(db, project)
+    assert _exists(bkt, digest)
+
+    apply_retention(db, replaced + day * 31)
+    assert 1 not in _kept(db, project)
+    assert newer + 1 in _kept(db, project)
 
 
 def test_cache_cap_evicts_lru_and_the_collector_removes_the_blob(
@@ -693,8 +714,6 @@ def test_cache_cap_evicts_lru_and_the_collector_removes_the_blob(
     _cache(db, "old", old, 10, timedelta(days=3))
     _cache(db, "mid", mid, 10, timedelta(days=2))
     _cache(db, "new", new, 10, timedelta(days=1))
-    for name in ("old", "mid", "new"):
-        index.write_pointer_index(bkt, "public", name, [], None, utcnow())
     assert apply_cache_cap(db).pointers == 0  # no cap is set
     settings_override(mode="server", store={"cache_cap_bytes": 20})
 
@@ -703,8 +722,6 @@ def test_cache_cap_evicts_lru_and_the_collector_removes_the_blob(
     assert result.pointers == 1
     assert set(db.scalars(select(StoreName.name))) == {"mid", "new"}
     assert set(db.scalars(select(StorePointer.key))) == {"mid", "new"}
-    assert bkt.get_bytes(index.pointer_index_key("public", "old")) is None
-    assert bkt.get_bytes(index.pointer_index_key("public", "mid")) is not None
     _two_passes(db, bkt)
     assert not _exists(bkt, old)
     assert _exists(bkt, mid)
@@ -718,46 +735,22 @@ def _refuse_deletes(bkt: Bucket, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(bkt, "delete_keys", _refuse)
 
 
-def test_retention_keeps_a_version_whose_index_delete_failed_and_retries(
+def test_retention_and_the_cap_drop_rows_while_the_bucket_refuses_deletes(
     db: Session, bkt: Bucket, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _project(db, 2)
     _snapshot(db, project, 1, cause=SnapshotCause.TURN, age=timedelta(days=99))
-    _snapshot(db, project, 2, cause=SnapshotCause.TURN)
-    key = _index_object(bkt, project, 1)
-    real = bkt.delete_keys
-    _refuse_deletes(bkt, monkeypatch)
-
-    result = apply_retention(db, utcnow())
-
-    assert (result.snapshots, result.index_failures) == (0, 1)
-    assert _kept(db, project) == {1, 2}
-    monkeypatch.setattr(bkt, "delete_keys", real)
-    assert apply_retention(db, utcnow()).snapshots == 1
-    assert _kept(db, project) == {2}
-    assert bkt.get_bytes(key) is None
-
-
-def test_one_failing_cap_victim_does_not_stall_the_cap(
-    db: Session, bkt: Bucket, monkeypatch: pytest.MonkeyPatch
-) -> None:
+    _snapshot(db, project, 2, cause=SnapshotCause.TURN, age=timedelta(days=98))
     _cache(db, "old", _blob(bkt, b"a" * 10), 10, timedelta(days=3))
     _cache(db, "new", _blob(bkt, b"b" * 10), 10, timedelta(days=1))
     settings_override(mode="server", store={"cache_cap_bytes": 10})
-    real = bkt.delete_keys
-    bad = index.pointer_index_key("public", "old")
+    _refuse_deletes(bkt, monkeypatch)
 
-    def _refuse_old(keys: list[str]) -> None:
-        if bad in keys:
-            raise BucketUnavailableError("refused")
-        real(keys)
+    assert apply_retention(db, utcnow()).snapshots == 1
+    assert apply_cache_cap(db).pointers == 1
 
-    monkeypatch.setattr(bkt, "delete_keys", _refuse_old)
-
-    result = apply_cache_cap(db)
-
-    assert (result.pointers, result.bytes) == (1, 10)
-    assert set(db.scalars(select(StoreName.name))) == {"old"}
+    assert _kept(db, project) == {2}
+    assert set(db.scalars(select(StoreName.name))) == {"new"}
 
 
 def test_a_part_keeps_its_own_grace_when_its_chunk_list_goes(

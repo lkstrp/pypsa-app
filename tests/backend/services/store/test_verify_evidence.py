@@ -250,9 +250,6 @@ class _Tier:
     def __init__(self, store: DirectoryStore) -> None:
         self.head_blob = store.size
 
-    def put_bytes(self, key: str, data: bytes) -> None:
-        del key, data  # nothing here reads the index back
-
 
 class Proposals:
     """A running study run that declares `solved`, and proposals to its project."""

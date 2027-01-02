@@ -6,6 +6,7 @@ Runs over `engine_db`, so the cascade is the database's own on both engines.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import uuid
 from typing import TYPE_CHECKING
 
@@ -34,14 +35,17 @@ from pypsa_app.backend.models import (
     RunJobStatus,
     RunStatus,
     SourceOrigin,
+    StoreSnapshot,
     Study,
     StudyRun,
     VerdictKind,
 )
 from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.services.projects import delete
+from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.projects.project import create_project
 from pypsa_app.backend.services.runs import console
+from pypsa_app.backend.services.store import apply_retention, collect
 from pypsa_app.backend.workdir.paths import project_dir
 from tests.support.fakes.compute import (
     FakeComputeBackend,
@@ -49,9 +53,12 @@ from tests.support.fakes.compute import (
     usage_answer,
 )
 from tests.support.git import git, history_ref_of
+from tests.support.hubstore import hub_bucket
+from tests.support.log_segments import add_segment
 from tests.support.settings import settings_override
 from tests.support.study import local_git_repo, registered_project
 from tests.support.users import add_user, editor_access
+from tests.support.workdir import put_file
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -383,3 +390,46 @@ async def test_a_backend_that_cannot_remove_a_job_does_not_block_the_delete(
     await _delete(db, project)
 
     assert _count(db, Project, Project.id, pid) == 0
+
+
+async def test_a_deleted_project_leaves_nothing_in_the_bucket_after_the_grace(
+    engine_db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = engine_db
+    settings_override(mode="server", app={"projects_root": str(tmp_path / "p")})
+    for bucket in hub_bucket(monkeypatch):
+        project = create_project(db, add_user(db), "doomed")
+        root = project_dir(project)
+        put_file(project, "config.yaml", b"a: 1\n")
+        git("init", "-q", "-b", "main", cwd=root)
+        git("add", "config.yaml", cwd=root)
+        git("commit", "-qm", "config", cwd=root)
+        put_file(project, "results/net.nc", b"netcdf")
+        assert hub.publish_project(project.id).version == 1
+        db.expire_all()
+        log, slice_ = (
+            hashlib.sha256(data).hexdigest() for data in (b"whole log", b"one slice")
+        )
+        bucket.put_bytes(f"objects/{log}", b"whole log")
+        bucket.put_bytes(f"objects/{slice_}", b"one slice")
+        run = Run(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            workflow="wf",
+            status=RunStatus.COMPLETED,
+            log_hash=log,
+        )
+        db.add(run)
+        db.commit()
+        add_segment(db, run.id, slice_)
+        bundle = db.scalars(select(StoreSnapshot.bundle_hash)).one()
+        keys = {o.key for o in bucket.list_objects("")}
+        assert {f"objects/{d}" for d in (bundle, log, slice_)} < keys
+
+        await _delete(db, project)
+        for days in (0, 8):
+            now = utcnow() + dt.timedelta(days=days)
+            apply_retention(db, now)
+            collect(db, bucket, now)
+
+        assert bucket.list_objects("") == []

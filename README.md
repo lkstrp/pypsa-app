@@ -13,9 +13,21 @@ analysis and runs.
 
 **Local mode** needs no Docker, see [Local mode](#local-mode).
 
-**Self-host** runs the published image with Postgres, Redis, a worker and the exec host. Edit
-`compose/.env` (secrets, `EXEC_HOST_SECRET`) and set `REDIS_PASSWORD` there, which
-ships empty and is required (`openssl rand -hex 32`). Then start it unchanged:
+**Self-host** runs the published image with Postgres, Redis, a worker and the exec host. It needs
+an S3 bucket of your own, which holds the files of all projects. Edit `compose/.env` before the
+first start:
+
+- Set the secrets (`POSTGRES_PASSWORD`, `EXEC_HOST_SECRET`) and `REDIS_PASSWORD`, which ships empty
+  and is required (`openssl rand -hex 32`).
+- Set `PYPSA_APP_STORE_FILE_HOST_KEYS`, the signing keys of file links, which is required too:
+  `[{"kid": "k1", "secret": "<at least 32 random characters>"}]`.
+- Name the bucket with `PYPSA_APP_STORE_BUCKET_ENDPOINT`, `PYPSA_APP_STORE_BUCKET_NAME`,
+  `PYPSA_APP_STORE_BUCKET_ACCESS_KEY_ID` and `PYPSA_APP_STORE_BUCKET_SECRET_ACCESS_KEY`. Without
+  them the stack does not start.
+- Set `PYPSA_APP_STORE_BUCKET_REGION` to your provider's region. The default is `garage`, so most
+  providers need their own.
+
+Then start it:
 
 ```bash
 docker compose -f compose/compose.yaml up -d
@@ -25,6 +37,7 @@ Code execution ships off: [choose a runtime](docs/runs.md#choose-a-runtime) befo
 workflows. Pin a release with `PYPSA_APP_TAG`. The API listens on `127.0.0.1:8000` (`APP_BIND`, `APP_PORT`); Postgres and
 Redis publish no ports, so reach the database with
 `docker compose -f compose/compose.yaml exec postgres psql -U pypsa_app pypsa_app`.
+Back up the database and the configuration, see [docs/backup.md](docs/backup.md).
 
 ### Behind a reverse proxy
 
@@ -109,6 +122,7 @@ mode with reload and the vite dev server, no Docker. See
 - [docs/assistant.md](docs/assistant.md): what the assistant does, model choice, tracing and configuration.
 - [docs/authorization.md](docs/authorization.md): project roles and the access policy.
 - [docs/backends.md](docs/backends.md): compute backends and `PYPSA_APP_RUNS_BACKENDS_FILE`.
+- [docs/backup.md](docs/backup.md): what to back up on a server and how to restore it.
 - [docs/budgets.md](docs/budgets.md): budgets, the sign-up credit, monthly credit, "No limit" and what happens at zero.
 - [docs/charts.md](docs/charts.md): the chart forms, the pill actions and what the assistant can adjust.
 - [docs/configuration.md](docs/configuration.md): generated settings reference.

@@ -42,7 +42,6 @@ from pypsa_app.backend.schemas.store import (
     SnapshotPublished,
     SnapshotResponse,
 )
-from pypsa_app.backend.services.store import index
 from pypsa_app.backend.services.store.pending import claim_digests, clear_pending
 from pypsa_app.backend.services.store.tier import BlobTier
 from pypsa_app.backend.services.store.verify_evidence import record_proposal_evidence
@@ -147,7 +146,7 @@ def _check_tracked_links(links: dict[str, str]) -> None:
 def _check_blobs(
     db: Session,
     tier: BlobTier,
-    files: Sequence[SnapshotFile | index.IndexFile],
+    files: Sequence[SnapshotFile],
     bundle_hash: str | None,
     site_held: Mapping[str, int] = {},
 ) -> None:
@@ -275,38 +274,6 @@ def _proposed(body: SnapshotPublish) -> list[_Row]:
     return [*body.files, *body.entries]
 
 
-def _publish_index(
-    tier: BlobTier,
-    snapshot: StoreSnapshot,
-    files: list[SnapshotFile],
-    entries: list[SnapshotEntry],
-) -> None:
-    header = {
-        "project_id": str(snapshot.project_id),
-        "version": snapshot.version,
-        "bundle_hash": snapshot.bundle_hash,
-        "refs_digest": snapshot.refs_digest,
-        "origin_url": snapshot.origin_url,
-        "pinned_ref": snapshot.pinned_ref,
-        "git_sha": snapshot.git_sha,
-        "tracked_links": snapshot.tracked_links,
-        "base_version": snapshot.base_version,
-        "run_id": None if snapshot.run_id is None else str(snapshot.run_id),
-        "cause": snapshot.cause.value,
-        "created_at": snapshot.created_at.isoformat(),
-    }
-    try:
-        index.write_snapshot_index(
-            tier,
-            header,
-            [f.model_dump() for f in files],
-            [e.model_dump() for e in entries],
-        )
-    except BucketUnavailableError as exc:
-        msg = "the store is unreachable"
-        raise UnavailableError(msg) from exc
-
-
 def lock_project(db: Session, project_id: uuid.UUID) -> Project:
     """Lock the project row and return it with its columns re-read."""
     project = db.scalar(
@@ -399,7 +366,7 @@ def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths
 ) -> None:
     """Insert ``version`` with ``files`` and ``entries``.
 
-    Point the project at it, flag ``delivery`` delivered and write the index.
+    Point the project at it and flag ``delivery`` delivered.
     """
     _check_blobs(db, tier, files, git.bundle_hash, site_held)
     snapshot = StoreSnapshot(
@@ -449,13 +416,7 @@ def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths
     # The bundle's size is not on record.
     bundle = {git.bundle_hash: None} if git.bundle_hash else {}
     clear_pending(db, tier, bundle | {f.hash: f.size for f in files}, body.run_id)
-    try:
-        db.flush()
-        _publish_index(tier, snapshot, files, entries)
-        db.commit()
-    except UnavailableError:
-        db.rollback()
-        raise
+    db.commit()
 
 
 def _mark_published(

@@ -2,7 +2,7 @@
 
 import uuid
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import timedelta
 from posixpath import normpath
 
 from sqlalchemy import ColumnElement, Row, and_, or_, select, update
@@ -10,11 +10,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.bucket import require_bucket
-from pypsa_app.backend.bucket.client import Bucket, BucketUnavailableError, ChunkList
+from pypsa_app.backend.bucket.client import ChunkList
 from pypsa_app.backend.errors import (
     ConflictError,
     NotFoundError,
-    UnavailableError,
     UnprocessableError,
 )
 from pypsa_app.backend.models import (
@@ -26,7 +25,6 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.schemas.store import PointerResponse, PointerWritten, StoreFile
-from pypsa_app.backend.services.store import index
 from pypsa_app.backend.services.store.pending import claim_digests, clear_pending
 
 MAX_NAME = 255
@@ -154,7 +152,7 @@ def write_pointer(
     if existing:
         return PointerWritten(written=_same_or_conflict(name, existing, files))
     db.add(StoreName(tier=StoreTier.PUBLIC, name=name))
-    rows = [
+    db.add_all(
         StorePointer(
             tier=StoreTier.PUBLIC,
             key=name if f.path == "" else f"{name}/{f.path}",
@@ -163,8 +161,7 @@ def write_pointer(
             producer_run_id=run_id,
         )
         for f in files
-    ]
-    db.add_all(rows)
+    )
     clear_pending(db, bucket, {f.hash: f.size for f in files}, run_id)
     try:
         db.flush()
@@ -172,34 +169,8 @@ def write_pointer(
         # A concurrent writer took the name.
         db.rollback()
         return PointerWritten(written=_same_or_conflict(name, _rows(db, name), files))
-    try:
-        _write_index(bucket, name, files, run_id, rows[0].created_at)
-        db.commit()
-    except UnavailableError:
-        db.rollback()
-        raise
+    db.commit()
     return PointerWritten(written=True)
-
-
-def _write_index(
-    bucket: Bucket,
-    name: str,
-    files: list[StoreFile],
-    run_id: uuid.UUID,
-    created_at: datetime,
-) -> None:
-    try:
-        index.write_pointer_index(
-            bucket,
-            StoreTier.PUBLIC.value,
-            name,
-            [f.model_dump() for f in files],
-            run_id,
-            created_at,
-        )
-    except BucketUnavailableError as exc:
-        msg = "the bucket is unreachable"
-        raise UnavailableError(msg) from exc
 
 
 def _same_or_conflict(

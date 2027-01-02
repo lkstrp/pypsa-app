@@ -24,6 +24,13 @@ from tools.generate_settings_docs import generate_docs, generate_env
 
 _ENV_VAR_RE = re.compile(r"^(?:# )?([A-Z_][A-Z0-9_]*)=", re.MULTILINE)
 
+_BUCKET_KEYS = (
+    "PYPSA_APP_STORE_BUCKET_ENDPOINT",
+    "PYPSA_APP_STORE_BUCKET_NAME",
+    "PYPSA_APP_STORE_BUCKET_ACCESS_KEY_ID",
+    "PYPSA_APP_STORE_BUCKET_SECRET_ACCESS_KEY",
+)
+
 
 def _expected_env_keys() -> set[str]:
     """Every env var name the settings classes render."""
@@ -59,7 +66,9 @@ def test_generated_env_boots_the_server_mode_it_declares(
     for key in list(os.environ):
         if key.upper().startswith("PYPSA_APP_"):
             monkeypatch.delenv(key)
-    # The one value the example leaves commented, the operator generates it.
+    # The values the example leaves commented, the operator brings them.
+    for name in _BUCKET_KEYS:
+        monkeypatch.setenv(name, "https://s3.example.org")
     monkeypatch.setenv(
         "PYPSA_APP_STORE_FILE_HOST_KEYS",
         '[{"kid": "k1", "secret": "' + "s" * 32 + '"}]',
@@ -72,6 +81,15 @@ def test_generated_env_boots_the_server_mode_it_declares(
 
     assert settings.mode == "server"
     assert settings.infra.database_url.startswith("postgresql")
+
+
+def test_the_generated_env_names_no_bucket_of_its_own() -> None:
+    """A made-up bucket would let compose start against one that does not exist."""
+    lines = generate_env().splitlines()
+
+    for name in _BUCKET_KEYS:
+        assert [line for line in lines if line.startswith(f"{name}=")] == []
+        assert [line for line in lines if line.startswith(f"# {name}=")] != []
 
 
 def test_every_settings_field_appears_exactly_once_in_generate_env() -> None:

@@ -1,7 +1,6 @@
 """Snapshot publish and read over moto, under a run token and a session."""
 
 import hashlib
-import json
 import uuid
 from collections.abc import Callable
 from contextlib import nullcontext
@@ -131,7 +130,7 @@ def _url(project: Project, tail: str = "") -> str:
     return f"/store/projects/{project.id}/snapshots{tail}"
 
 
-def test_first_publish_creates_version_one_rows_and_index(
+def test_first_publish_creates_version_one_in_the_database_alone(
     client: TestClient,
     bkt: Bucket,
     db: Session,
@@ -153,11 +152,8 @@ def test_first_publish_creates_version_one_rows_and_index(
     assert db.get(Project, project.id).snapshot_version == 1
     header = db.scalar(select(StoreSnapshot))
     assert (header.version, header.cause.value) == (1, "upload")
-    raw = bkt.get_bytes(f"projects/{project.id}/snapshots/0000000001.json")
-    assert raw is not None
-    doc = json.loads(raw)
-    assert doc["version"] == 1
-    assert [f["path"] for f in doc["files"]] == ["a.txt", "d/b.txt"]
+    keys = {o.key for o in bkt.list_objects("")}
+    assert {k.split("/", 1)[0] for k in keys} == {"objects"}
     current = client.get(_url(project, "/current"), headers=editor).json()
     assert current["version"] == 1
     assert sorted(f["path"] for f in current["files"]) == ["a.txt", "d/b.txt"]
@@ -333,8 +329,6 @@ def test_a_running_runs_proposal_on_current_commits_the_rows_as_sent(
     db.expire_all()
     header = db.scalar(select(StoreSnapshot))
     assert (header.base_version, header.run_id) == (0, run_id)
-    doc = json.loads(bkt.get_bytes(f"projects/{project.id}/snapshots/0000000001.json"))
-    assert (doc["base_version"], doc["run_id"]) == (0, str(run_id))
     assert db.get(Run, run_id).delivery == RunDelivery.DONE
 
 
@@ -539,8 +533,8 @@ def test_both_sides_changing_a_path_lists_it_and_the_proposal_wins(
     }
 
 
-def test_entries_round_trip_through_get_and_the_bucket_index(
-    client: TestClient, bkt: Bucket, project: Project, editor: dict[str, str]
+def test_entries_round_trip_through_get(
+    client: TestClient, project: Project, editor: dict[str, str]
 ) -> None:
     entries = [_link("latest", "d/a"), _dir("empty")]
     body = _with_entries(_body(0, [_entry("d/a", b"a")]), entries)
@@ -554,9 +548,7 @@ def test_entries_round_trip_through_get_and_the_bucket_index(
     assert by_path["latest"]["kind"] == "link"
     assert by_path["latest"]["target"] == "d/a"
     assert by_path["empty"]["target"] is None
-    doc = json.loads(bkt.get_bytes(f"projects/{project.id}/snapshots/0000000001.json"))
-    assert [e["path"] for e in doc["entries"]] == ["empty", "latest"]
-    assert set(doc["entries"][0]) == {"path", "kind", "target", "mtime_ns", "mode"}
+    assert set(by_path["empty"]) == {"path", "kind", "target", "mtime_ns", "mode"}
 
 
 def test_a_link_to_a_folder_holding_an_excluded_path_is_published(
@@ -1219,9 +1211,8 @@ SHA256 = "2" * 64
 
 
 @pytest.mark.parametrize("sha", [SHA1, SHA256])
-def test_the_git_fields_round_trip_through_get_and_the_bucket_index(
+def test_the_git_fields_round_trip_through_get(
     client: TestClient,
-    bkt: Bucket,
     project: Project,
     editor: dict[str, str],
     sha: str,
@@ -1233,14 +1224,12 @@ def test_the_git_fields_round_trip_through_get_and_the_bucket_index(
     assert client.post(_url(project), json=body, headers=editor).status_code == 200
 
     current = client.get(_url(project, "/current"), headers=editor).json()
-    doc = json.loads(bkt.get_bytes(f"projects/{project.id}/snapshots/0000000001.json"))
-    for got in (current, doc):
-        assert got["git_sha"] == sha
-        assert got["tracked_links"] == links
-        assert [(f["path"], f["tracked"]) for f in got["files"]] == [
-            ("a", True),
-            ("b", False),
-        ]
+    assert current["git_sha"] == sha
+    assert current["tracked_links"] == links
+    assert [(f["path"], f["tracked"]) for f in current["files"]] == [
+        ("a", True),
+        ("b", False),
+    ]
 
 
 def test_a_proposal_differing_only_in_the_commit_writes_a_version(

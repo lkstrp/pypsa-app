@@ -1006,7 +1006,7 @@ def test_settings_unset_repairs_a_row_that_refuses_boot(db_url: str) -> None:
         db.commit()
     settings_override(store={"file_host_url": "https://files.example.org"})
 
-    refused = _invoke("reindex")
+    refused = _invoke("publish-all")
     assert refused.exit_code != 0
     assert "manage settings unset auth.registration_approval" in refused.output
 

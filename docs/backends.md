@@ -418,48 +418,20 @@ and the plugin stays online. It uploads nothing it fetched from the tier.
 
 #### The bucket layout
 
-The bucket is the source of truth for project content and the cache, and every key is a content
-hash or a version, so nothing is ever overwritten with different bytes. Phase 4's `reindex`
-rebuilds the database from the two index objects below.
+The bucket holds the bytes of project content and the cache, and every key is a content hash, so
+nothing is ever overwritten with different bytes.
 
 - `objects/<sha256>`: a single blob, or one part of a chunked blob.
 - `chunks/<sha256>`: the chunk list of a blob above `PYPSA_APP_STORE_PART_SIZE`, keyed by the whole blob's
   hash: `{"size": <int>, "part_size": <int>, "parts": [{"hash": "<sha256>", "size": <int>}]}`.
-- `projects/<project_id>/snapshots/<version:010d>.json`: the snapshot index of one version.
-- `index/pointers/<tier>/<key>.json`: the cache pointer index of one name.
 
-Both index objects are canonical JSON: keys sorted, no whitespace, files ordered by path, so equal
-content gives equal bytes. Timestamps are ISO 8601.
-
-Pointer index, `index/pointers/<tier>/<key>.json`:
-
-```json
-{"tier": "public", "key": "<name>", "run_id": "<uuid>" | null,
- "created_at": "<iso8601>",
- "files": [{"path": "<relpath or ''>", "hash": "<sha256>", "size": <int>}]}
-```
-
-Snapshot index, `projects/<project_id>/snapshots/<version:010d>.json`:
-
-```json
-{"project_id": "<uuid>", "version": <int>, "bundle_hash": "<sha256>" | null,
- "refs_digest": "<sha256>" | null, "origin_url": "<str>" | null,
- "pinned_ref": "<str>" | null, "git_sha": "<hex>" | null,
- "tracked_links": {"<relpath>": "<target>"},
- "run_id": "<uuid>" | null,
- "cause": "run|turn|upload|write|backfill",
- "created_at": "<iso8601>",
- "files": [{"path": "<relpath>", "hash": "<sha256>", "size": <int>,
-            "mtime_ns": <int> | null, "mode": <int> | null, "tracked": <bool>}]}
-```
+The bucket holds no list of names. The database alone says which project, version or cache entry a
+file belongs to, so a server is restored from a backup of the database.
 
 `bundle_hash` names the git bundle blob that carries the workdir's `.git` history, with
 `refs_digest` fingerprinting its refs. For a project filled from a template that bundle holds only
 what the project added, and restores on top of the template's bundle, which the snapshot API names
-as `base_bundle_hash`. The index does not record it, as the hub derives it from the project's
-template. After a database reset, restore the `workflow_templates` rows, their holder projects and
-each project's `template_id` before `reindex`, or such a bundle has no known base and cannot be
-restored into an empty workdir.
+as `base_bundle_hash`. The hub derives it from the project's template.
 
 The dev and test stacks run a single-node Garage (`compose/garage/`) as this bucket, set up by the
 one-shot `garage-init` service. Production names its own through `PYPSA_APP_STORE_BUCKET_*`, which

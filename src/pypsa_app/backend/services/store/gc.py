@@ -19,7 +19,6 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import Select, delete, func, select
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.bucket import bucket
 from pypsa_app.backend.bucket.client import Bucket, BucketUnavailableError
 from pypsa_app.backend.models import (
     Project,
@@ -34,7 +33,6 @@ from pypsa_app.backend.models import (
     StoreSnapshot,
     StudyRun,
 )
-from pypsa_app.backend.services.store import index
 from pypsa_app.backend.services.store.pending import (
     digest_pending_live,
     expire_pending,
@@ -56,10 +54,9 @@ _CHUNKS = "chunks/"
 
 @dataclass(frozen=True)
 class RetentionResult:
-    """Snapshot versions dropped, and their index objects the bucket refused to drop."""
+    """Snapshot versions dropped."""
 
     snapshots: int = 0
-    index_failures: int = 0
 
 
 @dataclass(frozen=True)
@@ -80,13 +77,14 @@ class CollectResult:
 
 
 def apply_retention(db: Session, now: datetime) -> RetentionResult:
-    """Drop the snapshot versions no retention rule keeps, rows and index objects.
+    """Drop the snapshot versions no retention rule keeps.
 
     Kept: each project's current version, pinned ones, the newest
-    ``store.retention_runs`` run versions per project and every other version
-    newer than ``store.retention_days``. A live run (one that may still commit)
-    holds every version from the newest one created at or before its start, since
-    that is the base it may commit against.
+    ``store.retention_runs`` run versions per project and every version replaced
+    within ``store.retention_days``. A version was replaced when the next newer one
+    still on record was made. A live run (one that may still commit) holds every
+    version from the newest one created at or before its start, since that is the
+    base it may commit against.
     """
     cutoff = now - timedelta(days=settings.store.retention_days)
     rows = db.execute(
@@ -112,43 +110,25 @@ def apply_retention(db: Session, now: datetime) -> RetentionResult:
             r[2] for r in rows if r[1] == project_id and r[5] <= anchor
         ]  # rows are newest version first
         held[project_id] = at_or_before[0] if at_or_before else 0
-    doomed: list[tuple[uuid.UUID, uuid.UUID, int]] = []
+    doomed: list[uuid.UUID] = []
+    newer_made: dict[uuid.UUID, datetime] = {}
     for snap_id, project_id, version, cause, pinned, created_at in rows:
-        keep = pinned or current.get(project_id) == version
+        replaced_at = newer_made.get(project_id)
+        keep = replaced_at is None or replaced_at >= cutoff
+        keep = keep or pinned or current.get(project_id) == version
         keep = keep or version >= held.get(project_id, version + 1)
         if cause == SnapshotCause.RUN:
             run_seen[project_id] = run_seen.get(project_id, 0) + 1
             keep = keep or run_seen[project_id] <= settings.store.retention_runs
-        else:
-            keep = keep or created_at >= cutoff
         if not keep:
-            doomed.append((snap_id, project_id, version))
+            doomed.append(snap_id)
+        newer_made[project_id] = created_at
     if not doomed:
         return RetentionResult()
-    # The index object goes first and the rows only once it is gone, so a
-    # refused delete keeps the version for the next pass instead of leaving an
-    # index that reindex would adopt.
-    store = bucket()
-    ids: list[uuid.UUID] = []
-    failures = 0
-    for snap_id, project_id, version in doomed:
-        if store is not None:
-            try:
-                store.delete_keys([index.snapshot_index_key(project_id, version)])
-            except BucketUnavailableError:
-                failures += 1
-                logger.warning(
-                    "Could not delete the index of snapshot %s v%d",
-                    project_id,
-                    version,
-                )
-                continue
-        ids.append(snap_id)
-    if ids:
-        db.execute(delete(StorePointer).where(StorePointer.snapshot_id.in_(ids)))
-        db.execute(delete(StoreSnapshot).where(StoreSnapshot.id.in_(ids)))
-        db.commit()
-    return RetentionResult(len(ids), failures)
+    db.execute(delete(StorePointer).where(StorePointer.snapshot_id.in_(doomed)))
+    db.execute(delete(StoreSnapshot).where(StoreSnapshot.id.in_(doomed)))
+    db.commit()
+    return RetentionResult(len(doomed))
 
 
 def _live_run_anchors(db: Session, now: datetime) -> "dict[uuid.UUID, datetime]":
@@ -195,7 +175,7 @@ def apply_cache_cap(db: Session) -> CapResult:
         return CapResult()
     used_at = func.coalesce(StorePointer.last_used_at, StorePointer.created_at)
     rows = db.execute(
-        select(StorePointer.key, StorePointer.tier, StorePointer.size, used_at)
+        select(StorePointer.key, StorePointer.size, used_at)
         .where(StorePointer.namespace == StoreNamespace.CACHE)
         .order_by(used_at)
     ).all()
@@ -203,24 +183,16 @@ def apply_cache_cap(db: Session) -> CapResult:
     if total <= cap:
         return CapResult()
     # A name's files go together, at the name's most recent use.
-    names: dict[tuple[str, str], list[tuple[datetime, int]]] = {}
-    for key, tier, size, used in rows:
-        names.setdefault((tier.value, key.split("/", 1)[0]), []).append((used, size))
+    names: dict[str, list[tuple[datetime, int]]] = {}
+    for key, size, used in rows:
+        names.setdefault(key.split("/", 1)[0], []).append((used, size))
     order = sorted(names.items(), key=lambda kv: max(u for u, _ in kv[1]))
-    # Index first, rows after, as in retention. A refused delete keeps the name.
-    store = bucket()
     gone = 0
     freed = 0
-    for (tier, name), files in order:
+    for name, files in order:
         if total <= cap:
             break
         size = sum(s for _, s in files)
-        if store is not None:
-            try:
-                store.delete_keys([index.pointer_index_key(tier, name)])
-            except BucketUnavailableError:
-                logger.warning("Could not delete the index of cache pointer %s", name)
-                continue
         _delete_cache_pointer(db, name)
         total -= size
         freed += size

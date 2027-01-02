@@ -171,6 +171,7 @@ class StoreSettings(BaseModel):
         default=None,
         description="S3 endpoint URL of the shared content store bucket.",
         json_schema_extra={
+            "example": "https://s3.example.com",
             "scope": "server",
             "editable": "restart",
             "category": "Runs",
@@ -181,6 +182,7 @@ class StoreSettings(BaseModel):
         default=None,
         description="Name of the shared content store bucket.",
         json_schema_extra={
+            "example": "pypsa-app",
             "scope": "server",
             "editable": "restart",
             "category": "Runs",
@@ -268,7 +270,7 @@ class StoreSettings(BaseModel):
         default=10,
         ge=0,
         description=(
-            "Run snapshots kept per project by the collector, newest first. "
+            "Newest run versions kept per project, whatever their age. "
             "Only run versions count."
         ),
         json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
@@ -278,7 +280,7 @@ class StoreSettings(BaseModel):
         default=30,
         ge=0,
         description=(
-            "Days the collector keeps a turn, upload, write or backfill snapshot."
+            "Days a version is kept after a newer one replaced it, whatever made it."
         ),
         json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
     )
@@ -295,11 +297,12 @@ class StoreSettings(BaseModel):
     )
 
     gc_grace_seconds: int = Field(
-        default=86400,
+        default=604800,
         ge=0,
         description=(
             "Seconds a blob stays unreachable, and its bucket object older, "
-            "before the collector deletes it."
+            "before the collector deletes it. The default is 7 days, which is "
+            "also the time to notice a lost database before its files go."
         ),
         json_schema_extra={"scope": "server", "editable": "live", "category": "Runs"},
     )

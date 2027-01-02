@@ -46,10 +46,6 @@ SERVER_TEMPLATE: dict[str, str] = {
     "app.data_dir": "/var/lib/pypsa-app",
     "infra.database_url": "postgresql://pypsa_app:changeme@localhost:5432/pypsa_app",
     "infra.redis_url": "redis://:changeme@localhost:6379/0",
-    "store.bucket_endpoint": "http://localhost:3900",
-    "store.bucket_name": "pypsa-app",
-    "store.bucket_access_key_id": "changeme",
-    "store.bucket_secret_access_key": "changeme",
 }
 
 # App field to the compose variable its `environment:` entry is filled from,

@@ -2,7 +2,6 @@
 
 import base64
 import hashlib
-import json
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
@@ -13,7 +12,6 @@ from urllib.parse import parse_qs, urlsplit
 import boto3
 import pytest
 import requests
-from botocore.exceptions import ClientError
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx import Response
@@ -167,8 +165,8 @@ def test_write_with_an_expired_token_is_401(
     assert r.status_code == 401
 
 
-def test_pointer_write_leaves_an_index_object(
-    client: TestClient, bkt: Bucket, auth: dict[str, str], run: Run
+def test_a_pointer_write_leaves_only_its_blobs_in_the_bucket(
+    client: TestClient, bkt: Bucket, auth: dict[str, str]
 ) -> None:
     a, sa = _put_blob(bkt, b"a")
     b, sb = _put_blob(bkt, b"bb")
@@ -176,60 +174,8 @@ def test_pointer_write_leaves_an_index_object(
 
     put = client.put("/store/pointers/tree", json={"files": files}, headers=auth)
 
-    assert put.status_code == 200
-    raw = bkt.get_bytes("index/pointers/public/tree.json")
-    assert raw is not None
-    doc = json.loads(raw)
-    assert (doc["tier"], doc["key"]) == ("public", "tree")
-    assert doc["run_id"] == str(run.id)
-    assert doc["created_at"]
-    assert sorted(doc["files"], key=lambda f: f["path"]) == sorted(
-        files, key=lambda f: f["path"]
-    )
-
-
-def test_identical_rewrite_leaves_the_index_unchanged(
-    client: TestClient, bkt: Bucket, auth: dict[str, str]
-) -> None:
-    a, sa = _put_blob(bkt, b"a")
-    url = "/store/pointers/k.nc"
-    body = {"files": [_file(a, sa)]}
-    client.put(url, json=body, headers=auth)
-    key = "index/pointers/public/k.nc.json"
-    before = boto3.client("s3", region_name="us-east-1").head_object(
-        Bucket=NAME, Key=key
-    )
-
-    again = client.put(url, json=body, headers=auth)
-
-    after = boto3.client("s3", region_name="us-east-1").head_object(
-        Bucket=NAME, Key=key
-    )
-    assert again.json() == {"written": False}
-    assert after["ETag"] == before["ETag"]
-    assert after["LastModified"] == before["LastModified"]
-
-
-def test_bucket_failure_on_the_index_rolls_back_with_503(
-    client: TestClient,
-    bkt: Bucket,
-    auth: dict[str, str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    a, sa = _put_blob(bkt, b"a")
-
-    def boom(**_: object) -> None:
-        raise ClientError({"Error": {"Code": "500"}}, "PutObject")
-
-    monkeypatch.setattr(bkt._client, "put_object", boom)
-
-    put = client.put(
-        "/store/pointers/k.nc", json={"files": [_file(a, sa)]}, headers=auth
-    )
-
-    assert put.status_code == 503
-    assert "bucket is unreachable" in put.json()["detail"]
-    assert client.get("/store/pointers/k.nc").status_code == 404
+    assert put.json() == {"written": True}
+    assert {o.key for o in bkt.list_objects("")} == {f"objects/{a}", f"objects/{b}"}
 
 
 def test_object_redirects_for_a_named_hash_without_a_credential(

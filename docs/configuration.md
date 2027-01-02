@@ -107,10 +107,10 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 | `PYPSA_APP_STORE_PART_SIZE` | Largest single object in bytes in the shared content store; the store keeps blobs above it as chunks of this size. The default is the AWS single-PUT limit, Garage accepts larger values. | `5368709120` | server | live |
 | `PYPSA_APP_STORE_MAX_BLOB_BYTES` | Largest blob in bytes an upload to the shared content store may declare. Lowering it also refuses new publishes that upload a larger file the project already holds. | `53687091200` | server | live |
 | `PYPSA_APP_STORE_LAZY_MIN_BYTES` | Smallest linked file in bytes the hub keeps as a dangling link into the tier when it materialises a project; it is fetched from the shared content store when someone opens it. Smaller files and git-tracked files are fetched up front. | `16777216` | both | live |
-| `PYPSA_APP_STORE_RETENTION_RUNS` | Run snapshots kept per project by the collector, newest first. Only run versions count. | `10` | server | live |
-| `PYPSA_APP_STORE_RETENTION_DAYS` | Days the collector keeps a turn, upload, write or backfill snapshot. | `30` | server | live |
+| `PYPSA_APP_STORE_RETENTION_RUNS` | Newest run versions kept per project, whatever their age. Only run versions count. | `10` | server | live |
+| `PYPSA_APP_STORE_RETENTION_DAYS` | Days a version is kept after a newer one replaced it, whatever made it. | `30` | server | live |
 | `PYPSA_APP_STORE_CACHE_CAP_BYTES` | Cap in bytes on the shared output cache, counted over pointer file sizes. The collector drops least recently used entries above it. Unset keeps the cache unbounded. | - | server | live |
-| `PYPSA_APP_STORE_GC_GRACE_SECONDS` | Seconds a blob stays unreachable, and its bucket object older, before the collector deletes it. | `86400` | server | live |
+| `PYPSA_APP_STORE_GC_GRACE_SECONDS` | Seconds a blob stays unreachable, and its bucket object older, before the collector deletes it. The default is 7 days, which is also the time to notice a lost database before its files go. | `604800` | server | live |
 | `PYPSA_APP_STORE_GC_INTERVAL_SECONDS` | Minimum seconds between collector passes. | `3600` | server | live |
 | `PYPSA_APP_STORE_SITE_CAP_BYTES` | Cap in bytes on a site tier, enforced by the hub sweep. Unset keeps it unbounded. | - | server | live |
 | `PYPSA_APP_STORE_SITE_IDLE_DAYS` | Days an unused site tier object or environment survives the hub sweep. | `14` | server | live |

@@ -145,6 +145,13 @@ access already implies that content. Object names are content hashes the hub ver
 under a name unnoticed. Anyone with bucket access can still read every project's content and delete
 objects, which makes the bucket as sensitive as the database.
 
+The bucket holds no list of file names, but the git bundle of a project carries the paths and the
+history of its git-tracked files. After a project is deleted, its files stay in the bucket for 7 days
+(`PYPSA_APP_STORE_GC_GRACE_SECONDS`), longer if the provider keeps deleted files. Outputs its runs
+put into the shared cache stay until the cache cap (`PYPSA_APP_STORE_CACHE_CAP_BYTES`) drops them,
+and no cap is set by default. The names, chats and everything else of the project stay as long as
+the operator keeps [backups](backup.md), so a dump is as sensitive as the database.
+
 ## Metering
 
 Metering reads only state the host writes. A guest can write the control dir, the exit file and

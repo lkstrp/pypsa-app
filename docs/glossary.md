@@ -152,18 +152,19 @@ proposal names is never evicted. See [workdirs.md](workdirs.md#eviction-and-rete
 
 ## Retention
 
-Which snapshot versions the collector keeps: the last K run versions, the rest by cause for N
-days, the current version always, pinned versions forever.
+Which snapshot versions are kept: every version for N days (30) after a newer one replaced it, the
+newest K run versions (10) whatever their age, the current version always, pinned versions forever.
 
 ## Collector
 
 The worker job that deletes bucket blobs no retained snapshot, cache pointer, run log or pending
-upload names, after a grace. A blob is only deleted once it has been unreachable for the grace.
+upload names, once a blob has been unreachable for 7 days. So after a delete the files stay in the
+bucket for 7 days, and their names as long as the operator keeps backups of the database.
 
-## Reindex
+## Backup
 
-`pypsa-app manage reindex`: rebuilds cache pointers and snapshot versions from the bucket's index
-objects after a database reset, adopting an index object that has no row.
+A dump of the database plus the server's configuration. The bucket keeps the project files a
+backup of the last 14 days names, so the two bring a server back. See [backup.md](backup.md).
 
 ## Katalog
 

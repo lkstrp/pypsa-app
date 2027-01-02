@@ -297,17 +297,6 @@ with zero jobs computed (`RunResponse.work`).
 existing workdir as a `backfill` snapshot, skipping registered projects and projects without a
 workdir. Re-running it reports `unchanged`.
 
-**Reindex.** `pypsa-app manage reindex` (server mode) rebuilds cache pointers and snapshot
-versions from the bucket's `index/pointers/` and `projects/<id>/snapshots/` objects after a
-database reset, and points each project at its newest version. Snapshot versions come back only for projects
-whose rows exist with their original IDs, so restore the project rows first; otherwise only cache
-pointers return. Restore
-[the template rows their git bundles build on](backends.md#the-bucket-layout) with them. An index object without a row is adopted (the index is written before the
-commit). Objects of unknown projects and unreadable ones are reported, and so is an index whose
-blobs are missing from the bucket (incomplete). Reindex refuses with an error while the collector
-holds the `STORE_GC` lock. A version retention dropped is not adopted, since retention deletes its index
-object. Re-running it changes nothing.
-
 ## Eviction and retention
 
 The tier and the bucket stay bounded by two paced worker phases, which run in a task of their own
@@ -328,15 +317,18 @@ Slurm login nodes run the same rules on their own disks; see
 workdir with no live run or undelivered proposal after `EXEC_HOST_IDLE_DAYS`, unless its root
 carries the hub marker.
 
-**Retention** (`PYPSA_APP_STORE_RETENTION_RUNS`, `PYPSA_APP_STORE_RETENTION_DAYS`). Keeps the last K run versions,
-every turn, upload, write or backfill version for N days, the current version always and a
-pinned version forever. A dropped version loses its row and its bucket index object.
+**Retention** (`PYPSA_APP_STORE_RETENTION_RUNS`, `PYPSA_APP_STORE_RETENTION_DAYS`). Keeps every version for
+N days after a newer one replaced it, whatever made it, the newest K run versions whatever their
+age, the current version always and a pinned version forever. A version a live run may still commit
+against stays too. The replacement day is the day the next newer version was made. A dropped version
+loses its row. How long a backup of the database can be restored follows from these times, see
+[backup.md](backup.md).
 
 **Collector** (`PYPSA_APP_STORE_GC_INTERVAL_SECONDS`, `PYPSA_APP_STORE_GC_GRACE_SECONDS`). Marks every hash named by
 a retained snapshot, a cache pointer, a run's console-log blob, a pending upload and the hashed
 inputs of runs a study cites (held until the study or the run is deleted), and deletes
 the rest from the bucket once a blob has been unreachable for the grace and its object is older
-than the grace. A pending upload row (digest and run) protects its blob while the run is
+than the grace, 7 days by default. A pending upload row (digest and run) protects its blob while the run is
 unpublished or its token is valid, and goes when a commit names the blob. The cache cap
 (`PYPSA_APP_STORE_CACHE_CAP_BYTES`) drops the least recently used pointers first, and a pointer goes with
 the blob the collector deletes.
