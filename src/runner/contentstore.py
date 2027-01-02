@@ -10,7 +10,7 @@ import os
 import re
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, BinaryIO, Protocol, Self
+from typing import TYPE_CHECKING, BinaryIO, Self
 
 from runner.plugin.pypsa_app_snapshot import touch_use
 
@@ -19,11 +19,8 @@ if TYPE_CHECKING:
     from types import TracebackType
 
 __all__ = [
-    "BUSY",
-    "Busy",
     "DirectoryStore",
     "Fill",
-    "Store",
     "is_digest",
     "stream_digest",
 ]
@@ -86,56 +83,8 @@ class Fill:
         os.close(fd)
 
 
-class Busy:
-    """The answer of a non-waiting `begin` when another holder has the claim."""
-
-
-BUSY = Busy()
-
-
-class Store(Protocol):
-    """Files held by content hash."""
-
-    def has(self, digest: str) -> bool: ...
-
-    @property
-    def shared(self) -> bool:
-        """Whether a shared tier sits behind the local one, so a claim can pull."""
-        ...
-
-    def holds(self, digest: str) -> bool:
-        """Whether the local tier holds the object, so a link to it can be made now."""
-        ...
-
-    def put(self, src: Path, *, move: bool = False, expect: str | None = None) -> str:
-        """Store `src` and return its digest. `move` drops the source.
-
-        With `expect`, a file that hashes to another digest is not stored, and the
-        digest it did hash to is returned.
-        """
-        ...
-
-    def open(self, digest: str) -> BinaryIO: ...
-
-    def local_path(self, digest: str) -> Path: ...
-
-    def tmp_dir(self) -> Path:
-        """Scratch dir on the objects' filesystem, so `os.replace` stays atomic."""
-        ...
-
-    def size(self, digest: str) -> int | None: ...
-
-    def begin(self, digest: str, *, wait: bool = True) -> Fill | Busy | None:
-        """Claim the fetch of `digest`, waiting out another holder.
-
-        None when the object exists once the claim is free. With `wait=False`, `BUSY`
-        instead of blocking on another holder.
-        """
-        ...
-
-
 class DirectoryStore:
-    """`Store` under `<root>/objects/<aa>/<sha256>`, objects immutable (0444)."""
+    """Files by content hash under `<root>/objects/<aa>/<sha256>`, immutable (0444)."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -156,11 +105,8 @@ class DirectoryStore:
     def has(self, digest: str) -> bool:
         return self._object(digest).is_file()
 
-    @property
-    def shared(self) -> bool:
-        return False
-
     def holds(self, digest: str) -> bool:
+        """Whether the local tier holds the object, so a link to it can be made now."""
         return self.has(digest)
 
     def size(self, digest: str) -> int | None:
@@ -194,6 +140,11 @@ class DirectoryStore:
         return digest
 
     def put(self, src: Path, *, move: bool = False, expect: str | None = None) -> str:
+        """Store `src` and return its digest. `move` drops the source.
+
+        With `expect`, a file that hashes to another digest is not stored, and the
+        digest it did hash to is returned.
+        """
         digest = self._put(src, move=move, expect=expect)
         if expect is None or digest == expect:
             touch_use(self.root, digest)
@@ -231,7 +182,11 @@ class DirectoryStore:
             src.unlink()
         return digest
 
-    def begin(self, digest: str, *, wait: bool = True) -> Fill | Busy | None:
+    def begin(self, digest: str) -> Fill | None:
+        """Claim the fetch of `digest`, waiting out another holder.
+
+        None when the object exists once the claim is free.
+        """
         final = self._object(digest)
         marker = final.parent / f"{digest}.partial"
         marker.parent.mkdir(parents=True, exist_ok=True)
@@ -240,11 +195,7 @@ class DirectoryStore:
                 touch_use(self.root, digest)
                 return None
             fd = os.open(marker, os.O_RDWR | os.O_CREAT, 0o644)
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
-            except BlockingIOError:
-                os.close(fd)
-                return BUSY
+            fcntl.flock(fd, fcntl.LOCK_EX)
             # The holder unlinks the marker on close, so a marker
             # no longer at the path is an orphan to retry.
             try:

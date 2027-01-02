@@ -58,7 +58,6 @@ GRANDFATHERED: dict[str, int] = {
     "pypsa_app.backend.agent.runner": 1,  # structural: turn pump
     "pypsa_app.backend.agent.turn_job": 2,  # structural: turn extras and stop watch
     "pypsa_app.backend.boot": 3,  # structural: heartbeat, settings watch, worker loop
-    "pypsa_app.backend.bucket.tiered": 1,  # structural: blob fill thread
     "pypsa_app.backend.filehost.listener": 1,  # structural: filehost server
     "pypsa_app.backend.jobs.inloop": 2,  # structural: inloop drive
     "pypsa_app.backend.jobs.nudge": 1,  # structural: nudge listener

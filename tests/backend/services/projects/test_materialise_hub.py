@@ -572,23 +572,10 @@ def _bucket_only(world) -> tuple[Project, Path]:
     return project, root / "results/net.nc"
 
 
-def _read_by_open() -> None:
+def test_a_file_read_before_the_rebuild_is_linked_with_the_old_date(world) -> None:
+    project, net = _bucket_only(world)
     with content_store().open(NET_DIGEST) as handle:
         assert handle.read() == NET
-
-
-def _read_by_stream() -> None:
-    assert b"".join(content_store().stream_fill(NET_DIGEST)) == NET
-
-
-@pytest.mark.parametrize(
-    "read", [_read_by_open, _read_by_stream], ids=["open", "stream_fill"]
-)
-def test_a_file_read_before_the_rebuild_is_linked_with_the_old_date(
-    world, read
-) -> None:
-    project, net = _bucket_only(world)
-    read()
 
     assert hub.ensure_current(project.id) is not None
 

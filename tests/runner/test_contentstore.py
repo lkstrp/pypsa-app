@@ -10,9 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from runner.contentstore import (
-    BUSY,
     DirectoryStore,
-    Fill,
     is_digest,
     stream_digest,
 )
@@ -138,14 +136,6 @@ def test_bad_digest_is_refused(store, bad):
 def test_is_digest_accepts_sha256_hex():
     assert is_digest(HELLO)
     assert hashlib.sha256(b"hello").hexdigest() == HELLO
-
-
-def test_begin_without_waiting_answers_busy_while_another_holds_the_claim(store):
-    with store.begin(HELLO):
-        assert store.begin(HELLO, wait=False) is BUSY
-    again = store.begin(HELLO, wait=False)
-    assert isinstance(again, Fill)
-    again.close()
 
 
 def test_stream_digest_matches_sha256_across_chunks(tmp_path: Path) -> None:

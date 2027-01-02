@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.bucket import bucket
-from pypsa_app.backend.bucket.tiered import TieredStore
+from pypsa_app.backend.bucket.tiered import Store, TieredStore
 from pypsa_app.backend.errors import (
     ConflictError,
     ErrorCode,
@@ -26,7 +26,7 @@ from pypsa_app.backend.workdir.record import (
     RECORD_SUFFIX,
 )
 from runner import APP_DIR
-from runner.contentstore import DirectoryStore, Store
+from runner.contentstore import DirectoryStore
 from runner.plugin.pypsa_app_snapshot import GitError, has_repo, head_commit
 from runner.sitetier import tier_root
 

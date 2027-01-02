@@ -14,13 +14,12 @@ from pypsa_app.backend.errors import BlobCorruptError
 from pypsa_app.backend.filehost.display import detect
 from pypsa_app.backend.filehost.tokens import BlobSource, WorkdirRef
 from pypsa_app.backend.workdir.paths import content_store
-from runner.contentstore import Fill
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
+    from pypsa_app.backend.bucket.tiered import Store
     from pypsa_app.backend.filehost.tokens import Source
-    from runner.contentstore import Store
 
 logger = logging.getLogger(__name__)
 
@@ -211,7 +210,7 @@ class TierBlob:
 
 
 class ColdBlob:
-    """A bucket-only blob streamed through `TieredStore.stream_fill`.
+    """A bucket-only blob streamed through `TieredStore.stream`, which keeps nothing.
 
     The head is peeked before the headers go out, which also runs the whole
     check of a blob that fits in the peek. A larger blob streams before its
@@ -224,7 +223,7 @@ class ColdBlob:
 
     def __init__(self, store: TieredStore, digest: str, size: int) -> None:
         self.size = size
-        self._stream = store.stream_fill(digest)
+        self._stream = store.stream(digest, size)
         self._buffered: list[bytes] = []
         have = 0
         try:
@@ -297,7 +296,7 @@ def _open_blob(source: Source, ranged: bool) -> Opened:  # noqa: FBT001
     if ranged:
         # Pulls and verifies the whole blob, so a corrupt one is refused here.
         got = store.begin(digest)
-        if isinstance(got, Fill):
+        if got is not None:
             got.close()
             msg = "blob not in the bucket"
             raise SourceGoneError(msg)

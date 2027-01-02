@@ -17,7 +17,7 @@ from botocore.client import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
     from datetime import datetime
     from pathlib import Path
 
@@ -243,7 +243,7 @@ class Bucket:
         }
         self.put_bytes(_chunks_key(digest), json.dumps(doc).encode())
 
-    def iter_blob(self, digest: str) -> Iterator[bytes]:
+    def iter_blob(self, digest: str) -> Generator[bytes]:
         """Return the blob's bytes: the single object, else each part in order."""
         if self.head(digest) is not None:
             yield from self._iter_object(_key(digest))
@@ -255,11 +255,11 @@ class Bucket:
         for part in chunks.parts:
             yield from self._iter_object(_key(part.hash))
 
-    def iter_part(self, part: Part) -> Iterator[bytes]:
+    def iter_part(self, part: Part) -> Generator[bytes]:
         """Return the bytes of one stored part of a chunked blob."""
         yield from self._iter_object(_key(part.hash))
 
-    def _iter_object(self, key: str) -> Iterator[bytes]:
+    def _iter_object(self, key: str) -> Generator[bytes]:
         try:
             body = self._client.get_object(Bucket=self.name, Key=key)["Body"]
         except ClientError as exc:

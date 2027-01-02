@@ -98,13 +98,25 @@ def test_tier_blob_full_and_ranged(tiered: TieredStore, tmp_path: Path) -> None:
     assert r.content == DATA[10:100]
 
 
-def test_cold_blob_streams_then_is_in_the_tier(
+def assert_empty_tier(tiered: TieredStore, digest: str) -> None:
+    assert not tiered.holds(digest)
+    assert not [p for p in tiered.local.root.rglob("*") if p.is_file()]
+
+
+def test_every_cold_download_reads_the_bucket_and_keeps_nothing(
     tiered: TieredStore, bucket: Bucket
 ) -> None:
     publish(bucket, DATA)
-    r = get(make_client(base=BASE), url(DIGEST, len(DATA)))
-    assert r.content == DATA
-    assert tiered.holds(DIGEST)
+    c = make_client(base=BASE)
+    link = url(DIGEST, len(DATA))
+    for _ in range(2):
+        r = get(c, link)
+        assert r.status_code == 200
+        assert r.content == DATA
+        assert_empty_tier(tiered, DIGEST)
+
+    bucket._client.delete_object(Bucket=NAME, Key=f"objects/{DIGEST}")
+    assert get(c, link).status_code == 404
 
 
 def test_cold_blob_with_wrong_bytes_is_cut_and_not_kept(
@@ -148,21 +160,26 @@ def test_cold_full_small_corrupt_blob_is_502(
     assert r.text == "blob_corrupt"
 
 
-@pytest.mark.parametrize(
-    "headers", [{}, {"range": "bytes=0-9"}], ids=["plain", "range"]
-)
-def test_a_cold_blob_over_the_free_space_is_503(
-    tiered: TieredStore,
-    bucket: Bucket,
-    monkeypatch: pytest.MonkeyPatch,
-    headers: dict[str, str],
+def test_a_cold_range_over_the_free_space_is_503(
+    tiered: TieredStore, bucket: Bucket, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     publish(bucket, DATA)
     patch_free_space(monkeypatch, len(DATA) - 1)
-    r = get(make_client(base=BASE), url(DIGEST, len(DATA)), **headers)
+    r = get(make_client(base=BASE), url(DIGEST, len(DATA)), range="bytes=0-9")
     assert r.status_code == 503
     assert r.text == "the hub has no free space for this file"
     assert not tiered.holds(DIGEST)
+
+
+def test_a_plain_cold_download_needs_no_free_space(
+    tiered: TieredStore, bucket: Bucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publish(bucket, DATA)
+    patch_free_space(monkeypatch, 0)
+    r = get(make_client(base=BASE), url(DIGEST, len(DATA)))
+    assert r.status_code == 200
+    assert r.content == DATA
+    assert_empty_tier(tiered, DIGEST)
 
 
 def test_a_zip_entry_over_the_free_space_cuts_the_stream(
@@ -239,8 +256,15 @@ def test_busy_claim_streams_without_a_tier_write(
 def test_chunked_blob_is_assembled(tiered: TieredStore, bucket: Bucket) -> None:
     parts = [os.urandom(3000), os.urandom(3000), os.urandom(500)]
     digest = put_chunked(bucket, parts)
-    r = get(make_client(base=BASE), url(digest, 6500))
+    c = make_client(base=BASE)
+    link = url(digest, 6500)
+    r = get(c, link)
     assert r.content == b"".join(parts)
+    assert_empty_tier(tiered, digest)
+
+    r = get(c, link, range="bytes=2990-3009")
+    assert r.status_code == 206
+    assert r.content == parts[0][-10:] + parts[1][:10]
     assert tiered.holds(digest)
 
 
