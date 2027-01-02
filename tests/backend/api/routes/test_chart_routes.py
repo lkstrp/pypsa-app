@@ -6,7 +6,7 @@ import json
 import shutil
 import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import h5py
 import pytest
@@ -18,12 +18,14 @@ from pypsa_app.backend import settings as settings_module
 from pypsa_app.backend.api.ratelimit import build_rate_limiter
 from pypsa_app.backend.api.routes.charts import router as charts_router
 from pypsa_app.backend.models import ProjectRole
+from pypsa_app.backend.services.charts import cache as chart_cache
 from pypsa_app.backend.services.charts.sources import sankey as sankey_source
 from pypsa_app.backend.workdir.paths import project_dir
 from tests.backend.services.charts.inputs import write_grid
 from tests.support.door import add_pypsa_eur_run
 from tests.support.linked_files import MARKER, add_reference, write_marker
-from tests.support.networks import dispatch_network, solved
+from tests.support.memo_cache import MemoCache, installed_memo_cache
+from tests.support.networks import dispatch_network, drop_record_rows, solved
 from tests.support.record_copies import add_record_copy
 from tests.support.settings import settings_override
 from tests.support.users import (
@@ -34,7 +36,7 @@ from tests.support.users import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     import pypsa
     from fastapi import APIRouter, FastAPI
@@ -356,3 +358,89 @@ def test_a_network_id_over_512_characters_is_422(app: FastAPI, db: Session) -> N
     res = TestClient(app).post("/charts/render", json=_body(project, ["a" * 513]))
 
     assert res.status_code == 422, res.text
+
+
+# --- two projects never share an entry ----------------------------------------
+
+_BAR = {
+    "source": "table",
+    "form": "bar",
+    "query": {"x": "name", "value": "cost"},
+    "files": ["data/x.csv"],
+}
+
+
+@pytest.fixture
+def memo() -> Iterator[MemoCache]:
+    chart_cache.lru.reset()
+    with installed_memo_cache() as memo:
+        yield memo
+    chart_cache.lru.reset()
+
+
+def test_a_project_never_gets_the_chart_of_another_at_the_same_path(
+    app: FastAPI, db: Session, memo: MemoCache
+) -> None:
+    owner = add_user(db)
+    authenticate_as(app, owner)
+    client = TestClient(app)
+    ours, theirs = add_project(db, owner), add_project(db, owner)
+    for project in (ours, theirs):
+        add_record_copy(project, "networks/n.record", _solved_network)
+        table = project_dir(project) / "data" / "x.csv"
+        table.parent.mkdir(parents=True)
+        table.write_text("name,cost\nwind,10\n")
+    record = project_dir(theirs) / "networks" / "n.record"
+    drop_record_rows(record / "attributes" / "p_nom_opt.parquet", "value = 10")
+    manifests = [
+        project_dir(p) / "networks" / "n.record" / "manifest.json"
+        for p in (ours, theirs)
+    ]
+    assert manifests[0].read_bytes() == manifests[1].read_bytes()
+    assert manifests[0].stat().st_mtime_ns == manifests[1].stat().st_mtime_ns
+
+    def drawn() -> int:
+        return sum(key.startswith("chart:") for key in memo.written)
+
+    def post(project: Any, definition: dict[str, Any]) -> Any:
+        body = {"project_id": str(project.id), "definition": definition}
+        res = client.post("/charts/render", json=body)
+        assert res.status_code == 200, res.text
+        return res.json()["data"]
+
+    bars = _body(ours, ["networks/n.record"])["definition"]
+    first = post(ours, bars), post(ours, _BAR)
+    assert drawn() == 2
+    assert post(theirs, bars) != first[0]
+    assert post(theirs, _BAR) == first[1]
+    assert drawn() == 4
+    assert (post(ours, bars), post(ours, _BAR)) == first
+    assert drawn() == 4
+
+
+@pytest.mark.parametrize(
+    ("file", "source", "reason"),
+    [
+        ("data/x.nc", "grid", "could not be read as a NetCDF"),
+        ("data/x.tif", "grid", "could not be read as a GeoTIFF"),
+        ("data/x.csv", "table", "could not be read as a CSV"),
+    ],
+)
+def test_an_unreadable_file_is_refused_by_its_project_path(
+    app: FastAPI, db: Session, file: str, source: str, reason: str
+) -> None:
+    owner = add_user(db)
+    project = add_project(db, owner)
+    authenticate_as(app, owner)
+    target = project_dir(project) / file
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"\xff\xfe\x00junk")
+    definition = _BAR if source == "table" else {**_GRID, "files": [file]}
+
+    res = TestClient(app).post(
+        "/charts/render",
+        json={"project_id": str(project.id), "definition": definition},
+    )
+
+    assert res.status_code == 422, res.text
+    assert res.json()["detail"] == f"{file} {reason} file"

@@ -1,7 +1,8 @@
 """The chart and table render cache, an in-process LRU in front of the Redis layer.
 
-The key holds the engine salt and the bound version, so neither a source
-change nor a reconverted record or changed file ever serves an old payload.
+The key holds the engine salt, the project and the bound version, so neither a source
+change nor a reconverted record or changed file ever serves an old payload, and no
+project reads the entry of another.
 """
 
 from __future__ import annotations
@@ -16,10 +17,13 @@ from pydantic import BaseModel
 
 from pypsa_app.backend.cache import get_cache_service
 from pypsa_app.backend.process_state import Holder
+from pypsa_app.backend.services.charts.pinned import draw_pinned
 from pypsa_app.backend.settings import settings
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
+
+    from pypsa_app.backend.services.charts.bound import Bound
 
 __all__ = ["ENGINE_SALT", "cache_key", "cached_payload"]
 
@@ -29,12 +33,20 @@ ENGINE_SALT = "18"
 _MAX_ENTRIES = 256
 
 
-def cache_key(definition_dump: Mapping[str, Any], version: str, prefix: str) -> str:
-    """Return a stable key over the engine salt, definition, bound version and tiles.
+def cache_key(
+    project_id: str, definition_dump: Mapping[str, Any], version: str, prefix: str
+) -> str:
+    """Return a stable key over the salt, project, definition, bound version and tiles.
 
     The tiles are the tile build a map's ground is read from.
     """
-    payload = [ENGINE_SALT, definition_dump, version, settings.app.osm_tiles_url]
+    payload = [
+        ENGINE_SALT,
+        project_id,
+        definition_dump,
+        version,
+        settings.app.osm_tiles_url,
+    ]
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
     return f"{prefix}:{digest}"
 
@@ -67,15 +79,18 @@ lru: Holder[_Lru] = Holder(lambda: _Lru(max_size=_MAX_ENTRIES))
 
 def cached_payload[P: BaseModel](
     definition_dump: Mapping[str, Any],
-    version: str,
-    compute: Callable[[], P],
+    bound: Bound,
+    draw: Callable[[Bound], P],
     keep: Callable[[P], bool] = lambda _: True,
     *,
     model: type[P],
     prefix: str,
 ) -> P:
-    """Return `compute()`'s payload, cached by `cache_key` when `keep` allows it."""
-    key = cache_key(definition_dump, version, prefix)
+    """Return `draw`'s payload over `bound`, cached by `cache_key`.
+
+    It is stored only if `keep` allows it and it was drawn from what `bound` names.
+    """
+    key = cache_key(bound.project_id, definition_dump, bound.version, prefix)
     local = lru.current()
 
     hit = local.get(key)
@@ -88,8 +103,8 @@ def cached_payload[P: BaseModel](
         local.set(key, payload)
         return payload
 
-    payload = compute()
-    if not keep(payload):
+    payload, named = draw_pinned(bound, draw)
+    if not (named and keep(payload)):
         return payload
     local.set(key, payload)
     get_cache_service().set(

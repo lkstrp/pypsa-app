@@ -14,12 +14,15 @@ if TYPE_CHECKING:
 class MemoCache:
     def __init__(self) -> None:
         self.store: dict[str, Any] = {}
+        # Every write in order, so a test can tell a hit from the same value again.
+        self.written: list[str] = []
 
     def get(self, key: str) -> Any:
         return self.store.get(key)
 
     def set(self, key: str, value: Any, ttl: int) -> bool:
         self.store[key] = value
+        self.written.append(key)
         return True
 
 

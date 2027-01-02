@@ -64,6 +64,7 @@ if TYPE_CHECKING:
     from recordstats.reader import RecordReader, sliced
     from recordstats.record import load_network
     from recordstats.time import Window, to_naive_utc
+    from recordstats.version import manifest_digest
     from recordstats.views import (
         PeriodWeighting,
         RecordMeta,
@@ -119,6 +120,7 @@ _EXPORTS: dict[str, str] = {
     "compute_statistics": "recordstats.engine",
     "known_groupers": "recordstats.groupers",
     "load_network": "recordstats.record",
+    "manifest_digest": "recordstats.version",
     "open_record": "recordstats.cache",
     "MAX_BUS_CARRIERS": "recordstats.limits",
     "MAX_FILTER_VALUES": "recordstats.limits",
@@ -179,6 +181,7 @@ __all__ = [
     "is_mass_unit",
     "known_groupers",
     "load_network",
+    "manifest_digest",
     "open_record",
     "parse_query",
     "private_dir",

@@ -33,7 +33,7 @@ from pypsa_app.backend.services.map.catalog import (
     statistic_query,
 )
 from pypsa_app.backend.utils.serializers import clean_float
-from pypsa_app.backend.workdir.record import record_version
+from pypsa_app.backend.workdir.networks import record_version
 from recordstats import open_record
 
 if TYPE_CHECKING:

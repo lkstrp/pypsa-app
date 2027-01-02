@@ -19,17 +19,21 @@ from datarecord.tools.pypsa import PyPSA
 from pypsa_app.backend.errors import UnavailableError, UnprocessableError
 from pypsa_app.backend.services.networks.scan import _is_stale_record, display_name
 from pypsa_app.backend.workdir.conversion import convert_to_record
-from pypsa_app.backend.workdir.networks import ScannedRecord, ScannedSource
+from pypsa_app.backend.workdir.networks import (
+    ScannedRecord,
+    ScannedSource,
+    record_version,
+)
 from pypsa_app.backend.workdir.record import (
     RECORD_FORMAT,
     ConversionStamp,
     is_record_dir,
     limited_workspace,
     read_stamp,
-    record_version,
     write_network_record,
 )
-from recordstats import open_record
+from recordstats import CorruptRecordError, open_record, set_record_link_roots
+from tests.recordstats.networks import renew_manifest
 
 
 def _network(name: str) -> pypsa.Network:
@@ -282,10 +286,10 @@ def test_a_record_stamped_with_format_2_reads_as_stale() -> None:
         source_size=10,
         source_mtime_ns=20,
     )
-    record = ScannedRecord(path="net.record", stamp=stamp, version="")
+    record = ScannedRecord(path="net.record", stamp=stamp, version="", written_ns=0)
     assert _is_stale_record(source, record)
     current = stamp.model_copy(update={"format": RECORD_FORMAT})
-    assert not _is_stale_record(source, ScannedRecord("net.record", current, ""))
+    assert not _is_stale_record(source, ScannedRecord("net.record", current, "", 0))
 
 
 @pytest.mark.parametrize(
@@ -320,20 +324,48 @@ def test_the_source_hash_decides_over_the_mtime_when_both_sides_have_one(
         source_mtime_ns=20,
         source_sha256=stamped,
     )
-    record = ScannedRecord("net.record", stamp, "")
+    record = ScannedRecord("net.record", stamp, "", 0)
     assert _is_stale_record(source, record) is stale
 
 
-def test_linked_manifests_placed_at_different_times_have_different_versions(
+def test_a_record_version_follows_the_manifest_content_not_its_time(
     record: Path, tmp_path: Path
 ) -> None:
-    # Every store file has the one mtime, so the link's own tells records apart.
-    blob = shutil.copy(record / "manifest.json", tmp_path / "blob")
-    versions = []
-    for name, placed in [("one", 1_000_000), ("two", 2_000_000)]:
-        linked = tmp_path / f"{name}.record"
-        linked.mkdir()
-        (linked / "manifest.json").symlink_to(blob)
-        os.utime(linked / "manifest.json", (placed, placed), follow_symlinks=False)
-        versions.append(record_version(linked))
-    assert versions[0] != versions[1]
+    manifest = record / "manifest.json"
+    other = tmp_path / "other.record"
+    shutil.copytree(record, other)
+    os.utime(manifest, (1_000_000, 1_000_000))
+    os.utime(other / "manifest.json", (2_000_000, 2_000_000))
+    first = record_version(record)
+    assert record_version(other) == first
+
+    renew_manifest(record)
+    os.utime(manifest, (1_000_000, 1_000_000))
+    assert record_version(record) != first
+
+
+def test_a_linked_manifest_has_the_version_of_its_store_file(
+    record: Path, tmp_path: Path
+) -> None:
+    plain = record_version(record)
+    manifest = record / "manifest.json"
+    blob = manifest.rename(tmp_path / "blob")
+    manifest.symlink_to(blob)
+    set_record_link_roots(lambda: tmp_path)
+    assert record_version(record) == plain
+
+
+def test_a_manifest_linked_out_of_the_record_has_no_version(
+    record: Path, tmp_path: Path
+) -> None:
+    manifest = record / "manifest.json"
+    outside = manifest.rename(tmp_path / "outside.json")
+    manifest.symlink_to(outside)
+    with pytest.raises(CorruptRecordError, match="leads out of it"):
+        record_version(record)
+
+
+def test_a_manifest_that_is_a_fifo_is_refused_without_waiting(tmp_path: Path) -> None:
+    os.mkfifo(tmp_path / "manifest.json")
+    with pytest.raises(OSError, match="not a regular file"):
+        record_version(tmp_path)

@@ -144,11 +144,12 @@ def test_a_definition_without_measure_dumps_without_the_key() -> None:
 
 
 def test_outline_only_choropleth_has_null_value(tmp_path: Path) -> None:
-    payload = _geometry({}, {"regions.geojson": _regions(tmp_path)})
+    copy = _regions(tmp_path).rename(tmp_path / "source.geojson")
+    payload = _geometry({}, {"data/regions.geojson": copy})
     data = _data(payload)
     assert data.value is None
     assert len(data.features) == 3
-    assert payload.title == "regions"
+    assert payload.title == data.name == "regions"
 
 
 def test_points_from_csv(tmp_path: Path) -> None:

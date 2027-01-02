@@ -14,17 +14,20 @@ from pypsa_app.backend.schemas.charts import (
     TableData,
 )
 from pypsa_app.backend.services.charts import cache
-from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.cache import cached_payload
 from pypsa_app.backend.services.charts.render import (
     cache_dump,
     render_cached,
     with_style_lines,
 )
+from tests.backend.services.charts.helpers import file_bound
 from tests.support.memo_cache import MemoCache, installed_memo_cache
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
+
+    from pypsa_app.backend.services.charts.bound import Bound
 
 
 @pytest.fixture(autouse=True)
@@ -100,21 +103,23 @@ def test_other_data_kinds_are_untouched() -> None:
     assert out.data == payload.data
 
 
-def test_styles_differing_definitions_share_one_cache_entry() -> None:
+def test_styles_differing_definitions_share_one_cache_entry(tmp_path: Path) -> None:
     calls: list[int] = []
 
-    def compute() -> ChartPayload:
+    def compute(_bound: Bound) -> ChartPayload:
         calls.append(1)
         return _payload()
 
-    bound = Bound(binds="records", paths=("results/a.record",), version="v1")
+    source = tmp_path / "a.csv"
+    source.write_text("unreadable as a statistic")
+    bound = file_bound({"a.csv": source})
     plain = _definition()
     styled = _definition(style={"lines": [{"value": 5}]}, echarts={"grid": {"top": 40}})
 
     assert cache_dump(plain) == cache_dump(styled)
     # seed the entry; a miss below would render the unreadable record and raise
     first = cached_payload(
-        cache_dump(plain), bound.version, compute, model=ChartPayload, prefix="chart"
+        cache_dump(plain), bound, compute, model=ChartPayload, prefix="chart"
     )
     second = render_cached(styled, bound)
 

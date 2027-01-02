@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
@@ -13,7 +14,7 @@ from pypsa_app.backend.services.charts.inputs.readers import read_vector
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir import verified
 from pypsa_app.backend.workdir.record import load_source_network
-from pypsa_app.backend.workdir.verified import private_copy
+from pypsa_app.backend.workdir.verified import hashed_copy, private_copy
 from recordstats import set_record_pin_dir
 from tests.support.settings import settings_override
 
@@ -102,4 +103,35 @@ def test_a_copy_not_kept_is_removed(tmp_path: Path) -> None:
     path.write_bytes(b"data")
     with private_copy(path, "n.nc") as copy:
         assert copy.exists()
+    assert not copy.exists()
+
+
+def test_a_hashed_copy_has_the_digest_of_the_bytes_it_holds(tmp_path: Path) -> None:
+    path = tmp_path / "x.csv"
+    path.write_bytes(b"one")
+    with hashed_copy(path, "x.csv") as (copy, digest):
+        path.write_bytes(b"two")
+        assert copy.read_bytes() == b"one"
+        assert digest == hashlib.sha256(b"one").hexdigest()
+
+
+def test_a_kept_copy_is_hashed_once(tmp_path: Path) -> None:
+    path = tmp_path / "cells.nc"
+    path.write_bytes(b"data")
+    with hashed_copy(path, "cells.nc", keep=True) as (copy, first):
+        pass
+    copy.write_bytes(b"what a second hash would read")
+    with hashed_copy(path, "cells.nc", keep=True) as (again, second):
+        assert again == copy
+    assert first == second == hashlib.sha256(b"data").hexdigest()
+
+
+def test_a_private_file_is_not_copied_again(tmp_path: Path) -> None:
+    path = tmp_path / "n.nc"
+    path.write_bytes(b"data")
+    with (
+        private_copy(path, "n.nc") as copy,
+        private_copy(copy, "n.nc", keep=True) as again,
+    ):
+        assert again == copy
     assert not copy.exists()

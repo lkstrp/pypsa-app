@@ -594,7 +594,7 @@ def test_reading_about_a_dangling_tier_link_fetches_nothing(
     assert (state.state, state.size) == ("present", 500)
     assert sources == [(path, 500)]
     assert walked == ["big.nc"]
-    assert bound.version == bind._combine((path,), [digest])
+    assert bound.version == bind.combine((path,), [digest])
     assert (entry["present"], entry["hash"]) == (True, digest)
     assert not (project_dir(project) / path).exists()
 

@@ -130,7 +130,7 @@ def _is_orphan(
     stamp = record.stamp
     if stamp is None:
         return False
-    if time.time() - int(record.version) / 1e9 < ORPHAN_GRACE_SECONDS:
+    if time.time() - record.written_ns / 1e9 < ORPHAN_GRACE_SECONDS:
         return False
     if stamp.source_path is None:
         return record.path not in source_records

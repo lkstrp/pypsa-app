@@ -14,7 +14,11 @@ from recordstats import set_record_link_roots
 from recordstats.cache import RecordCache
 from recordstats.errors import CorruptRecordError, RecordReadError
 from recordstats.query import StatisticsQuery
-from tests.recordstats.networks import dispatch_network, write_record_dir
+from tests.recordstats.networks import (
+    dispatch_network,
+    renew_manifest,
+    write_record_dir,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -72,7 +76,8 @@ def test_rewritten_manifest_is_a_miss(cache: RecordCache, paths: list[Path]) -> 
         pass
     manifest = path / "manifest.json"
     stat = manifest.stat()
-    os.utime(manifest, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+    renew_manifest(path)
+    os.utime(manifest, ns=(stat.st_atime_ns, stat.st_mtime_ns))
     before = cache.misses
     with cache.open(path):
         pass
@@ -84,18 +89,46 @@ def test_a_relinked_manifest_is_a_miss(cache: RecordCache, tmp_path: Path) -> No
     write_record_dir(dispatch_network(), path)
     store.mkdir()
     manifest = path / "manifest.json"
-    manifest.rename(store / "blob")
+    shutil.copy(manifest, store / "one")
+    renew_manifest(path)
+    shutil.copy(manifest, store / "two")
     set_record_link_roots(lambda: store)
     try:
-        for placed in (1_000_000, 2_000_000):
-            manifest.unlink(missing_ok=True)
-            manifest.symlink_to(store / "blob")
-            # Only the link's own mtime differs, the store file keeps its one.
-            os.utime(manifest, (placed, placed), follow_symlinks=False)
+        for blob in ("one", "two"):
+            manifest.unlink()
+            manifest.symlink_to(store / blob)
+            os.utime(manifest, (1_000_000, 1_000_000), follow_symlinks=False)
             with cache.open(path):
                 pass
     finally:
         set_record_link_roots()
+    assert cache.misses == 2
+
+
+def test_a_record_rewritten_during_its_open_is_served_but_not_kept(
+    cache: RecordCache, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "net"
+    write_record_dir(dispatch_network(), path)
+    original = (path / "manifest.json").read_bytes()
+    real = shutil.copyfileobj
+
+    def rewriting(*args: Any) -> None:
+        real(*args)
+        renew_manifest(path)
+
+    monkeypatch.setattr(shutil, "copyfileobj", rewriting)
+    held = cache.open(path)
+    con = held.views.con
+    con.execute("SELECT 1")
+    held.close()
+    with pytest.raises(Exception, match=r"(?i)closed|connection"):
+        con.execute("SELECT 1")
+    monkeypatch.undo()
+
+    (path / "manifest.json").write_bytes(original)
+    with cache.open(path):
+        pass
     assert cache.misses == 2
 
 

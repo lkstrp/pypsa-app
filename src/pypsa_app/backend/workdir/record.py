@@ -305,12 +305,6 @@ def read_stamp(record_dir: Path) -> ConversionStamp | None:
         return ConversionStamp(format=0, name="", origin="converted")
 
 
-def record_version(record_dir: Path) -> str:
-    """Return an opaque token that changes whenever the record is rewritten."""
-    # A linked manifest points at a store file, all of which carry one mtime.
-    return str((record_dir / MANIFEST_FILE).lstat().st_mtime_ns)
-
-
 def _has_network_attribute(path: Path) -> bool:
     with HDF5_LOCK:
         if h5py.is_hdf5(path):

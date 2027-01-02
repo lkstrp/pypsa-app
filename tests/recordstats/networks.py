@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import tempfile
+import uuid
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import urlretrieve
@@ -25,6 +27,13 @@ def write_record_dir(n: pypsa.Network, dest: Path) -> None:
         ws.write(PyPSA.to_datarecord(n, ws.con), uri=str(dest))
     finally:
         ws.close()
+
+
+def renew_manifest(record: Path) -> None:
+    """Give the record's manifest a new id, as every rewrite of a record does."""
+    manifest = record / "manifest.json"
+    body = json.loads(manifest.read_text())
+    manifest.write_text(json.dumps(body | {"id": uuid.uuid4().hex}))
 
 
 def timed_network() -> pypsa.Network:

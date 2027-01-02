@@ -22,8 +22,9 @@ from pypsa_app.backend.services.charts.bind import (
     materialize_now,
 )
 from pypsa_app.backend.services.charts.definition import parse_definition
+from pypsa_app.backend.workdir.networks import record_version
 from pypsa_app.backend.workdir.paths import content_store, project_dir
-from pypsa_app.backend.workdir.record import record_version
+from recordstats import CorruptRecordError
 from tests.support.memo_cache import MemoCache, installed_memo_cache
 from tests.support.networks import tiny
 from tests.support.record_copies import add_record_copy
@@ -174,6 +175,18 @@ def test_a_record_is_keyed_by_its_record_version(store_env) -> None:
     assert bound.paths == (rel,)
     assert bound.version == _combined((rel, version))
     assert bound.locals == {}
+
+
+@pytest.mark.xdist_group("tiny_record")
+def test_a_record_with_an_escaping_manifest_is_refused(store_env) -> None:
+    db, _user, project = store_env
+    rel = add_record_copy(project, "networks/a.record", tiny)
+    manifest = project_dir(project) / rel / "manifest.json"
+    manifest.symlink_to(manifest.rename(project_dir(project) / "outside.json"))
+
+    with pytest.raises(CorruptRecordError, match="leads out of it"):
+        bind(db, project, _statistics(rel))
+    assert bind_all(db, project, [_statistics(rel)]) == [None]
 
 
 def test_a_missing_network_is_a_404(store_env) -> None:

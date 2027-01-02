@@ -7,13 +7,11 @@ from pathlib import Path
 from typing import Any
 
 import geopandas as gpd
-import numpy as np
 import pandas as pd
 import pytest
 import rasterio
 import xarray as xr
 from rasterio.enums import Resampling
-from rasterio.transform import from_origin
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.services.charts.inputs.readers import (
@@ -22,6 +20,7 @@ from pypsa_app.backend.services.charts.inputs.readers import (
     open_raster,
     read_vector,
 )
+from tests.backend.services.charts.inputs import write_tif
 from tests.support.linked_files import (
     MARKER,
     REFERENCES,
@@ -32,27 +31,11 @@ from tests.support.linked_files import (
 GALLERY_INPUTS = Path(__file__).parent / "gallery_inputs"
 
 
-def _write_tif(path: Path, size: int = 4, fill: int = 0) -> Path:
-    with rasterio.open(
-        path,
-        "w",
-        driver="GTiff",
-        width=size,
-        height=size,
-        count=1,
-        dtype="int16",
-        crs="EPSG:4326",
-        transform=from_origin(0, 2, 0.5, 0.5),
-    ) as dst:
-        dst.write(np.full((size, size), fill, dtype="int16"), 1)
-    return path
-
-
 @pytest.fixture
 def outside(tmp_path: Path) -> dict[str, Path]:
     root = tmp_path / "outside"
     root.mkdir()
-    tif = _write_tif(root / "secret.tif", size=2, fill=7)
+    tif = write_tif(root / "secret.tif", size=2, fill=7)
     geojson = root / "secret.geojson"
     geojson.write_text(
         json.dumps(
@@ -128,7 +111,7 @@ def test_plain_geojson_still_reads(outside: dict[str, Path]) -> None:
 def test_sidecar_overview_is_ignored(tmp_path: Path, outside: dict[str, Path]) -> None:
     root = tmp_path / "project"
     root.mkdir()
-    tif = _write_tif(root / "map.tif")
+    tif = write_tif(root / "map.tif")
     (root / "map.tif.ovr").write_text(
         f"""<VRTDataset rasterXSize="2" rasterYSize="2">
   <VRTRasterBand dataType="Int16" band="1">
@@ -205,7 +188,7 @@ def test_classic_netcdf_still_reads(tmp_path: Path) -> None:
 def test_geotiff_naming_another_file_is_refused(
     tmp_path: Path, outside: dict[str, Path], domain: str, key: str, reason: str
 ) -> None:
-    tif = _write_tif(tmp_path / "map.tif")
+    tif = write_tif(tmp_path / "map.tif")
     with rasterio.open(tif, "r+") as dst:
         dst.update_tags(ns=domain, **{key: str(outside["tif"])})
     with (
@@ -220,7 +203,7 @@ def test_geotiff_naming_another_file_is_refused(
 def test_geotiff_naming_another_file_in_undecodable_text_is_refused(
     tmp_path: Path,
 ) -> None:
-    tif = _write_tif(tmp_path / "map.tif")
+    tif = write_tif(tmp_path / "map.tif")
     with rasterio.open(tif, "r+") as dst:
         dst.update_tags(ns="OVERVIEWS", OVERVIEW_FILE="QQQQ.tif")
     tif.write_bytes(tif.read_bytes().replace(b"QQQQ", b"QQ\xffQ"))
@@ -232,7 +215,7 @@ def test_geotiff_naming_another_file_in_undecodable_text_is_refused(
 
 
 def test_geotiff_with_internal_overviews_still_reads(tmp_path: Path) -> None:
-    tif = _write_tif(tmp_path / "map.tif", size=64)
+    tif = write_tif(tmp_path / "map.tif", size=64)
     with rasterio.open(tif, "r+") as dst:
         dst.build_overviews([2], Resampling.nearest)
     with open_raster(tif) as src:

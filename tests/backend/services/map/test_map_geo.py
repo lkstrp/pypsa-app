@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from pypsa_app.backend.api.routes.project_networks import router as networks_router
 from pypsa_app.backend.errors import ConflictError
 from pypsa_app.backend.services.map import geo
-from pypsa_app.backend.workdir.record import record_version
+from pypsa_app.backend.workdir.networks import record_version
 from recordstats import (
     clear_record_cache,
     open_record,

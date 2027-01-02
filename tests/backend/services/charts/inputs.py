@@ -6,7 +6,9 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+import rasterio
 import xarray as xr
+from rasterio.transform import from_origin
 
 from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.services.charts.registry import render_definition
@@ -46,6 +48,23 @@ def write_grid(
         },
     )
     ds.to_netcdf(path)
+    return path
+
+
+def write_tif(path: Path, *, size: int = 4, fill: int = 0, west: float = 0) -> Path:
+    """A square one-band raster of `fill`, with its upper left corner at `west`, 2."""
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        width=size,
+        height=size,
+        count=1,
+        dtype="int16",
+        crs="EPSG:4326",
+        transform=from_origin(west, 2, 0.5, 0.5),
+    ) as dst:
+        dst.write(np.full((size, size), fill, dtype="int16"), 1)
     return path
 
 

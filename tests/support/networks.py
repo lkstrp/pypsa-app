@@ -45,6 +45,7 @@ from runner.contentstore import stream_digest
 from tests.recordstats.networks import (
     dispatch_network,
     example_network,
+    renew_manifest,
     solved,
     with_weightings,
 )
@@ -151,7 +152,7 @@ def drop_record_attributes(record: Path, names: list[str]) -> None:
 
     The owner map lists the attributes holding rows, so a record whose attribute
     files lose their rows but whose map keeps them is one no writer produces.
-    Touches the manifest, since the record cache keys a record by its stamp.
+    Renews the manifest, since the record cache keys a record by its digest.
     """
     for name in names:
         file = record / "attributes" / f"{name}.parquet"
@@ -160,7 +161,7 @@ def drop_record_attributes(record: Path, names: list[str]) -> None:
     drop_record_rows(
         record / "owner_map_rows.parquet", "list_contains(?, attribute)", [names]
     )
-    (record / "manifest.json").touch()
+    renew_manifest(record)
 
 
 def unconvertible_network() -> pypsa.Network:

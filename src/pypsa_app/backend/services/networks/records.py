@@ -23,11 +23,10 @@ from pypsa_app.backend.services.projects.publish import request_publish
 from pypsa_app.backend.workdir import networks as workdir_networks
 from pypsa_app.backend.workdir import tree as workdir_tree
 from pypsa_app.backend.workdir import uploads as workdir_uploads
-from pypsa_app.backend.workdir.networks import ScannedRecord
+from pypsa_app.backend.workdir.networks import scanned_record
 from pypsa_app.backend.workdir.record import (
     SUPPORTED_SOURCE_SUFFIXES,
     read_stamp,
-    record_version,
 )
 
 if TYPE_CHECKING:
@@ -81,8 +80,8 @@ def network_detail(db: Session, access: Access, path: str) -> NetworkDetail:
     """Return the network at `path` with the headline facts its record carries."""
     project = access.project
     record_dir = require_network(project, path)
-    stamp = read_stamp(record_dir)
-    entry = ready_entry(ScannedRecord(path, stamp, record_version(record_dir)))
+    record = scanned_record(path, record_dir)
+    entry = ready_entry(record)
     listed = next(
         (item for item in scan(db, project, live=False).entries if item.path == path),
         None,

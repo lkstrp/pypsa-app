@@ -114,7 +114,7 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("pypsa_app.backend.services.networks.export", "FileResponse"): 1,
     ("pypsa_app.backend.services.networks.reconcile", "convert_to_record"): 4,
     ("pypsa_app.backend.services.networks.reconcile", "request_publish"): 1,
-    ("pypsa_app.backend.services.networks.scan", "ORPHAN_GRACE_SECONDS"): 6,
+    ("pypsa_app.backend.services.networks.scan", "ORPHAN_GRACE_SECONDS"): 5,
     ("pypsa_app.backend.services.networks.scan", "enqueue_reconcile"): 1,
     # Lowered so a test reaches each component page limit on a small record.
     ("pypsa_app.backend.services.networks.tables", "MAX_CELL_CHARS"): 4,

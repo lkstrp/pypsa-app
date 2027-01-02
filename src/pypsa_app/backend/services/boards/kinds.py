@@ -44,7 +44,7 @@ from pypsa_app.backend.services.networks.records import (
 from pypsa_app.backend.services.networks.scan import scan
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.runs.live import run_label
-from pypsa_app.backend.workdir.record import record_version
+from pypsa_app.backend.workdir.networks import record_version
 from pypsa_app.backend.workdir.tree import resolve_workdir_file
 from pypsa_app.backend.workflows.profile import knowledge_for
 

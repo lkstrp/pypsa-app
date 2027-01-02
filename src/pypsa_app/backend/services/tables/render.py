@@ -169,15 +169,15 @@ def _file_rows(definition: FileTable, bound: Bound) -> TableRenderResponse:
 def _render(definition: TableDefinition, bound: Bound) -> TableRenderResponse:
     """Return the table through the cache, with its networks' current names."""
 
-    def compute() -> TableRenderResponse:
+    def draw(pinned: Bound) -> TableRenderResponse:
         if isinstance(definition, StatisticsTable):
-            return _statistics(definition, bound)
-        return _file_rows(definition, bound)
+            return _statistics(definition, pinned)
+        return _file_rows(definition, pinned)
 
     response = cached_payload(
         definition.model_dump(mode="json"),
-        bound.version,
-        compute,
+        bound,
+        draw,
         model=TableRenderResponse,
         prefix="table",
     )

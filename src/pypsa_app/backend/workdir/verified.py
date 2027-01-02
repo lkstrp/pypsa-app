@@ -11,11 +11,13 @@ import threading
 import weakref
 from collections import OrderedDict
 from contextlib import contextmanager
+from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
 
 from pypsa_app.backend.errors import UnavailableError, UnprocessableError
 from recordstats import private_dir
+from runner.contentstore import stream_digest
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -58,7 +60,20 @@ def _cloned(src: BinaryIO, out: BinaryIO) -> bool:
     return True
 
 
-class _Copy:
+class _Private:
+    """A file no guest can write."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    @cached_property
+    def digest(self) -> str:
+        """The sha256 of the file's bytes, read on first use."""
+        with self.path.open("rb") as handle:
+            return stream_digest(handle)
+
+
+class _Copy(_Private):
     """A private copy of one file, removed with the last reference to it."""
 
     def __init__(self, src: BinaryIO, suffix: str) -> None:
@@ -66,7 +81,7 @@ class _Copy:
         # often share their blocks.
         scratch = tempfile.mkdtemp(prefix="read-", dir=private_dir())
         weakref.finalize(self, shutil.rmtree, scratch, ignore_errors=True)
-        self.path = Path(scratch) / f"source{suffix}"
+        super().__init__(Path(scratch) / f"source{suffix}")
         with self.path.open("wb") as out:
             if not _cloned(src, out):
                 shutil.copyfileobj(src, out, 1 << 20)
@@ -112,6 +127,27 @@ def _copy_of(src: BinaryIO, resolved: Path, suffix: str, *, keep: bool) -> _Copy
         return copy
 
 
+def _private(resolved: Path, name: str, *, keep: bool) -> _Private:
+    """Copy `resolved` as `private_copy` says, unless it is private already."""
+    unwritable = f"{name} could not be copied for reading"
+    try:
+        if resolved.is_relative_to(private_dir()):
+            return _Private(resolved)
+    except OSError as exc:
+        raise UnavailableError(unwritable) from exc
+    try:
+        src = open_verified(resolved)
+    except OSError as exc:
+        msg = f"{name} could not be read"
+        raise UnprocessableError(msg) from exc
+    try:
+        with src:
+            suffix = (resolved.suffix or Path(name).suffix).lower()
+            return _copy_of(src, resolved, suffix, keep=keep)
+    except OSError as exc:
+        raise UnavailableError(unwritable) from exc
+
+
 @contextmanager
 def private_copy(resolved: Path, name: str, *, keep: bool = False) -> Generator[Path]:
     """Yield a copy of `resolved` that no guest can write.
@@ -121,20 +157,24 @@ def private_copy(resolved: Path, name: str, *, keep: bool = False) -> Generator[
     failure calls the file. The copy has the lowercased suffix, taken from `name` for
     a content store file, which has none. `keep` leaves the
     copy for the next read of the unchanged file, else it is removed after the block.
+    A path that is such a copy already is yielded as it is.
 
     A source that cannot be opened is an `UnprocessableError`, a copy that cannot be
     written an `UnavailableError`.
     """
+    copy = _private(resolved, name, keep=keep)
+    yield copy.path
+
+
+@contextmanager
+def hashed_copy(
+    resolved: Path, name: str, *, keep: bool = False
+) -> Generator[tuple[Path, str]]:
+    """`private_copy`, with the sha256 of the bytes the copy holds."""
+    copy = _private(resolved, name, keep=keep)
     try:
-        src = open_verified(resolved)
-    except OSError as exc:
-        msg = f"{name} could not be read"
-        raise UnprocessableError(msg) from exc
-    try:
-        with src:
-            suffix = (resolved.suffix or Path(name).suffix).lower()
-            copy = _copy_of(src, resolved, suffix, keep=keep)
+        digest = copy.digest
     except OSError as exc:
         msg = f"{name} could not be copied for reading"
         raise UnavailableError(msg) from exc
-    yield copy.path
+    yield copy.path, digest

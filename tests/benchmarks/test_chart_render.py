@@ -11,10 +11,11 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from pypsa_app.backend.services.charts import cache as chart_cache
-from pypsa_app.backend.services.charts.bound import Bound
+from pypsa_app.backend.services.charts.bound import Bound, combine
 from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.services.charts.render import render_cached
 from pypsa_app.backend.services.charts.sources import statistics as statistics_source
+from pypsa_app.backend.workdir.networks import record_version
 from recordstats import StatisticsQuery, compute_statistics
 from tests.benchmarks.case_ids import FACET_KS, KS
 from tests.benchmarks.chart_cases import BENCH_CASES, BenchCase
@@ -53,7 +54,9 @@ def _definition(case: BenchCase, ids: list[str]) -> ChartDefinition:
 
 
 def _cached(definition: ChartDefinition, records: list[Path], ids: list[str]) -> Any:
-    bound = Bound("records", tuple(ids), "bench", dict(zip(ids, records, strict=True)))
+    version = combine(ids, [record_version(record) for record in records])
+    locals_ = dict(zip(ids, records, strict=True))
+    bound = Bound("bench", "records", tuple(ids), version, locals_)
     return render_cached(definition, bound)
 
 

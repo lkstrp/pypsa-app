@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import time
 import uuid
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
@@ -367,6 +368,22 @@ def test_a_record_opens_through_detail_components_and_map(env) -> None:
     assert "AC" in geo.json()["carriers"]
 
 
+@reads_the_sited_record
+def test_a_manifest_linked_out_of_its_record_is_a_logged_422(env, caplog) -> None:
+    app, project, root = env
+    rel = add_record_copy(project, "results/grid.record", sited_network)
+    manifest = root / rel / "manifest.json"
+    manifest.symlink_to(manifest.rename(root / "outside.json"))
+    client = TestClient(app)
+
+    for route in ("detail", "catalogue", "map"):
+        res = client.get(url(project, route), params={"path": rel})
+        assert res.status_code == 422, (route, res.text)
+        assert "leads out of it" in res.json()["detail"]
+    assert scan_networks(project).records == []
+    assert "Malformed record left out of the scan" in caplog.text
+
+
 READS: dict[str, dict[str, str]] = {
     "detail": {},
     "catalogue": {},
@@ -588,7 +605,8 @@ def test_a_fresh_record_is_not_swept_as_an_orphan(
 
     assert scan.scan(db, project, live=False).orphans == []
 
-    monkeypatch.setattr(scan, "ORPHAN_GRACE_SECONDS", 0.0)
+    written = time.time() - 120
+    os.utime(root / "networks" / "up.record" / "manifest.json", (written, written))
     assert scan.scan(db, project, live=False).orphans == ["networks/up.record"]
 
 

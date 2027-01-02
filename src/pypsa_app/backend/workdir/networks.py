@@ -19,12 +19,12 @@ from pypsa_app.backend.workdir.paths import (
     project_dir,
 )
 from pypsa_app.backend.workdir.record import (
+    MANIFEST_FILE,
     RECORD_SUFFIX,
     SUPPORTED_SOURCE_SUFFIXES,
     ConversionStamp,
     is_record_dir,
     read_stamp,
-    record_version,
 )
 from pypsa_app.backend.workdir.tree import (
     dangling_tier_link,
@@ -33,6 +33,7 @@ from pypsa_app.backend.workdir.tree import (
     tier_blob_digest,
     visible_stat,
 )
+from recordstats import CorruptRecordError, manifest_digest
 from runner.plugin.pypsa_app_snapshot import load_state
 
 if TYPE_CHECKING:
@@ -48,6 +49,8 @@ class ScannedRecord:
     path: str
     stamp: ConversionStamp | None
     version: str
+    # When the manifest was placed here, for a link the time of the link.
+    written_ns: int
 
 
 @dataclass(frozen=True)
@@ -84,6 +87,25 @@ def record_rel_for(source_rel: str) -> str:
     return PurePosixPath(source_rel).with_suffix(RECORD_SUFFIX).as_posix()
 
 
+def record_version(record_dir: Path) -> str:
+    """Return the digest of the record's manifest, which every rewrite changes.
+
+    A manifest that is missing or no regular file is an `OSError`, one that links out
+    of the record and the store a `CorruptRecordError`.
+    """
+    return manifest_digest(record_dir)
+
+
+def scanned_record(rel: str, record_dir: Path) -> ScannedRecord:
+    """Read the record at project path `rel` from its directory."""
+    return ScannedRecord(
+        path=rel,
+        stamp=read_stamp(record_dir),
+        version=record_version(record_dir),
+        written_ns=(record_dir / MANIFEST_FILE).lstat().st_mtime_ns,
+    )
+
+
 def _scan_dir(
     directory: Path, prefix: str, scan: tuple[list[ScannedRecord], list[str]]
 ) -> None:
@@ -101,15 +123,19 @@ def _scan_dir(
             if child.is_dir(follow_symlinks=False):
                 path = Path(child.path)
                 if is_record_dir(path):
-                    records.append(
-                        ScannedRecord(rel, read_stamp(path), record_version(path))
-                    )
+                    records.append(scanned_record(rel, path))
                 else:
                     _scan_dir(path, f"{rel}/", scan)
             elif Path(child.name).suffix.lower() in SUPPORTED_SOURCE_SUFFIXES and (
                 child.is_file() or dangling_tier_link(Path(child.path))
             ):
                 candidates.append(rel)
+        except CorruptRecordError:
+            logger.warning(
+                "Malformed record left out of the scan",
+                extra={"record_path": rel},
+                exc_info=True,
+            )
         except OSError:
             # A live run can remove an entry between the scandir and the stat.
             continue

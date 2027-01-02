@@ -4,6 +4,7 @@ entry points.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from typing import TYPE_CHECKING, Any
@@ -12,7 +13,7 @@ import pandas as pd
 import pypsa
 import pytest
 
-from pypsa_app.backend.services.charts.bound import Bound
+from pypsa_app.backend.services.charts.bound import Bound, combine
 from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.services.charts.registry import render_definition
 from pypsa_app.backend.workdir.record import (
@@ -54,7 +55,14 @@ def stamped_copy(record: Path, dest: Path, currency: str) -> Path:
 
 def bound_over(binds: Binds, locals: Mapping[str, Path]) -> Bound:  # noqa: A002
     """A `Bound` over `locals`: paths from the keys, version empty."""
-    return Bound(binds, tuple(locals), "", dict(locals))
+    return Bound("p", binds, tuple(locals), "", dict(locals))
+
+
+def file_bound(locals: Mapping[str, Path], project_id: str = "p") -> Bound:  # noqa: A002
+    """A `Bound` over files as they are now, which the cache may keep a payload of."""
+    digests = [hashlib.sha256(f.read_bytes()).hexdigest() for f in locals.values()]
+    version = combine(tuple(locals), digests)
+    return Bound(project_id, "files", tuple(locals), version, dict(locals))
 
 
 def render_payload(

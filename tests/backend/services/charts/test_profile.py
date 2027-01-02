@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import sys
 from typing import TYPE_CHECKING
 
@@ -20,6 +19,7 @@ from pypsa_app.backend.workdir.record import write_network_record
 from recordstats import engine
 from tests.backend.services.charts.helpers import bound_over
 from tests.recordstats.fixtures import group_of
+from tests.recordstats.networks import renew_manifest
 from tests.support.catalogue import catalogue
 
 if TYPE_CHECKING:
@@ -29,8 +29,6 @@ if TYPE_CHECKING:
 
     from pypsa_app.backend.schemas.charts import ChartDefinition, ChartPayload
     from tests.recordstats.fixtures import FixtureStore
-
-_MANIFEST = "manifest.json"
 
 
 @group_of("carbon_management")
@@ -79,9 +77,7 @@ def test_cache_follows_the_record_version(stats_fixtures: FixtureStore) -> None:
     member = stats_fixtures.get("carbon_management").members[0]
     first = record_profile(member.record)
     assert record_profile(member.record) is first
-    manifest = member.record / _MANIFEST
-    stamp = manifest.stat().st_mtime_ns + 1_000_000_000
-    os.utime(manifest, ns=(stamp, stamp))
+    renew_manifest(member.record)
     rebuilt = record_profile(member.record)
     assert rebuilt is not first
     assert rebuilt == first

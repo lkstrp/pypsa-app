@@ -2,7 +2,7 @@
 
 A record's views are expensive to build and immutable once written, so one
 `RecordViews` is shared by every reader of a record. The key carries the
-manifest's mtime, so a record rewritten in place is a plain miss and the old
+manifest's digest, so a record rewritten in place is a plain miss and the old
 entry ages out. A record that lacks store files is kept until one of them is filled
 in. An entry evicted while a reader still holds it is closed by the last release,
 never under it.
@@ -19,13 +19,16 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from weakref import WeakValueDictionary
 
+from recordstats.errors import CorruptRecordError
+from recordstats.version import manifest_digest
+
 if TYPE_CHECKING:
     from pathlib import Path
 
     from recordstats.reader import RecordReader
     from recordstats.views import RecordViews
 
-_Key = tuple["Path", int | None]
+_Key = tuple["Path", str | None]
 
 
 @dataclass
@@ -37,16 +40,15 @@ class _Entry:
     missing: list[Path] = field(default_factory=list)
 
 
-def _stamp(path: Path) -> int | None:
+def _version(path: Path) -> str | None:
     try:
-        # A linked manifest points at a store file, all of which carry one mtime.
-        return (path / "manifest.json").lstat().st_mtime_ns
-    except OSError:
+        return manifest_digest(path)
+    except (CorruptRecordError, OSError):
         return None
 
 
 class RecordCache:
-    """An LRU of `RecordViews` keyed by record path and manifest stamp."""
+    """An LRU of `RecordViews` keyed by record path and manifest digest."""
 
     def __init__(self, capacity: int = 8) -> None:
         self._capacity = capacity
@@ -66,7 +68,7 @@ class RecordCache:
         from recordstats.record import missing_files, open_datarecord  # noqa: PLC0415
         from recordstats.views import RecordViews  # noqa: PLC0415
 
-        key = (path.resolve(), _stamp(path))
+        key = (path.resolve(), _version(path))
         with self._lock:
             if (entry := self._hit(key)) is not None:
                 return self._reader(entry, RecordReader)
@@ -78,10 +80,15 @@ class RecordCache:
                     return self._reader(entry, RecordReader)
             record = open_datarecord(path)
             entry = _Entry(RecordViews(record), users=1, missing=missing_files(record))
+            # A record rewritten during the open may not be the one the key names.
+            unchanged = _version(path) == key[1]
             with self._lock:
                 self.misses += 1
-                self._entries[key] = entry
-                self._trim()
+                if unchanged:
+                    self._entries[key] = entry
+                    self._trim()
+                else:
+                    entry.evicted = True
                 return self._reader(entry, RecordReader)
 
     def set_capacity(self, capacity: int) -> None:

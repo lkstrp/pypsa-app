@@ -35,12 +35,15 @@ from pypsa_app.backend.services.charts.osm import (
     with_ground,
     zoom_for,
 )
+from tests.backend.services.charts.helpers import file_bound
 from tests.support.settings import settings_override
 from tests.support.tiles import SyntheticTileStore, synthetic_tile
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
+
+    from pypsa_app.backend.services.charts.bound import Bound
 
 
 SH = Window(7.3, 53.1, 11.8, 55.4)
@@ -435,17 +438,20 @@ def test_no_map_no_store_or_no_server_leaves_the_payload_bare() -> None:
     assert "ground" not in offline.model_dump()
 
 
-def test_a_payload_the_cache_may_not_keep_is_computed_again() -> None:
+def test_a_payload_the_cache_may_not_keep_is_computed_again(tmp_path: Path) -> None:
     computed: list[int] = []
 
-    def compute() -> ChartPayload:
+    def compute(_bound: Bound) -> ChartPayload:
         computed.append(1)
         return _pies()
+
+    source = tmp_path / "x.csv"
+    source.write_bytes(b"x")
 
     for _ in range(2):
         cache.cached_payload(
             {"x": "offline"},
-            "v",
+            file_bound({"x.csv": source}),
             compute,
             keep=lambda _: False,
             model=ChartPayload,

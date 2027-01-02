@@ -8,22 +8,21 @@ without fetching. `materialize` brings them to local paths through the files doo
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import json
+from dataclasses import replace
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.errors import NotFoundError, UnprocessableError
 from pypsa_app.backend.schemas.chart_inputs import FileWindow, normalized_path
-from pypsa_app.backend.services.charts.bound import Bound
+from pypsa_app.backend.services.charts.bound import Bound, combine
 from pypsa_app.backend.services.charts.registry import binding_of
 from pypsa_app.backend.services.networks.records import optional_network
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.projects.workdir import workdir_file
 from pypsa_app.backend.services.store.digest import content_digest, file_stamp
-from pypsa_app.backend.workdir.record import record_version
+from pypsa_app.backend.workdir.networks import record_version
 from pypsa_app.backend.workdir.tree import resolve_workdir_file
-from runner.contentstore import is_digest
+from recordstats import CorruptRecordError
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -44,11 +43,6 @@ __all__ = [
     "materialize_now",
     "materialize_present",
 ]
-
-
-def _combine(paths: Sequence[str], versions: Sequence[str]) -> str:
-    pairs = [[p, v] for p, v in zip(paths, versions, strict=True)]
-    return hashlib.sha256(json.dumps(pairs).encode()).hexdigest()
 
 
 def _hashes(locals_: Mapping[str, Path]) -> dict[str, tuple[Stamp | None, str]]:
@@ -73,7 +67,7 @@ def _bind_records(
     except OSError as exc:
         msg = "Network not found"
         raise NotFoundError(msg) from exc
-    return Bound("records", tuple(paths), _combine(paths, versions))
+    return Bound(str(project.id), "records", tuple(paths), combine(paths, versions))
 
 
 def _file_paths(definition: ChartDefinition | TableDefinition) -> tuple[str, ...]:
@@ -105,7 +99,8 @@ def _bind_files(
             for p in paths
             if p in read_all and (stamp := read_all[p][0]) is not None
         }
-        out.append(Bound("files", paths, _combine(paths, versions), read=read))
+        version = combine(paths, versions)
+        out.append(Bound(str(project.id), "files", paths, version, read=read))
     return out
 
 
@@ -131,7 +126,7 @@ def bind_all(
             continue
         try:
             out[i] = _bind_records(project, definition)
-        except (NotFoundError, UnprocessableError):
+        except (CorruptRecordError, NotFoundError, UnprocessableError):
             out[i] = None
     bounds = _bind_files(db, project, list(by_files.values()))
     for i, bound in zip(by_files, bounds, strict=True):
@@ -148,21 +143,19 @@ def _rekeyed(bound: Bound, locals_: Mapping[str, Path]) -> Bound:
     hashes = {
         p: bound.read[p][1]
         for p, local in locals_.items()
-        if p in bound.read
-        and not is_digest(local.name)
-        and bound.read[p][0] == file_stamp(local)
+        if p in bound.read and bound.read[p][0] == file_stamp(local)
     }
     fresh = {p: local for p, local in locals_.items() if p not in hashes}
     hashes |= {p: digest for p, (_, digest) in _hashes(fresh).items()}
-    version = _combine(bound.paths, [hashes[p] for p in bound.paths])
-    return Bound(bound.binds, bound.paths, version, locals_)
+    version = combine(bound.paths, [hashes[p] for p in bound.paths])
+    return Bound(bound.project_id, bound.binds, bound.paths, version, locals_)
 
 
 async def materialize(db: Session, project: Project, bound: Bound) -> Bound:
     """`bound` with its local paths, fetching files through the door."""
     if bound.binds == "records":
         locals_ = {p: _record(project, p) for p in bound.paths}
-        return Bound(bound.binds, bound.paths, bound.version, locals_)
+        return replace(bound, locals=locals_)
     locals_ = {}
     for path in bound.paths:
         locals_[path] = await workdir_file(db, project, path)
@@ -181,7 +174,7 @@ def materialize_now(project: Project, bound: Bound) -> Bound:
         msg = "A file-bound chart draws input files, not networks"
         raise UnprocessableError(msg)
     locals_ = {p: _record(project, p) for p in bound.paths}
-    return Bound(bound.binds, bound.paths, bound.version, locals_)
+    return replace(bound, locals=locals_)
 
 
 def _record(project: Project, path: str) -> Path:

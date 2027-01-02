@@ -90,11 +90,11 @@ def with_style_lines(
 
 
 def render_cached(definition: ChartDefinition, bound: Bound) -> ChartPayload:
-    """`render_definition` over `bound` through the cache, keyed on `bound.version`."""
+    """`render_definition` over `bound` through the cache."""
     payload = cached_payload(
         cache_dump(definition),
-        bound.version,
-        lambda: render_definition(definition, bound),
+        bound,
+        lambda pinned: render_definition(definition, pinned),
         keep=lambda payload: OFFLINE_NOTE not in payload.notes,
         model=ChartPayload,
         prefix="chart",

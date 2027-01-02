@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any, Final, cast
 
 import geopandas as gpd
@@ -337,8 +338,11 @@ class GeometrySource:
 
         out = _feature_json(features, [value, query.category, "name"])
         key = hashlib.sha256(json.dumps(out, sort_keys=True).encode()).hexdigest()[:16]
-        fallback = default_title(definition) if query.measure else value or path.stem
-        title = query.title or fallback
+        title = query.title or (
+            default_title(definition)
+            if query.measure
+            else value or PurePosixPath(shown).stem
+        )
         return ChartPayload(
             data=GeometryData(
                 geometry=kind,
