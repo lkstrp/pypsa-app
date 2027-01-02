@@ -468,6 +468,8 @@ def test_an_address_written_with_its_credential_stores_both(db: Session) -> None
 
 
 def test_a_changed_exec_host_url_clears_its_secret(db: Session) -> None:
+    # The postgres leg sets an exec host in the base, which would pin both fields.
+    drop_from_base("runs.exec_host_url", "runs.exec_host_secret")
     runtime_settings.write(
         db,
         {
@@ -487,6 +489,7 @@ def test_a_changed_exec_host_url_clears_its_secret(db: Session) -> None:
 
 def test_a_cleared_restart_credential_no_longer_reads_as_set(db: Session) -> None:
     secret = "runs.exec_host_secret"
+    drop_from_base("runs.exec_host_url", secret)
     runtime_settings.write(
         db, {"runs.exec_host_url": "https://a.test:8000", secret: "s" * 16}, actor=ACTOR
     )
