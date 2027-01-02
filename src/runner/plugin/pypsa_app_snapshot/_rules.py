@@ -29,6 +29,11 @@ EXCLUDED = (
     ".pypsa-app/runs",
     *(f".snakemake/{name}" for name in _SNAKEMAKE),
 )
+# Looked up per snapshot row, so neither check loops over `EXCLUDED`.
+_EXCLUDED_PREFIXES = tuple(f"{ex}/" for ex in EXCLUDED)
+_ABOVE_EXCLUDED = frozenset(
+    ex[:i] for ex in EXCLUDED for i, char in enumerate(ex) if char == "/"
+)
 
 # 2000-01-01T00:00:00Z, the mtime of a blob downloaded into the tier.
 OLD_MTIME_NS = 946684800 * 10**9
@@ -40,8 +45,10 @@ def is_excluded(path: str) -> bool:
     A `.git` counts at any depth, and case is ignored as some file systems do.
     """
     folded = path.casefold()
-    return ".git" in folded.split("/") or any(
-        folded == ex or folded.startswith(f"{ex}/") for ex in EXCLUDED
+    return (
+        folded in EXCLUDED
+        or folded.startswith(_EXCLUDED_PREFIXES)
+        or ".git" in folded.split("/")
     )
 
 
@@ -51,7 +58,7 @@ def holds_excluded(path: str) -> bool:
     That is the case for `.pypsa-app`, which holds the walk state. A nested `.git`
     does not count.
     """
-    return any(ex.startswith(f"{path.casefold()}/") for ex in EXCLUDED)
+    return path.casefold() in _ABOVE_EXCLUDED
 
 
 def matches_any(path: str, patterns: Sequence[str]) -> bool:
