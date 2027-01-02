@@ -46,7 +46,7 @@ _TRANSIENT_STATUS = re.compile(
 )
 _SOLVER = re.compile(
     r"Optimization failed|termination condition|infeasible|unbounded|GurobiError"
-    r"|Solver status|solver .* not (found|available)",
+    r"|Solver status|solver .{0,200} not (found|available)",
     re.IGNORECASE,
 )
 # Environment setup failures, on any kind of backend.

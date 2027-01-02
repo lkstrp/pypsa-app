@@ -112,6 +112,11 @@
    "src": "   ",
    "attrs": {},
    "canonical": ""
+  },
+  {
+   "src": "1a=x",
+   "attrs": {},
+   "canonical": ""
   }
  ],
  "leaves": [
@@ -256,7 +261,9 @@
   ":run{id=\"\"}",
   ":network{name=\"x\"}",
   ":run{id=\"x\"",
-  ":run {id=\"x\"}"
+  ":run {id=\"x\"}",
+  ":run{id=a{b}",
+  ":run{\\\"id=x\"}"
  ],
  "charts": [
   {

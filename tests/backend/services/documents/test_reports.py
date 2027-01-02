@@ -17,6 +17,7 @@ from pypsa_app.backend.schemas.documents import (
 from pypsa_app.backend.schemas.limits import DOCUMENT_TEXT_MAX
 from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.services.documents import reports, service
+from tests.support.cpu import best_cpu_ms
 from tests.support.users import add_project, add_user, editor_access
 
 if TYPE_CHECKING:
@@ -154,11 +155,21 @@ def test_edit_text_needs_an_editor(db: Session, access: Access) -> None:
         ("````\n```\n# inside\n````", None),
         ("```\n~~~\n# inside\n```\n## Real", "Real"),
         ("#nospace\n", None),
+        ("# C#", "C#"),
+        ("# a ##", "a"),
+        ("# ###", "###"),
+        ("#  \t\n## Real", "Real"),
         ("", None),
     ],
 )
 def test_first_heading(markdown: str, heading: str | None) -> None:
     assert reports.first_heading(markdown) == heading
+
+
+def test_a_heading_of_blanks_is_read_in_linear_time() -> None:
+    markdown = "# a" + " " * (DOCUMENT_TEXT_MAX - 4) + "b"
+    assert reports.first_heading(markdown) == markdown[2:]
+    assert best_cpu_ms(lambda: reports.first_heading(markdown)) < 50
 
 
 def test_network_paths_lists_each_path_once_in_order(

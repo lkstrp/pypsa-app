@@ -585,6 +585,14 @@ def test_a_carrier_list_over_the_cap_is_refused(carrier: list[str]) -> None:
         _parse("capacity_map", None, {"carrier": carrier}, ["a"])
 
 
+@pytest.mark.parametrize("carrier", ["x" * 257, ["x" * 257]], ids=["string", "list"])
+def test_a_compare_carrier_over_256_characters_is_refused(
+    carrier: str | list[str],
+) -> None:
+    with pytest.raises(UnprocessableError, match="carrier"):
+        _parse("compare", None, {"carrier": carrier}, ["a", "b"])
+
+
 def test_a_category_needs_the_points_form() -> None:
     query = {"category": "kind"}
     raw = {"source": "geometry", "files": ["a.geojson"], "query": query}

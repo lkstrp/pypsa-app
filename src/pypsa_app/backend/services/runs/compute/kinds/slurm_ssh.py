@@ -40,7 +40,7 @@ _KILL_LINE = re.compile(
     r"oom[-_ ]?kill|out of memory|due to time limit|cancelled at", re.IGNORECASE
 )
 _KILL = re.compile(
-    r"oom[-_ ]?kill|out of memory|due to time limit|cancelled at .* due to",
+    r"oom[-_ ]?kill|out of memory|due to time limit|cancelled at .{0,200} due to",
     re.IGNORECASE,
 )
 _INFRA = re.compile(r"slurmstepd: error:|srun: error:|sbatch: error:")

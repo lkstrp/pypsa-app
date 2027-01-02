@@ -349,23 +349,23 @@ _ERROR_HEADER = re.compile(r'(\w+)(?: in rule \S+)?(?: in file "[^"]*", line \d+
 def exception_line(text: str | None) -> str | None:
     """Return the `Class: message` line of a Snakemake-logged error, or None."""
     lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
-    if not lines:
-        return None
-    first = lines[0]
-    if first.startswith("Traceback"):
-        return lines[-1]
-    # `format_error` shape: `Class[ in rule R][ in file "F", line N]:`, the
-    # message, then frame lines, so the last line is a frame, not the cause.
-    header = _ERROR_HEADER.fullmatch(first)
-    if header is None:
-        return first
-    name = header.group(1)
-    # A wrapper header (`RuleException:`) over the cause's own header.
-    if first.endswith(":") and len(lines) > 1 and _ERROR_HEADER.fullmatch(lines[1]):
-        return exception_line("\n".join(lines[1:]))
-    if first.endswith(":") and len(lines) > 1 and not _FRAME_LINE.match(lines[1]):
-        return f"{name}: {lines[1]}"
-    return name
+    for index, line in enumerate(lines):
+        if line.startswith("Traceback"):
+            return lines[-1]
+        # `format_error` shape: `Class[ in rule R][ in file "F", line N]:`, the
+        # message, then frame lines, so the last line is a frame, not the cause.
+        header = _ERROR_HEADER.fullmatch(line)
+        if header is None:
+            return line
+        name = header.group(1)
+        if not line.endswith(":") or index + 1 == len(lines):
+            return name
+        below = lines[index + 1]
+        # A wrapper header (`RuleException:`) over the cause's own header.
+        if _ERROR_HEADER.fullmatch(below):
+            continue
+        return name if _FRAME_LINE.match(below) else f"{name}: {below}"
+    return None
 
 
 def _paired_exception(message: str, exception: str | None) -> dict[str, Any]:

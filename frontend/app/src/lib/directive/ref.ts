@@ -1,8 +1,8 @@
 /** The strict inline entity ref `:kind{id="..."}`. */
 import { formatAttrs, parseAttrs } from "./attrs"
 
-/** A brace body: quoted strings (which may hold braces) or any non-brace character. */
-const BODY = String.raw`(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[^{}"'\n])*`
+/** A brace body: quoted strings (which may hold braces) or any non-brace character but a backslash before a quote. */
+const BODY = String.raw`(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[^{}"'\\\n]|\\(?!["']))*`
 
 /** How much text the editor and the chat match one ref in, which bounds the cost of each opener. */
 export const REF_WINDOW = 2000

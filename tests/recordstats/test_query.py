@@ -173,6 +173,13 @@ def test_unknown_component_refused() -> None:
         query(filters={"components": [name]})
 
 
+@pytest.mark.parametrize("carrier", ["x" * 257, ["x" * 257]], ids=["string", "list"])
+def test_a_carrier_over_256_characters_is_refused(carrier: str | list[str]) -> None:
+    query(filters={"carrier": "x" * 256})
+    with pytest.raises(ValueError, match=r"filters\.carrier"):
+        query(filters={"carrier": carrier})
+
+
 @pytest.mark.parametrize("networks", [[], [NET] * 2])
 def test_network_count_and_uniqueness(networks: list[str]) -> None:
     with pytest.raises((StatisticsQueryError, ValueError)):

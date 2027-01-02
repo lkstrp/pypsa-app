@@ -171,7 +171,18 @@ def network_paths(
     return result
 
 
-_ATX_HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$")
+_ATX_HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+([^ \t].*)$")
+
+
+def _heading_text(line: str) -> str | None:
+    """Return the text of an ATX heading line, without its closing `#` run."""
+    match = _ATX_HEADING.match(line)
+    if match is None:
+        return None
+    text = match[1].rstrip(" \t")
+    # Only a run with a blank before it closes the heading, so `# C#` keeps its `#`.
+    unclosed = text.rstrip("#")
+    return unclosed.rstrip(" \t") if unclosed.endswith((" ", "\t")) else text
 
 
 def first_heading(markdown: str) -> str | None:
@@ -185,8 +196,8 @@ def first_heading(markdown: str) -> str | None:
             span = next(spans, range(0))
         fenced = offset in span
         offset += len(line)
-        if not fenced and (m := _ATX_HEADING.match(line.rstrip("\r\n"))) and m[1]:
-            return m[1]
+        if not fenced and (text := _heading_text(line.rstrip("\r\n"))):
+            return text
     return None
 
 

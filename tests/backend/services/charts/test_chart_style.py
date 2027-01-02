@@ -9,8 +9,13 @@ from typing import Any
 import pytest
 
 from pypsa_app.backend.errors import UnprocessableError
-from pypsa_app.backend.schemas.chart_style import check_patch, is_colour
+from pypsa_app.backend.schemas.chart_style import (
+    _COLOUR_RE,
+    check_patch,
+    is_colour,
+)
 from pypsa_app.backend.services.charts.definition import parse_definition
+from tests.support.cpu import best_cpu_ms
 
 PATCHES: dict[str, Any] = json.loads(
     (Path(__file__).parents[3] / "fixtures" / "echarts_patches.json").read_text()
@@ -115,18 +120,54 @@ def test_a_string_line_value_needs_the_x_axis() -> None:
 @pytest.mark.parametrize(
     "colour",
     ["steelblue", "Red", "#fff", "#1a2b3c", "#1a2b3c80", "rgb(1, 2, 3)",
-     "rgba(1,2,3,0.5)", "hsl(120, 50%, 50%)", "hsla(120,50%,50%,.3)"],
+     "rgba(1,2,3,0.5)", "hsl(120, 50%, 50%)", "hsla(120,50%,50%,.3)",
+     "rgb(1.,2,3)"],
 )  # fmt: skip
 def test_colours_pass(colour: str) -> None:
     assert is_colour(colour)
     parse_definition(_with(STATS, style={"colors": {"Wind": colour}}))
 
 
-@pytest.mark.parametrize("colour", ["url(x)", "bluish", "#12", "rgb(a)", ""])
+@pytest.mark.parametrize("colour", [
+    "url(x)", "bluish", "#12", "rgb(a)", "",
+    "rgb(\u0661,\u0662,\u0663)",  # Arabic-Indic digits
+])  # fmt: skip
 def test_bad_colours_are_refused(colour: str) -> None:
     assert not is_colour(colour)
     with pytest.raises(UnprocessableError, match=r"style\.colors"):
         parse_definition(_with(STATS, style={"colors": {"Wind": colour}}))
+
+
+def test_a_colour_over_64_characters_is_refused() -> None:
+    longest = "rgb(1,2,3" + " " * 54 + ")"
+    assert len(longest) == 64
+    too_long = longest.replace(")", " )")
+
+    parse_definition(_with(STATS, style={"colors": {"Wind": longest}}))
+    parse_definition(
+        _with(
+            STATS, echarts={"series": [{"name": "a", "itemStyle": {"color": longest}}]}
+        )
+    )
+    with pytest.raises(UnprocessableError, match=r"style\.colors"):
+        parse_definition(_with(STATS, style={"colors": {"Wind": too_long}}))
+    with pytest.raises(UnprocessableError, match=r"itemStyle\.color"):
+        parse_definition(
+            _with(
+                STATS,
+                echarts={"series": [{"name": "a", "itemStyle": {"color": too_long}}]},
+            )
+        )
+
+
+def test_an_unclosed_colour_is_refused_in_linear_time() -> None:
+    worst = "rgb(" + ",".join(["1" * 14] * 4) + "1"
+    assert len(worst) == 64
+    assert not is_colour(worst)
+    assert best_cpu_ms(lambda: is_colour(worst)) < 50
+    # The cap alone would hide a backtracking pattern, so time one past it.
+    past_the_cap = "rgb(" + ",".join(["1" * 40] * 4)
+    assert best_cpu_ms(lambda: _COLOUR_RE.fullmatch(past_the_cap)) < 50
 
 
 @pytest.mark.parametrize("case", PATCHES["accepted"], ids=lambda c: c["name"])

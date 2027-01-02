@@ -20,10 +20,12 @@ from pypsa_app.backend.observability.correlation import bound
 from pypsa_app.backend.observability.logging import ContextFilter
 from pypsa_app.backend.services.runs import job_logs
 from pypsa_app.backend.services.runs.cause import (
+    _SOLVER,
     SchedulerVerdict,
     cause_line,
     classify,
 )
+from pypsa_app.backend.services.runs.compute.kinds.slurm_ssh import _KILL
 from pypsa_app.backend.services.runs.job_logs import (
     MAX_LOG_FILES,
     TAIL_BYTES,
@@ -31,12 +33,15 @@ from pypsa_app.backend.services.runs.job_logs import (
 )
 from pypsa_app.backend.services.runs.record import FailedJobLogs
 from tests.support import evidence
+from tests.support.cpu import best_cpu_ms
 
 if TYPE_CHECKING:
+    import re
     from collections.abc import Iterator
 
 WORKDIR = "/data/projects/p1"
 GENERIC = "Error in rule solve:"
+EVENT_TEXT_MAX = 16_384  # characters the host keeps of a traceback or a tail
 
 
 class _Files:
@@ -419,6 +424,46 @@ def test_generic_patterns_apply_to_every_kind(kind: str | None) -> None:
 
     assert solver.cause_class == RunJobCauseClass.SOLVER
     assert transient.cause_class == RunJobCauseClass.EXTERNAL_TRANSIENT
+
+
+def test_a_gap_of_200_characters_still_names_the_class() -> None:
+    gap = "x" * 200
+
+    solver = _classify(f"solver {gap} not found", None)
+    kill = _classify(f"cancelled at {gap} due to", "slurm-ssh")
+
+    assert solver.cause_class == RunJobCauseClass.SOLVER
+    assert kill.cause_class == RunJobCauseClass.RESOURCE_KILL
+
+
+@pytest.mark.parametrize(
+    ("pattern", "word"),
+    [(_SOLVER, "solver "), (_KILL, "cancelled at ")],
+    ids=["solver", "kill"],
+)
+def test_a_repeated_word_is_searched_in_linear_time(
+    pattern: re.Pattern[str], word: str
+) -> None:
+    # Five times the event limit, as one event costs a quadratic pattern only 10 ms.
+    line = word * (5 * EVENT_TEXT_MAX // len(word))
+    assert pattern.search(line) is None
+    assert best_cpu_ms(lambda: pattern.search(line)) < 50
+
+
+def test_a_job_full_of_kill_words_is_classified_in_linear_time() -> None:
+    line = "cancelled at " * (EVENT_TEXT_MAX // 13)
+
+    def run():
+        return classify(
+            exception=None,
+            traceback=line,
+            tails=[line] * 8,
+            verdict=None,
+            kind="slurm-ssh",
+        )
+
+    assert run().cause_class == RunJobCauseClass.UNKNOWN
+    assert best_cpu_ms(run) < 50
 
 
 def test_the_scheduler_verdict_only_counts_for_the_slurm_kind() -> None:

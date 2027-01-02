@@ -37,8 +37,11 @@ from runner.plugin.snakemake_logger_plugin_pypsa_app import (
     LogHandlerSettings,
 )
 from tests.support import evidence
+from tests.support.cpu import best_cpu_ms
 from tests.support.events import TS
 from tests.support.waiting import fs_clock_past
+
+EVENT_TEXT_MAX = 16_384  # characters the host keeps of a traceback
 
 
 def _record(event: str | None, **extra: object) -> logging.LogRecord:
@@ -106,12 +109,25 @@ class TestExceptionLine:
                 "Cancelling snakemake on user request.",
                 "Cancelling snakemake on user request.",
             ),
+            ("RuleException:\nTraceback:\nValueError: bad", "ValueError: bad"),
             ("", None),
             (None, None),
         ],
     )
     def test_line_naming_the_failure(self, text, expected):
         assert plugin.exception_line(text) == expected
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("A:\n" * (EVENT_TEXT_MAX // 3), "A"),
+            ("A:\n" * 900 + "x\n" * ((EVENT_TEXT_MAX - 2700) // 2), "A: x"),
+        ],
+        ids=["headers-only", "headers-over-lines"],
+    )
+    def test_many_wrapper_headers_are_read_in_linear_time(self, text, expected):
+        assert plugin.exception_line(text) == expected
+        assert best_cpu_ms(lambda: plugin.exception_line(text)) < 50
 
 
 class TestLogHandlerSettings:

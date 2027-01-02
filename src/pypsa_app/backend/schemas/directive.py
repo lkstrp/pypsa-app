@@ -50,8 +50,9 @@ __all__ = [
     "table_citations",
 ]
 
+# The lookbehind keeps a long word from being retried at each of its letters.
 _ATTR_RE = re.compile(
-    r"""([A-Za-z_][\w-]*)=(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|(\S*))"""
+    r"""(?<![\w-])([A-Za-z_][\w-]*)=(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|(\S*))"""
 )
 _UNESCAPE_RE = re.compile(r"\\(.)")
 
@@ -151,7 +152,12 @@ def parse_leaf_lines(body: str, name: str) -> list[ParsedLeaf]:
 ENTITY_REF_KINDS: frozenset[str] = frozenset({"run", "network", "report"})
 EntityRef = tuple[str, str]  # (kind, id) as written
 
-_REF_BODY = r"""(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[^}"'\n])*"""
+# An unquoted `{`, or a backslash before a quote, would let every unclosed opener
+# rescan the rest of the line.
+_REF_BODY = (
+    r"""(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'"""
+    r"""|[^{}"'\\\n]|\\(?!["']))*"""
+)
 _ENTITY_REF_RE = re.compile(
     r":(" + "|".join(sorted(ENTITY_REF_KINDS)) + r")\{(" + _REF_BODY + r")\}"
 )

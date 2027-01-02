@@ -43,16 +43,20 @@ _SINGLE_OR_LIST = frozenset(_ALLOWLIST["single_or_list"])
 _PATHS: dict[str, Any] = _ALLOWLIST["paths"]
 _MATCH_KEY = _ALLOWLIST["match"]["series"]
 
-_NUM = r"\s*[+-]?(?:\d+\.?\d*|\.\d+)%?\s*"
+COLOUR_MAX = 64
+# One way to match a digit run, so a failed match does not backtrack.
+_NUM = r"\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)%?\s*"
 _COLOUR_RE = re.compile(
     r"#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})"
     rf"|(?:rgb|hsl)a?\({_NUM}(?:,{_NUM}){{2,3}}\)",
-    re.IGNORECASE,
+    re.ASCII | re.IGNORECASE,
 )
 
 
 def is_colour(value: str) -> bool:
     """Whether `value` is a CSS named, hex, rgb(a) or hsl(a) colour."""
+    if len(value) > COLOUR_MAX:
+        return False
     return value.lower() in _NAMED_COLOURS or _COLOUR_RE.fullmatch(value) is not None
 
 
@@ -96,7 +100,7 @@ class ChartStyle(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    colors: dict[Name, Annotated[str, Field(max_length=64)]] = Field(
+    colors: dict[Name, Annotated[str, Field(max_length=COLOUR_MAX)]] = Field(
         default_factory=dict,
         max_length=24,
         description="Series name to colour: a CSS name, #hex, rgb() or hsl().",

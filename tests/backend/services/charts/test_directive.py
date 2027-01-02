@@ -28,7 +28,9 @@ from pypsa_app.backend.schemas.directive import (
     report_ref,
     run_ref,
 )
+from pypsa_app.backend.schemas.limits import DOCUMENT_TEXT_MAX
 from pypsa_app.backend.services.charts.definition import parse_definition, source_of
+from tests.support.cpu import best_cpu_ms
 
 
 def _definition(**overrides: object) -> StatisticsChart:
@@ -202,6 +204,24 @@ def test_parses_known_kinds_in_order_with_offsets() -> None:
 @pytest.mark.parametrize("text", [':task{id="x"} :run{}', ':run{id=""}', ":run{x=1}"])
 def test_unknown_kind_and_missing_id_stay_literal(text: str) -> None:
     assert parse_entity_ref_offsets(text) == []
+
+
+def test_an_unquoted_backslash_stays_in_a_ref() -> None:
+    assert parse_entity_ref_offsets(r":network{id=a\b}") == [(0, ("network", r"a\b"))]
+
+
+@pytest.mark.parametrize("token", [":run{", r"x:run{\""], ids=["brace", "quote"])
+def test_unclosed_refs_are_read_in_linear_time(token: str) -> None:
+    body = token * (DOCUMENT_TEXT_MAX // len(token))
+    assert parse_entity_ref_offsets(body) == []
+    assert best_cpu_ms(lambda: parse_entity_ref_offsets(body)) < 50
+
+
+def test_a_long_word_in_a_leaf_line_is_read_in_linear_time() -> None:
+    body = "::chart{" + "a" * (DOCUMENT_TEXT_MAX - 9) + "}"
+    [leaf] = parse_leaf_lines(body, "chart")
+    assert leaf.attrs == {}
+    assert best_cpu_ms(lambda: parse_leaf_lines(body, "chart")) < 50
 
 
 @pytest.mark.parametrize(

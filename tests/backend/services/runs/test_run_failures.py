@@ -124,6 +124,9 @@ class TestFailureLine:
     ) -> None:
         assert failure_line(_job(1, traceback=traceback)) == expected
 
+    def test_a_traceback_of_wrapper_headers_still_gives_a_line(self) -> None:
+        assert failure_line(_job(1, traceback="A:\n" * 5461)) == "A"
+
 
 def _enriched(cause: str) -> str:
     return (
