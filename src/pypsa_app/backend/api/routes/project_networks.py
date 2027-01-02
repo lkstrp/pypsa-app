@@ -8,7 +8,6 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, UploadFile
-from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -16,15 +15,12 @@ from pypsa_app.backend.api.deps import (
     Authorized,
     NetworkPath,
     RecordDir,
-    ScratchDir,
     get_db,
-    release_db,
     require_project,
 )
 from pypsa_app.backend.api.ratelimit import rate_limit_expensive
 from pypsa_app.backend.api.streaming import iter_upload_file
 from pypsa_app.backend.models import Project
-from pypsa_app.backend.schemas.catalogue import NetworkCatalogue
 from pypsa_app.backend.schemas.common import MessageResponse, PaginationParams
 from pypsa_app.backend.schemas.network import (
     ComponentDataResponse,
@@ -37,12 +33,10 @@ from pypsa_app.backend.schemas.network import (
     ProjectNetworkListResponse,
     SourceValuesResponse,
 )
-from pypsa_app.backend.services.charts.profile import network_catalogue
 from pypsa_app.backend.services.map.catalog import network_map_sources
 from pypsa_app.backend.services.map.geo import network_map
 from pypsa_app.backend.services.map.snapshots import network_map_snapshots
 from pypsa_app.backend.services.map.values import network_source_values
-from pypsa_app.backend.services.networks.export import export_response
 from pypsa_app.backend.services.networks.ingest import (
     stage_upload_file,
 )
@@ -132,18 +126,6 @@ def get_network_map(
     return network_map(record, carrier)
 
 
-@router.get(
-    "/{project_id}/networks/catalogue",  # noqa: FAST003
-    dependencies=[Depends(rate_limit_expensive)],
-)
-def get_network_catalogue(record: RecordDir, path: NetworkPath) -> NetworkCatalogue:
-    """Return the record's profile and the charts it can draw.
-
-    Each chart is a definition or a skip.
-    """
-    return network_catalogue(record, path)
-
-
 @router.get("/{project_id}/networks/map/snapshots")  # noqa: FAST003
 def get_network_map_snapshots(record: RecordDir) -> MapSnapshotsResponse:
     """Return the whole snapshot axis, raw values ascending, plus its horizon."""
@@ -192,27 +174,6 @@ def get_network_map_values(
         start=start,
         end=end,
     )
-
-
-@router.get(
-    "/{project_id}/networks/export",
-    dependencies=[Depends(rate_limit_expensive)],
-)
-def export_network(
-    record: RecordDir,
-    path: NetworkPath,
-    db: Annotated[Session, Depends(get_db)],
-    scratch_dir: ScratchDir,
-) -> FileResponse:
-    """Build the network on demand and hand it back as netCDF.
-
-    Nothing is cached, so a reconverted record is never served stale, and the
-    route sits behind the expensive rate limit. Generated into a temp file per
-    request and unlinked once the response has streamed; nothing netcdf is
-    stored.
-    """
-    release_db(db)
-    return export_response(record, path, scratch_dir=scratch_dir)
 
 
 @router.delete("/{project_id}/networks")

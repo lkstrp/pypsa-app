@@ -62,7 +62,6 @@ if TYPE_CHECKING:
         parse_query,
     )
     from recordstats.reader import RecordReader, sliced
-    from recordstats.record import load_network
     from recordstats.time import Window, to_naive_utc
     from recordstats.views import (
         PeriodWeighting,
@@ -118,7 +117,6 @@ _EXPORTS: dict[str, str] = {
     "clear_record_cache": "recordstats.cache",
     "compute_statistics": "recordstats.engine",
     "known_groupers": "recordstats.groupers",
-    "load_network": "recordstats.record",
     "open_record": "recordstats.cache",
     "MAX_BUS_CARRIERS": "recordstats.limits",
     "MAX_FILTER_VALUES": "recordstats.limits",
@@ -178,7 +176,6 @@ __all__ = [
     "compute_statistics",
     "is_mass_unit",
     "known_groupers",
-    "load_network",
     "open_record",
     "parse_query",
     "private_dir",

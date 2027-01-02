@@ -19,7 +19,6 @@ from tests.benchmarks.chart_cases import BENCH_CASES
 ALL_CASE_IDS: tuple[str, ...] = (
     *case_ids.RECORD_OPEN,
     *case_ids.CATALOGUE,
-    *case_ids.EXPORT,
     *case_ids.MAP,
     *case_ids.CHART_RENDER,
 )

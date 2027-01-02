@@ -36,7 +36,6 @@ const network: components["schemas"]["NetworkDetail"] = {
   name: "Grid",
   state: "ready",
   origin: "workflow",
-  effective_role: "editor",
   components_count: { Generator: 2 },
 }
 

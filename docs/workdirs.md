@@ -387,8 +387,8 @@ says which answered in `source`: `version` or `current`. A redirect reports it i
   Equal sizes compare digests, which reads the file when neither a store link nor a fresh
   walk-state entry knows it.
 
-A run's console log (`GET /runs/{id}/logs`) and `networks/export` stay on the api. Uploads under
-`workdir/files` are unchanged.
+A run's console log (`GET /runs/{id}/logs`) stays on the api. Uploads under `workdir/files` are
+unchanged.
 
 ## Network conversion
 

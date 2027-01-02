@@ -1595,28 +1595,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{project_id}/networks/catalogue": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Network Catalogue
-         * @description Return the record's profile and the charts it can draw.
-         *
-         *     Each chart is a definition or a skip.
-         */
-        get: operations["get_network_catalogue_api_v1_projects__project_id__networks_catalogue_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/projects/{project_id}/networks/components/{component_name}": {
         parameters: {
             query?: never;
@@ -1651,31 +1629,6 @@ export interface paths {
          * @description One network's entry with the headline facts its record carries.
          */
         get: operations["get_project_network_api_v1_projects__project_id__networks_detail_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/projects/{project_id}/networks/export": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Export Network
-         * @description Build the network on demand and hand it back as netCDF.
-         *
-         *     Nothing is cached, so a reconverted record is never served stale, and the
-         *     route sits behind the expensive rate limit. Generated into a temp file per
-         *     request and unlinked once the response has streamed; nothing netcdf is
-         *     stored.
-         */
-        get: operations["export_network_api_v1_projects__project_id__networks_export_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3255,24 +3208,6 @@ export interface components {
             plain_summary: string;
         };
         /**
-         * BusCarrierProfile
-         * @description One bus carrier: its unit, buses, the asset carriers on it and its load.
-         */
-        BusCarrierProfile: {
-            /** Bus Count */
-            bus_count: number;
-            /** Carriers */
-            carriers: string[];
-            /** Load */
-            load: number;
-            /** Mass */
-            mass: boolean;
-            /** Name */
-            name: string;
-            /** Unit */
-            unit: string | null;
-        };
-        /**
          * CallTarget
          * @description The node a tool call leads to.
          */
@@ -4145,23 +4080,6 @@ export interface components {
             meter: components["schemas"]["Meter"];
             /** Quantity */
             quantity: number;
-        };
-        /** DimensionInfo */
-        DimensionInfo: {
-            /** Count */
-            count: number;
-            /** End */
-            end?: string | null;
-            /** Freq */
-            freq?: string | null;
-            /** Start */
-            start?: string | null;
-        };
-        /** DimensionsInfo */
-        DimensionsInfo: {
-            periods: components["schemas"]["DimensionInfo"];
-            scenarios: components["schemas"]["DimensionInfo"];
-            timesteps: components["schemas"]["DimensionInfo"];
         };
         /**
          * DirectoryEntry
@@ -5982,13 +5900,14 @@ export interface components {
             monitors: components["schemas"]["MonitorResponse"][];
         };
         /**
-         * NetworkCatalogue
-         * @description A network's profile and every catalogue entry over it.
+         * NetworkCarrier
+         * @description How a record wants a carrier drawn, each key present only when set.
          */
-        NetworkCatalogue: {
-            /** Entries */
-            entries: components["schemas"]["CatalogueEntry"][];
-            profile: components["schemas"]["RecordProfile"];
+        NetworkCarrier: {
+            /** Color */
+            color?: string;
+            /** Nice Name */
+            nice_name?: string;
         };
         /**
          * NetworkDetail
@@ -5997,22 +5916,16 @@ export interface components {
          *     Only a ready one has a record to read.
          */
         NetworkDetail: {
+            /** Carriers */
+            carriers?: {
+                [key: string]: components["schemas"]["NetworkCarrier"];
+            } | null;
             /** Components Count */
             components_count?: {
                 [key: string]: number;
             } | null;
-            dimensions?: components["schemas"]["DimensionsInfo"] | null;
-            effective_role: components["schemas"]["ProjectRole"];
             /** Error */
             error?: string | null;
-            /** Facets */
-            facets?: {
-                [key: string]: unknown;
-            } | null;
-            /** Meta */
-            meta?: {
-                [key: string]: unknown;
-            } | null;
             /** Name */
             name: string;
             /**
@@ -6026,6 +5939,8 @@ export interface components {
             run_folder?: string | null;
             /** Run Id */
             run_id?: string | null;
+            /** Snapshot Count */
+            snapshot_count?: number | null;
             /** Source Path */
             source_path?: string | null;
             /**
@@ -6033,10 +5948,6 @@ export interface components {
              * @enum {string}
              */
             state: "ready" | "available" | "converting" | "failed";
-            /** Tags */
-            tags?: (string | {
-                [key: string]: unknown;
-            })[] | null;
             /** Version */
             version?: string | null;
         };
@@ -6511,61 +6422,6 @@ export interface components {
             question_id: string;
             /** Values */
             values: string[];
-        };
-        /**
-         * RecordProfile
-         * @description What a record holds, as far as choosing charts for it needs.
-         */
-        RecordProfile: {
-            /** Atmosphere */
-            atmosphere: string | null;
-            /** Bus Carriers */
-            bus_carriers: components["schemas"]["BusCarrierProfile"][];
-            /** Bus Count */
-            bus_count: number;
-            /** Carriers */
-            carriers: string[];
-            /** Co2 Limit */
-            co2_limit: number | null;
-            /** Components */
-            components: {
-                [key: string]: number;
-            };
-            /** Countries */
-            countries: string[];
-            /**
-             * Electricity
-             * @description `AC` when present, else the non-mass bus carrier with the most buses.
-             */
-            readonly electricity: string | null;
-            /** Emission Factors */
-            emission_factors: {
-                [key: string]: number;
-            };
-            /** Generator Carriers */
-            generator_carriers: string[];
-            /** Horizon */
-            horizon: string | null;
-            /** Multi Period */
-            multi_period: boolean;
-            /** Periods */
-            periods: number[];
-            /** Snapshot Count */
-            snapshot_count: number;
-            /** Snapshot End */
-            snapshot_end: string | null;
-            /** Snapshot Start */
-            snapshot_start: string | null;
-            /** Snapshot Step */
-            snapshot_step: string | null;
-            /** Solved */
-            solved: boolean;
-            /** Stochastic */
-            stochastic: boolean;
-            /** Storage Carriers */
-            storage_carriers: string[];
-            /** Weighted Hours */
-            weighted_hours: number;
         };
         /**
          * RedeemResetRequest
@@ -11572,41 +11428,6 @@ export interface operations {
             };
         };
     };
-    get_network_catalogue_api_v1_projects__project_id__networks_catalogue_get: {
-        parameters: {
-            query: {
-                /** @description The network record's path inside the project's workdir */
-                path: string;
-            };
-            header?: never;
-            path: {
-                /** @description Project UUID */
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NetworkCatalogue"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_component_data_api_v1_projects__project_id__networks_components__component_name__get: {
         parameters: {
             query: {
@@ -11671,41 +11492,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NetworkDetail"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    export_network_api_v1_projects__project_id__networks_export_get: {
-        parameters: {
-            query: {
-                /** @description The network record's path inside the project's workdir */
-                path: string;
-            };
-            header?: never;
-            path: {
-                /** @description Project UUID */
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

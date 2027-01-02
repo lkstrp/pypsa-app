@@ -9,7 +9,7 @@ import { useLocation } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ReportDocument } from "@/lib/api/types"
 import { reportDoc } from "@/test/fixtures/documents"
-import { RUN, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
+import { NETWORK_ENTRY, RUN, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import { focusedRef, useLayoutStore } from "@/workspace"
 import { NetworkCard } from "./cards"
 import { isRefKind, type NetworkRefEntity } from "./kinds"
@@ -207,10 +207,25 @@ const NETWORK: NetworkRefEntity = {
 
 describe("NetworkCard", () => {
   beforeEach(() => {
-    // The card reads the listing and the record detail; the detail is not
-    // what these tests look at, so it answers "no such record".
+    // The card reads the listing and the record detail; the detail
+    // answers "no such record" unless a test routes its own.
     http.route("/api/v1/projects/p1/networks", { data: [] })
     http.route("/api/v1/projects/p1/networks/detail", { detail: "not found" }, 404)
+  })
+
+  it("counts the record's snapshots, buses and components", async () => {
+    http.route("/api/v1/projects/p1/networks/detail", {
+      ...NETWORK_ENTRY,
+      path: NETWORK.path,
+      snapshot_count: 24,
+      components_count: { Bus: 5, Generator: 3, Line: 4 },
+    })
+    http.route("/api/v1/runs/r1", { ...RUN, id: "r1", project_id: "p1" })
+    renderApp(<NetworkCard entity={NETWORK} />, { stub: http })
+
+    expect((await screen.findByText("Snapshots")).parentElement).toHaveTextContent("24")
+    expect(screen.getByText("Buses").parentElement).toHaveTextContent("5")
+    expect(screen.getByText("Components").parentElement).toHaveTextContent("12")
   })
 
   it("shows a placeholder, then the source run's configfile once it resolves", async () => {

@@ -185,10 +185,7 @@ beforeEach(() => {
   })
   fetchStub.route("/api/v1/projects/A/documents", [])
   // The network tabs the tests open mount the real network pane.
-  fetchStub.route("/api/v1/projects/A/networks/detail", {
-    ...NETWORK_ENTRY,
-    effective_role: "owner",
-  })
+  fetchStub.route("/api/v1/projects/A/networks/detail", NETWORK_ENTRY)
   fetchStub.route("/api/v1/projects/A/networks/map", EMPTY_MAP_GEO)
   fetchStub.route("/api/v1/projects/A/networks/map/sources", EMPTY_MAP_SOURCES)
   // A network tab opens on Results: an empty board for it to read.

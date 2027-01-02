@@ -95,7 +95,4 @@ BUDGETS: dict[str, float] = {
     # Chart LRU hits
     "cache.hit.scale": 0.02,
     "cache.hit.small": 0.02,
-    # Network export (test_export.py)
-    "export.nc.scale": 2500,
-    "export.nc.small": 7.4,
 }

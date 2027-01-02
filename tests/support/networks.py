@@ -480,7 +480,7 @@ class RecordedNetwork:
         return {"project_id": str(self.project_id), "network": self.path}
 
     def url(self, route: str = "") -> str:
-        """The path-keyed route `route` (``"map"``, ``"export"``, ...)."""
+        """The path-keyed route `route` (``"map"``, ``"detail"``, ...)."""
         suffix = f"/{route}" if route else ""
         return f"/projects/{self.project_id}/networks{suffix}"
 

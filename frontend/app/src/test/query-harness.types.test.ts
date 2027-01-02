@@ -12,7 +12,6 @@ const networkDetail = {
   state: "ready",
   name: "base",
   origin: "workflow",
-  effective_role: "editor",
 } satisfies RouteBody<"/api/v1/projects/p1/networks/detail">
 
 // Never called: these lines exist for tsc alone.
@@ -20,18 +19,17 @@ export function routeTypeContract(stub: FetchStub): void {
   // A complete schema-shaped body at a parameterised path compiles.
   stub.route("/api/v1/projects/p1/networks/detail", networkDetail)
 
-  // The same body without its required `effective_role` field is rejected.
+  // The same body without its required `origin` field is rejected.
   // Written as a `satisfies` check (like `networkDetail` above) so the error
   // anchors on the literal in every tsc version, not on a line that moves
   // between them.
-  const _missingRole = {
+  const _missingOrigin = {
     path: "results/networks/base.record",
     state: "ready",
     name: "base",
-    origin: "workflow",
-    // @ts-expect-error missing required `effective_role`
+    // @ts-expect-error missing required `origin`
   } satisfies RouteBody<"/api/v1/projects/p1/networks/detail">
-  void _missingRole
+  void _missingOrigin
 
   // @ts-expect-error a path matching no schema key rejects any body
   stub.route("/api/v1/does-not-exist", { anything: true })

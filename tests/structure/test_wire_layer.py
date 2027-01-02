@@ -65,14 +65,18 @@ def _subclasses(base: type) -> set[type]:
     return seen
 
 
-def _alias_names() -> set[str]:
-    """Names of PEP 695 ``type X = ...`` aliases defined in wire-layer modules."""
+def _module_level_names() -> set[str]:
+    """Names of the ``type X = ...`` aliases and TypedDicts wire-layer modules define.
+
+    A TypedDict is a plain ``dict`` subclass, so no base class leads to it.
+    """
     return {
         obj.__name__
         for mod_name, mod in list(sys.modules.items())
         if mod is not None and mod_name.startswith(_ORIGINS)
         for obj in vars(mod).values()
-        if isinstance(obj, typing.TypeAliasType) and obj.__module__ == mod_name
+        if (isinstance(obj, typing.TypeAliasType) or typing.is_typeddict(obj))
+        and obj.__module__ == mod_name
     }
 
 
@@ -90,6 +94,6 @@ def test_every_openapi_component_originates_in_the_wire_layer(
     loaded = _subclasses(BaseModel) | _subclasses(Enum)
     origins = {
         cls.__name__ for cls in loaded if cls.__module__.startswith(_ORIGINS)
-    } | _alias_names()
+    } | _module_level_names()
     stray = sorted(name for name in names if name not in origins)
     assert not stray, f"components defined outside the wire layer: {stray}"

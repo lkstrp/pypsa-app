@@ -19,7 +19,6 @@ RECORD_OPEN: tuple[str, ...] = tuple(
     for case in ("open.miss", "open.hit", "open.first_views")
 )
 CATALOGUE: tuple[str, ...] = tuple(f"catalogue.first.{scale}" for scale in SCALES)
-EXPORT: tuple[str, ...] = tuple(f"export.nc.{scale}" for scale in SCALES)
 MAP: tuple[str, ...] = tuple(
     f"{case}.{scale}"
     for scale in SCALES

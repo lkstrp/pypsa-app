@@ -343,7 +343,6 @@ describe("AppRoutes rail", () => {
   it("shows the rail and no entity explorer on a network route", async () => {
     setup("/projects/p1/networks/networks/n1.record", (h) => {
       h.route("/api/v1/projects/p1/networks/detail", {
-        effective_role: "owner",
         name: "n1",
         origin: "upload",
         path: "networks/n1.record",

@@ -144,7 +144,7 @@ describe("useNetworkDetail on a network being converted", () => {
       asks += 1
       if (state === "available") state = "converting"
       else if (asks >= 3) state = "ready"
-      return { ...entry(), effective_role: "owner" }
+      return entry()
     })
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const { result } = renderAppHook(
@@ -168,7 +168,7 @@ describe("useNetworkDetail on a network being converted", () => {
     let state: "failed" | "converting" = "failed"
     const entry = () => ({ ...NETWORK_ENTRY, state, version: null })
     http.route(LIST, () => listing(entry()))
-    http.route(DETAIL, () => ({ ...entry(), effective_role: "owner" }))
+    http.route(DETAIL, () => entry())
     const { result } = renderAppHook(
       () => ({ detail: useNetworkDetail("p1", PATH), listing: useProjectNetworks("p1") }),
       { stub: http },
@@ -184,7 +184,7 @@ describe("useNetworkDetail on a network being converted", () => {
     const http = stubFetch()
     let version: string | null = null
     http.route(LIST, () => listing({ ...NETWORK_ENTRY, version }))
-    http.route(DETAIL, () => ({ ...NETWORK_ENTRY, version, effective_role: "owner" }))
+    http.route(DETAIL, () => ({ ...NETWORK_ENTRY, version }))
     const { result, client } = renderAppHook(
       () => ({ detail: useNetworkDetail("p1", PATH), listing: useProjectNetworks("p1") }),
       { stub: http },

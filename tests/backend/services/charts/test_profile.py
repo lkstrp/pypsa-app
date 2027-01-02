@@ -21,11 +21,15 @@ from recordstats import engine
 from tests.backend.services.charts.helpers import bound_over
 from tests.recordstats.fixtures import group_of
 from tests.support.catalogue import catalogue
+from tests.support.networks import add_example_project
+from tests.support.users import admin_user
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
     from types import FrameType
+
+    from sqlalchemy.orm import Session
 
     from pypsa_app.backend.schemas.charts import ChartDefinition, ChartPayload
     from tests.recordstats.fixtures import FixtureStore
@@ -121,6 +125,18 @@ def _price_duration(record: Path) -> ChartDefinition:
 
 def _draw(definition: ChartDefinition, record: Path) -> ChartPayload:
     return render_definition(definition, bound_over("records", {"n": record}))
+
+
+def test_every_offered_definition_draws(db: Session) -> None:
+    record = add_example_project(db, admin_user(db)).record_dir
+
+    listed = network_catalogue(record, "n")
+
+    assert listed.profile.electricity == "AC"
+    definitions = [e.definition for e in listed.entries if e.definition is not None]
+    assert definitions
+    for definition in definitions:
+        _draw(definition, record)
 
 
 def _engine_calls(fn: Callable[[], object]) -> int:

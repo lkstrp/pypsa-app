@@ -28,7 +28,8 @@ from pypsa_app.backend.models import (
     User,
     VerdictKind,
 )
-from pypsa_app.backend.services.networks import export, reconcile, scan
+from pypsa_app.backend.schemas.network import NetworkEntry
+from pypsa_app.backend.services.networks import reconcile, scan
 from pypsa_app.backend.services.networks.records import (
     optional_network,
     require_network,
@@ -62,7 +63,7 @@ from tests.support.networks import (
     skip_unless_case_sensitive,
     unconvertible_network,
 )
-from tests.support.record_copies import add_record_copy, copy_record, template
+from tests.support.record_copies import add_record_copy, copy_record
 from tests.support.site_tier import stock
 from tests.support.users import add_member, add_project, add_user, authenticate_as
 from tests.support.waiting import wait_for
@@ -388,9 +389,14 @@ def test_a_record_opens_through_detail_components_and_map(env) -> None:
     assert body["path"] == rel
     assert body["state"] == "ready"
     assert body["name"] == "grid"
-    assert body["effective_role"] == "owner"
+    assert set(body) == {
+        *NetworkEntry.model_fields,
+        "snapshot_count",
+        "components_count",
+        "carriers",
+    }
     assert body["components_count"]["Bus"] == 5
-    assert body["dimensions"]["timesteps"]["count"] == 2
+    assert body["snapshot_count"] == 2
 
     comp = client.get(url(project, "components/Generator"), params={"path": rel})
     assert comp.status_code == 200, comp.text
@@ -403,9 +409,7 @@ def test_a_record_opens_through_detail_components_and_map(env) -> None:
 
 READS: dict[str, dict[str, str]] = {
     "detail": {},
-    "catalogue": {},
     "components/Bus": {},
-    "export": {},
     "map": {},
     "map/snapshots": {},
     "map/sources": {},
@@ -446,6 +450,17 @@ def test_no_read_serves_a_path_that_is_no_visible_record(env) -> None:
             url(project, route), params={"path": "results/grid.record", **params}
         )
         assert ok.status_code == 200, (route, ok.text)
+
+
+@reads_the_sited_record
+@pytest.mark.parametrize("route", ["catalogue", "export"])
+def test_a_removed_read_is_404(env, route: str) -> None:
+    app, project, _root = env
+    rel = add_record_copy(project, "results/grid.record", sited_network)
+
+    res = TestClient(app).get(url(project, route), params={"path": rel})
+
+    assert res.status_code == 404, res.text
 
 
 @reads_the_sited_record
@@ -765,50 +780,6 @@ def test_a_record_is_current_right_after_an_upload_publishes(env, db) -> None:
 
     assert listed.due_sources == []
     assert [e.state for e in listed.entries] == ["ready"]
-
-
-@reads_the_sited_record
-def test_export_response_leaves_no_temp_file_when_the_write_fails(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    scratch = tmp_path / "scratch"
-
-    def boom(self: pypsa.Network, *_args: object, **_kwargs: object) -> None:
-        msg = "disk full"
-        raise RuntimeError(msg)
-
-    monkeypatch.setattr(pypsa.Network, "export_to_netcdf", boom)
-
-    with pytest.raises(RuntimeError, match="disk full"):
-        export.export_response(
-            template(sited_network)[1],
-            "results/grid.record",
-            scratch_dir=scratch,
-        )
-
-    assert not list(scratch.iterdir())
-
-
-@reads_the_sited_record
-def test_export_response_leaves_no_temp_file_when_the_response_fails(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    scratch = tmp_path / "scratch"
-
-    def boom(*_args: object, **_kwargs: object) -> None:
-        msg = "no response"
-        raise RuntimeError(msg)
-
-    monkeypatch.setattr(export, "FileResponse", boom)
-
-    with pytest.raises(RuntimeError, match="no response"):
-        export.export_response(
-            template(sited_network)[1],
-            "results/grid.record",
-            scratch_dir=scratch,
-        )
-
-    assert not list(scratch.iterdir())
 
 
 def _verdict_count(db: Session, project: Project) -> int:

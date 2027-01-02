@@ -125,7 +125,7 @@ const routes = ({ agent = "ready", sessions = [] }: SetupOptions = {}) => {
   http.route(`/api/v1/projects/${ALPHA}/networks`, { data: [] })
   // The network tab the tests open mounts the real network pane.
   const nets = `/api/v1/projects/${ALPHA}/networks`
-  http.route(`${nets}/detail`, { ...NETWORK_ENTRY, effective_role: "owner" })
+  http.route(`${nets}/detail`, NETWORK_ENTRY)
   http.route(`${nets}/map`, EMPTY_MAP_GEO)
   http.route(`${nets}/map/sources`, EMPTY_MAP_SOURCES)
   // An empty board for the Results section a network tab opens on.

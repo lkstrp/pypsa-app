@@ -9,12 +9,15 @@ import {
   displayName,
   hashColor,
 } from "./carriers"
+import { NETWORK_ENTRY } from "@/test/query-harness"
 import names from "./carrier-names.json"
 import { CARRIER_TOKENS } from "./chart-tokens"
 import { liftForDark } from "./colour"
 
-const network = (carriers: Record<string, { color?: string | null; nice_name?: string | null }>) =>
-  ({ facets: { carriers } }) as unknown as NetworkDetail
+const network = (carriers: NetworkDetail["carriers"]): NetworkDetail => ({
+  ...NETWORK_ENTRY,
+  carriers,
+})
 
 const table = (columns: string[], index: string[], data: unknown[][]) =>
   ({ columns, index, data }) as unknown as ComponentDataResponse
@@ -192,7 +195,7 @@ describe("buildCarrierMap", () => {
     expect(buildCarrierMap(undefined, undefined)).toEqual({})
   })
 
-  it("takes facets as records, leaving an unusable colour to the resolver", () => {
+  it("takes the network's carriers as records, leaving an unusable colour to the resolver", () => {
     const map = buildCarrierMap(
       network({ coal: { color: "#000", nice_name: "Coal" }, wind: { color: "nan" } }),
       undefined,
@@ -202,7 +205,7 @@ describe("buildCarrierMap", () => {
     expect(carrierName("wind", map)).toBe("Wind")
   })
 
-  it("lets the Carrier table win over facets", () => {
+  it("lets the Carrier table win over the network's carriers", () => {
     const map = buildCarrierMap(
       network({ coal: { color: "#000", nice_name: "Coal" } }),
       table(["color", "nice_name"], ["coal"], [["#111", "Hard coal"]]),
@@ -210,7 +213,7 @@ describe("buildCarrierMap", () => {
     expect(map.coal).toEqual({ color: "#111", nice_name: "Hard coal" })
   })
 
-  it("keeps the facet value when the table cell is empty", () => {
+  it("keeps the network's value when the table cell is empty", () => {
     const map = buildCarrierMap(
       network({ coal: { color: "#000", nice_name: "Coal" } }),
       table(["color", "nice_name"], ["coal"], [["", ""]]),
@@ -237,12 +240,9 @@ describe("untrusted record values", () => {
     expect(carrierName(id, {})).toBe(displayName(id, "carrier"))
   })
 
-  it("names a carrier by its key when the facets hold a number", () => {
-    const facets = { Foo: { color: 7, nice_name: 42 } } as unknown as Record<string, object>
-    for (const rows of [undefined, table(["color", "nice_name"], ["Foo"], [[null, null]])]) {
-      const records = buildCarrierMap(network(facets), rows)
-      expect(carrierName("Foo", records)).toBe("Foo")
-      expect(records.Foo.color).toBeUndefined()
-    }
+  it("names a carrier by its key when the table holds a number", () => {
+    const records = buildCarrierMap(undefined, table(["color", "nice_name"], ["Foo"], [[7, 42]]))
+    expect(carrierName("Foo", records)).toBe("Foo")
+    expect(records.Foo.color).toBeUndefined()
   })
 })

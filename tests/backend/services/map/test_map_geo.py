@@ -318,8 +318,8 @@ def test_reading_the_map_never_builds_the_network(
     """The map route reads the record through the SQL door, never a full `pypsa.Network`
     build.
 
-    Patches `PyPSA.build` on the tool's class, since `load_network` is imported by
-    name and a module patch misses it.
+    Patches `PyPSA.build` on the tool's class, which catches every caller however it
+    imports the tool.
     """
 
     def _boom(self: object, record: object) -> pypsa.Network:

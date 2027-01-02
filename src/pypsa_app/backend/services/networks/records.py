@@ -20,7 +20,7 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.schemas.common import MessageResponse
 from pypsa_app.backend.schemas.network import NetworkDetail
-from pypsa_app.backend.services.access.policy import require, resolved_role
+from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.networks.info import record_info
 from pypsa_app.backend.services.networks.scan import (
     display_name,
@@ -234,9 +234,7 @@ def network_detail(db: Session, access: Access, path: str) -> NetworkDetail:
             if listed.state != "failed":
                 _ask(project, [listed])
                 listed = listed.model_copy(update={"state": "converting"})
-            return NetworkDetail(
-                **listed.model_dump(), effective_role=resolved_role(access)
-            )
+            return NetworkDetail(**listed.model_dump())
         record_dir = require_network(project, path)
     stamp = read_stamp(record_dir)
     entry = ready_entry(ScannedRecord(path, stamp, record_version(record_dir)))
@@ -245,17 +243,8 @@ def network_detail(db: Session, access: Access, path: str) -> NetworkDetail:
         if listed.state != "ready":
             update |= {"state": listed.state, "error": listed.error}
         entry = entry.model_copy(update=update)
-    info = record_info(record_dir)
-    meta = info["meta"]
-    tags = meta.get("tags") if meta else None
-    return NetworkDetail(
-        **entry.model_dump(),
-        dimensions=info["dimensions"],
-        components_count=info["components_count"],
-        meta=meta,
-        facets=info["facets"],
-        tags=tags if isinstance(tags, list) else None,
-        effective_role=resolved_role(access),
+    return NetworkDetail.model_validate(
+        {**entry.model_dump(), **record_info(record_dir)}
     )
 
 

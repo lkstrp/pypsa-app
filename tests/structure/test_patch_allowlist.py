@@ -111,7 +111,6 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("pypsa_app.backend.services.map.catalog", "MAX_ATTRIBUTES"): 1,
     ("pypsa_app.backend.services.map.geo", "MAX_GEOMETRY_BYTES"): 2,
     ("pypsa_app.backend.services.map.snapshots", "MAX_MAP_SNAPSHOTS"): 2,
-    ("pypsa_app.backend.services.networks.export", "FileResponse"): 1,
     ("pypsa_app.backend.services.networks.reconcile", "convert_to_record"): 4,
     ("pypsa_app.backend.services.networks.reconcile", "request_publish"): 1,
     ("pypsa_app.backend.services.networks.scan", "ORPHAN_GRACE_SECONDS"): 6,

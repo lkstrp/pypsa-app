@@ -86,7 +86,6 @@ beforeEach(() => {
   http.route("/api/v1/projects/p1/networks/detail", {
     ...NETWORK_ENTRY,
     path: NETWORK_ID,
-    effective_role: "owner",
   })
   http.route("/api/v1/projects/p1/networks", { data: [{ ...NETWORK_ENTRY, path: NETWORK_ID }] })
 })
@@ -162,7 +161,7 @@ describe("NetworkTab", () => {
     http.route("/api/v1/projects/p1/networks", () => ({ data: [entry()] }))
     http.route("/api/v1/projects/p1/networks/detail", () => {
       if (state === "available") state = "converting"
-      return { ...entry(), effective_role: "owner" }
+      return entry()
     })
     vi.useFakeTimers({ shouldAdvanceTime: true })
     setup()
@@ -184,7 +183,7 @@ describe("NetworkTab", () => {
       error: "Not a PyPSA network",
     }
     http.route("/api/v1/projects/p1/networks", { data: [entry] })
-    http.route("/api/v1/projects/p1/networks/detail", { ...entry, effective_role: "owner" })
+    http.route("/api/v1/projects/p1/networks/detail", entry)
     setup()
     expect(await screen.findByText("Not a PyPSA network")).toBeInTheDocument()
     expect(screen.queryByRole("tab", { name: "Results" })).not.toBeInTheDocument()
@@ -198,7 +197,7 @@ describe("NetworkTab", () => {
       version: null,
     }
     http.route("/api/v1/projects/p1/networks", { data: [entry] })
-    http.route("/api/v1/projects/p1/networks/detail", { ...entry, effective_role: "owner" })
+    http.route("/api/v1/projects/p1/networks/detail", entry)
     vi.useFakeTimers({ shouldAdvanceTime: true })
     setup()
     expect(await screen.findByText("Converting…")).toBeInTheDocument()
@@ -221,7 +220,7 @@ describe("NetworkTab", () => {
       version: null,
     }
     http.route("/api/v1/projects/p1/networks", { data: [entry] })
-    http.route("/api/v1/projects/p1/networks/detail", { ...entry, effective_role: "owner" })
+    http.route("/api/v1/projects/p1/networks/detail", entry)
     // Stands in for the owner check, which reads the same detail above the content.
     function Owner() {
       useNetworkDetail("p1", NETWORK_ID, { throwOnError: false })
@@ -244,7 +243,7 @@ describe("NetworkTab", () => {
 
     const ready = { ...NETWORK_ENTRY, path: NETWORK_ID }
     http.route("/api/v1/projects/p1/networks", { data: [ready] })
-    http.route("/api/v1/projects/p1/networks/detail", { ...ready, effective_role: "owner" })
+    http.route("/api/v1/projects/p1/networks/detail", ready)
     await userEvent.click(screen.getByRole("button", { name: /retry|try again/i }))
     expect(await screen.findByTestId("board-view")).toBeInTheDocument()
     expect(screen.queryByText(/access denied/i)).not.toBeInTheDocument()

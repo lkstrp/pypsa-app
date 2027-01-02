@@ -178,8 +178,8 @@ def test_reading_a_page_never_builds_the_network(
     """The table route reads the record through the SQL door, never a full
     `pypsa.Network` build.
 
-    Patches `PyPSA.build` on the tool's class, since `load_network` is imported by
-    name and a module patch misses it.
+    Patches `PyPSA.build` on the tool's class, which catches every caller however it
+    imports the tool.
     """
 
     def _boom(self: object, record: object) -> pypsa.Network:

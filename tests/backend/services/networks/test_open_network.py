@@ -209,7 +209,7 @@ def test_a_viewer_may_open(db: Session, project: Project) -> None:
 
     found = network_detail(db, editor_access(project, role=ProjectRole.VIEWER), path)
 
-    assert (found.state, found.effective_role) == ("converting", ProjectRole.VIEWER)
+    assert found.state == "converting"
     assert asked(db, project, "a.nc")
 
 

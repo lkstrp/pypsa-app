@@ -109,10 +109,7 @@ beforeEach(() => {
     workflow_sha: null,
     branch: null,
   })
-  fetchStub.route("/api/v1/projects/A/networks/detail", {
-    ...NETWORK_ENTRY,
-    effective_role: "owner",
-  })
+  fetchStub.route("/api/v1/projects/A/networks/detail", NETWORK_ENTRY)
   // The network tab opens on Results: an empty board for it to read.
   fetchStub.route("/api/v1/projects/A/boards/results", {
     scope_kind: "results",

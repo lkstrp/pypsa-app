@@ -72,7 +72,7 @@ export function NetworkCard({ entity: entry }: { entity: NetworkRefEntity }) {
       throwOnError: false,
     },
   )
-  const snapshots = network?.dimensions?.timesteps.count
+  const snapshots = network?.snapshot_count
   const buses = network?.components_count?.Bus
   const totalComponents = network?.components_count
     ? Object.values(network.components_count).reduce((sum, n) => sum + n, 0)

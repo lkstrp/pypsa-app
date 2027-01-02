@@ -22,7 +22,6 @@ STREAMING = frozenset({"StreamingResponse", "FileResponse", "EventStreamResponse
 # A new streaming route is added here.
 STREAMING_ROUTES = {
     "download_project_history",
-    "export_network",
     "get_object",
     "stream_run_logs",
     "stream_session",
@@ -113,7 +112,7 @@ def test_every_streaming_route_releases_its_session_first() -> None:
 def _scan_source(tmp_path: Path, body: str) -> list[str]:
     path = tmp_path / "routes.py"
     path.write_text(body)
-    return scan(tmp_path, {"export_response"})[1]
+    return scan(tmp_path, {"bundle_response"})[1]
 
 
 def test_a_stream_without_a_release_is_flagged(tmp_path: Path) -> None:
@@ -134,7 +133,7 @@ def test_a_release_after_the_response_is_flagged(tmp_path: Path) -> None:
 
 
 def test_a_route_that_reaches_a_builder_is_flagged(tmp_path: Path) -> None:
-    body = "def get(db):\n    return export.export_response(db)\n"
+    body = "def get(db):\n    return history_bundle.bundle_response(db)\n"
 
     assert _scan_source(tmp_path, body) == [f"{tmp_path}/routes.py:1: get"]
 
@@ -155,9 +154,9 @@ def test_a_release_before_the_response_passes(tmp_path: Path) -> None:
         "async def get(db):\n"
         "    await run_in_threadpool(release_db, db)\n"
         "    return StreamingResponse(rows())\n"
-        "def export(db):\n"
+        "def bundle(db):\n"
         "    release_db(db)\n"
-        "    return export_response()\n"
+        "    return bundle_response()\n"
     )
 
     assert _scan_source(tmp_path, body) == []

@@ -36,7 +36,6 @@ from recordstats.errors import (
 from recordstats.record import (
     close_datarecord,
     corrupt,
-    load_network,
     open_datarecord,
     port_columns,
     record_name,
@@ -62,6 +61,14 @@ def _record(n: pypsa.Network, tmp_path: Path) -> Path:
     path = tmp_path / "record"
     write_record_dir(n, path)
     return path
+
+
+def _built(path: Path) -> pypsa.Network:
+    record = open_datarecord(path)
+    try:
+        return PyPSA.build(record)
+    finally:
+        close_datarecord(record)
 
 
 @pytest.fixture(scope="module")
@@ -233,7 +240,7 @@ def test_eur_mini_imports_with_the_names_pypsa_gives_on_load(tmp_path: Path) -> 
             names = reader.query(f"SELECT name FROM {reader.static_view(c.name)}")
             assert sorted(names["name"]) == sorted(c.static.index), c.name
 
-    assert list(load_network(path).buses.index) == list(n.buses.index)
+    assert list(_built(path).buses.index) == list(n.buses.index)
 
 
 @pytest.mark.parametrize(
@@ -298,7 +305,7 @@ def test_a_record_path_with_a_glob_reads_its_own_files(
     write_record_dir(dispatch_network(), tmp_path / "x1.record")
     path = _record(_sited(), tmp_path).rename(tmp_path / name)
 
-    assert load_network(path).links.p_nom.to_dict() == {"l3": 5.0}
+    assert _built(path).links.p_nom.to_dict() == {"l3": 5.0}
 
 
 def test_a_file_swapped_after_the_open_is_not_read(tmp_path: Path) -> None:
@@ -400,7 +407,7 @@ def test_a_link_into_a_link_root_is_read(tmp_path: Path, link_root: Path) -> Non
     path = _record(n, tmp_path)
     _move_and_link(path / "attributes" / "p_nom.parquet", link_root)
 
-    assert load_network(path).links.p_nom.to_dict() == {"l3": 5.0}
+    assert _built(path).links.p_nom.to_dict() == {"l3": 5.0}
 
 
 @pytest.mark.parametrize("name", ["attributes/p_nom.parquet", "attributes"])
@@ -445,7 +452,7 @@ def test_a_linked_directory_in_a_link_root_is_read(
     _move_and_link(attributes / "p_nom.parquet", link_root)
     (attributes / "loop").symlink_to(attributes)
 
-    assert load_network(path).links.p_nom.to_dict() == {"l3": 5.0}
+    assert _built(path).links.p_nom.to_dict() == {"l3": 5.0}
 
 
 @pytest.mark.parametrize("name", ["attributes/p_nom.parquet", "attributes"])
@@ -570,20 +577,6 @@ def test_running_out_of_memory_is_not_a_malformed_record() -> None:
     assert not isinstance(info.value, CorruptRecordError)
 
 
-def test_running_out_of_memory_while_loading_is_not_a_malformed_record(
-    sited: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def build(*_args: object) -> None:
-        raise duckdb.OutOfMemoryException("could not allocate block")
-
-    monkeypatch.setattr(PyPSA, "build", build)
-
-    with pytest.raises(RecordReadError, match="more memory than the app gives") as info:
-        load_network(sited)
-
-    assert not isinstance(info.value, CorruptRecordError)
-
-
 def test_the_record_outlives_its_workspace_handle(sited: Path) -> None:
     record = open_datarecord(sited)
     gc.collect()
@@ -645,11 +638,11 @@ def test_record_name_splits_the_port_off_a_column() -> None:
     assert record_name("Line", "bus1") == ("bus", 1)
 
 
-def test_a_record_round_trips_through_load_network(
+def test_a_record_round_trips_through_pypsa(
     dispatched: tuple[pypsa.Network, Path],
 ) -> None:
     n, path = dispatched
-    built = load_network(path)
+    built = _built(path)
 
     assert list(built.buses.index) == list(n.buses.index)
     assert built.objective == pytest.approx(n.objective)

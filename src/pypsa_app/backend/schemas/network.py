@@ -1,26 +1,11 @@
 """Network response schemas."""
 
-from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict
 from uuid import UUID
 
 from pydantic import BaseModel
 
-from pypsa_app.backend.models import ProjectRole
 from recordstats import Step
-
-
-class DimensionInfo(BaseModel):
-    count: int
-    start: datetime | None = None
-    end: datetime | None = None
-    freq: str | None = None
-
-
-class DimensionsInfo(BaseModel):
-    timesteps: DimensionInfo
-    periods: DimensionInfo
-    scenarios: DimensionInfo
 
 
 class ColumnAttribute(BaseModel):
@@ -192,15 +177,19 @@ class ProjectNetworkListResponse(BaseModel):
     data: list[NetworkEntry]
 
 
+class NetworkCarrier(TypedDict, total=False):
+    """How a record wants a carrier drawn, each key present only when set."""
+
+    color: str
+    nice_name: str
+
+
 class NetworkDetail(NetworkEntry):
     """A network's listing entry plus what its record says about itself.
 
     Only a ready one has a record to read.
     """
 
-    dimensions: DimensionsInfo | None = None
+    snapshot_count: int | None = None
     components_count: dict[str, int] | None = None
-    meta: dict[str, Any] | None = None
-    facets: dict[str, Any] | None = None
-    tags: list[str | dict[str, Any]] | None = None
-    effective_role: ProjectRole
+    carriers: dict[str, NetworkCarrier] | None = None

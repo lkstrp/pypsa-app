@@ -20,14 +20,3 @@ def clean_float(value: Any) -> float | None:
     except (TypeError, ValueError):
         return None
     return None if is_nonfinite_float(number) else number
-
-
-def sanitize_metadata(data: Any) -> Any:
-    """Recursively sanitize metadata to be JSON-compatible (removes inf/nan)."""
-    if isinstance(data, dict):
-        return {k: sanitize_metadata(v) for k, v in data.items()}
-    if isinstance(data, list):
-        return [sanitize_metadata(item) for item in data]
-    if is_nonfinite_float(data):
-        return None
-    return data

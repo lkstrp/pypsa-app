@@ -155,13 +155,11 @@ TABLE: dict[Route, str] = {
     ("PATCH", "/api/v1/projects/{project_id}/members/{user_id}"): "default",
     ("DELETE", "/api/v1/projects/{project_id}/networks"): "default",
     ("GET", "/api/v1/projects/{project_id}/networks"): "default",
-    ("GET", "/api/v1/projects/{project_id}/networks/catalogue"): "expensive",
     (
         "GET",
         "/api/v1/projects/{project_id}/networks/components/{component_name}",
     ): "default",
     ("GET", "/api/v1/projects/{project_id}/networks/detail"): "default",
-    ("GET", "/api/v1/projects/{project_id}/networks/export"): "expensive",
     ("GET", "/api/v1/projects/{project_id}/networks/map"): "expensive",
     ("GET", "/api/v1/projects/{project_id}/networks/map/snapshots"): "default",
     ("GET", "/api/v1/projects/{project_id}/networks/map/sources"): "expensive",

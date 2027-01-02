@@ -165,7 +165,6 @@ beforeEach(() => {
   http.route("/api/v1/projects/p1/networks/detail", {
     ...NETWORK_ENTRY,
     path: "n1",
-    effective_role: "owner",
   })
   http.route("/api/v1/projects/p1/networks/map", GEO)
   http.route("/api/v1/projects/p1/networks/map/sources", EMPTY_MAP_SOURCES)

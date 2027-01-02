@@ -16,7 +16,6 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend.api.deps import get_db
 from pypsa_app.backend.api.routes.agent import router as agent_router
-from pypsa_app.backend.api.routes.project_networks import router as networks_router
 from pypsa_app.backend.api.routes.projects import router as projects_router
 from pypsa_app.backend.api.routes.runs import router as runs_router
 from pypsa_app.backend.api.routes.store import router as store_router
@@ -29,8 +28,6 @@ from tests.backend.api.routes.runs.helpers import add_run
 from tests.support import s3
 from tests.support.bucket import put_chunked
 from tests.support.git import clone_seeded, git
-from tests.support.networks import dispatch_network
-from tests.support.record_copies import recorded_copy
 from tests.support.streaming_asgi import StreamingASGITransport
 from tests.support.users import add_project, admin_user
 from tests.support.worlds import single_connection
@@ -45,7 +42,6 @@ def routers() -> tuple[tuple[APIRouter, str], ...]:
         (agent_router, AGENT_PREFIX),
         (runs_router, "/runs"),
         (store_router, "/store"),
-        (networks_router, "/projects"),
         (projects_router, "/projects"),
     )
 
@@ -100,11 +96,6 @@ def _object_url(db: Session, bucket: Bucket) -> str:
     return f"/store/objects/{digest}"
 
 
-def _export_url() -> str:
-    record = recorded_copy(dispatch_network)
-    return f"{record.url('export')}?path={record.path}"
-
-
 def _history_url(db: Session, tmp_path: Path) -> str:
     project = add_project(db, admin_user(db))
     workdir = clone_seeded(project, tmp_path, {"Snakefile": "rule all:\n"})
@@ -115,7 +106,7 @@ def _history_url(db: Session, tmp_path: Path) -> str:
 
 @pytest.mark.parametrize(
     "stream",
-    ["session", "run-logs-sse", "run-logs-text", "object", "export", "history-bundle"],
+    ["session", "run-logs-sse", "run-logs-text", "object", "history-bundle"],
 )
 async def test_an_open_stream_holds_no_request_session(
     app: FastAPI,
@@ -131,7 +122,6 @@ async def test_an_open_stream_holds_no_request_session(
         "run-logs-sse": lambda: _run_logs_url(db, None),
         "run-logs-text": lambda: _run_logs_url(db, "text"),
         "object": lambda: _object_url(db, bucket),
-        "export": _export_url,
         "history-bundle": lambda: _history_url(db, tmp_path),
     }
     url = urls[stream]()

@@ -1,7 +1,7 @@
 /**
  * The one carrier colour and name resolver, for charts and the map alike: the
  * record's own `Carrier` table (the payload's `carriers`, or the network's
- * facets and table) first, then the PyPSA-Eur tokens, then a stable hash.
+ * own carriers and table) first, then the PyPSA-Eur tokens, then a stable hash.
  */
 import { useMemo } from "react"
 import type { ComponentDataResponse, NetworkDetail } from "@/lib/api/types"
@@ -160,24 +160,12 @@ export function carrierName(
   return displayName(resolve(), dimension)
 }
 
-/** The network's carrier records: facets first, each refined by the `Carrier` table where it has a value. */
+/** The network's carrier records: its own carriers first, each refined by the `Carrier` table where it has a value. */
 export function buildCarrierMap(
   network: NetworkDetail | undefined,
   table: ComponentDataResponse | undefined,
 ): CarrierMap {
-  const map: CarrierMap = {}
-
-  const facetCarriers = (network?.facets as { carriers?: Record<string, CarrierRecord> } | null)
-    ?.carriers
-  if (facetCarriers) {
-    for (const [name, info] of Object.entries(facetCarriers)) {
-      // Facets are unchecked record values, whatever their declared type says.
-      map[name] = {
-        color: typeof info?.color === "string" ? info.color : undefined,
-        nice_name: typeof info?.nice_name === "string" ? info.nice_name : undefined,
-      }
-    }
-  }
+  const map: CarrierMap = { ...network?.carriers }
 
   if (table) {
     const colorIdx = table.columns.indexOf("color")

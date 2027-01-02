@@ -21,7 +21,6 @@ from typing import TYPE_CHECKING, Any
 import duckdb
 import pypsa
 from datarecord import Record, Workspace
-from datarecord.tools.pypsa import PyPSA
 from pypsa.components.types import all_components
 
 from recordstats.confine import require_plain_file_names
@@ -161,18 +160,6 @@ def _close(workspace: Workspace) -> None:
 def close_datarecord(record: Record) -> None:
     """Close the record's workspace and remove its pinned view."""
     _close(record.workspace)
-
-
-def load_network(path: Path) -> pypsa.Network:
-    """Materialise the whole record at `path` as a `pypsa.Network`."""
-    record = open_datarecord(path)
-    try:
-        return PyPSA.build(record)
-    except Exception as exc:
-        msg = "the stored network could not be read"
-        raise read_error(exc, msg, CorruptRecordError) from exc
-    finally:
-        close_datarecord(record)
 
 
 # -- PyPSA's port naming, mirrored from datarecord's pypsa tool -------------------

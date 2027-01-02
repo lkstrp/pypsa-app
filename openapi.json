@@ -2129,55 +2129,6 @@
     "title": "BundleReview",
     "type": "object"
    },
-   "BusCarrierProfile": {
-    "description": "One bus carrier: its unit, buses, the asset carriers on it and its load.",
-    "properties": {
-     "bus_count": {
-      "title": "Bus Count",
-      "type": "integer"
-     },
-     "carriers": {
-      "items": {
-       "type": "string"
-      },
-      "title": "Carriers",
-      "type": "array"
-     },
-     "load": {
-      "title": "Load",
-      "type": "number"
-     },
-     "mass": {
-      "title": "Mass",
-      "type": "boolean"
-     },
-     "name": {
-      "title": "Name",
-      "type": "string"
-     },
-     "unit": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Unit"
-     }
-    },
-    "required": [
-     "name",
-     "unit",
-     "mass",
-     "bus_count",
-     "carriers",
-     "load"
-    ],
-    "title": "BusCarrierProfile",
-    "type": "object"
-   },
    "CallTarget": {
     "description": "The node a tool call leads to.",
     "properties": {
@@ -4361,74 +4312,6 @@
      "amount"
     ],
     "title": "DailyUsage",
-    "type": "object"
-   },
-   "DimensionInfo": {
-    "properties": {
-     "count": {
-      "title": "Count",
-      "type": "integer"
-     },
-     "end": {
-      "anyOf": [
-       {
-        "format": "date-time",
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "End"
-     },
-     "freq": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Freq"
-     },
-     "start": {
-      "anyOf": [
-       {
-        "format": "date-time",
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Start"
-     }
-    },
-    "required": [
-     "count"
-    ],
-    "title": "DimensionInfo",
-    "type": "object"
-   },
-   "DimensionsInfo": {
-    "properties": {
-     "periods": {
-      "$ref": "#/components/schemas/DimensionInfo"
-     },
-     "scenarios": {
-      "$ref": "#/components/schemas/DimensionInfo"
-     },
-     "timesteps": {
-      "$ref": "#/components/schemas/DimensionInfo"
-     }
-    },
-    "required": [
-     "timesteps",
-     "periods",
-     "scenarios"
-    ],
-    "title": "DimensionsInfo",
     "type": "object"
    },
    "DirectoryEntry": {
@@ -9255,30 +9138,38 @@
     "title": "MonitorsFrame",
     "type": "object"
    },
-   "NetworkCatalogue": {
-    "description": "A network's profile and every catalogue entry over it.",
+   "NetworkCarrier": {
+    "description": "How a record wants a carrier drawn, each key present only when set.",
     "properties": {
-     "entries": {
-      "items": {
-       "$ref": "#/components/schemas/CatalogueEntry"
-      },
-      "title": "Entries",
-      "type": "array"
+     "color": {
+      "title": "Color",
+      "type": "string"
      },
-     "profile": {
-      "$ref": "#/components/schemas/RecordProfile"
+     "nice_name": {
+      "title": "Nice Name",
+      "type": "string"
      }
     },
-    "required": [
-     "profile",
-     "entries"
-    ],
-    "title": "NetworkCatalogue",
+    "title": "NetworkCarrier",
     "type": "object"
    },
    "NetworkDetail": {
     "description": "A network's listing entry plus what its record says about itself.\n\nOnly a ready one has a record to read.",
     "properties": {
+     "carriers": {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "$ref": "#/components/schemas/NetworkCarrier"
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Carriers"
+     },
      "components_count": {
       "anyOf": [
        {
@@ -9293,19 +9184,6 @@
       ],
       "title": "Components Count"
      },
-     "dimensions": {
-      "anyOf": [
-       {
-        "$ref": "#/components/schemas/DimensionsInfo"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "effective_role": {
-      "$ref": "#/components/schemas/ProjectRole"
-     },
      "error": {
       "anyOf": [
        {
@@ -9316,30 +9194,6 @@
        }
       ],
       "title": "Error"
-     },
-     "facets": {
-      "anyOf": [
-       {
-        "additionalProperties": true,
-        "type": "object"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Facets"
-     },
-     "meta": {
-      "anyOf": [
-       {
-        "additionalProperties": true,
-        "type": "object"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Meta"
      },
      "name": {
       "title": "Name",
@@ -9381,6 +9235,17 @@
       ],
       "title": "Run Id"
      },
+     "snapshot_count": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Snapshot Count"
+     },
      "source_path": {
       "anyOf": [
        {
@@ -9402,28 +9267,6 @@
       "title": "State",
       "type": "string"
      },
-     "tags": {
-      "anyOf": [
-       {
-        "items": {
-         "anyOf": [
-          {
-           "type": "string"
-          },
-          {
-           "additionalProperties": true,
-           "type": "object"
-          }
-         ]
-        },
-        "type": "array"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Tags"
-     },
      "version": {
       "anyOf": [
        {
@@ -9440,8 +9283,7 @@
      "path",
      "state",
      "name",
-     "origin",
-     "effective_role"
+     "origin"
     ],
     "title": "NetworkDetail",
     "type": "object"
@@ -10576,199 +10418,6 @@
      "values"
     ],
     "title": "QuestionAnswer",
-    "type": "object"
-   },
-   "RecordProfile": {
-    "description": "What a record holds, as far as choosing charts for it needs.",
-    "properties": {
-     "atmosphere": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Atmosphere"
-     },
-     "bus_carriers": {
-      "items": {
-       "$ref": "#/components/schemas/BusCarrierProfile"
-      },
-      "title": "Bus Carriers",
-      "type": "array"
-     },
-     "bus_count": {
-      "title": "Bus Count",
-      "type": "integer"
-     },
-     "carriers": {
-      "items": {
-       "type": "string"
-      },
-      "title": "Carriers",
-      "type": "array"
-     },
-     "co2_limit": {
-      "anyOf": [
-       {
-        "type": "number"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Co2 Limit"
-     },
-     "components": {
-      "additionalProperties": {
-       "type": "integer"
-      },
-      "title": "Components",
-      "type": "object"
-     },
-     "countries": {
-      "items": {
-       "type": "string"
-      },
-      "title": "Countries",
-      "type": "array"
-     },
-     "electricity": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "description": "`AC` when present, else the non-mass bus carrier with the most buses.",
-      "readOnly": true,
-      "title": "Electricity"
-     },
-     "emission_factors": {
-      "additionalProperties": {
-       "type": "number"
-      },
-      "title": "Emission Factors",
-      "type": "object"
-     },
-     "generator_carriers": {
-      "items": {
-       "type": "string"
-      },
-      "title": "Generator Carriers",
-      "type": "array"
-     },
-     "horizon": {
-      "anyOf": [
-       {
-        "format": "duration",
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Horizon"
-     },
-     "multi_period": {
-      "title": "Multi Period",
-      "type": "boolean"
-     },
-     "periods": {
-      "items": {
-       "type": "integer"
-      },
-      "title": "Periods",
-      "type": "array"
-     },
-     "snapshot_count": {
-      "title": "Snapshot Count",
-      "type": "integer"
-     },
-     "snapshot_end": {
-      "anyOf": [
-       {
-        "format": "date-time",
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Snapshot End"
-     },
-     "snapshot_start": {
-      "anyOf": [
-       {
-        "format": "date-time",
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Snapshot Start"
-     },
-     "snapshot_step": {
-      "anyOf": [
-       {
-        "format": "duration",
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Snapshot Step"
-     },
-     "solved": {
-      "title": "Solved",
-      "type": "boolean"
-     },
-     "stochastic": {
-      "title": "Stochastic",
-      "type": "boolean"
-     },
-     "storage_carriers": {
-      "items": {
-       "type": "string"
-      },
-      "title": "Storage Carriers",
-      "type": "array"
-     },
-     "weighted_hours": {
-      "title": "Weighted Hours",
-      "type": "number"
-     }
-    },
-    "required": [
-     "solved",
-     "stochastic",
-     "multi_period",
-     "periods",
-     "horizon",
-     "snapshot_count",
-     "snapshot_start",
-     "snapshot_end",
-     "snapshot_step",
-     "weighted_hours",
-     "bus_count",
-     "countries",
-     "components",
-     "carriers",
-     "storage_carriers",
-     "generator_carriers",
-     "bus_carriers",
-     "atmosphere",
-     "emission_factors",
-     "co2_limit",
-     "electricity"
-    ],
-    "title": "RecordProfile",
     "type": "object"
    },
    "RedeemResetRequest": {
@@ -21266,63 +20915,6 @@
     ]
    }
   },
-  "/api/v1/projects/{project_id}/networks/catalogue": {
-   "get": {
-    "description": "Return the record's profile and the charts it can draw.\n\nEach chart is a definition or a skip.",
-    "operationId": "get_network_catalogue_api_v1_projects__project_id__networks_catalogue_get",
-    "parameters": [
-     {
-      "description": "Project UUID",
-      "in": "path",
-      "name": "project_id",
-      "required": true,
-      "schema": {
-       "description": "Project UUID",
-       "format": "uuid",
-       "title": "Project Id",
-       "type": "string"
-      }
-     },
-     {
-      "description": "The network record's path inside the project's workdir",
-      "in": "query",
-      "name": "path",
-      "required": true,
-      "schema": {
-       "description": "The network record's path inside the project's workdir",
-       "title": "Path",
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/NetworkCatalogue"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Get Network Catalogue",
-    "tags": [
-     "projects"
-    ]
-   }
-  },
   "/api/v1/projects/{project_id}/networks/components/{component_name}": {
    "get": {
     "description": "One page of a component's static table, read straight from the record.\n\nNo network is built for this. The record answers the page out of parquet.",
@@ -21533,61 +21125,6 @@
      }
     },
     "summary": "Get Project Network",
-    "tags": [
-     "projects"
-    ]
-   }
-  },
-  "/api/v1/projects/{project_id}/networks/export": {
-   "get": {
-    "description": "Build the network on demand and hand it back as netCDF.\n\nNothing is cached, so a reconverted record is never served stale, and the\nroute sits behind the expensive rate limit. Generated into a temp file per\nrequest and unlinked once the response has streamed; nothing netcdf is\nstored.",
-    "operationId": "export_network_api_v1_projects__project_id__networks_export_get",
-    "parameters": [
-     {
-      "description": "Project UUID",
-      "in": "path",
-      "name": "project_id",
-      "required": true,
-      "schema": {
-       "description": "Project UUID",
-       "format": "uuid",
-       "title": "Project Id",
-       "type": "string"
-      }
-     },
-     {
-      "description": "The network record's path inside the project's workdir",
-      "in": "query",
-      "name": "path",
-      "required": true,
-      "schema": {
-       "description": "The network record's path inside the project's workdir",
-       "title": "Path",
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {}
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Export Network",
     "tags": [
      "projects"
     ]
