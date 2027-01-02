@@ -74,14 +74,14 @@ test("a held arrow key moves at every repeat and saves the time once", async ({
   page,
   request,
 }) => {
-  // The tab keeps its clock in the stored workspace, one write per saved time.
+  // The tab keeps its clock in the user's stored workspace, one write per saved time.
   await page.addInitScript(() => {
     const counted = window as unknown as { timeWrites: number }
     counted.timeWrites = 0
     const timeOf = (stored: string | null) => /"t":"([^"]*)"/.exec(stored ?? "")?.[1]
     const setItem = Storage.prototype.setItem
     Storage.prototype.setItem = function (key, value) {
-      if (key === "pypsa-layout" && timeOf(value) !== timeOf(this.getItem(key)))
+      if (key.startsWith("pypsa-layout:") && timeOf(value) !== timeOf(this.getItem(key)))
         counted.timeWrites++
       setItem.call(this, key, value)
     }
