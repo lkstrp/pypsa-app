@@ -24,14 +24,14 @@ from pypsa_app.backend.services.assistant.results import (
 )
 from pypsa_app.backend.services.assistant.turn_types import ArmedMonitor, MonitorContext
 from tests.support.agent import EXEC_TOOLS, bare_deps, run_context, tool_names
-from tests.support.agent_monitors import add_run
+from tests.support.agent_monitors import add_run, finish_writing
 from tests.support.agent_services import (
     STARTED,
     Stub,
     stub_service,
 )
 from tests.support.knowledge import FIXTURE_TREE
-from tests.support.networks import stamp_run_record
+from tests.support.networks import add_available_network, stamp_run_record
 from tests.support.settings import settings_override
 from tests.support.workdir import put_file
 
@@ -314,8 +314,26 @@ async def test_get_run_status_says_the_run_has_too_many_networks_to_compare(
     assert result["compare"] == {
         "members": [],
         "board": [],
+        "unconverted": [],
         "skipped": "TOO_MANY_MEMBERS",
     }
+
+
+async def test_get_run_status_names_the_networks_a_comparison_waits_for(
+    deps: TurnDeps,
+    engine_db: Session,
+    project_row: Project,
+    board_run: Run,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _view(monkeypatch, status="COMPLETED")
+    finish_writing(engine_db, board_run, "out/a.nc")
+    record = add_available_network(engine_db, project_row, "out/a.nc")
+
+    result = await runs_tools.get_run_status(run_context(deps), RUN_ID)
+
+    assert result["compare"]["members"] == []
+    assert result["compare"]["unconverted"] == [record]
 
 
 async def test_get_run_status_of_a_live_run_has_no_compare_section(

@@ -21,7 +21,7 @@ from pypsa_app.backend.agent import charts_tools, effects
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.events import ref_parts
 from pypsa_app.backend.agent.tree import TREE
-from pypsa_app.backend.errors import UnprocessableError
+from pypsa_app.backend.errors import NetworkConvertingError, UnprocessableError
 from pypsa_app.backend.models import (
     AgentMessage,
     Document,
@@ -190,6 +190,25 @@ async def test_create_chart_accepts_a_compare_definition(
 
     assert render.args[2] == parse_definition(raw)
     assert "error" not in result
+
+
+@pytest.mark.parametrize("tool", ["create_chart", "adjust_chart"])
+async def test_chart_of_a_converting_network_returns_only_the_error_sentence(
+    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    refusal = NetworkConvertingError(NETWORK_ID)
+    stub_service(monkeypatch, charts_tools, "render_chart_written", raises=refusal)
+    ctx = run_context(deps)
+
+    if tool == "create_chart":
+        result = await charts_tools.create_chart(ctx, _raw())
+    else:
+        # A caption spares the read of the chart the address names.
+        result = await charts_tools.adjust_chart(
+            ctx, f"chart:{uuid4()}", _raw(), caption="c"
+        )
+
+    assert result == {"error": str(refusal)}
 
 
 async def test_create_chart_refuses_an_unknown_source_and_names_the_kinds(

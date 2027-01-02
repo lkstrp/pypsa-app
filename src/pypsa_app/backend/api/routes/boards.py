@@ -25,12 +25,15 @@ def get_board(
     db: Annotated[Session, Depends(get_db)],
     scope_kind: ScopeKind,
     scope_id: ScopeId,
+    peek: Annotated[bool, Query()] = False,  # noqa: FBT002 - a query parameter
 ) -> Board:
     """Return the board of a network, a run or a project file.
 
-    It holds figures, hidden slots and skipped entries.
+    It holds figures, hidden slots and skipped entries. A comparison answers 409
+    `converting` until its run's networks are converted. `peek` asks for none of
+    that, for a read nobody is looking at.
     """
-    return boards.board(db, auth.access, scope_kind, scope_id)
+    return boards.board(db, auth.access, scope_kind, scope_id, convert=not peek)
 
 
 @router.delete("/{project_id}/boards/{scope_kind}/entries/{entry_id}")

@@ -10,6 +10,8 @@ from pypsa_app.backend.errors import ConflictError, ErrorCode
 from pypsa_app.backend.models import Project, Run, RunStatus
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from sqlalchemy.orm import Session
 
 
@@ -60,6 +62,16 @@ def live_run(db: Session, project: Project) -> Run | None:
         .order_by(Run.created_at.asc())
         .limit(1)
     ).first()
+
+
+def first_live_start(db: Session, project: Project) -> datetime | None:
+    """Return when the first of the live runs started, None while all are queued."""
+    return db.scalar(
+        sa.select(sa.func.min(Run.started_at)).where(
+            Run.project_id == project.id,
+            Run.status.in_((RunStatus.QUEUED, RunStatus.RUNNING)),
+        )
+    )
 
 
 def current_run_id(db: Session, project: Project) -> str | None:

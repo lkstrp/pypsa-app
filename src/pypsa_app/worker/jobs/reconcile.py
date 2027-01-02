@@ -14,6 +14,7 @@ from pypsa_app.backend.services.networks.reconcile import (
     reconcile,
 )
 from pypsa_app.backend.services.networks.scan import enqueue_reconcile, scan
+from pypsa_app.backend.services.runs.live import live_run
 
 if TYPE_CHECKING:
     import uuid
@@ -60,7 +61,8 @@ def entry(
 def _enqueue_unseen(db: Session, project: Project, seen: frozenset[str]) -> None:
     """Open a new job for work that landed after the pass listed, not for seen work."""
     try:
-        later = scan(db, project, live=False).work_keys()
+        live = live_run(db, project) is not None
+        later = scan(db, project, live=live).work_keys()
         if later - seen:
             enqueue_reconcile(db, project.id)
     except Exception:

@@ -9277,7 +9277,7 @@
     "type": "object"
    },
    "NetworkDetail": {
-    "description": "A ready network's listing entry plus what its record says about itself.",
+    "description": "A network's listing entry plus what its record says about itself.\n\nOnly a ready one has a record to read.",
     "properties": {
      "components_count": {
       "anyOf": [
@@ -9395,6 +9395,7 @@
      "state": {
       "enum": [
        "ready",
+       "available",
        "converting",
        "failed"
       ],
@@ -9446,7 +9447,7 @@
     "type": "object"
    },
    "NetworkEntry": {
-    "description": "One network in a project's listing.\n\n`path` is the record path, or the source file's path while the network is\nconverting or failed and has no record yet.",
+    "description": "One network in a project's listing.\n\n`path` is the record path, whether or not the record exists yet. An `available`\nnetwork has none and nobody asked for it.",
     "properties": {
      "error": {
       "anyOf": [
@@ -9513,6 +9514,7 @@
      "state": {
       "enum": [
        "ready",
+       "available",
        "converting",
        "failed"
       ],
@@ -19518,7 +19520,7 @@
   },
   "/api/v1/projects/{project_id}/boards/{scope_kind}": {
    "get": {
-    "description": "Return the board of a network, a run or a project file.\n\nIt holds figures, hidden slots and skipped entries.",
+    "description": "Return the board of a network, a run or a project file.\n\nIt holds figures, hidden slots and skipped entries. A comparison answers 409\n`converting` until its run's networks are converted. `peek` asks for none of\nthat, for a read nobody is looking at.",
     "operationId": "get_board_api_v1_projects__project_id__boards__scope_kind__get",
     "parameters": [
      {
@@ -19555,6 +19557,16 @@
       "schema": {
        "title": "Scope Id",
        "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "peek",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Peek",
+       "type": "boolean"
       }
      }
     ],

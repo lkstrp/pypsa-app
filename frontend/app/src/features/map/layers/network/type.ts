@@ -2,6 +2,7 @@
 import { boundsOf, type Bounds, type LngLat, type ScenePick } from "@/components/map"
 import { skipToken } from "@tanstack/react-query"
 import {
+  cacheOf,
   componentDataQuery,
   mapGeoQuery,
   mapSnapshotsQuery,
@@ -222,6 +223,7 @@ export const networkType: LayerType<NetworkParams, NetworkData, SourceValuesResp
     const carrier = params.carrier
     return {
       queryKey: ["network-data", projectId, path, version, "map-layer", carrier],
+      ...cacheOf(version),
       queryFn: async ({ client }): Promise<LayerLoad<NetworkData>> => {
         // A 404 on geo with no listed version means the network is gone.
         const geoRead = client

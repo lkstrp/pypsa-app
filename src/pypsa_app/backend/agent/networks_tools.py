@@ -10,6 +10,7 @@ from pypsa_app.backend.agent import calls, effects, family
 from pypsa_app.backend.agent.calls import CallError
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.output import capped, cut
+from pypsa_app.backend.errors import ErrorCode
 from pypsa_app.backend.schemas.boards import Board, BoardFigure
 from pypsa_app.backend.schemas.catalogue import NetworkCatalogue
 from pypsa_app.backend.schemas.directive import network_ref
@@ -18,8 +19,8 @@ from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.access.policy import Access
 from pypsa_app.backend.services.charts.profile import network_catalogue
 from pypsa_app.backend.services.networks.records import (
+    open_network,
     record_source,
-    require_network,
     script_source,
 )
 from pypsa_app.backend.services.networks.scan import (
@@ -30,6 +31,9 @@ toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="networks")
 
 NETWORKS_CAP = 200
 TEXT_CHARS = 200
+CONVERTING_NOTE = (
+    "The network is being prepared, which takes a moment. Call describe_network again."
+)
 
 
 def available(deps: TurnDeps) -> bool:
@@ -48,10 +52,12 @@ async def list_networks(ctx: RunContext[TurnDeps], prefix: str = "") -> dict[str
     A network is identified by its project-relative record `path`; every
     network tool takes that path. `source_path` is the file a script opens with
     `pypsa.Network`, absent when there is none. Only `ready` entries can be
-    queried, plotted or cited (they carry a `ref`). A `converting` entry is
-    still being converted, a `failed` one carries its `error`. `run_id` names
-    the run that produced it, when known. `run_folder` names the run folder of
-    a solved result of the model; `place_charts` takes it as `inputs` for that
+    queried, plotted or cited (they carry a `ref`). An `available` entry is not
+    converted yet: call `describe_network`, which starts the conversion, before
+    any of those; a script can open its `source_path` already. A `converting`
+    entry is still being converted, a `failed` one carries its `error`. `run_id`
+    names the run that produced it, when known. `run_folder` names the run folder
+    of a solved result of the model; `place_charts` takes it as `inputs` for that
     run's Inputs board.
 
     Returns `total`, `rows` and `note`: at most 200 rows, and a note when some
@@ -96,7 +102,10 @@ async def list_networks(ctx: RunContext[TurnDeps], prefix: str = "") -> dict[str
 
 @effects.tool(toolset, touches=frozenset())
 async def describe_network(ctx: RunContext[TurnDeps], path: str) -> dict[str, Any]:
-    """Describe one ready network: its profile and the charts it can draw.
+    """Describe one network: its profile and the charts it can draw.
+
+    One that is not converted yet is asked for and returns `state` `converting`
+    with a `note` instead: call again after a moment.
 
     Answers composition questions without a query: solved or not, periods,
     horizon, snapshot step, bus carriers with their buses and load, storage,
@@ -114,7 +123,7 @@ async def describe_network(ctx: RunContext[TurnDeps], path: str) -> dict[str, An
     """
 
     def read(db: Session, access: Access) -> tuple[NetworkCatalogue, Board, str | None]:
-        record = require_network(access.project, path)
+        record = open_network(db, access.project, path)
         return (
             network_catalogue(record, path),
             boards.board(db, access, "results", path),
@@ -126,6 +135,8 @@ async def describe_network(ctx: RunContext[TurnDeps], path: str) -> dict[str, An
             ctx.deps, read, action="describe_network", write=False
         )
     except CallError as e:
+        if e.code == ErrorCode.NETWORK_CONVERTING:
+            return {"path": path, "state": "converting", "note": CONVERTING_NOTE}
         return await calls.error_result(ctx.deps, e)
 
     def address(figure: BoardFigure) -> str:

@@ -283,6 +283,7 @@ def test_the_error_code_has_exactly_the_nine_members() -> None:
         "VERIFICATION_TOKEN_INVALID",
         "SIGNUP_CONFLICT",
         "SIGNUP_PASSWORD_MISMATCH",
+        "NETWORK_CONVERTING",
         "PASSWORD_RESET_TOKEN_INVALID",
     }
 
@@ -355,5 +356,6 @@ def test_the_error_class_tree_is_the_kinds_plus_the_survivors() -> None:
         "VerificationTokenInvalidError",
         "SignupConflictError",
         "SignupPasswordMismatchError",
+        "NetworkConvertingError",
         "ResetTokenInvalidError",
     }

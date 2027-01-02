@@ -81,7 +81,7 @@ def test_an_unknown_kind_or_scope_is_refused(app: FastAPI, db: Session) -> None:
         422
     }
     for kind, unknown, detail in (
-        ("results", "nope.record", "Network not found"),
+        ("results", "nope.record", "Network nope.record not found"),
         ("compare", UNKNOWN_RUN, f"Run '{UNKNOWN_RUN}' not found"),
     ):
         res = read(kind, unknown)

@@ -1,25 +1,42 @@
 """The verdict rows: why a source file is not listed as converting.
 
-A verdict is valid for one stat of the source file.
+A verdict is valid for one size and `written_ns` of the source file. A store link's
+own `mtime_ns` changes when its blob is evicted and fetched again.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeGuard
 
-from sqlalchemy import and_, delete, select
+from sqlalchemy import delete, select, tuple_
 from sqlalchemy.exc import IntegrityError
 
 from pypsa_app.backend.database import db_now
 from pypsa_app.backend.models import NetworkSourceVerdict, SourceOrigin, VerdictKind
+from pypsa_app.backend.workdir import networks as workdir_networks
+from pypsa_app.backend.workdir.record import read_stamp
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
     from datetime import datetime
 
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import Project
+    from pypsa_app.backend.workdir.networks import ScannedSource
+
+# No scanned path starts with a dot, so a staged upload's row never meets a file's.
+_STAGED_PREFIX = ".staged/"
+
+
+def staged_key(filename: str) -> str:
+    """Return the `path` a staged upload's verdict is stored under."""
+    return f"{_STAGED_PREFIX}{workdir_networks.upload_listing_rel(filename)}"
+
+
+def staged_listing_path(key: str) -> str | None:
+    """Return the path a staged upload's row lists under, None for a file's row."""
+    return key.removeprefix(_STAGED_PREFIX) if key.startswith(_STAGED_PREFIX) else None
 
 
 def read_verdicts(db: Session, project: Project) -> dict[str, NetworkSourceVerdict]:
@@ -34,6 +51,32 @@ def read_verdicts(db: Session, project: Project) -> dict[str, NetworkSourceVerdi
     for row in verdicts.values():
         db.expunge(row)
     return verdicts
+
+
+def covers(
+    verdict: NetworkSourceVerdict | None, source: ScannedSource
+) -> TypeGuard[NetworkSourceVerdict]:
+    """Whether the verdict was made for `source` as it is now."""
+    return verdict is not None and (verdict.size, verdict.mtime_ns) == (
+        source.size,
+        source.written_ns,
+    )
+
+
+def known_origin(db: Session, project: Project, rel: str) -> SourceOrigin:
+    """Return the origin of the source's record, or the one its verdict kept."""
+    kept = db.scalar(
+        select(NetworkSourceVerdict.origin).where(
+            NetworkSourceVerdict.project_id == project.id,
+            NetworkSourceVerdict.path == rel,
+        )
+    )
+    if kept is SourceOrigin.UPLOAD:
+        return SourceOrigin.UPLOAD
+    existing = read_stamp(workdir_networks.record_dest(project, rel))
+    if existing and existing.origin == "upload":
+        return SourceOrigin.UPLOAD
+    return SourceOrigin.CONVERTED
 
 
 def db_clock(db: Session) -> datetime:
@@ -82,14 +125,28 @@ def set_verdict(
         db.rollback()
 
 
+def clear_asks(db: Session, project: Project, sources: Sequence[ScannedSource]) -> None:
+    """Drop the unclaimed asks made for `sources` as they are now."""
+    row = NetworkSourceVerdict
+    db.execute(
+        delete(row).where(
+            row.project_id == project.id,
+            row.kind == VerdictKind.FAILED,
+            row.transient,
+            row.attempts == 0,
+            tuple_(row.path, row.size, row.mtime_ns).in_(
+                [(s.path, s.size, s.written_ns) for s in sources]
+            ),
+        )
+    )
+    db.commit()
+
+
 def prune_verdicts(db: Session, project: Project, keep: set[str]) -> None:
-    """Drop every verdict whose source path is not in `keep`, except failed uploads."""
+    """Drop every file's verdict whose path is not in `keep`."""
     stmt = delete(NetworkSourceVerdict).where(
         NetworkSourceVerdict.project_id == project.id,
-        ~and_(
-            NetworkSourceVerdict.kind == VerdictKind.FAILED,
-            NetworkSourceVerdict.origin == SourceOrigin.UPLOAD,
-        ),
+        ~NetworkSourceVerdict.path.startswith(_STAGED_PREFIX, autoescape=True),
     )
     if keep:
         stmt = stmt.where(NetworkSourceVerdict.path.not_in(keep))

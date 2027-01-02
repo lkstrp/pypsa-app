@@ -137,15 +137,15 @@ def _run_fired_text(
 ) -> str:
     """Return the status line, imported networks, and any study verdict.
 
+    Networks of the run that nobody asked for yet are only counted.
+
     A failed run adds its failed jobs, closing on a pointer to the status tool.
 
     The console tail only shows when no failed job carries an exception.
     """
-    networks = [
-        e
-        for e in scan(db, run.project, live=True).entries
-        if e.state == "ready" and e.run_id == run.id
-    ]
+    of_run = [e for e in scan(db, run.project, live=True).entries if e.run_id == run.id]
+    networks = [e for e in of_run if e.state == "ready"]
+    available = sum(e.state == "available" for e in of_run)
     # A ref stays whole, since a cut one names no network.
     listed = (
         ", ".join(
@@ -159,6 +159,9 @@ def _run_fired_text(
             f" +{len(networks) - _NETWORKS_SHOWN} more. "
             "Call list_networks with a path `prefix` to list them"
         )
+    if available:
+        verb = "is" if available == 1 else "are"
+        listed += f". {available} more {verb} available, describe_network opens one"
     status_line = f"Run {run.id} finished with status {run.status.value}"
     if run.exit_code is not None:
         status_line += f" (exit code {run.exit_code})"

@@ -4,6 +4,8 @@ Covers the model and role blocks, the project, exec, backend
 and knowledge fields.
 """
 
+import posixpath
+import shutil
 import sys
 import uuid
 from dataclasses import asdict
@@ -44,7 +46,7 @@ from tests.support.knowledge import (
     FIXTURE_TREE,
     fixture_knowledge,
 )
-from tests.support.networks import add_network
+from tests.support.networks import add_available_network, add_network
 from tests.support.settings import settings_override
 from tests.support.study import GOOD_SPECS, settle_all, study_for
 from tests.support.users import add_user, admin_user
@@ -269,14 +271,15 @@ def test_build_turn_input_has_no_specs_block_once_the_study_is_closed(
     assert turn.project.specs_block is None
 
 
-def test_build_turn_input_networks_lists_ready_records_keyed_by_path(
+def test_build_turn_input_networks_lists_ready_and_available_ones_with_state(
     db: Session,
 ) -> None:
     project = Project(name="p")
     db.add(project)
     db.commit()
-    path = add_network(project, name="Present")
-    # A source file whose record does not exist yet is converting, so unlisted.
+    ready = add_network(project, name="Present")
+    available = add_available_network(db, project, "unasked.nc")
+    # A source file nobody checked yet is converting, so unlisted.
     pending = pypsa.Network()
     pending.add("Bus", "b")
     pending.export_to_netcdf(project_dir(project) / "pending.nc")
@@ -285,8 +288,29 @@ def test_build_turn_input_networks_lists_ready_records_keyed_by_path(
     request = _build(db, seed_turn(db, project=project))
 
     assert [asdict(n) for n in request.project.networks] == [
-        {"path": path, "name": "Present"}
+        {"path": ready, "name": "Present", "state": "ready"},
+        {"path": available, "name": "unasked", "state": "available"},
     ]
+    mounted = request.project.policy(workdir_readonly=False).readonly_paths
+    assert mounted == (posixpath.join(request.project.workdir, ready),)
+
+
+def test_build_turn_input_mounts_the_records_that_exist_at_the_call(
+    db: Session,
+) -> None:
+    project = Project(name="p")
+    db.add(project)
+    db.commit()
+    removed = add_network(project, name="Removed")
+    converted = add_available_network(db, project, "unasked.nc")
+    _ready_model(db)
+    turn = _build(db, seed_turn(db, project=project))
+
+    add_network(project, name="unasked", rel=converted)
+    shutil.rmtree(project_dir(project) / removed)
+
+    mounted = turn.project.policy(workdir_readonly=False).readonly_paths
+    assert mounted == (posixpath.join(turn.project.workdir, converted),)
 
 
 def _add_backend_row(

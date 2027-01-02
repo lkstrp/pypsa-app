@@ -125,6 +125,13 @@ def test_copy_project_copies_rows_with_remapped_ids(
                 kind=VerdictKind.FAILED,
                 origin=SourceOrigin.UPLOAD,
             ),
+            NetworkSourceVerdict(
+                project_id=source.id,
+                path="b.nc",
+                size=1,
+                mtime_ns=2,
+                kind=VerdictKind.NETWORK,
+            ),
         ]
     )
     db.flush()
@@ -182,8 +189,9 @@ def test_copy_project_copies_rows_with_remapped_ids(
     verdicts = db.scalars(
         select(NetworkSourceVerdict).where(NetworkSourceVerdict.project_id == copy.id)
     ).all()
-    assert [(v.path, v.kind, v.origin) for v in verdicts] == [
-        ("a.nc", VerdictKind.FAILED, SourceOrigin.UPLOAD)
+    assert sorted((v.path, v.kind, v.origin) for v in verdicts) == [
+        ("a.nc", VerdictKind.FAILED, SourceOrigin.UPLOAD),
+        ("b.nc", VerdictKind.NETWORK, SourceOrigin.CONVERTED),
     ]
     # The source keeps its own rows.
     assert db.get(Document, report.id) is report

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select
@@ -121,6 +122,37 @@ def fail_job(db: Session, run: Run, job_id: int = 2) -> None:
         )
     )
     db.commit()
+
+
+def add_job(
+    db: Session,
+    run: Run,
+    *outputs: str,
+    status: RunJobStatus = RunJobStatus.COMPLETED,
+) -> None:
+    """Record a job of ``run`` that wrote ``outputs``."""
+    db.add(
+        RunJob(
+            run_id=run.id,
+            snakemake_job_id=1,
+            rule="solve",
+            status=status,
+            outputs=list(outputs),
+        )
+    )
+    db.commit()
+
+
+def finish_writing(db: Session, run: Run, *outputs: str) -> None:
+    """Complete ``run`` with a job that wrote ``outputs``.
+
+    Its time span takes in the files a test writes before or after this call.
+    """
+    now = utcnow()
+    run.started_at = now - timedelta(minutes=10)
+    run.completed_at = now + timedelta(minutes=10)
+    run.status = RunStatus.COMPLETED
+    add_job(db, run, *outputs)
 
 
 def make_ready(db: Session) -> None:

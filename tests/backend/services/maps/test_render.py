@@ -6,11 +6,13 @@ import uuid
 import pytest
 from sqlalchemy.orm import Session
 
+from pypsa_app.backend.errors import NetworkConvertingError
 from pypsa_app.backend.models import Project
 from pypsa_app.backend.schemas.maps import MapLayer
-from pypsa_app.backend.services.maps.render import render_layer
+from pypsa_app.backend.services.maps.render import map_sources, render_layer
 from tests.backend.services.charts.inputs import write_project_grid
 from tests.support.maps import map_layer
+from tests.support.networks import add_available_network
 from tests.support.record_copies import add_record_copy, solved_dispatch_network
 from tests.support.users import add_project, admin_user
 
@@ -46,3 +48,14 @@ def test_a_ready_network_layer_renders(db: Session, project: Project) -> None:
     out = asyncio.run(render_layer(db, project, layer)).root
 
     assert out.state == "ready"
+
+
+def test_an_available_network_is_offered_and_answers_converting(
+    db: Session, project: Project
+) -> None:
+    path = add_available_network(db, project, "a.nc")
+    layer = map_layer("capacity_map", kind="network", path=path, params={})
+
+    assert [n.path for n in map_sources(db, project).networks] == [path]
+    with pytest.raises(NetworkConvertingError):
+        asyncio.run(render_layer(db, project, layer))

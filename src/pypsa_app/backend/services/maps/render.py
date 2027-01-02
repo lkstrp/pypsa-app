@@ -21,7 +21,7 @@ from pypsa_app.backend.schemas.maps import (
 from pypsa_app.backend.services.charts.inputs.kinds import NETCDF, RASTER, VECTOR
 from pypsa_app.backend.services.charts.render import render_chart_bound
 from pypsa_app.backend.services.maps.layers import definition_of
-from pypsa_app.backend.services.networks.scan import ready_networks
+from pypsa_app.backend.services.networks.scan import openable_networks
 from pypsa_app.backend.services.projects.files import MissingFileError
 from pypsa_app.backend.workdir.record import RECORD_SUFFIX
 from pypsa_app.backend.workdir.tree import walk_visible
@@ -57,14 +57,14 @@ async def render_layer(
 
 
 def map_sources(db: Session, project: Project) -> MapSources:
-    """Return the ready networks and the workdir files a layer can read.
+    """Return the ready and available networks and the files a layer can read.
 
     Every run file lives in the workdir once delivered, so no file is held apart as a
     run's.
     """
     networks = [
         MapSourceNetwork(path=entry.path, name=entry.name)
-        for entry in ready_networks(db, project)
+        for entry in openable_networks(db, project)
     ]
     paths = {rel for rel, _target in walk_visible(project, "", fetch=False)}
     project_files: list[MapSourceFile] = []

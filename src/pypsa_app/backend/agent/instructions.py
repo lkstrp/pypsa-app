@@ -11,6 +11,8 @@ from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.services.assistant.graph import chat_graph
 from pypsa_app.backend.services.assistant.turn_types import BackendInfo
 
+_NETWORKS_SHOWN = 20
+
 
 def _backends_notice(backends: list[BackendInfo]) -> str:
     """Return the user's backends as a list, the default one marked."""
@@ -127,6 +129,22 @@ def monitor_instructions(ctx: RunContext[TurnDeps]) -> str | None:
         lines.append(TREE.render("since-last-turn"))
         lines += [f"- {note}" for note in monitors.notes]
     return "\n".join(lines) or None
+
+
+def networks_instructions(ctx: RunContext[TurnDeps]) -> str | None:
+    """Return the networks the turn started with and their states, a few by name."""
+    # Ready ones first, so the cap never hides them behind steps in between.
+    listed = sorted(ctx.deps.project.networks, key=lambda n: n.state != "ready")
+    if not listed:
+        return None
+    # A file name may hold newlines, which must not start a line of their own.
+    lines = [
+        f"- {json.dumps(n.path, ensure_ascii=False)[1:-1]} ({n.state})"
+        for n in listed[:_NETWORKS_SHOWN]
+    ]
+    if len(listed) > _NETWORKS_SHOWN:
+        lines.append(f"- {len(listed) - _NETWORKS_SHOWN} more in `list_networks`")
+    return TREE.render("turn-networks", list="\n".join(lines))
 
 
 def view_instructions(ctx: RunContext[TurnDeps]) -> str | None:

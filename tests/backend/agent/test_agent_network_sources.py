@@ -30,8 +30,11 @@ from tests.support.katalog import (  # noqa: F401
     write_run,
 )
 from tests.support.networks import (
+    add_available_network,
     add_record_network,
+    check_by_study,
     clashing_network_file,
+    convert_in_place,
     example_network,
     solved,
     stage_file,
@@ -102,7 +105,7 @@ def _opened(source_path: str) -> pypsa.Network:
 async def _convert(project: Project, tmp_path: Path, **_: object) -> None:
     del tmp_path
     write_nc(project_dir(project) / "results/base.nc")
-    reconcile(project)
+    convert_in_place(project, "results/base.nc")
 
 
 async def _upload(project: Project, tmp_path: Path, **_: object) -> None:
@@ -146,6 +149,21 @@ async def test_a_listed_source_opens_as_the_instructions_say(
     assert described["source_path"] == row["source_path"]
 
 
+async def test_an_available_source_opens_before_its_conversion(
+    ctx: RunContext[TurnDeps],
+    db: Session,  # noqa: F811
+    project: Project,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    add_available_network(db, project, "results/step.nc")
+
+    [row] = await _rows(ctx)
+
+    assert row["state"] == "available"
+    monkeypatch.chdir(project_dir(project))
+    assert len(_opened(row["source_path"]).buses) > 0
+
+
 async def test_a_record_without_a_source_opens_as_the_instructions_say(
     ctx: RunContext[TurnDeps], project: Project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -182,8 +200,11 @@ async def test_a_source_pypsa_cannot_open_is_left_out(
 
 
 async def test_a_refused_network_carries_its_source_and_its_error(
-    ctx: RunContext[TurnDeps], project: Project
+    ctx: RunContext[TurnDeps],
+    db: Session,  # noqa: F811
+    project: Project,
 ) -> None:
+    check_by_study(db, project, "results/clash.nc")
     clashing_network_file(project_dir(project) / "results/clash.nc")
     reconcile(project)
 

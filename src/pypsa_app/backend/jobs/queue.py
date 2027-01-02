@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session, aliased
 
 from pypsa_app.backend.database import begin_write, db_now, for_update_skip_locked
 from pypsa_app.backend.jobs.nudge import PENDING_KEY
-from pypsa_app.backend.models import Job
+from pypsa_app.backend.models import Job, NetworkSourceVerdict, VerdictKind
 from pypsa_app.backend.settings import JobKind
 
 if TYPE_CHECKING:
@@ -342,6 +342,9 @@ def _next_job(
 ) -> Select[tuple[uuid.UUID]]:
     """Oldest due open job of ``kinds``, not in ``exclude``, with a free group.
 
+    A `reconcile` job whose project has an unclaimed network ask goes before all
+    others, as somebody waits for it.
+
     A run job also waits while its group has an open delivery job, so the run
     starts from the snapshot that delivery commits.
     """
@@ -359,6 +362,15 @@ def _next_job(
         delivery.group_key == Job.group_key,
         delivery.done_at.is_(None),
     )
+    asked = and_(
+        Job.kind == "reconcile",
+        exists().where(
+            NetworkSourceVerdict.project_id == Job.ref_id,
+            NetworkSourceVerdict.kind == VerdictKind.FAILED,
+            NetworkSourceVerdict.transient,
+            NetworkSourceVerdict.attempts == 0,
+        ),
+    )
     return (
         select(Job.id)
         .where(
@@ -370,7 +382,7 @@ def _next_job(
             ~group_busy,
             *([Job.id.not_in(exclude)] if exclude else []),
         )
-        .order_by(Job.created_at, Job.id)
+        .order_by(case((asked, 0), else_=1), Job.created_at, Job.id)
         .limit(1)
     )
 

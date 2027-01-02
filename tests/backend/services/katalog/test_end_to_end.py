@@ -14,7 +14,6 @@ from pypsa_app.backend.database import new_session
 from pypsa_app.backend.services.assistant.turn_types import ProjectDirInfo
 from pypsa_app.backend.services.katalog import publish
 from pypsa_app.backend.services.networks import reconcile
-from pypsa_app.backend.services.networks.scan import list_networks
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.store.tier import durable_tier
 from pypsa_app.backend.settings import settings
@@ -22,6 +21,7 @@ from pypsa_app.backend.workdir.paths import local_store, project_dir
 from pypsa_app.backend.workdir.tree import resolve_visible
 from tests.support.agent import deps_for, run_context
 from tests.support.katalog import FakeKatalog, age_copy, write_run
+from tests.support.networks import check_by_study, listed_states
 from tests.support.settings import settings_override
 from tests.support.users import add_project, add_user
 
@@ -67,6 +67,8 @@ async def test_an_attached_run_outlives_the_katalog(
     project.model_id = MODEL
     db.commit()
     root = project_dir(project)
+    # A record lost with the workdir is converted again only for a checked path.
+    check_by_study(db, project, NETWORK)
     ctx = run_context(
         deps_for(
             db,
@@ -94,9 +96,7 @@ async def test_an_attached_run_outlives_the_katalog(
 
     assert sorted(attached["placed"]) == [NETWORK, RECORD]
     assert not (root / "katalog/alpha/networks/solved_2040.nc").exists()
-    assert {e.path: e.state for e in list_networks(db, project).data} == {
-        RECORD: "ready"
-    }
+    assert listed_states(db, project) == {RECORD: "ready"}
 
     newer = write_run(tmp_path / "v2", "alpha", horizons=(2030, 2040), version=2)
     katalog.publish(newer, reason="solved again")

@@ -33,6 +33,7 @@ from tests.support.fakes.compute import (
     FakeComputeBackend,
     install_fake_backend,
 )
+from tests.support.networks import check_by_study
 from tests.support.timing import fast_timing
 
 if TYPE_CHECKING:
@@ -275,6 +276,8 @@ async def test_finalize_reconciles_the_outputs_while_running_and_before_the_term
     run = _queued_run(db, project, backend_row)
     root = project_dir(project)
     record = root / "results" / "study.record"
+    # The project has no model, so no output of it counts as a result.
+    check_by_study(db, project, "results/study.nc")
 
     class _WritesOutputs(FakeComputeBackend):
         async def status(self, job_id: str, workdir: str) -> JobStatusResponse:

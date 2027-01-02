@@ -22,6 +22,7 @@ from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import (
     ConflictError,
     ForbiddenError,
+    NetworkConvertingError,
     NotFoundError,
     UnavailableError,
     UnprocessableError,
@@ -33,7 +34,8 @@ from pypsa_app.backend.services.katalog.attached import Standing
 from pypsa_app.backend.services.katalog.index import read_index
 from pypsa_app.backend.services.katalog.publish import clean
 from pypsa_app.backend.services.networks import reconcile
-from pypsa_app.backend.services.networks.scan import list_networks, scan
+from pypsa_app.backend.services.networks.records import open_network
+from pypsa_app.backend.services.networks.scan import scan
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.projects.source import ensure_source
 from pypsa_app.backend.services.runs.live import RunInProgressError
@@ -47,6 +49,7 @@ from runner.plugin.pypsa_app_snapshot import StoreError
 from runner.plugin.pypsa_app_snapshot._site import materialise_site, propose
 from tests.support.git import git
 from tests.support.katalog import FakeKatalog, age_copy, write_run
+from tests.support.networks import check_by_study, listed_states
 from tests.support.settings import settings_override
 from tests.support.users import add_project, editor_access
 from tests.support.workdir import add_live_run
@@ -109,10 +112,6 @@ def source(tmp_path: Path, file: str, version: int = 1) -> bytes:
     return (tmp_path / f"v{version}" / "alpha" / file).read_bytes()
 
 
-def states(db: Session, project: Project) -> dict[str, str]:
-    return {e.path: e.state for e in list_networks(db, project).data}
-
-
 def snapshot_paths(project: Project) -> set[str]:
     assert hub.publish_project(project.id).version is not None
     store = hub.HubStore(new_session, durable_tier(), project.id)
@@ -140,13 +139,13 @@ def test_attach_places_the_run_with_ready_records(
         1,
         Standing.CURRENT,
     )
-    assert (result.present, result.converting, result.note) == ([], [], None)
+    assert (result.present, result.unconverted, result.note) == ([], [], None)
     for file in (FIRST, SECOND):
         assert (root / BASE / file).is_symlink()
         assert (root / BASE / file).read_bytes() == source(tmp_path, file)
     assert not (root / BASE / RECORD).is_symlink()
     assert (root / BASE / RECORD / "manifest.json").is_symlink()
-    assert states(db, project) == dict.fromkeys(records, "ready")
+    assert listed_states(db, project) == dict.fromkeys(records, "ready")
     assert queue.open_job(db, "reconcile", project.id) is None
     for name in ("entry.yaml", "config.yaml"):
         path = root / BASE / name
@@ -310,7 +309,7 @@ def test_the_katalog_turned_off_is_refused(db: Session, project: Project) -> Non
         attach_run(db, project, "alpha")
 
 
-def test_a_stale_record_format_is_converted_from_its_network(
+def test_a_stale_record_format_is_converted_once_opened(
     db: Session, project: Project, alpha: Path, katalog: FakeKatalog
 ) -> None:
     index = json.loads(katalog.bucket.get_bytes("index.json"))
@@ -320,16 +319,20 @@ def test_a_stale_record_format_is_converted_from_its_network(
 
     result = attach_run(db, project, "alpha", [FIRST])
 
-    assert result.converting == [f"{BASE}/{FIRST}"]
+    assert result.unconverted == [f"{BASE}/{RECORD}"]
     assert result.placed == [f"{BASE}/{FIRST}"]
     assert queue.open_job(db, "reconcile", project.id) is not None
     assert not (project_dir(project) / BASE / RECORD).exists()
 
     reconcile.reconcile(project)
+    assert listed_states(db, project) == {f"{BASE}/{RECORD}": "available"}
+    with pytest.raises(NetworkConvertingError):
+        open_network(db, project, result.unconverted[0])
+    reconcile.reconcile(project)
 
-    assert states(db, project) == {f"{BASE}/{RECORD}": "ready"}
+    assert listed_states(db, project) == {f"{BASE}/{RECORD}": "ready"}
     again = attach_run(db, project, "alpha", [FIRST])
-    assert (again.placed, again.converting) == ([], [])
+    assert (again.placed, again.unconverted) == ([], [])
     assert not (project_dir(project) / BASE / RECORD / "manifest.json").is_symlink()
 
 
@@ -337,6 +340,7 @@ def test_a_stale_record_format_is_converted_from_its_network(
 def test_a_record_converted_here_survives_a_rebuild(
     db: Session, project: Project, alpha: Path, katalog: FakeKatalog
 ) -> None:
+    check_by_study(db, project, f"{BASE}/{FIRST}")
     index = json.loads(katalog.bucket.get_bytes("index.json"))
     for file in index["runs"][0]["files"]:
         file["record"]["format"] -= 1
@@ -349,7 +353,7 @@ def test_a_record_converted_here_survives_a_rebuild(
 
     again = attach_run(db, project, "alpha", [FIRST])
 
-    assert (again.placed, again.converting) == ([], [])
+    assert (again.placed, again.unconverted) == ([], [])
 
 
 @pytest.mark.parametrize("mode", ["server"])
@@ -479,7 +483,7 @@ def test_copies_of_the_files_count_as_attached(
     assert (root / BASE / FIRST).read_bytes() == source(tmp_path, FIRST, 2)
     assert not (root / BASE / SECOND).exists()
     assert not (root / BASE / "networks/solved_2040.record").exists()
-    assert states(db, project) == {f"{BASE}/{RECORD}": "ready"}
+    assert listed_states(db, project) == {f"{BASE}/{RECORD}": "ready"}
 
 
 def test_an_edited_copy_is_the_users_own(
@@ -531,7 +535,7 @@ def test_replace_swaps_the_version_and_keeps_the_selection(
     assert not (root / BASE / SECOND).exists()
     held = attached.attached_run(root, "alpha")
     assert (held.run.version, held.files) == (2, [FIRST])
-    assert states(db, project) == {f"{BASE}/{RECORD}": "ready"}
+    assert listed_states(db, project) == {f"{BASE}/{RECORD}": "ready"}
 
 
 def test_replace_removes_a_version_the_index_no_longer_names(
@@ -576,7 +580,7 @@ def test_replace_stores_the_record_that_follows_one_converted_here(
     assert f"{BASE}/{RECORD}" in result.placed
     parts = list((project_dir(project) / BASE / RECORD).rglob("*"))
     assert [p.name for p in parts if p.is_symlink() and not p.exists()] == []
-    assert states(db, project) == {f"{BASE}/{RECORD}": "ready"}
+    assert listed_states(db, project) == {f"{BASE}/{RECORD}": "ready"}
     evict()
     for part in newer["runs"][0]["files"][0]["record"]["files"]:
         assert bucket().head_blob(part["sha256"]) is not None
@@ -609,7 +613,7 @@ def test_an_attach_without_its_entry_is_repaired(
     attach_run(db, project, "alpha", [FIRST])
 
     assert (root / BASE / FIRST).read_bytes() == source(tmp_path, FIRST, 2)
-    assert states(db, project) == {f"{BASE}/{RECORD}": "ready"}
+    assert listed_states(db, project) == {f"{BASE}/{RECORD}": "ready"}
 
 
 def test_a_withdrawn_run_is_refused_with_its_reason(
@@ -635,6 +639,23 @@ def test_an_attached_withdrawn_run_is_reported(
     for kwargs in ({"replace": True}, {"files": [SECOND]}):
         with pytest.raises(ConflictError, match="wrong costs"):
             attach_run(db, project, "alpha", **kwargs)
+
+
+def test_an_attached_older_version_names_its_unconverted_networks(
+    db: Session, project: Project, alpha: Path, katalog: FakeKatalog, tmp_path: Path
+) -> None:
+    index = json.loads(katalog.bucket.get_bytes("index.json"))
+    for file in index["runs"][0]["files"]:
+        file["record"]["format"] -= 1
+    katalog.serve_index(json.dumps(index).encode())
+    attach_run(db, project, "alpha", [FIRST])
+    next_version(katalog, tmp_path)
+
+    again = attach_run(db, project, "alpha")
+
+    assert again.version == 1
+    assert again.unconverted == [f"{BASE}/{RECORD}"]
+    assert again.present == [f"{BASE}/{FIRST}"]
 
 
 def test_an_attached_superseded_run_withdrawn_later_is_withdrawn(

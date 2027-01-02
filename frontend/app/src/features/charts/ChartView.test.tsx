@@ -446,5 +446,24 @@ describe("ChartView", () => {
       expect(await screen.findByRole("status")).toBeInTheDocument()
       expect(dispose).not.toHaveBeenCalled()
     })
+
+    it("takes the old chart down while its rewritten network converts", async () => {
+      const http = stubFetch()
+      http.route(`/api/v1/projects/${PROJECT}/networks`, { data: [] })
+      http.route("/api/v1/charts/render", RENDERED)
+      const onChart = vi.fn()
+      const { client } = renderApp(
+        <ChartView projectId={PROJECT} definition={DEFINITION} onChart={onChart} />,
+        { stub: http },
+      )
+      await waitFor(() => expect(setOption).toHaveBeenCalledTimes(1))
+
+      http.route("/api/v1/charts/render", doorBody("converting"), 409)
+      await act(() => client.invalidateQueries({ queryKey: ["chart-render"] }))
+
+      expect(await screen.findByRole("status")).toHaveTextContent("is being converted")
+      expect(dispose).toHaveBeenCalled()
+      expect(onChart.mock.calls.at(-1)?.[1]).toBeNull()
+    })
   })
 })

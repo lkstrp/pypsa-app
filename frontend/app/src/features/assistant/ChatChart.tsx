@@ -11,10 +11,13 @@ import {
   ChartPill,
   ChartView,
   citeDirective,
+  FileState,
   isOlderPin,
   MissingFigure,
 } from "@/features/charts"
 import {
+  fileState,
+  isConverting,
   markListed,
   missingReason,
   useKeepDocument,
@@ -51,6 +54,7 @@ export function ChatChart({ part }: { part: ChartPart }) {
   const documentId = resolved.data?.document_id
   const unlisted = resolved.data?.listed === false
 
+  const waiting = !resolved.data && isConverting(resolved.error) ? fileState(resolved.error) : null
   const missing = missingReason(resolved.error)
   if (missing) return <MissingFigure reason={missing} onRemove={undefined} />
 
@@ -116,7 +120,9 @@ export function ChatChart({ part }: { part: ChartPart }) {
           className={cn(CHART_PILL_HOVER_REVEAL_CLASSES, CARD_ACTIONS_CLASSES)}
         />
       </CardTitle>
-      {resolved.error && !resolved.data ? (
+      {waiting ? (
+        <FileState state={waiting} height={160} />
+      ) : resolved.error && !resolved.data ? (
         <div role="alert" className="text-sm text-destructive">
           {resolved.error.message}
         </div>

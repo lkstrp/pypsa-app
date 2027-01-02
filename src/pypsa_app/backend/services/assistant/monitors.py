@@ -354,7 +354,7 @@ def _delivery_records(
             (
                 e
                 for e in entries
-                # Only ready entries carry a run id, a pending or failed one has none.
+                # An unready entry stands for the path whatever run it names.
                 # An unready upload is listed at the same path but is not the run's.
                 if path in (e.path, e.source_path)
                 and (

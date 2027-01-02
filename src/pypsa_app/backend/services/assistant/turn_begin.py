@@ -34,7 +34,7 @@ from pypsa_app.backend.services.assistant.turn_input import TurnInput, build_tur
 from pypsa_app.backend.services.assistant.turn_sink import interrupt_turn
 from pypsa_app.backend.services.assistant.turn_types import ProjectNetworkInfo
 from pypsa_app.backend.services.metering.wallets import admit
-from pypsa_app.backend.services.networks.scan import ready_networks
+from pypsa_app.backend.services.networks.scan import openable_networks
 
 if TYPE_CHECKING:
     import uuid
@@ -108,8 +108,10 @@ def begin_turn(message_id: uuid.UUID) -> TurnInput | TurnRefused | None:
         # write lock.
         with new_session() as scan_db:
             networks = [
-                ProjectNetworkInfo(path=e.path, name=e.name)
-                for e in ready_networks(scan_db, session.project)
+                ProjectNetworkInfo(path=e.path, name=e.name, state=e.state)
+                for e in openable_networks(scan_db, session.project)
+                # Always true, it narrows the type.
+                if e.state in ("ready", "available")
             ]
         moved = cast(
             "CursorResult[Any]",

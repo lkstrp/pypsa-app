@@ -242,7 +242,7 @@ class World:
             monkeypatch,
             boards,
             "compare_view",
-            returns=boards.CompareView(RunSubject(()), EMPTY_BOARD),
+            returns=boards.CompareView(RunSubject(()), EMPTY_BOARD, []),
         )
         return stub_service(monkeypatch, turn_actions, "session_run_view", returns=view)
 
@@ -313,7 +313,8 @@ async def test_get_run_status_sees_the_failed_job_log(
 
     assert [kw["job"] for _, kw in view.calls] == [None, 1]
     assert len(tool_results(events, "get_run_status")) == 2
-    assert [s["compare"] for s in SCRIPT.statuses] == [{"members": [], "board": []}] * 2
+    compared = {"members": [], "board": [], "unconverted": []}
+    assert [s["compare"] for s in SCRIPT.statuses] == [compared] * 2
     assert SCRIPT.returned["outcome"] == "done"
 
 

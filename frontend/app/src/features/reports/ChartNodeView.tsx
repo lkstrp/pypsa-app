@@ -9,13 +9,20 @@ import {
   ChartView,
   definitionFromAttrs,
   directiveProblem,
+  FileState,
   isOlderPin,
   MissingFigure,
   WIDTH_CLASSES,
   type WidthClass,
 } from "@/features/charts"
 import { AdjustInChat } from "@/features/assistant"
-import { missingReason, useNewestVersion, useResolvedChart } from "@/lib/api/queries"
+import {
+  fileState,
+  isConverting,
+  missingReason,
+  useNewestVersion,
+  useResolvedChart,
+} from "@/lib/api/queries"
 import type { ChartRenderResponse } from "@/lib/api/types"
 import {
   chartAttrsFromLine,
@@ -134,6 +141,8 @@ export function ChartNodeView({
   const reportId = getReportId?.()
   const line = reportId && attrs.id ? `report:${reportId}#charts/${attrs.id}` : null
   const incomplete = directiveProblem(attrs) ?? (projectId ? null : "no project")
+  const waiting =
+    !incomplete && citing && !cited && isConverting(refusal) ? fileState(refusal) : null
   const failure = incomplete
     ? `This chart's definition is incomplete: ${incomplete}`
     : citing && !cited
@@ -188,7 +197,9 @@ export function ChartNodeView({
           editable={editor.isEditable}
           onFrameChange={(patch) => updateAttributes(patch)}
         >
-          {!failure ? (
+          {waiting ? (
+            <FileState state={waiting} height={160} />
+          ) : !failure ? (
             <ChartGate keep={reportId && `${reportId}:${directive}`} onOpen={openLookup}>
               <ChartView
                 projectId={projectId}

@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { EChart, loadEcharts, type ECharts } from "@/components/chart"
 import type { ChartDefinition, ChartRenderResponse } from "@/lib/api/types"
-import { fileState, useChartRender } from "@/lib/api/queries"
+import { fileState, isConverting, useChartRender } from "@/lib/api/queries"
 import type { DoorErrorBody } from "@/lib/api/queries"
 import { cn } from "@/lib/utils"
 import { useIsDark } from "@/lib/theme"
@@ -135,7 +135,8 @@ export function ChartView({
   } = useChartRender(projectId, definition, { throwOnError: false }, version)
   // The placeholder after a failure is the previous definition's render, not this one's answer.
   const stale = isPlaceholderData && errorUpdateCount > 0
-  const data = stale ? undefined : fetched
+  // A rewritten network's old render is not shown while the new file converts.
+  const data = stale || isConverting(error) ? undefined : fetched
   const isDark = useIsDark()
   const [ref, width] = useSlotWidth()
   const [chart, setChart] = useState<ECharts | null>(null)

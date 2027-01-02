@@ -124,22 +124,19 @@ def test_a_run_after_a_change_records_a_commit_of_its_own(
     assert finished.json()["git_sha"] != pinned.json()["workflow_sha"]
 
 
-def test_run_output_network_is_converted_and_stamped_with_the_run(
+def test_run_output_network_is_converted_when_opened_and_names_the_run(
     api: httpx.Client, project: dict[str, Any], local_backend_id: str
 ) -> None:
-    """`config/network.yaml` makes the run write `results/network.nc`, which
-    finalize converts into `results/network.record` stamped with the run id.
+    """`config/network.yaml` makes the run write `results/network.nc`, no solved result
+    of the model, so `results/network.record` is made once the network is opened.
     """
     ensure_workflow(api, project)
     run = submit_run(api, project, local_backend_id, "config/network.yaml")
     assert poll_run(api, run["id"], until=TERMINAL, timeout=RUN_TIMEOUT) == "COMPLETED"
 
-    # Conversion happens inside finalize, before the terminal write, so the
-    # record is normally there already. The poll only absorbs a listing that
-    # races the workdir pull.
     last: list[dict[str, Any] | None] = [None]
 
-    def settled_entry() -> dict[str, Any] | None:
+    def entry_in(*states: str) -> dict[str, Any] | None:
         listing = api.get(f"/api/v1/projects/{project['id']}/networks")
         assert listing.status_code == 200, listing.text
         entry = next(
@@ -151,16 +148,30 @@ def test_run_output_network_is_converted_and_stamped_with_the_run(
             None,
         )
         last[0] = entry
-        if entry is not None and entry["state"] in {"ready", "failed"}:
+        if entry is not None and entry["state"] in states:
             return entry
         return None
 
-    entry = wait_for(
-        settled_entry,
-        timeout=60,
-        interval=POLL_INTERVAL,
-        message=lambda: f"results/network.record never settled, last seen {last[0]}",
+    def wait_until(*states: str) -> dict[str, Any]:
+        return wait_for(
+            lambda: entry_in(*states),
+            timeout=60,
+            interval=POLL_INTERVAL,
+            message=lambda: f"results/network.record not {states}, last seen {last[0]}",
+        )
+
+    entry = wait_until("available", "ready", "failed")
+    assert entry["state"] == "available", entry
+    assert entry["run_id"] == run["id"], entry
+
+    opened = api.get(
+        f"/api/v1/projects/{project['id']}/networks/detail",
+        params={"path": "results/network.record"},
     )
+    assert opened.status_code == 200, opened.text
+    assert opened.json()["state"] == "converting", opened.text
+
+    entry = wait_until("ready", "failed")
     assert entry["state"] == "ready", entry.get("error") or entry
     assert entry["run_id"] == run["id"], entry
     assert entry["source_path"] == "results/network.nc", entry

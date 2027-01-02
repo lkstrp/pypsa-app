@@ -6,11 +6,11 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.errors import UnprocessableError
-from pypsa_app.backend.models import ProjectRole, SourceOrigin, VerdictKind
+from pypsa_app.backend.models import ProjectRole
 from pypsa_app.backend.schemas.network import NetworkEntry
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.networks.scan import enqueue_reconcile
-from pypsa_app.backend.services.networks.verdicts import set_verdict
+from pypsa_app.backend.services.networks.verdicts import set_verdict, staged_key
 from pypsa_app.backend.services.runs.live import require_workdir_writable
 from pypsa_app.backend.utils.uploads import (
     max_upload_bytes,
@@ -57,14 +57,9 @@ def _forget_failed_upload(db: Session, project: Project, name: str) -> None:
     set_verdict(
         db,
         project,
-        workdir_networks.upload_listing_rel(name),
+        staged_key(name),
         None,
-        only_if=lambda stored: (
-            stored is not None
-            and stored.kind is VerdictKind.FAILED
-            and stored.origin is SourceOrigin.UPLOAD
-            and not stored.transient
-        ),
+        only_if=lambda stored: stored is not None and not stored.transient,
     )
 
 

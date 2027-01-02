@@ -34,13 +34,14 @@ _TERMINAL_RUN_STATUSES = frozenset({"COMPLETED", "FAILED", "CANCELLED", "CRASHED
 
 
 def _compare_section(db: Any, access: Any, run_id: str) -> dict[str, Any]:
-    subject, board = boards.compare_view(db, access, run_id)
+    subject, board, unconverted = boards.compare_view(db, access, run_id)
     section = {
         "members": [
             {"id": m.id, "label": m.label, "scenario": m.scenario, "horizon": m.horizon}
             for m in subject.members
         ],
         "board": [{"entry_id": f.entry_id, "title": f.title} for f in board.figures],
+        "unconverted": unconverted,
     }
     if subject.over_limit:
         section["skipped"] = "TOO_MANY_MEMBERS"
@@ -248,7 +249,10 @@ async def get_run_status(
     delivered. A live run also
     lists its running and recent jobs. `run_folder` names the run's folder, null
     when it has none, and `board` lists that folder's inputs board as entry_id,
-    title, origin. `log_lines` (0-200) adds the console tail. `job` (a snakemake job
+    title, origin. A finished run's `compare` holds the `members` and `board` of its
+    comparison, and `unconverted` lists its networks that are not in it yet: to
+    compare those, open each with `describe_network` and read the status again once
+    they are ready. `log_lines` (0-200) adds the console tail. `job` (a snakemake job
     id) adds `job_log`, that job's last 200 console lines, empty when it has none. A
     watched live run allows one read per turn.
     """

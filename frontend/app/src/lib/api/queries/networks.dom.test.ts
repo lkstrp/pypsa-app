@@ -16,7 +16,12 @@ import {
 } from "@/test/query-harness"
 import { ApiError } from "@/lib/api/errors"
 import {
+  componentDataQuery,
+  mapGeoQuery,
+  mapSnapshotsQuery,
   networkKeys,
+  networkMapSourcesQuery,
+  useComponentData,
   useDeleteNetwork,
   useNetworkDetail,
   useProjectNetworks,
@@ -56,7 +61,11 @@ describe("useProjectNetworks", () => {
     const http = stubFetch()
     http.route(
       LIST,
-      listing(NETWORK_ENTRY, { ...NETWORK_ENTRY, path: "x.nc", state: "failed", error: "bad" }),
+      listing(
+        NETWORK_ENTRY,
+        { ...NETWORK_ENTRY, path: "x.nc", state: "failed", error: "bad" },
+        { ...NETWORK_ENTRY, path: "y.record", state: "available", version: null },
+      ),
     )
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const { result } = renderAppHook(() => useProjectNetworks("p1"), { stub: http })
@@ -118,6 +127,124 @@ describe("version-gated record reads", () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
     expect(result.current.fetchStatus).toBe("idle")
     expect(http.requests.some((r) => r.path === DETAIL)).toBe(false)
+  })
+})
+
+describe("useNetworkDetail on a network being converted", () => {
+  const DETAIL = "/api/v1/projects/p1/networks/detail"
+  const PATH = NETWORK_ENTRY.path
+
+  it("asks again every 2s and refreshes the listing when the states differ", async () => {
+    const http = stubFetch()
+    let state: "available" | "converting" | "ready" = "available"
+    const entry = () => ({ ...NETWORK_ENTRY, state, version: state === "ready" ? "v1" : null })
+    http.route(LIST, () => listing(entry()))
+    let asks = 0
+    http.route(DETAIL, () => {
+      asks += 1
+      if (state === "available") state = "converting"
+      else if (asks >= 3) state = "ready"
+      return { ...entry(), effective_role: "owner" }
+    })
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const { result } = renderAppHook(
+      () => ({ detail: useNetworkDetail("p1", PATH), listing: useProjectNetworks("p1") }),
+      { stub: http },
+    )
+
+    await waitFor(() => expect(result.current.listing.data?.data[0].state).toBe("converting"))
+    await act(() => vi.advanceTimersByTimeAsync(2000))
+    await waitFor(() => expect(asks).toBe(2))
+    await act(() => vi.advanceTimersByTimeAsync(2000))
+    await waitFor(() => expect(result.current.listing.data?.data[0].version).toBe("v1"))
+    await waitFor(() => expect(result.current.detail.data?.state).toBe("ready"))
+    const settled = asks
+    await act(() => vi.advanceTimersByTimeAsync(10_000))
+    expect(asks).toBe(settled)
+  })
+
+  it("asks again for a failed network once the listing says its file was replaced", async () => {
+    const http = stubFetch()
+    let state: "failed" | "converting" = "failed"
+    const entry = () => ({ ...NETWORK_ENTRY, state, version: null })
+    http.route(LIST, () => listing(entry()))
+    http.route(DETAIL, () => ({ ...entry(), effective_role: "owner" }))
+    const { result } = renderAppHook(
+      () => ({ detail: useNetworkDetail("p1", PATH), listing: useProjectNetworks("p1") }),
+      { stub: http },
+    )
+    await waitFor(() => expect(result.current.detail.data?.state).toBe("failed"))
+
+    state = "converting"
+    await act(() => result.current.listing.refetch())
+    await waitFor(() => expect(result.current.detail.data?.state).toBe("converting"))
+  })
+
+  it("keeps no answer of an unconverted record once the record has a version", async () => {
+    const http = stubFetch()
+    let version: string | null = null
+    http.route(LIST, () => listing({ ...NETWORK_ENTRY, version }))
+    http.route(DETAIL, () => ({ ...NETWORK_ENTRY, version, effective_role: "owner" }))
+    const { result, client } = renderAppHook(
+      () => ({ detail: useNetworkDetail("p1", PATH), listing: useProjectNetworks("p1") }),
+      { stub: http },
+    )
+    await waitFor(() => expect(result.current.detail.isSuccess).toBe(true))
+
+    version = "v1"
+    await act(() => result.current.listing.refetch())
+    await waitFor(() => expect(result.current.detail.data?.version).toBe("v1"))
+    await waitFor(() =>
+      expect(client.getQueryData(networkKeys.detail("p1", PATH, null))).toBeUndefined(),
+    )
+  })
+})
+
+describe("useComponentData on a network being converted", () => {
+  it("refreshes the listing instead of throwing to the boundary", async () => {
+    const http = stubFetch()
+    const { path } = NETWORK_ENTRY
+    http.route(LIST, listing(NETWORK_ENTRY))
+    http.route(
+      "/api/v1/projects/p1/networks/components/Bus",
+      { detail: "being prepared", state: "converting", path },
+      409,
+    )
+    const { result } = renderAppHook(
+      () => ({ rows: useComponentData("p1", path, "Bus", {}), list: useProjectNetworks("p1") }),
+      { stub: http },
+    )
+    await waitFor(() => expect(result.current.rows.error).not.toBeNull())
+    expect(result.current.rows.isLoading).toBe(true)
+
+    http.route(LIST, listing({ ...NETWORK_ENTRY, state: "converting", version: null }))
+    await waitFor(() => expect(result.current.list.data?.data[0].state).toBe("converting"), {
+      timeout: 5000,
+    })
+  })
+})
+
+describe("the cache of a record read", () => {
+  it.each([
+    {
+      name: "a component table",
+      query: (v: string | null) => componentDataQuery("p1", NETWORK_ENTRY.path, v, "Bus", {}),
+    },
+    {
+      name: "the map's geometry",
+      query: (v: string | null) => mapGeoQuery("p1", NETWORK_ENTRY.path, v, "AC"),
+    },
+    {
+      name: "the map's snapshots",
+      query: (v: string | null) => mapSnapshotsQuery("p1", NETWORK_ENTRY.path, v),
+    },
+    {
+      name: "the map's sources",
+      query: (v: string | null) => networkMapSourcesQuery("p1", NETWORK_ENTRY.path, v, "AC"),
+    },
+  ])("drops $name of a record without a version", ({ query }) => {
+    expect(query(null).gcTime).toBe(0)
+    expect(query("v1").gcTime).toBeUndefined()
   })
 })
 

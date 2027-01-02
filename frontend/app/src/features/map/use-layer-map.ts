@@ -179,6 +179,7 @@ export function useLayerMap(args: UseLayerMapArgs): LayerMap {
     visible,
     visible.map((i) => loadedById.get(i.id)!),
     clock.times,
+    ctx.projectId,
   )
   const prevStates = useRef<Record<string, LayerState<unknown>>>({})
   const merged: Record<string, LayerState<unknown>> = {}

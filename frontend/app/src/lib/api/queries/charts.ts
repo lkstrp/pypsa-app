@@ -1,21 +1,16 @@
 /** The chart reads, what an address shows and a definition drawn fresh by the server. */
-import { queryOptions, useQuery, type QueryClient, type QueryFilters } from "@tanstack/react-query"
+import {
+  queryOptions,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+  type QueryFilters,
+} from "@tanstack/react-query"
 import { api, unwrapSchema } from "../client"
 import { ApiError } from "../errors"
 import type { ChartDefinition, ChartRenderResponse, ResolvedChart } from "../types"
+import { isConverting, refusalPollMs, useConversionWait } from "./networks"
 import { gated, type ReadOptions } from "./shared"
-
-/** The error body of the chart routes, typed here because the OpenAPI schema omits it. */
-export interface DoorErrorBody {
-  detail: string
-  /** Branch on this, not on `code`. */
-  state: string
-  /** The file the answer is about, on a chart render's refusal. */
-  path?: string | null
-  size?: number | null
-  run_id?: string | null
-  code?: string | null
-}
 
 export const chartKeys = {
   /** One inline definition's render, keyed on the request body as sent. */
@@ -44,7 +39,8 @@ export function useResolvedChart(projectId: string, address: string, enabled = t
   const freshness = isPinned(address)
     ? { queryKey: chartKeys.pinned(projectId, address), staleTime: "static" as const }
     : { queryKey: chartKeys.byAddress(projectId, address) }
-  return useQuery({
+  const qc = useQueryClient()
+  const resolved = useQuery({
     ...freshness,
     queryFn: async ({ signal }): Promise<ResolvedChart> =>
       unwrapSchema<ResolvedChart>(
@@ -55,7 +51,10 @@ export function useResolvedChart(projectId: string, address: string, enabled = t
       ),
     enabled: enabled && !!projectId && !!address,
     throwOnError: false,
+    refetchInterval: (q) => refusalPollMs(qc, projectId, q.state.error),
   })
+  useConversionWait(projectId, enabled && isConverting(resolved.error))
+  return resolved
 }
 
 /** The newest version of the chart `address` shows, which the static read of a pin misses. */
@@ -110,15 +109,6 @@ const chartRenderQuery = (
     enabled: !!projectId && !!definition,
   })
 
-/** How often a render re-asks while a run holds its file live. */
-export const LIVE_POLL_MS = 3000
-
-/** The files door's answer when a render's file is not present, null for any other error. */
-export function fileState(error: unknown): DoorErrorBody | null {
-  if (!(error instanceof ApiError) || typeof error.body.state !== "string") return null
-  return error.body as unknown as DoorErrorBody
-}
-
 export function useChartRender(
   projectId: string | undefined,
   definition: ChartDefinition | null,
@@ -126,14 +116,16 @@ export function useChartRender(
   /** A board's version, part of the key so a changed board draws afresh. */
   version?: string,
 ) {
+  const qc = useQueryClient()
   const query = chartRenderQuery(projectId, definition, version)
-  return useQuery({
+  const render = useQuery({
     ...query,
     // Placeholder only within one project.
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === projectId ? previous : undefined,
-    // A file state is the door's answer (a 4xx, never retried), and only a live file is asked again.
-    refetchInterval: (q) => (fileState(q.state.error)?.state === "live" ? LIVE_POLL_MS : false),
+    refetchInterval: (q) => refusalPollMs(qc, projectId, q.state.error),
     ...gated(query, opts),
   })
+  useConversionWait(projectId, isConverting(render.error))
+  return render
 }

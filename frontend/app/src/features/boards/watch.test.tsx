@@ -229,7 +229,7 @@ describe("run board watcher", () => {
     open(run)
     const { client } = renderApp(<TabWatchers />, { stub: http })
     await waitFor(() =>
-      expect(client.getQueryData(boardKeys.board("p1", "compare", "r1", null))).toBeDefined(),
+      expect(client.getQueryData(boardKeys.board("p1", "compare", "r1", "peek"))).toBeDefined(),
     )
     await waitFor(() => expect(client.isFetching()).toBe(0))
     expect(client.getQueriesData({ queryKey: [...boardKeys.all("p1"), "inputs"] })).toEqual([])
@@ -262,7 +262,7 @@ describe("run board watcher", () => {
       expect(client.getQueryData(boardKeys.board("p1", "inputs", "test", null))).toBeDefined(),
     )
     await waitFor(() =>
-      expect(client.getQueryData(boardKeys.board("p1", "compare", "r1", null))).toBeDefined(),
+      expect(client.getQueryData(boardKeys.board("p1", "compare", "r1", "peek"))).toBeDefined(),
     )
     compare = ["c1", "c2"]
     await refetch(client)
@@ -288,7 +288,7 @@ describe("run board watcher", () => {
     }
     const { client } = renderApp(<Direct />, { stub: http })
     await waitFor(() =>
-      expect(client.getQueryData(boardKeys.board("p1", "compare", "r1", null))).toBeDefined(),
+      expect(client.getQueryData(boardKeys.board("p1", "compare", "r1", "peek"))).toBeDefined(),
     )
     expect(client.getQueriesData({ queryKey: [...boardKeys.all("p1"), "inputs"] })).toEqual([])
     expect(boardPaths()).toEqual(["/api/v1/projects/p1/boards/compare"])

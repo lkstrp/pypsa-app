@@ -60,6 +60,13 @@ class ScannedSource:
     record: str
     # Set for a link into the disk store, fetched or not.
     digest: str | None = None
+    # When the file landed at its path. A fetched blob's own mtime says nothing of it.
+    link_mtime_ns: int | None = None
+
+    @property
+    def written_ns(self) -> int:
+        """The time to compare with a run's, `mtime_ns` but for a store link."""
+        return self.mtime_ns if self.link_mtime_ns is None else self.link_mtime_ns
 
 
 @dataclass(frozen=True)
@@ -84,6 +91,23 @@ def record_rel_for(source_rel: str) -> str:
     return PurePosixPath(source_rel).with_suffix(RECORD_SUFFIX).as_posix()
 
 
+def converts_to(source_rel: str, record_rel: str) -> bool:
+    """Whether the record at `record_rel` is the one `source_rel` converts to.
+
+    A copied record still names the original's source, which is not its own.
+    """
+    # A stamp is guest-written, and a path without a name has no suffix to swap.
+    return bool(PurePosixPath(source_rel).name) and (
+        record_rel_for(source_rel) == PurePosixPath(record_rel).as_posix()
+    )
+
+
+def _is_candidate(path: Path) -> bool:
+    return path.suffix.lower() in SUPPORTED_SOURCE_SUFFIXES and (
+        path.is_file() or dangling_tier_link(path)
+    )
+
+
 def _scan_dir(
     directory: Path, prefix: str, scan: tuple[list[ScannedRecord], list[str]]
 ) -> None:
@@ -106,9 +130,7 @@ def _scan_dir(
                     )
                 else:
                     _scan_dir(path, f"{rel}/", scan)
-            elif Path(child.name).suffix.lower() in SUPPORTED_SOURCE_SUFFIXES and (
-                child.is_file() or dangling_tier_link(Path(child.path))
-            ):
+            elif _is_candidate(Path(child.path)):
                 candidates.append(rel)
         except OSError:
             # A live run can remove an entry between the scandir and the stat.
@@ -132,6 +154,51 @@ def _source_stat(project: Project, rel: str, target: Path) -> tuple[int, int]:
         return entry[1], entry[2]
 
 
+def _scanned_source(project: Project, rel: str) -> ScannedSource | None:
+    try:
+        target = resolve_visible(project, rel, must_exist=True, fetch=False)
+        size, mtime_ns = _source_stat(project, rel, target)
+        digest = tier_blob_digest(target)
+        link_mtime_ns = (
+            (project_dir(project) / rel).lstat().st_mtime_ns if digest else None
+        )
+    except (NotFoundError, ForbiddenError, OSError):
+        return None
+    return ScannedSource(
+        rel, size, mtime_ns, record_rel_for(rel), digest, link_mtime_ns
+    )
+
+
+def source_at(project: Project, rel: str) -> ScannedSource | None:
+    """Return the source at project path `rel` as `scan_networks` would, or None.
+
+    `rel` may come from a stamp, which a guest can write.
+    """
+    try:
+        if not _is_candidate(project_dir(project) / rel):
+            return None
+    except (OSError, ValueError):
+        return None
+    return _scanned_source(project, rel)
+
+
+def source_beside(
+    project: Project, record_rel: str, stamp: ConversionStamp
+) -> ScannedSource | None:
+    """Return the source that converts to `record_rel`, or None.
+
+    A copied record's stamp names the original's source, so only its suffix counts.
+    """
+    suffixes = [*SUPPORTED_SOURCE_SUFFIXES]
+    if stamp.source_path:
+        suffixes.insert(0, PurePosixPath(stamp.source_path).suffix)
+    for suffix in suffixes:
+        rel = PurePosixPath(record_rel).with_suffix(suffix).as_posix()
+        if (source := source_at(project, rel)) is not None:
+            return source
+    return None
+
+
 def scan_networks(project: Project) -> NetworkScan:
     """Walk the workdir for records and for files that could convert into one.
 
@@ -142,28 +209,17 @@ def scan_networks(project: Project) -> NetworkScan:
     candidates: list[str] = []
     if root.is_dir():
         _scan_dir(root, "", (records, candidates))
-    stats: dict[str, tuple[int, int]] = {}
-    digests: dict[str, str | None] = {}
-    for rel in candidates:
-        try:
-            target = resolve_visible(project, rel, must_exist=True, fetch=False)
-            stats[rel] = _source_stat(project, rel, target)
-            digests[rel] = tier_blob_digest(target)
-        except (NotFoundError, ForbiddenError, OSError):
-            continue
-    ranked = sorted(
-        stats,
-        key=lambda rel: (
-            SUPPORTED_SOURCE_SUFFIXES.index(Path(rel).suffix.lower()),
-            rel,
+    sources = sorted(
+        (
+            source
+            for rel in candidates
+            if (source := _scanned_source(project, rel)) is not None
+        ),
+        key=lambda source: (
+            SUPPORTED_SOURCE_SUFFIXES.index(Path(source.path).suffix.lower()),
+            source.path,
         ),
     )
-    sources = [
-        ScannedSource(
-            rel, stats[rel][0], stats[rel][1], record_rel_for(rel), digests[rel]
-        )
-        for rel in ranked
-    ]
     records.sort(key=lambda record: record.path)
     return NetworkScan(records, sources)
 

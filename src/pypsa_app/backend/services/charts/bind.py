@@ -17,7 +17,10 @@ from pypsa_app.backend.errors import NotFoundError, UnprocessableError
 from pypsa_app.backend.schemas.chart_inputs import FileWindow, normalized_path
 from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.registry import binding_of
-from pypsa_app.backend.services.networks.records import optional_network
+from pypsa_app.backend.services.networks.records import (
+    open_networks,
+    optional_network,
+)
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.projects.workdir import workdir_file
 from pypsa_app.backend.services.store.digest import content_digest, file_stamp
@@ -55,11 +58,11 @@ def _hashes(locals_: Mapping[str, Path]) -> dict[str, tuple[Stamp | None, str]]:
     return {path: content_digest(local) for path, local in locals_.items()}
 
 
-def _bind_records(
-    project: Project, definition: ChartDefinition | TableDefinition
-) -> Bound:
-    paths = [PurePosixPath(p).as_posix() for p in getattr(definition, "networks", ())]
-    records = [_record(project, path) for path in paths]
+def _network_paths(definition: ChartDefinition | TableDefinition) -> list[str]:
+    return [PurePosixPath(p).as_posix() for p in getattr(definition, "networks", ())]
+
+
+def _bind_records(paths: Sequence[str], records: Sequence[Path]) -> Bound:
     if len(set(records)) != len(records):
         dup = next(
             path
@@ -112,9 +115,13 @@ def _bind_files(
 def bind(
     db: Session, project: Project, definition: ChartDefinition | TableDefinition
 ) -> Bound:
-    """Return the paths `definition` names and their version. Never fetches."""
+    """Return the paths `definition` names and their version. Never fetches.
+
+    A network not converted yet is asked for.
+    """
     if binding_of(definition) == "records":
-        return _bind_records(project, definition)
+        paths = _network_paths(definition)
+        return _bind_records(paths, open_networks(db, project, paths))
     [bound] = _bind_files(db, project, [_file_paths(definition)])
     return bound
 
@@ -122,7 +129,10 @@ def bind(
 def bind_all(
     db: Session, project: Project, definitions: Sequence[ChartDefinition]
 ) -> list[Bound | None]:
-    """`bind` per definition, `None` where it refuses; file binds share one read."""
+    """`bind` per definition, `None` where it refuses; file binds share one read.
+
+    Asks for no conversion, since a board's version is polled through it.
+    """
     out: list[Bound | None] = [None] * len(definitions)
     by_files: dict[int, tuple[str, ...]] = {}
     for i, definition in enumerate(definitions):
@@ -130,7 +140,8 @@ def bind_all(
             by_files[i] = _file_paths(definition)
             continue
         try:
-            out[i] = _bind_records(project, definition)
+            paths = _network_paths(definition)
+            out[i] = _bind_records(paths, [_record(project, p) for p in paths])
         except (NotFoundError, UnprocessableError):
             out[i] = None
     bounds = _bind_files(db, project, list(by_files.values()))

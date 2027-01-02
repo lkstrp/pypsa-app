@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import sys
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
@@ -21,17 +22,22 @@ from pypsa_app.backend.models import (
     SourceOrigin,
     VerdictKind,
 )
+from pypsa_app.backend.services.networks.producers import epoch_ns
+from pypsa_app.backend.services.networks.records import optional_network
 from pypsa_app.backend.services.networks.scan import (
     NetworkListing,
     is_due,
     scan,
-    upload_failure,
 )
 from pypsa_app.backend.services.networks.verdicts import (
+    clear_asks,
+    covers,
     db_clock,
+    known_origin,
     prune_verdicts,
     read_verdicts,
     set_verdict,
+    staged_key,
 )
 from pypsa_app.backend.services.projects.publish import (
     request_publish,
@@ -55,9 +61,8 @@ from pypsa_app.backend.workflows.profile import profile_for_project
 if TYPE_CHECKING:
     import uuid
     from collections.abc import Sequence
+    from datetime import datetime
     from pathlib import Path
-
-    from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import Project
     from pypsa_app.backend.workdir.networks import ScannedSource
@@ -70,14 +75,6 @@ _UNREADABLE_DETAIL = "the network file could not be read"
 # Wait before the next attempt, indexed by the attempts made so far.
 CONVERSION_RETRY_DELAYS = (60.0, 300.0)
 MAX_CONVERSION_ATTEMPTS = 3
-_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
-
-
-def _started_ns(run: Run | None) -> int | None:
-    if run is None or run.started_at is None:
-        return None
-    started = run.started_at.replace(tzinfo=UTC)
-    return (started - _EPOCH) // timedelta(microseconds=1) * 1000
 
 
 def _attempts_made(
@@ -100,22 +97,13 @@ def _claimable(
     by_stat: bool,
 ) -> bool:
     """Whether the stored verdict leaves the work due."""
-    if not by_stat:
-        verdict = upload_failure(verdict)
-    elif verdict is not None and (verdict.size, verdict.mtime_ns) != (size, mtime_ns):
+    if (
+        by_stat
+        and verdict is not None
+        and (verdict.size, verdict.mtime_ns) != (size, mtime_ns)
+    ):
         return True
     return is_due(verdict, now)
-
-
-def _known_origin(db: Session, project: Project, rel: str) -> SourceOrigin:
-    """Return the origin of the source's record, or the one its failure verdict kept."""
-    verdict = read_verdicts(db, project).get(rel)
-    if verdict is not None and verdict.origin is SourceOrigin.UPLOAD:
-        return SourceOrigin.UPLOAD
-    existing = read_stamp(workdir_networks.record_dest(project, rel))
-    if existing and existing.origin == "upload":
-        return SourceOrigin.UPLOAD
-    return SourceOrigin.CONVERTED
 
 
 def _failed(
@@ -232,9 +220,24 @@ def _clear(project: Project, rel: str) -> None:
 
 
 def _sniff(project: Project, source: ScannedSource) -> bool:
-    """Whether `source` is a network file, recording a verdict when it is none."""
+    """Whether `source` is a network file, recording what its head says."""
     target = workdir_tree.resolve_workdir_file(project, source.path)
     if is_network_source(target, source.path):
+        with new_session() as db:
+            row = NetworkSourceVerdict(
+                size=source.size,
+                mtime_ns=source.written_ns,
+                kind=VerdictKind.NETWORK,
+                origin=known_origin(db, project, source.path),
+            )
+            # An ask for this file stands.
+            set_verdict(
+                db,
+                project,
+                source.path,
+                row,
+                only_if=lambda stored: not covers(stored, source),
+            )
         return True
     with new_session() as db:
         set_verdict(
@@ -243,37 +246,32 @@ def _sniff(project: Project, source: ScannedSource) -> bool:
             source.path,
             NetworkSourceVerdict(
                 size=source.size,
-                mtime_ns=source.mtime_ns,
+                mtime_ns=source.written_ns,
                 kind=VerdictKind.NOT_NETWORK,
+                origin=known_origin(db, project, source.path),
             ),
         )
     return False
 
 
-def _covered(verdict: NetworkSourceVerdict | None, source: ScannedSource) -> bool:
-    return verdict is not None and (verdict.size, verdict.mtime_ns) == (
-        source.size,
-        source.mtime_ns,
-    )
+def _sniff_pass(project: Project, listing: NetworkListing, tried: set[str]) -> bool:
+    """Check the head of every unchecked due source not `tried` yet.
 
-
-def _sniff_pass(project: Project, listing: NetworkListing) -> tuple[set[str], bool]:
-    """Sniff the due unverdicted sources, return networks and a none flag."""
+    True when any was checked.
+    """
     with new_session() as db:
         verdicts = read_verdicts(db, project)
-    networks: set[str] = set()
-    changed = False
+    checked = False
     for source in listing.due_sources:
-        if _covered(verdicts.get(source.path), source):
+        if source.path in tried or covers(verdicts.get(source.path), source):
             continue
+        tried.add(source.path)
         try:
-            if _sniff(project, source):
-                networks.add(source.path)
-            else:
-                changed = True
+            _sniff(project, source)
+            checked = True
         except Exception:  # noqa: BLE001 one source never stops the rest
             _log_failure(project, "Network sniff failed", path=source.path)
-    return networks, changed
+    return checked
 
 
 def _log_failure(project: Project, message: str, **extra: str) -> None:
@@ -298,14 +296,19 @@ def _convert_source(
     source: ScannedSource,
     claim: NetworkSourceVerdict,
     run: Run | None,
+    producer: uuid.UUID | None,
     not_applied: frozenset[str],
 ) -> None:
     """Convert one claimed source into its record, or record why it failed."""
     rel = source.path
     path = workdir_tree.resolve_workdir_file(project, rel)
-    started = _started_ns(run)
-    written = source.mtime_ns >= (started or 0) and rel not in not_applied
-    run_id = run.id if run and written else None
+    started = epoch_ns(run.started_at) if run else None
+    if rel in not_applied:
+        run_id = None
+    elif run and source.written_ns >= (started or 0):
+        run_id = run.id
+    else:
+        run_id = producer
     profile = profile_for_project(project)
     currency = profile.currency if profile else None
     try:
@@ -334,41 +337,92 @@ def _convert_source(
     _clear(project, rel)
 
 
+def _list(project: Project, run: Run | None) -> NetworkListing:
+    """Scan, in live mode while a run other than the pass's own is live."""
+    with new_session() as db:
+        live = run is None and live_run(db, project) is not None
+        return scan(db, project, live=live)
+
+
+def _convert_one(
+    project: Project,
+    listing: NetworkListing,
+    source: ScannedSource,
+    run: Run | None,
+    not_applied: frozenset[str],
+    retry_delays: Sequence[float],
+) -> None:
+    try:
+        with new_session() as db:
+            verdict = read_verdicts(db, project).get(source.path)
+            origin = known_origin(db, project, source.path)
+        # Its head check failed, or it changed since: the next pass's work.
+        if not covers(verdict, source):
+            return
+        # The reconcile job that claimed an ask may still be converting it.
+        if run is not None and source.path in listing.asked and verdict.attempts > 0:
+            return
+        # An ask may name a file whose head was never checked.
+        if verdict.attempts == 0 and not _sniff(project, source):
+            return
+        claim = _claim(
+            project,
+            source.path,
+            size=source.size,
+            mtime_ns=source.written_ns,
+            origin=origin,
+            by_stat=True,
+            retry_delays=retry_delays,
+        )
+        if claim is None:
+            return
+        # A ready record naming this source may be a copy with another file's run.
+        producer = next(
+            (
+                e.run_id
+                for e in listing.entries
+                if e.source_path == source.path and e.state != "ready"
+            ),
+            None,
+        )
+        _convert_source(project, source, claim, run, producer, not_applied)
+    except Exception:  # noqa: BLE001 one source never stops the rest
+        _log_failure(project, "Network reconcile failed", source_path=source.path)
+
+
 def _convert_due(
     project: Project,
     listing: NetworkListing,
     run: Run | None,
     not_applied: frozenset[str],
     retry_delays: Sequence[float],
-) -> None:
-    networks, changed = _sniff_pass(project, listing)
-    if changed:
-        with new_session() as db:
-            listing = scan(db, project, live=False)
-    for source in listing.due_sources:
-        try:
-            with new_session() as db:
-                verdict = read_verdicts(db, project).get(source.path)
-                origin = _known_origin(db, project, source.path)
-            if not _covered(verdict, source) and source.path not in networks:
-                if not _sniff(project, source):
-                    continue
-            elif verdict is not None and verdict.kind is VerdictKind.NOT_NETWORK:
-                continue
-            claim = _claim(
-                project,
-                source.path,
-                size=source.size,
-                mtime_ns=source.mtime_ns,
-                origin=origin,
-                by_stat=True,
-                retry_delays=retry_delays,
-            )
-            if claim is None:
-                continue
-            _convert_source(project, source, claim, run, not_applied)
-        except Exception:  # noqa: BLE001 one source never stops the rest
-            _log_failure(project, "Network reconcile failed", source_path=source.path)
+    tried: set[str],
+    *,
+    asked_only: bool = False,
+) -> NetworkListing:
+    """Convert what is due and not `tried` yet, returns the latest listing.
+
+    It lists again after each conversion, so an ask made meanwhile goes next and a
+    run starting meanwhile turns the rest of the pass live.
+    """
+    sniffed: set[str] = set()
+    while True:
+        # Again, since a file that proves no network frees its record path for another.
+        while not asked_only and _sniff_pass(project, listing, sniffed):
+            listing = _list(project, run)
+        source = next(
+            (
+                s
+                for s in listing.due_sources
+                if s.path not in tried and (not asked_only or s.path in listing.asked)
+            ),
+            None,
+        )
+        if source is None:
+            return listing
+        tried.add(source.path)
+        _convert_one(project, listing, source, run, not_applied, retry_delays)
+        listing = _list(project, run)
 
 
 def _convert_upload(project: Project, upload_id: str) -> str:
@@ -421,14 +475,14 @@ def _staged_stat(project: Project, upload_id: str) -> tuple[Path, int, int] | No
 def _reconcile_upload(
     project: Project, upload: StagedUpload, retry_delays: Sequence[float]
 ) -> None:
-    rel = workdir_networks.upload_listing_rel(upload.filename)
+    key = staged_key(upload.filename)
     staged = _staged_stat(project, upload.upload_id)
     if staged is None:
         return
     _path, size, mtime_ns = staged
     claim = _claim(
         project,
-        rel,
+        key,
         size=size,
         mtime_ns=mtime_ns,
         origin=SourceOrigin.UPLOAD,
@@ -441,21 +495,21 @@ def _reconcile_upload(
     try:
         _convert_upload(project, upload.upload_id)
     except UnprocessableError as exc:
-        _log_failure(project, "Upload conversion failed", upload_path=rel)
-        _final_failure(project, rel, claim, exc.detail)
+        _log_failure(project, "Upload conversion failed", upload_id=upload.upload_id)
+        _final_failure(project, key, claim, exc.detail)
         drop = True
     except (UnavailableError, OSError, RunInProgressError) as exc:
-        _log_failure(project, "Upload conversion failed", upload_path=rel)
+        _log_failure(project, "Upload conversion failed", upload_id=upload.upload_id)
         detail = exc.detail if isinstance(exc, DomainError) else _UNREADABLE_DETAIL
         if claim.transient:
-            _keep_failure(project, rel, claim, detail)
+            _keep_failure(project, key, claim, detail)
         else:
-            _final_failure(project, rel, claim, detail)
+            _final_failure(project, key, claim, detail)
             drop = True
     else:
         # The staging goes first, so a failed request cannot make the next pass
         # convert the upload again.
-        _clear(project, rel)
+        _clear(project, key)
         drop = True
         with new_session() as db:
             request_publish(db, project.id, cause="upload")
@@ -466,13 +520,49 @@ def _reconcile_upload(
 
 
 def _convert_uploads(
-    project: Project, listing: NetworkListing, retry_delays: Sequence[float]
-) -> None:
-    for upload in listing.uploads:
+    project: Project,
+    uploads: Sequence[StagedUpload],
+    listing: NetworkListing,
+    retry_delays: Sequence[float],
+    tried: set[str],
+) -> NetworkListing:
+    """Convert the staged `uploads`, asked sources going before the next one."""
+    for upload in uploads:
+        if listing.live:
+            break
         try:
             _reconcile_upload(project, upload, retry_delays)
         except Exception:  # noqa: BLE001 one source never stops the rest
             _log_failure(project, "Upload reconcile failed", upload_id=upload.upload_id)
+        listing = _convert_due(
+            project,
+            _list(project, None),
+            None,
+            frozenset(),
+            retry_delays,
+            tried,
+            asked_only=True,
+        )
+    return listing
+
+
+def _discard_outdated(project: Project, record_rel: str) -> None:
+    """Remove the record at `record_rel` if its source still differs from it."""
+    if optional_network(project, record_rel) is None:
+        with contextlib.suppress(NotFoundError):
+            workdir_networks.delete_network_record(project, record_rel)
+
+
+def _drop_met_asks(project: Project, listing: NetworkListing) -> None:
+    """Drop asks made for a source while it was being converted.
+
+    No conversion would claim them, and they would keep the project's jobs in front.
+    """
+    try:
+        with new_session() as db:
+            clear_asks(db, project, listing.current)
+    except Exception:  # noqa: BLE001 a failed step never stops the next
+        _log_failure(project, "Network ask cleanup failed")
 
 
 def _sweep(project: Project, listing: NetworkListing) -> None:
@@ -488,6 +578,11 @@ def _sweep(project: Project, listing: NetworkListing) -> None:
             workdir_uploads.drop_staged_upload(project, upload_id)
     except Exception:  # noqa: BLE001 a failed step never stops the next
         _log_failure(project, "Stale upload sweep failed")
+    for rel in listing.outdated:
+        try:
+            _discard_outdated(project, rel)
+        except Exception:  # noqa: BLE001 one record never stops the rest
+            _log_failure(project, "Outdated record removal failed", record_path=rel)
 
 
 def reconcile(
@@ -497,30 +592,30 @@ def reconcile(
     not_applied: frozenset[str] = frozenset(),
     retry_delays: Sequence[float] = CONVERSION_RETRY_DELAYS,
 ) -> frozenset[str] | None:
-    """Bring the networks in line with the workdir, a no-op while a run is live.
+    """Bring the networks in line with the workdir.
 
-    Returns the work keys (see `NetworkListing.work_keys`) the pass saw, or None when
-    it did nothing. ``retry_delays`` is the wait before each further conversion
-    attempt, indexed by the attempts made so far. A source in ``not_applied`` is the
-    user's version, so its record does not name ``run``.
+    While a run other than `run` is live, only asked sources it cannot be writing
+    are converted. Returns the work keys (see `NetworkListing.work_keys`) the pass
+    saw, or None when the scan failed. ``retry_delays`` is the wait before each
+    further conversion attempt, indexed by the attempts made so far. A source in
+    ``not_applied`` is the user's version, so its record does not name ``run``.
     """
-    if run is None:
-        with new_session() as db:
-            if live_run(db, project) is not None:
-                return None
     try:
         workdir_networks.exclude_records(project)
-        with new_session() as db:
-            listing = scan(db, project, live=False)
+        listing = _list(project, run)
     except Exception:  # noqa: BLE001 a failed step never stops the next
         _log_failure(project, "Network scan failed")
         return None
-    _convert_due(project, listing, run, not_applied, retry_delays)
+    tried: set[str] = set()
+    latest = _convert_due(project, listing, run, not_applied, retry_delays, tried)
     if run is None:
         # A run's finalize pass holds the workdir, an upload would burn an attempt.
-        _convert_uploads(project, listing, retry_delays)
-    _sweep(project, listing)
-    return listing.work_keys()
+        latest = _convert_uploads(project, listing.uploads, latest, retry_delays, tried)
+    _drop_met_asks(project, latest)
+    if not latest.live:
+        _sweep(project, latest)
+    # A live pass skips work of its first listing, which must not count as seen.
+    return frozenset(tried) if latest.live else listing.work_keys() | tried
 
 
 def settle_run_version(run_id: uuid.UUID, *, started_only: bool = False) -> bool:

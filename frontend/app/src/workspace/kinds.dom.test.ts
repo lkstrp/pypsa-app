@@ -523,6 +523,13 @@ describe("explorer contract", () => {
         status: "running",
         note: "Converting…",
       })
+      const available = explorer.rowOf(net({ state: "available" }), "p1")
+      expect(available).toMatchObject({
+        title: "Prepared when you open it",
+        status: undefined,
+        note: undefined,
+      })
+      expect(available.icon).toMatchObject({ type: explorer.rowOf(net({}), "p1").icon?.type })
       expect(explorer.rowOf(net({ run_id: "r9", path: "other/base.nc" }), "p1")).toMatchObject({
         group: "run:r9",
         minor: true,

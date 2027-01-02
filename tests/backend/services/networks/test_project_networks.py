@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from pypsa_app.backend.api.routes.project_networks import router
-from pypsa_app.backend.errors import UnavailableError
+from pypsa_app.backend.errors import NotFoundError, UnavailableError
 from pypsa_app.backend.models import (
     NetworkSourceVerdict,
     Project,
@@ -29,6 +29,10 @@ from pypsa_app.backend.models import (
     VerdictKind,
 )
 from pypsa_app.backend.services.networks import export, reconcile, scan
+from pypsa_app.backend.services.networks.records import (
+    optional_network,
+    require_network,
+)
 from pypsa_app.backend.services.networks.verdicts import (
     prune_verdicts,
     read_verdicts,
@@ -36,17 +40,20 @@ from pypsa_app.backend.services.networks.verdicts import (
 )
 from pypsa_app.backend.workdir.conversion import convert_to_record
 from pypsa_app.backend.workdir.networks import discard_orphan_record, scan_networks
-from pypsa_app.backend.workdir.paths import project_dir
+from pypsa_app.backend.workdir.paths import project_dir, store_dir
 from pypsa_app.backend.workdir.record import (
     RECORD_FORMAT,
     read_stamp,
 )
 from pypsa_app.backend.workdir.uploads import place_upload_source, publish_upload_source
+from runner.sitetier import tier_root
 from tests.support.conversion_children import stub_child
 from tests.support.git import mark_checkout
 from tests.support.jobs import drain_jobs
 from tests.support.networks import (
     age_verdict,
+    check_by_study,
+    convert_in_place,
     corrupt_stamp,
     cutout_stub_nc,
     listing,
@@ -56,6 +63,7 @@ from tests.support.networks import (
     unconvertible_network,
 )
 from tests.support.record_copies import add_record_copy, copy_record, template
+from tests.support.site_tier import stock
 from tests.support.users import add_member, add_project, add_user, authenticate_as
 from tests.support.waiting import wait_for
 
@@ -105,6 +113,18 @@ def env(
     project = add_project(db, system)
     root = project_dir(project)
     mark_checkout(root)
+    # The tests are about the conversion itself, so what they drop is converted ahead.
+    check_by_study(
+        db,
+        project,
+        "bad.nc",
+        "net.nc",
+        "net.NC",
+        "plain.nc",
+        "study.nc",
+        "results/a.nc",
+        "results/study.nc",
+    )
     return app, project, root
 
 
@@ -166,7 +186,7 @@ def test_dropped_in_file_converts_in_place(env, db: Session) -> None:
     client = TestClient(app)
 
     first = listing(client, project.id)
-    assert first["results/study.nc"]["state"] == "converting"
+    assert first["results/study.record"]["state"] == "converting"
     # The listing only reads: the queued job converts.
     assert read_verdicts(db, project) == {}
     assert not (root / "results" / "study.record").exists()
@@ -197,6 +217,20 @@ def test_a_rewritten_source_reconverts(env) -> None:
     )
 
 
+def test_a_copied_record_opens_after_the_original_source_changes(env) -> None:
+    app, project, root = env
+    source = root / "results" / "a.nc"
+    write_nc(tiny(), source)
+    client = TestClient(app)
+    settled(client, project.id, "results/a.record", "ready")
+    shutil.copytree(root / "results", root / "old")
+
+    bump_mtime(source)
+
+    assert listing(client, project.id)["old/a.record"]["state"] == "ready"
+    assert require_network(project, "old/a.record") == root / "old" / "a.record"
+
+
 def test_a_failed_conversion_is_not_retried_until_the_file_changes(
     env, db, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -213,15 +247,15 @@ def test_a_failed_conversion_is_not_retried_until_the_file_changes(
     write_nc(unconvertible_network(), source)
     client = TestClient(app)
 
-    failed = settled(client, project.id, "bad.nc", "failed")
+    failed = settled(client, project.id, "bad.record", "failed")
     assert "labels claimed by more than one category" in failed["error"]
     settled_count = len(queued)
     for _ in range(3):
-        assert listing(client, project.id)["bad.nc"]["state"] == "failed"
+        assert listing(client, project.id)["bad.record"]["state"] == "failed"
     assert len(queued) == settled_count
 
     bump_mtime(source)
-    assert listing(client, project.id)["bad.nc"]["state"] == "converting"
+    assert listing(client, project.id)["bad.record"]["state"] == "converting"
     assert len(queued) == settled_count
     drain_jobs(kinds=("reconcile",))
     assert len(queued) == settled_count + 1
@@ -451,6 +485,18 @@ def test_deleting_an_upload_removes_its_record_and_source(env) -> None:
     assert not (root / rel).exists()
     assert not (root / "networks" / "up.nc").exists()
     assert rel not in listing(client, project.id)
+
+
+def test_an_upload_whose_source_changed_can_still_be_deleted(env) -> None:
+    app, project, root = env
+    rel = add_upload(project, "networks/up.record", tiny("up"))
+    bump_mtime(root / "networks" / "up.nc")
+
+    res = TestClient(app).delete(url(project), params={"path": rel})
+
+    assert res.status_code == 200, res.text
+    assert not (root / rel).exists()
+    assert not (root / "networks" / "up.nc").exists()
 
 
 def test_touching_an_uploaded_source_reconverts_it_and_keeps_it_deletable(env) -> None:
@@ -822,3 +868,44 @@ def test_a_refused_conditional_write_leaves_the_stored_row(
     )
 
     assert read_verdicts(engine_db, project)["a.nc"].attempts == 1
+
+
+def test_a_record_whose_source_changed_is_not_read(env) -> None:
+    _app, project, root = env
+    write_nc(tiny(), root / "study.nc")
+    rel = convert_in_place(project, "study.nc")
+    assert require_network(project, rel) == root / rel
+
+    bump_mtime(root / "study.nc")
+
+    with pytest.raises(NotFoundError):
+        require_network(project, rel)
+    assert optional_network(project, rel) is None
+    assert (root / rel).is_dir()
+
+
+@pytest.mark.parametrize("stamped", [True, False], ids=["source-gone", "no-stamp"])
+def test_a_record_with_no_source_to_compare_still_reads(env, *, stamped) -> None:
+    _app, project, root = env
+    write_nc(tiny(), root / "study.nc")
+    rel = convert_in_place(project, "study.nc")
+    if stamped:
+        (root / "study.nc").unlink()
+    else:
+        corrupt_stamp(root / rel, None)
+        bump_mtime(root / "study.nc")
+
+    assert require_network(project, rel) == root / rel
+
+
+def test_a_store_link_of_another_mtime_keeps_its_record_current(env) -> None:
+    _app, project, root = env
+    data = write_nc(tiny(), root / "plain.nc").read_bytes()
+    (root / "plain.nc").unlink()
+    blob = stock(Path(tier_root(str(store_dir()))), data)
+    (root / "study.nc").symlink_to(blob)
+    rel = convert_in_place(project, "study.nc")
+
+    bump_mtime(blob)
+
+    assert require_network(project, rel) == root / rel

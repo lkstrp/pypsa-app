@@ -75,15 +75,15 @@ _READ_ONLY = 0o444
 class AttachResult:
     """What one attach did, by path relative to the project.
 
-    `version` is the one the project holds, `converting` the networks whose record
-    is converted here.
+    `version` is the one the project holds, `unconverted` the record paths of
+    the networks without a usable one, each converted once somebody opens it.
     """
 
     run: str
     version: int
     placed: list[str]
     present: list[str]
-    converting: list[str]
+    unconverted: list[str]
     standing: Standing
     note: str | None
 
@@ -206,17 +206,19 @@ def _plan(
 
 def _report(workdir: Path, attached: AttachedRun, view: IndexView) -> AttachResult:
     state, reason = standing(attached, view)
-    present = []
+    present: list[str] = []
+    unconverted: list[str] = []
     for path in attached.files:
         rel = f"{run_dir(attached.run.id)}/{path}"
         record = record_rel_for(rel)
-        present += [rel, *([record] if (workdir / record).is_dir() else [])]
+        present.append(rel)
+        (present if (workdir / record).is_dir() else unconverted).append(record)
     return AttachResult(
         attached.run.id,
         attached.run.version,
         [],
         present,
-        [],
+        unconverted,
         state,
         reason or view.note,
     )
@@ -487,7 +489,7 @@ def _place(project: Project, plan: _Plan, view: IndexView) -> AttachResult:
 
     placed: list[str] = []
     present: list[str] = []
-    converting: list[str] = []
+    unconverted: list[str] = []
     for file in plan.files:
         rel = f"{base}/{file.path}"
         record_rel = record_rel_for(rel)
@@ -498,7 +500,7 @@ def _place(project: Project, plan: _Plan, view: IndexView) -> AttachResult:
             _place_record(project, rel, published, named)
             placed.append(record_rel)
         else:
-            converting.append(rel)
+            unconverted.append(record_rel)
         if holds(workdir / rel, file):
             present.append(rel)
         else:
@@ -508,5 +510,5 @@ def _place(project: Project, plan: _Plan, view: IndexView) -> AttachResult:
     _write(project, f"{base}/{ENTRY_FILE}", entry)
     exclude_records(project)
     return AttachResult(
-        run.id, run.version, placed, present, converting, Standing.CURRENT, view.note
+        run.id, run.version, placed, present, unconverted, Standing.CURRENT, view.note
     )

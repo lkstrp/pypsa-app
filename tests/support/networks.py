@@ -25,8 +25,14 @@ from sqlalchemy import select, update
 from pypsa_app.backend.database import db_now, new_session
 from pypsa_app.backend.models import NetworkSourceVerdict, Project, Run, User
 from pypsa_app.backend.services.charts.profile import record_profile
+from pypsa_app.backend.services.networks.scan import list_networks
 from pypsa_app.backend.services.networks.verdicts import set_verdict
 from pypsa_app.backend.workdir import uploads as workdir_uploads
+from pypsa_app.backend.workdir.conversion import convert_to_record
+from pypsa_app.backend.workdir.networks import (
+    conversion_staging_root,
+    record_rel_for,
+)
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.backend.workdir.record import (
     RECORD_FORMAT,
@@ -35,6 +41,7 @@ from pypsa_app.backend.workdir.record import (
     read_stamp,
     write_network_record,
 )
+from pypsa_app.backend.workdir.tree import resolve_visible
 from pypsa_app.backend.workdir.uploads import (
     finish_staged_upload,
     partial_upload_path,
@@ -50,6 +57,7 @@ from tests.recordstats.networks import (
 )
 from tests.support.jobs import drain_jobs
 from tests.support.shared import built_once
+from tests.support.study import study_of, study_run
 from tests.support.users import add_project
 from tests.support.waiting import wait_for
 
@@ -60,6 +68,32 @@ if TYPE_CHECKING:
     import httpx
     from fastapi.testclient import TestClient
     from sqlalchemy.orm import Session
+
+
+def check_by_study(db: Session, project: Project, *paths: str) -> None:
+    """Have a study run of `project` check `paths`, which converts them ahead."""
+    study_run(db, study=study_of(db, project), verify=[("solved", p) for p in paths])
+
+
+def listed_states(db: Session, project: Project) -> dict[str, str]:
+    """The state of each listed network by path, read in a new transaction."""
+    db.rollback()
+    return {e.path: e.state for e in list_networks(db, project).data}
+
+
+def add_available_network(
+    db: Session, project: Project, rel: str, network: pypsa.Network | None = None
+) -> str:
+    """A network file at ``rel`` nobody asked for, its head checked.
+
+    Returns the record path it lists under.
+    """
+    dest = project_dir(project) / rel
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    (network or tiny(Path(rel).stem)).export_to_netcdf(dest)
+    list_networks(db, project)
+    drain_jobs(kinds=("reconcile",))
+    return record_rel_for(rel)
 
 
 def sited_network() -> pypsa.Network:
@@ -271,6 +305,26 @@ def stamp_record(
     shutil.rmtree(dest, ignore_errors=True)
     dest.parent.mkdir(parents=True, exist_ok=True)
     write_network_record(n, dest, stamp=stamp)
+
+
+def convert_in_place(
+    project: Project, rel: str, *, run_id: uuid.UUID | None = None
+) -> str:
+    """Convert the file at `rel` into the record beside it, returns the record path."""
+    root = project_dir(project)
+    record = record_rel_for(rel)
+    convert_to_record(
+        resolve_visible(project, rel, must_exist=True),
+        root / record,
+        staging_root=conversion_staging_root(project),
+        origin="converted",
+        source_path=rel,
+        run_id=run_id,
+        display_name=Path(rel).name,
+        replace=True,
+        currency=None,
+    )
+    return record
 
 
 @cache

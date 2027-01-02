@@ -1,7 +1,7 @@
 import { useRef } from "react"
-import { useQueries } from "@tanstack/react-query"
+import { useQueries, useQueryClient } from "@tanstack/react-query"
 import { fileStateText } from "@/lib/chart-style"
-import { fileState } from "@/lib/api/queries"
+import { fileState, isConverting, refusalPollMs, useConversionWait } from "@/lib/api/queries"
 import { POLL_INTERVAL, READY_REFETCH_INTERVAL } from "./chart-query"
 import type {
   LayerInstance,
@@ -46,6 +46,8 @@ function combineLoaded(
   results: { data?: LayerLoad<unknown>; error: Error | null }[],
 ): LayerState<unknown>[] {
   return results.map((r): LayerState<unknown> => {
+    // A rewritten network's old data is not shown while the new file converts.
+    if (r.error && isConverting(r.error)) return stateOf(r.error)
     if (r.data?.state === "missing") return { kind: "missing", path: r.data.path }
     if (r.data !== undefined) {
       // A failed refetch over retained data keeps the data and surfaces the file state as a notice.
@@ -100,6 +102,7 @@ export function useLoadStage(
   ctx: LoadContext,
   versions?: Readonly<Record<string, string | null>>,
 ): Loaded {
+  const qc = useQueryClient()
   const fetched = useQueries({
     queries: instances.map((instance) => {
       const query = registry
@@ -111,14 +114,17 @@ export function useLoadStage(
         throwOnError: false,
         refetchInterval: (q: { state: { error: unknown; data: unknown } }) => {
           if (!instance.visible) return false
-          const state = fileState(q.state.error)?.state
-          if (state === "live") return POLL_INTERVAL
-          return q.state.data ? READY_REFETCH_INTERVAL : false
+          const refused = refusalPollMs(qc, ctx.projectId, q.state.error, POLL_INTERVAL)
+          return refused || (q.state.data ? READY_REFETCH_INTERVAL : false)
         },
       }
     }),
     combine: combineLoaded,
   })
+  const waiting = fetched.some(
+    (state, i) => instances[i]!.visible && state.kind === "state" && state.code === "converting",
+  )
+  useConversionWait(ctx.projectId, waiting)
 
   // The last ready state by instance id, for as long as it belongs to the same layer.
   const last = useRef(new Map<string, { owner: string; state: LayerState<unknown> }>())
@@ -141,13 +147,15 @@ export function useLoadStage(
 
 /**
  * Stage 2: runs each ready layer's `frames` queries at that layer's time, holding the previous
- * frame while the next loads. `loaded` is the stage-1 result, aligned with `instances`.
+ * frame while the next loads. `loaded` is the stage-1 result, aligned with `instances`. A frame
+ * refused while its network converts keeps the listing fresh, whose new version reloads the layer.
  */
 export function useFrameStage(
   registry: LayerRegistry,
   instances: LayerInstance[],
   loaded: Loaded,
   times: Record<string, LayerTime | null>,
+  projectId: string | undefined,
 ): Record<string, LayerState<unknown>> {
   /** The frame queries by position in `instances`. */
   const planned = new Map<number, FrameQuery<unknown>[]>()
@@ -185,6 +193,11 @@ export function useFrameStage(
       return byIndex
     },
   })
+
+  const waiting = [...frames].some(
+    ([i, slots]) => instances[i]!.visible && slots.some((f) => isConverting(f.error)),
+  )
+  useConversionWait(projectId, waiting)
 
   // Per instance and slot, the previous frame is carried for as long as the payload and the
   // slot's binding stay the same.

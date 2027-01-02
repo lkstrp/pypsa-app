@@ -183,6 +183,7 @@ describe("layerRows", () => {
     expect(withNotice({ text: "too large", code: "too_large" })?.stateError).toBe(true)
     expect(withNotice({ text: "frame failed" })?.stateError).toBe(true)
     expect(withNotice({ text: "filling", code: "filling" })?.stateError).toBe(false)
+    expect(withNotice({ text: "converting", code: "converting" })?.stateError).toBe(false)
   })
 
   it("carries a layer's clock note", () => {

@@ -154,9 +154,9 @@ async def attach_run(
     """Attach a Katalog run's solved networks to this project, under `katalog/<run>/`.
 
     What the project holds already is left alone, and so is an attached older
-    version. The result lists the paths `placed` and `present`, the networks
-    still `converting`, the `version` the project holds and its `standing`, with
-    a `note` when that needs telling.
+    version. The result lists the paths `placed` and `present`, the `unconverted`
+    networks, which `describe_network` opens first, the `version` the project
+    holds and its `standing`, with a `note` when that needs telling.
 
     Args:
         run: A run's id from `find_runs`.

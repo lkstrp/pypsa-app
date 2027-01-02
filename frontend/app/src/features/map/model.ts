@@ -23,7 +23,7 @@ function stateTextOf(state: ResolvedLayer["state"]): string | null {
   return state.kind === "ready" ? (state.notice?.text ?? null) : null
 }
 
-const PROGRESS_CODES = new Set(["filling", "live", "remote"])
+const PROGRESS_CODES = new Set(["converting", "filling", "live", "remote"])
 
 /** True for a failure, false for a file still on its way. */
 function stateIsError(state: ResolvedLayer["state"]): boolean {

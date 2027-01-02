@@ -10,13 +10,21 @@ import {
   EmptyContent,
   EmptyDescription,
   EmptyHeader,
+  EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
 import { MissingFigure, PrintButton, type AdjustTarget } from "@/features/charts"
 import { isNotFound } from "@/lib/api/errors"
-import { useBoard, useProject, useRemoveBoardEntry, useRestoreBoardEntry } from "@/lib/api/queries"
+import {
+  isConverting,
+  useBoard,
+  useProject,
+  useRemoveBoardEntry,
+  useRestoreBoardEntry,
+} from "@/lib/api/queries"
 import type { Board, ScopeKind } from "@/lib/api/types"
 import { canEdit } from "@/lib/roles"
+import { Spinner } from "@/components/ui/spinner"
 import { PaneSkeleton, tabHref, Toolbar, useItemFocus } from "@/workspace"
 import { BoardFigure } from "./BoardFigure"
 import { HiddenLine } from "./HiddenLine"
@@ -103,13 +111,15 @@ export function BoardView({
     throwOnError: false,
     refetchInterval,
   })
-  // A refetch without data resets the query to pending, so the last 404 is kept here.
+  // A refetch without data resets the query to pending, so the last refusal is kept here.
   const scope = `${projectId}/${kind}/${scopeId}`
-  const missing = !board && isNotFound(error)
-  const [missingScope, setMissingScope] = useState<string | null>(null)
+  // A converting network takes down the board drawn from its old file too.
+  const answer = isConverting(error) ? "converting" : !board && isNotFound(error) ? "missing" : null
+  const [last, setLast] = useState<{ scope: string; answer: typeof answer } | null>(null)
   useEffect(() => {
-    if (!isPending) setMissingScope(missing ? scope : null)
-  }, [isPending, missing, scope])
+    if (!isPending) setLast({ scope, answer })
+  }, [isPending, answer, scope])
+  const refusal = isPending && last?.scope === scope ? last.answer : answer
   const { data: project } = useProject(projectId)
   const editable = !!project && canEdit(project.effective_role)
   const remove = useRemoveBoardEntry(projectId, kind, scopeId)
@@ -185,7 +195,22 @@ export function BoardView({
     }
   }, [ringed])
 
-  if (notFound !== undefined && (missing || (isPending && missingScope === scope))) return notFound
+  if (notFound !== undefined && refusal === "missing") return notFound
+  if (refusal === "converting") {
+    return (
+      <div className="px-3 py-4">
+        <Empty role="status">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Spinner delay={0} className="[&_svg]:size-3.5" />
+            </EmptyMedia>
+            <EmptyTitle>Converting…</EmptyTitle>
+            <EmptyDescription>The figures appear once it is done.</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      </div>
+    )
+  }
   if (isPending) return <PaneSkeleton />
   if (!board) {
     return (

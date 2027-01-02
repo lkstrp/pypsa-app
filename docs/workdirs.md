@@ -39,6 +39,11 @@ stays, with a warning in the log.
 Identity lives in `.pypsa-app/project.json`, so a moved directory reattaches to the same project
 row on re-registration.
 
+A `*.record/` directory does not appear next to every network file. The app converts ahead only a
+workflow's results, the networks a study run checks and uploads. Every other network is converted
+when somebody opens it. When a network file changes, the app removes its now outdated `*.record/`
+directory, and the new one appears by the same rules.
+
 ### Which folders open
 
 Any folder the user can read and write can be a project, except `/`, the home folder and the folders

@@ -14,7 +14,12 @@ import pytest
 
 from pypsa_app.backend import cache as cache_module
 from pypsa_app.backend.cache import DummyCacheService
-from pypsa_app.backend.errors import NotFoundError, UnprocessableError
+from pypsa_app.backend.errors import (
+    NetworkConvertingError,
+    NotFoundError,
+    UnprocessableError,
+)
+from pypsa_app.backend.models import VerdictKind
 from pypsa_app.backend.services.charts.bind import (
     bind,
     bind_all,
@@ -22,10 +27,11 @@ from pypsa_app.backend.services.charts.bind import (
     materialize_now,
 )
 from pypsa_app.backend.services.charts.definition import parse_definition
+from pypsa_app.backend.services.networks.verdicts import read_verdicts
 from pypsa_app.backend.workdir.paths import content_store, project_dir
 from pypsa_app.backend.workdir.record import record_version
 from tests.support.memo_cache import MemoCache, installed_memo_cache
-from tests.support.networks import tiny
+from tests.support.networks import add_available_network, tiny
 from tests.support.record_copies import add_record_copy
 from tests.support.workdir import link_cached_output, put_file
 
@@ -316,3 +322,17 @@ def test_a_replacement_keeping_size_and_mtime_re_keys_on_materialize(
     done = asyncio.run(materialize(db, project, bound))
 
     assert done.version == _combined(("a.csv", _sha(b"two")))
+
+
+def test_only_bind_asks_for_a_network_to_be_converted(store_env) -> None:
+    db, _user, project = store_env
+    definition = _statistics(add_available_network(db, project, "a.nc"))
+
+    assert bind_all(db, project, [definition]) == [None]
+    db.rollback()
+    assert read_verdicts(db, project)["a.nc"].kind is VerdictKind.NETWORK
+
+    with pytest.raises(NetworkConvertingError):
+        bind(db, project, definition)
+    db.rollback()
+    assert read_verdicts(db, project)["a.nc"].kind is VerdictKind.FAILED

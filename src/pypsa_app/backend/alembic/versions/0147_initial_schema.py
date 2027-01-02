@@ -394,6 +394,7 @@ def upgrade() -> None:
             "kind",
             sa.Enum(
                 "failed",
+                "network",
                 "not_network",
                 name="verdictkind",
                 native_enum=False,

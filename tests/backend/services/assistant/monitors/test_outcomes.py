@@ -29,7 +29,9 @@ from pypsa_app.backend.services.assistant.graph import chat_graph
 from tests.support.agent_monitors import (
     add_run,
     add_study_run,
+    finish_writing,
 )
+from tests.support.networks import add_available_network, add_network
 from tests.support.study import study_for
 
 # --- outcomes, verdict block, no row, task failure, early wake ----------------
@@ -247,3 +249,34 @@ def test_a_node_without_the_close_edges_gets_no_close_pointer(
     assert text.endswith("- a.nc (solved): ready")
     assert "close_study" not in text
     assert "Take study_results" not in text
+
+
+@pytest.mark.parametrize(
+    ("count", "sentence"),
+    [
+        (0, ""),
+        (1, ". 1 more is available, describe_network opens one"),
+        (2, ". 2 more are available, describe_network opens one"),
+    ],
+)
+def test_the_wake_of_a_run_counts_its_available_networks(
+    db: Session, monitor_world: MonitorWorld, count: int, sentence: str
+) -> None:
+    monitor = _passed_monitor(db, [], monitor_world=monitor_world)
+    project = monitor_world.project
+    run = db.get(Run, monitor.subject_id)
+    ready = add_network(project, name="ready", source_run_id=run.id)
+    steps = [f"step{i}.nc" for i in range(count)]
+    finish_writing(db, run, *steps)
+    # "other.nc" is no output of the run, so the count leaves it out.
+    for rel in (*steps, "other.nc"):
+        add_available_network(db, project, rel)
+
+    text = outcomes_module.outcome_text(db, monitor)
+
+    line = next(
+        row for row in text.splitlines() if row.startswith("Networks from this run")
+    )
+    assert line == (
+        f'Networks from this run: :network{{id="{ready}"}} (ready){sentence}'
+    )

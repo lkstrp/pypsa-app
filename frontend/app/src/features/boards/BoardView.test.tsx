@@ -205,6 +205,51 @@ describe("BoardView", () => {
     expect(await screen.findByRole("heading", { name: "Back" })).toBeInTheDocument()
   })
 
+  it("says a comparison's networks are being converted instead of failing", async () => {
+    setup()
+    http.route(
+      BOARD_PATH,
+      { code: "network_converting", state: "converting", path: NET, detail: "Being prepared." },
+      409,
+    )
+    mount()
+    expect(await screen.findByText("Converting…")).toBeVisible()
+    expect(screen.queryByText(/could not be loaded/)).toBeNull()
+  })
+
+  it("keeps saying so while it asks again", async () => {
+    setup()
+    http.route(
+      BOARD_PATH,
+      { code: "network_converting", state: "converting", path: NET, detail: "Being prepared." },
+      409,
+    )
+    const { client } = mount()
+    await screen.findByText("Converting…")
+
+    http.route(BOARD_PATH, () => new Promise(() => {}))
+    void client.invalidateQueries({ queryKey: ["boards"] })
+    await waitFor(() => expect(client.isFetching({ queryKey: ["boards"] })).toBe(1))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(screen.getByText("Converting…")).toBeVisible()
+  })
+
+  it("takes an open board down once its networks convert", async () => {
+    setup()
+    http.route(BOARD_PATH, board({ figures: [figure({})] }))
+    const { client } = mount()
+    await screen.findByRole("heading", { name: "Capacity" })
+
+    http.route(
+      BOARD_PATH,
+      { code: "network_converting", state: "converting", path: NET, detail: "Being prepared." },
+      409,
+    )
+    void client.invalidateQueries({ queryKey: ["boards"] })
+    expect(await screen.findByText("Converting…")).toBeVisible()
+    expect(screen.queryByRole("heading", { name: "Capacity" })).toBeNull()
+  })
+
   it("gives a viewer no Remove and no Show", async () => {
     setup("viewer")
     http.route(

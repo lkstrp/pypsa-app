@@ -61,6 +61,7 @@ from tests.support.git import (
     seed_workflow,
 )
 from tests.support.jobs import drain_jobs
+from tests.support.networks import check_by_study
 from tests.support.settings import settings_override
 from tests.support.template import downloads_fail, source_state
 from tests.support.turns import add_prompt, add_reply, own_paths
@@ -239,6 +240,10 @@ def test_run_completes_records_git_state_and_holds_its_networks(
     local_app: TestClient,
 ) -> None:
     project_id = create_project_full(local_app)
+    # The workflow has no result pattern, so its output would only be listed.
+    with new_session() as db:
+        project = db.get(Project, uuid.UUID(project_id))
+        check_by_study(db, project, "results/networks/solved.nc")
     run_id = _submit(local_app, project_id)
 
     assert poll_run_status(local_app, run_id, "COMPLETED") == "COMPLETED"

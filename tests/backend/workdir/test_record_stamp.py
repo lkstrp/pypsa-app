@@ -17,7 +17,7 @@ import pytest
 from datarecord.tools.pypsa import PyPSA
 
 from pypsa_app.backend.errors import UnavailableError, UnprocessableError
-from pypsa_app.backend.services.networks.scan import _is_stale_record, display_name
+from pypsa_app.backend.services.networks.scan import display_name, is_stale_record
 from pypsa_app.backend.workdir.conversion import convert_to_record
 from pypsa_app.backend.workdir.networks import ScannedRecord, ScannedSource
 from pypsa_app.backend.workdir.record import (
@@ -283,9 +283,9 @@ def test_a_record_stamped_with_format_2_reads_as_stale() -> None:
         source_mtime_ns=20,
     )
     record = ScannedRecord(path="net.record", stamp=stamp, version="")
-    assert _is_stale_record(source, record)
+    assert is_stale_record(source, record)
     current = stamp.model_copy(update={"format": RECORD_FORMAT})
-    assert not _is_stale_record(source, ScannedRecord("net.record", current, ""))
+    assert not is_stale_record(source, ScannedRecord("net.record", current, ""))
 
 
 @pytest.mark.parametrize(
@@ -321,7 +321,7 @@ def test_the_source_hash_decides_over_the_mtime_when_both_sides_have_one(
         source_sha256=stamped,
     )
     record = ScannedRecord("net.record", stamp, "")
-    assert _is_stale_record(source, record) is stale
+    assert is_stale_record(source, record) is stale
 
 
 def test_linked_manifests_placed_at_different_times_have_different_versions(

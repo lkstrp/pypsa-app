@@ -74,7 +74,7 @@ from pypsa_app.backend.services.assistant.turn_types import (
     ProjectNetworkInfo,
 )
 from pypsa_app.backend.services.assistant.versions import prompt_text
-from pypsa_app.backend.services.networks.scan import ready_networks
+from pypsa_app.backend.services.networks.scan import openable_networks
 from pypsa_app.backend.workdir.paths import create_session_dir
 from pypsa_app.worker.tick import REAL_PHASES, _evaluate_phase
 from runner.calls._envstore import DisabledEnvs
@@ -443,10 +443,10 @@ def turn_input_for(db: Session, session: AgentSession) -> TurnInput:
 
 
 def networks_payload(db: Session, project: Project) -> list[ProjectNetworkInfo]:
-    """The ready networks as the turn start lists them."""
+    """The networks as the turn start lists them."""
     return [
-        ProjectNetworkInfo(path=e.path, name=e.name)
-        for e in ready_networks(db, project)
+        ProjectNetworkInfo(path=e.path, name=e.name, state=e.state)
+        for e in openable_networks(db, project)
     ]
 
 

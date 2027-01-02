@@ -21,7 +21,7 @@ from pypsa_app.backend.agent.calls import CallError, CallRefusal
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.output import capped, cut
 from pypsa_app.backend.agent.tree import TREE
-from pypsa_app.backend.errors import UnprocessableError
+from pypsa_app.backend.errors import ErrorCode, UnprocessableError
 from pypsa_app.backend.schemas.address import Address
 from pypsa_app.backend.schemas.agent import ChartPart, ChartRefPart, TablePart
 from pypsa_app.backend.schemas.boards import (
@@ -240,10 +240,9 @@ _FILE_HINTS = {
 
 
 def _file_state_result(refusal: CallRefusal) -> dict[str, Any]:
-    """Return the result for an input file the hub cannot serve yet.
-
-    It comes with the next step.
-    """
+    """Return the result for an input file the hub cannot serve yet."""
+    if refusal.code == ErrorCode.NETWORK_CONVERTING:
+        return {"error": str(refusal)}
     state = refusal.body["state"]
     path = refusal.body["path"]
     hint = _FILE_HINTS.get(state, "The file is unavailable; explain that to the user.")

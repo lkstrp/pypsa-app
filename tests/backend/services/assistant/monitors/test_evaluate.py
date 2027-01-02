@@ -335,7 +335,6 @@ def _delivery_monitor(
             state=state,
             name=path,
             error="boom" if state == "failed" else None,
-            # The real scan stamps a run id on ready entries only.
             run_id=run.id if state == "ready" else None,
             origin="workflow",
         )
@@ -412,6 +411,25 @@ def test_a_failed_upload_never_shadows_the_runs_ready_record(
     db.refresh(monitor)
     assert monitor.outcome["records"] == [
         {"path": "a.nc", "stage": "solved", "state": "ready", "error": None}
+    ]
+
+
+@pytest.mark.parametrize("producer", ["own", "earlier"])
+def test_a_pending_entry_named_by_a_run_keeps_its_state(
+    db: Session, producer: str, monitor_world: MonitorWorld
+) -> None:
+    monitor, listing = _delivery_monitor(
+        db, {"a.nc": "failed"}, monitor_world=monitor_world
+    )
+    [entry] = listing()
+    entry.run_id = monitor.subject_id if producer == "own" else uuid.uuid4()
+
+    evaluate_armed(listing=lambda *_: [entry])
+
+    db.refresh(monitor)
+    assert monitor.state == MonitorState.FIRED
+    assert monitor.outcome["records"] == [
+        {"path": "a.nc", "stage": "solved", "state": "failed", "error": "boom"}
     ]
 
 

@@ -333,6 +333,16 @@ describe("ChatChart after a failed reread", () => {
   })
 })
 
+describe("ChatChart of a network being converted", () => {
+  it("says so instead of failing", async () => {
+    const { http } = mount()
+    http.route(BY_ADDRESS_PATH, { state: "converting", path: NET, detail: "Being prepared." }, 409)
+
+    expect(await screen.findByText(`${NET} is being converted`)).toBeInTheDocument()
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+  })
+})
+
 describe("ChatChart of a deleted chart", () => {
   it("shows the missing figure with no Remove", async () => {
     const { http } = mount()

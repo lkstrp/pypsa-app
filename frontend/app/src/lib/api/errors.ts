@@ -58,6 +58,17 @@ export function isRequestFailure(error: unknown): error is RequestFailure {
   )
 }
 
+/** Whether the server's answer is final, a 4xx that asking again will not change. */
+export function isRefusal(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status >= 400 &&
+    error.status < 500 &&
+    error.status !== 408 &&
+    error.status !== 429
+  )
+}
+
 /** Whether a failure is the server saying the thing is not there. */
 export function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404

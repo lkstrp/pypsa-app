@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { TabProvider } from "@/workspace"
 import type { TabDescriptor, TabEntry } from "@/workspace"
+import { useNetworkDetail } from "@/lib/api/queries"
 import { resetLayoutStore, seedTabs, tabStateOf } from "@/workspace/layout/test-support"
 import { tabCommands } from "@/shell/commands"
 import { NETWORK_ENTRY, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
@@ -80,6 +81,7 @@ let http: FetchStub
 
 beforeEach(() => {
   resetLayoutStore()
+  vi.useRealTimers()
   http = stubFetch()
   http.route("/api/v1/projects/p1/networks/detail", {
     ...NETWORK_ENTRY,
@@ -147,5 +149,104 @@ describe("NetworkTab", () => {
     setup()
     expect(await screen.findByText(/store offline/i)).toBeInTheDocument()
     expect(screen.queryByTestId("board-view")).not.toBeInTheDocument()
+  })
+
+  it("shows the spinner while an opened network converts, then the page", async () => {
+    let state: "available" | "converting" | "ready" = "available"
+    const entry = () => ({
+      ...NETWORK_ENTRY,
+      path: NETWORK_ID,
+      state,
+      version: state === "ready" ? "v1" : null,
+    })
+    http.route("/api/v1/projects/p1/networks", () => ({ data: [entry()] }))
+    http.route("/api/v1/projects/p1/networks/detail", () => {
+      if (state === "available") state = "converting"
+      return { ...entry(), effective_role: "owner" }
+    })
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    setup()
+    expect(await screen.findByText("Converting…")).toBeInTheDocument()
+    expect(screen.queryByRole("tab", { name: "Results" })).not.toBeInTheDocument()
+
+    state = "ready"
+    await act(() => vi.advanceTimersByTimeAsync(2000))
+    expect(await screen.findByTestId("board-view")).toBeInTheDocument()
+    expect(screen.queryByText("Converting…")).not.toBeInTheDocument()
+  })
+
+  it("shows the stored error of a network that failed to convert", async () => {
+    const entry = {
+      ...NETWORK_ENTRY,
+      path: NETWORK_ID,
+      state: "failed" as const,
+      version: null,
+      error: "Not a PyPSA network",
+    }
+    http.route("/api/v1/projects/p1/networks", { data: [entry] })
+    http.route("/api/v1/projects/p1/networks/detail", { ...entry, effective_role: "owner" })
+    setup()
+    expect(await screen.findByText("Not a PyPSA network")).toBeInTheDocument()
+    expect(screen.queryByRole("tab", { name: "Results" })).not.toBeInTheDocument()
+  })
+
+  it("stops asking and says not found once a converting network is removed", async () => {
+    const entry = {
+      ...NETWORK_ENTRY,
+      path: NETWORK_ID,
+      state: "converting" as const,
+      version: null,
+    }
+    http.route("/api/v1/projects/p1/networks", { data: [entry] })
+    http.route("/api/v1/projects/p1/networks/detail", { ...entry, effective_role: "owner" })
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    setup()
+    expect(await screen.findByText("Converting…")).toBeInTheDocument()
+
+    const asks = () => http.requests.filter((r) => r.path.endsWith("/detail")).length
+    http.route("/api/v1/projects/p1/networks/detail", { detail: "Network not found" }, 404)
+    await act(() => vi.advanceTimersByTimeAsync(2000))
+    await waitFor(() => expect(screen.queryByText("Converting…")).not.toBeInTheDocument())
+    expect(screen.getByText(/not found/i)).toBeInTheDocument()
+    const settled = asks()
+    await act(() => vi.advanceTimersByTimeAsync(10_000))
+    expect(asks()).toBe(settled)
+  })
+
+  it("asks again on retry while another observer keeps the refused read cached", async () => {
+    const entry = {
+      ...NETWORK_ENTRY,
+      path: NETWORK_ID,
+      state: "converting" as const,
+      version: null,
+    }
+    http.route("/api/v1/projects/p1/networks", { data: [entry] })
+    http.route("/api/v1/projects/p1/networks/detail", { ...entry, effective_role: "owner" })
+    // Stands in for the owner check, which reads the same detail above the content.
+    function Owner() {
+      useNetworkDetail("p1", NETWORK_ID, { throwOnError: false })
+      return null
+    }
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    seedTabs([DESC], { fields: {}, scratch: {} })
+    renderApp(
+      <>
+        <Owner />
+        <Harness />
+      </>,
+      { stub: http },
+    )
+    expect(await screen.findByText("Converting…")).toBeInTheDocument()
+
+    http.route("/api/v1/projects/p1/networks/detail", { detail: "Access denied" }, 403)
+    await act(() => vi.advanceTimersByTimeAsync(2000))
+    expect(await screen.findByText(/access denied/i)).toBeInTheDocument()
+
+    const ready = { ...NETWORK_ENTRY, path: NETWORK_ID }
+    http.route("/api/v1/projects/p1/networks", { data: [ready] })
+    http.route("/api/v1/projects/p1/networks/detail", { ...ready, effective_role: "owner" })
+    await userEvent.click(screen.getByRole("button", { name: /retry|try again/i }))
+    expect(await screen.findByTestId("board-view")).toBeInTheDocument()
+    expect(screen.queryByText(/access denied/i)).not.toBeInTheDocument()
   })
 })

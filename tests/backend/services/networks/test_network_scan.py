@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+import os
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -22,12 +23,12 @@ from pypsa_app.backend.services.networks import scan as scan_module
 from pypsa_app.backend.services.networks.scan import (
     enqueue_reconcile,
     list_networks,
-    ready_networks,
+    openable_networks,
     scan,
 )
-from pypsa_app.backend.services.networks.verdicts import set_verdict
+from pypsa_app.backend.services.networks.verdicts import set_verdict, staged_key
 from pypsa_app.backend.workdir import uploads as workdir_uploads
-from pypsa_app.backend.workdir.networks import scan_networks
+from pypsa_app.backend.workdir.networks import converts_to, scan_networks
 from pypsa_app.backend.workdir.paths import project_dir, store_dir
 from pypsa_app.backend.workdir.uploads import (
     finish_staged_upload,
@@ -37,10 +38,12 @@ from pypsa_app.backend.workdir.uploads import (
 from runner.plugin.pypsa_app_snapshot._walk import save_state
 from runner.sitetier import tier_root
 from tests.support.git import mark_checkout
+from tests.support.jobs import open_reconcile_jobs
 from tests.support.networks import (
     add_network,
     age_partial,
     age_verdict,
+    convert_in_place,
     cutout_stub_nc,
     record_verdict,
     skip_unless_case_sensitive,
@@ -92,19 +95,6 @@ def snapshot(db: Session, project: Project, root: Path) -> tuple[dict, list]:
         )
     )
     return files, rows
-
-
-def open_reconcile_jobs(db: Session, project: Project) -> list[Job]:
-    db.expire_all()
-    return list(
-        db.scalars(
-            select(Job).where(
-                Job.kind == "reconcile",
-                Job.ref_id == project.id,
-                Job.done_at.is_(None),
-            )
-        )
-    )
 
 
 def seed_every_kind_of_work(db: Session, project: Project, root: Path) -> None:
@@ -159,7 +149,10 @@ def test_a_live_run_lists_the_same_entries_with_nothing_due(env) -> None:
     db, project, root = env
     seed_every_kind_of_work(db, project, root)
     idle = scan(db, project, live=False)
-    add_live_run(db, project, RunStatus.RUNNING)
+    run = add_live_run(db, project, RunStatus.RUNNING)
+    # Started before every file, so the asked retry may be the run's writing.
+    run.started_at = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=1)
+    db.commit()
 
     live = scan(db, project, live=True)
     listed = list_networks(db, project)
@@ -192,7 +185,7 @@ def test_an_upload_failure_verdict_lists_failed_at_its_path(env) -> None:
     set_verdict(
         db,
         project,
-        "networks/grid.nc",
+        staged_key("grid.nc"),
         NetworkSourceVerdict(
             size=1,
             mtime_ns=1,
@@ -216,7 +209,7 @@ def test_a_staging_with_no_file_or_a_failed_verdict_is_stale(env) -> None:
     set_verdict(
         db,
         project,
-        "networks/bad.nc",
+        staged_key("bad.nc"),
         NetworkSourceVerdict(
             size=1,
             mtime_ns=1,
@@ -289,6 +282,22 @@ def test_a_permanent_failure_lists_failed_with_its_detail(env) -> None:
     assert listing.due_sources == []
 
 
+def test_a_converting_and_a_failed_source_list_under_the_record_path(env) -> None:
+    db, project, root = env
+    write_nc(root / "study.nc")
+    write_nc(root / "bad.nc")
+    record_verdict(
+        db, project, root, "bad.nc", kind=VerdictKind.FAILED, detail="unreadable"
+    )
+
+    entries = scan(db, project, live=False).entries
+
+    assert [(e.path, e.state, e.source_path) for e in entries] == [
+        ("bad.record", "failed", "bad.nc"),
+        ("study.record", "converting", "study.nc"),
+    ]
+
+
 def test_a_second_source_for_a_claimed_record_fails(env) -> None:
     db, project, root = env
     skip_unless_case_sensitive(root)
@@ -298,7 +307,8 @@ def test_a_second_source_for_a_claimed_record_fails(env) -> None:
     entries = {e.path: e for e in scan(db, project, live=False).entries}
 
     # foo.NC sorts first, so it claims the record.
-    assert entries["foo.NC"].state == "converting"
+    assert entries["foo.record"].state == "converting"
+    assert entries["foo.record"].source_path == "foo.NC"
     assert entries["foo.nc"].state == "failed"
     assert (
         entries["foo.nc"].error == "another network file already converts to foo.record"
@@ -314,8 +324,8 @@ def test_a_not_network_verdict_hides_the_cutout_and_frees_the_record_path(env) -
 
     entries = {e.path: e for e in scan(db, project, live=False).entries}
 
-    assert set(entries) == {"foo.nc"}
-    assert entries["foo.nc"].state == "converting"
+    assert set(entries) == {"foo.record"}
+    assert entries["foo.record"].state == "converting"
 
 
 @pytest.mark.parametrize(
@@ -383,7 +393,7 @@ def test_a_stampless_workflow_record_is_ready_and_never_an_orphan(
     assert [(e.path, e.state, e.origin) for e in listing.entries] == [
         ("networks/mine.record", "ready", "workflow")
     ]
-    assert [e.path for e in ready_networks(db, project)] == ["networks/mine.record"]
+    assert [e.path for e in openable_networks(db, project)] == ["networks/mine.record"]
 
 
 def test_a_partial_file_past_the_grace_makes_the_staging_stale(env) -> None:
@@ -446,6 +456,7 @@ def test_a_source_linked_into_the_store_is_scanned_with_its_digest(
         blob.parent.mkdir(parents=True, exist_ok=True)
         blob.write_bytes(b"network")
     (root / "linked.nc").symlink_to(blob)
+    os.utime(root / "linked.nc", ns=(7, 7), follow_symlinks=False)
     save_state(root, 1, {"linked.nc": [1, 7, 7, digest]})
     (root / "plain.nc").write_bytes(b"network")
 
@@ -455,3 +466,45 @@ def test_a_source_linked_into_the_store_is_scanned_with_its_digest(
         "linked.nc": digest,
         "plain.nc": None,
     }
+    assert next(s for s in sources if s.path == "linked.nc").written_ns == 7
+
+
+@pytest.mark.parametrize("source", [".", "/", ""])
+def test_a_source_path_without_a_name_converts_to_no_record(source: str) -> None:
+    assert not converts_to(source, "study.record")
+
+
+@pytest.mark.parametrize(
+    ("rel", "state"),
+    [
+        pytest.param("step.nc", "available", id="step"),
+        pytest.param("results/r/networks/solved_2030.nc", "converting", id="result"),
+    ],
+)
+def test_a_checked_network_converts_ahead_only_as_a_result(
+    env, rel: str, state: str
+) -> None:
+    db, project, root = env
+    project.model_id = "pypsa-eur"
+    db.commit()
+    write_nc(root / rel)
+    record_verdict(db, project, root, rel, kind=VerdictKind.NETWORK)
+
+    listing = scan(db, project, live=False)
+
+    assert [e.state for e in listing.entries] == [state]
+    assert listing.due is (state == "converting")
+
+
+def test_an_outdated_record_is_due_work_but_not_during_a_run(env) -> None:
+    db, project, root = env
+    write_nc(root / "step.nc")
+    convert_in_place(project, "step.nc")
+    write_nc(root / "step.nc", name="changed again")
+    record_verdict(db, project, root, "step.nc", kind=VerdictKind.NETWORK)
+
+    listing = scan(db, project, live=False)
+
+    assert (listing.outdated, listing.due) == (["step.record"], True)
+    assert listing.work_keys() == {"step.record"}
+    assert not scan(db, project, live=True).due

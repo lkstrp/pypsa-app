@@ -24,7 +24,7 @@ from pypsa_app.backend.services.access.resolve import (
     resolve_access,
 )
 from pypsa_app.backend.services.assistant.session import get_own_session
-from pypsa_app.backend.services.networks.records import require_network
+from pypsa_app.backend.services.networks.records import open_network
 from pypsa_app.backend.services.runs.queries import load_run
 
 
@@ -71,10 +71,12 @@ NetworkPath = Annotated[
 
 
 def require_record(
-    auth: Annotated[Authorized[Project], Depends(require_project)], path: NetworkPath
+    auth: Annotated[Authorized[Project], Depends(require_project)],
+    path: NetworkPath,
+    db: Session = Depends(get_db),
 ) -> FsPath:
-    """Return the record directory of the network at `path`, or 404."""
-    return require_network(auth.model, path)
+    """Return the record directory of the network at `path`."""
+    return open_network(db, auth.model, path)
 
 
 RecordDir = Annotated[FsPath, Depends(require_record)]

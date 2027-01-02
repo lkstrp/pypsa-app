@@ -5,10 +5,12 @@ from __future__ import annotations
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
-from pypsa_app.backend.models import Run, Study
+from pypsa_app.backend.models import Run, RunStatus, Study
 from pypsa_app.backend.schemas.charts import MAX_MEMBERS
 from pypsa_app.backend.services.charts.profile import record_profile
 from pypsa_app.backend.services.charts.recipes.types import ComparedMember, RunSubject
+from pypsa_app.backend.services.networks.records import open_networks, optional_network
+from pypsa_app.backend.services.networks.scan import scan
 from pypsa_app.backend.workdir.networks import network_record_dir, scan_networks
 from pypsa_app.backend.workflows.profile import profile_for_project, result_pattern
 
@@ -32,8 +34,38 @@ def _candidates(project: Project, run: Run) -> list[_Candidate]:
     return [
         _Candidate(rec.path, rec.stamp.source_path)
         for rec in scan_networks(project).records
-        if rec.stamp is not None and rec.stamp.run_id == run_id
+        if rec.stamp is not None
+        and rec.stamp.run_id == run_id
+        and optional_network(project, rec.path) is not None
     ]
+
+
+def unconverted_networks(db: Session, project: Project, run: Run) -> list[str]:
+    """Return the run's networks whose records, once converted, tell which are solved.
+
+    Empty while the run is live, or when its results are known by path, as those are
+    converted ahead.
+    """
+    if run.status in (RunStatus.QUEUED, RunStatus.RUNNING):
+        return []
+    entries = [e for e in scan(db, project, live=True).entries if e.run_id == run.id]
+    profile = profile_for_project(project)
+    pattern = result_pattern(profile) if profile is not None else None
+    if pattern is not None and any(
+        e.source_path and pattern.fullmatch(e.source_path) for e in entries
+    ):
+        return []
+    return [e.path for e in entries if e.state in ("available", "converting")]
+
+
+def open_run_networks(db: Session, project: Project, run: Run) -> None:
+    """Ask for the run's `unconverted_networks`.
+
+    Raises `NetworkConvertingError` until they are converted.
+    """
+    waiting = unconverted_networks(db, project, run)
+    if waiting:
+        open_networks(db, project, waiting)
 
 
 def _matched(run: Run, candidates: list[_Candidate]) -> list[_Candidate]:

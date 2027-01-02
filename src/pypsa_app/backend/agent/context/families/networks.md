@@ -9,6 +9,8 @@ from datarecord.tools.pypsa import PyPSA
 n = PyPSA.build(Workspace().at("<path>"))
 ```
 
+A network listed as available is not converted yet. Call `describe_network` on it before you chart or cite it, which starts the conversion. While it is converting, call `describe_network` again after a moment. A script needs no conversion: it can open the source_path already.
+
 Only `.nc` networks are read, `.h5` and `.xlsx` networks are not. Your sandbox
 has no reader for them either, so give the user the line that converts one,
 `pypsa.Network("x.xlsx").export_to_netcdf("x.nc")`, with the file's own name.

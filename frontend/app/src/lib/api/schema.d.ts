@@ -1129,7 +1129,9 @@ export interface paths {
          * Get Board
          * @description Return the board of a network, a run or a project file.
          *
-         *     It holds figures, hidden slots and skipped entries.
+         *     It holds figures, hidden slots and skipped entries. A comparison answers 409
+         *     `converting` until its run's networks are converted. `peek` asks for none of
+         *     that, for a read nobody is looking at.
          */
         get: operations["get_board_api_v1_projects__project_id__boards__scope_kind__get"];
         put?: never;
@@ -5990,7 +5992,9 @@ export interface components {
         };
         /**
          * NetworkDetail
-         * @description A ready network's listing entry plus what its record says about itself.
+         * @description A network's listing entry plus what its record says about itself.
+         *
+         *     Only a ready one has a record to read.
          */
         NetworkDetail: {
             /** Components Count */
@@ -6028,7 +6032,7 @@ export interface components {
              * State
              * @enum {string}
              */
-            state: "ready" | "converting" | "failed";
+            state: "ready" | "available" | "converting" | "failed";
             /** Tags */
             tags?: (string | {
                 [key: string]: unknown;
@@ -6040,8 +6044,8 @@ export interface components {
          * NetworkEntry
          * @description One network in a project's listing.
          *
-         *     `path` is the record path, or the source file's path while the network is
-         *     converting or failed and has no record yet.
+         *     `path` is the record path, whether or not the record exists yet. An `available`
+         *     network has none and nobody asked for it.
          */
         NetworkEntry: {
             /** Error */
@@ -6065,7 +6069,7 @@ export interface components {
              * State
              * @enum {string}
              */
-            state: "ready" | "converting" | "failed";
+            state: "ready" | "available" | "converting" | "failed";
             /** Version */
             version?: string | null;
         };
@@ -10603,6 +10607,7 @@ export interface operations {
         parameters: {
             query: {
                 scope_id: string;
+                peek?: boolean;
             };
             header?: never;
             path: {

@@ -1,11 +1,12 @@
 import type { ReactNode } from "react"
 import { QueryClient, QueryClientProvider, skipToken } from "@tanstack/react-query"
-import { renderHook, waitFor } from "@testing-library/react"
+import { act, renderHook, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 import { ApiError } from "@/lib/api/errors"
+import { NETWORK_ENTRY, stubFetch } from "@/test/query-harness"
 import type { LayerInstance, LayerRegistry, LayerTime, LayerType, LoadContext } from "./contract"
-import { READY_REFETCH_INTERVAL } from "./chart-query"
+import { POLL_INTERVAL, READY_REFETCH_INTERVAL } from "./chart-query"
 import { createRegistry } from "./registry-core"
 import { useFrameStage, useLoadStage } from "./use-layer-states"
 
@@ -18,7 +19,7 @@ function useLayerStates(
   versions?: Record<string, string | null>,
 ) {
   const loaded = useLoadStage(registry, instances, ctx, versions)
-  return useFrameStage(registry, instances, loaded, times)
+  return useFrameStage(registry, instances, loaded, times, ctx.projectId)
 }
 
 let currentHash = "h1"
@@ -113,6 +114,28 @@ describe("useLayerStates", () => {
     expect(result.current.a).toEqual({ kind: "ready", hash: "h1", data: "data:k" })
   })
 
+  it("loads a layer once the listing has its network ready", async () => {
+    const http = stubFetch()
+    const list = (state: "converting" | "ready") =>
+      http.route("/api/v1/projects/p/networks", {
+        data: [{ ...NETWORK_ENTRY, path: "a.record", state }],
+      })
+    list("converting")
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    responses.k = new ApiError(409, "", { state: "converting", path: "a.record" })
+    const { result } = render([inst("a", "k")])
+    await waitFor(() =>
+      expect(result.current.a).toMatchObject({ kind: "state", code: "converting" }),
+    )
+    await act(() => vi.advanceTimersByTimeAsync(3 * POLL_INTERVAL))
+    expect(calls).toEqual(["k"])
+    delete responses.k
+    list("ready")
+    await act(() => vi.advanceTimersByTimeAsync(2 * POLL_INTERVAL))
+    await waitFor(() => expect(result.current.a!.kind).toBe("ready"))
+    vi.useRealTimers()
+  })
+
   it("keeps data as ready with a notice while a refetch hits a file state, and clears it after", async () => {
     const { result } = render([inst("a", "k")])
     await waitFor(() => expect(result.current.a!.kind).toBe("ready"))
@@ -130,6 +153,48 @@ describe("useLayerStates", () => {
     await waitFor(() =>
       expect(result.current.a).toEqual({ kind: "ready", hash: "h1", data: "data:k" }),
     )
+  })
+
+  it("drops the old data while the rewritten network converts", async () => {
+    const { result } = render([inst("a", "k")])
+    await waitFor(() => expect(result.current.a!.kind).toBe("ready"))
+    responses.k = new ApiError(409, "", { state: "converting", path: "a.record" })
+    await client.refetchQueries({ queryKey: ["layer-test"] })
+    await waitFor(() =>
+      expect(result.current.a).toMatchObject({ kind: "state", code: "converting" }),
+    )
+  })
+
+  it("refreshes the listing while a frame is refused for a converting network", async () => {
+    const http = stubFetch()
+    http.route("/api/v1/projects/p/networks", {
+      data: [{ ...NETWORK_ENTRY, path: "a.record", state: "converting" }],
+    })
+    const refused: LayerType<object, string, string> = {
+      ...framed,
+      frames: () => [
+        {
+          queryKey: ["frame-refused"],
+          queryFn: () =>
+            Promise.reject(new ApiError(409, "", { state: "converting", path: "a.record" })),
+          retry: false,
+        } as never,
+      ],
+    }
+    const { result } = renderHook(
+      () =>
+        useLayerStates(
+          createRegistry([refused as never]),
+          [framedInst],
+          { projectId: "p", version: undefined },
+          {},
+        ),
+      { wrapper },
+    )
+    await waitFor(() =>
+      expect(result.current.a).toMatchObject({ kind: "ready", notice: { code: "converting" } }),
+    )
+    await waitFor(() => expect(http.requests.length).toBeGreaterThan(0))
   })
 
   it("maps data to ready, errors to state text and the rest to pending", async () => {

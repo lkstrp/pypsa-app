@@ -6,6 +6,7 @@ export function fileStateText(state: DoorErrorBody): string {
   const message: Record<string, string> = {
     live: `A run is live; ${path} is not settled`,
     missing: `${path} not found`,
+    converting: `${path} is being converted`,
   }
   return message[state.state] ?? state.detail
 }

@@ -172,12 +172,12 @@ class SourceValuesResponse(BaseModel):
 class NetworkEntry(BaseModel):
     """One network in a project's listing.
 
-    `path` is the record path, or the source file's path while the network is
-    converting or failed and has no record yet.
+    `path` is the record path, whether or not the record exists yet. An `available`
+    network has none and nobody asked for it.
     """
 
     path: str
-    state: Literal["ready", "converting", "failed"]
+    state: Literal["ready", "available", "converting", "failed"]
     name: str
     error: str | None = None
     run_id: UUID | None = None
@@ -193,7 +193,10 @@ class ProjectNetworkListResponse(BaseModel):
 
 
 class NetworkDetail(NetworkEntry):
-    """A ready network's listing entry plus what its record says about itself."""
+    """A network's listing entry plus what its record says about itself.
+
+    Only a ready one has a record to read.
+    """
 
     dimensions: DimensionsInfo | None = None
     components_count: dict[str, int] | None = None

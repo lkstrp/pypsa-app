@@ -2,8 +2,10 @@
 
 import posixpath
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal
 
+from pypsa_app.backend.workdir.record import is_record_dir
 from runner.calls import MountPolicy
 
 type Outcome = Literal["complete", "error", "cancelled", "interrupted"]
@@ -22,6 +24,7 @@ class ExecConfig:
 class ProjectNetworkInfo:
     path: str
     name: str
+    state: Literal["ready", "available"]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -33,11 +36,13 @@ class ExecProject:
     networks: list[ProjectNetworkInfo] = field(default_factory=list)
 
     def policy(self, *, workdir_readonly: bool) -> MountPolicy:
-        """Return the mount policy for a call, record paths joined onto the workdir."""
+        """Return the mount policy for a call, record paths joined onto the workdir.
+
+        Only a record on disk is mounted, as a mount on a missing one breaks the call.
+        """
+        records = (posixpath.join(self.workdir, n.path) for n in self.networks)
         return MountPolicy(
-            readonly_paths=tuple(
-                posixpath.join(self.workdir, n.path) for n in self.networks
-            ),
+            readonly_paths=tuple(p for p in records if is_record_dir(Path(p))),
             workdir_readonly=workdir_readonly,
         )
 

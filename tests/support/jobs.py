@@ -6,11 +6,12 @@ import uuid
 from collections.abc import Callable, Sequence
 
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from pypsa_app.backend.database import db_now, new_session
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import claim_job
-from pypsa_app.backend.models import Job, Run, RunStatus
+from pypsa_app.backend.models import Job, Project, Run, RunStatus
 from pypsa_app.backend.services.accounts.email_outbox import deliver_email
 from pypsa_app.backend.services.assistant.resume import deliver
 from pypsa_app.backend.services.runs.status import TERMINAL_STATUSES
@@ -63,6 +64,20 @@ def drain_jobs(*, kinds: Sequence[JobKind]) -> int:
         kind, ref_id = claimed
         _EXECUTORS[kind](ref_id)
         ran += 1
+
+
+def open_reconcile_jobs(db: Session, project: Project) -> list[Job]:
+    """Return the project's open reconcile jobs, those of other sessions included."""
+    db.rollback()
+    return list(
+        db.scalars(
+            select(Job).where(
+                Job.kind == "reconcile",
+                Job.ref_id == project.id,
+                Job.done_at.is_(None),
+            )
+        )
+    )
 
 
 def terminal_run(run_id: uuid.UUID, *, timeout: float = 30.0) -> Run:

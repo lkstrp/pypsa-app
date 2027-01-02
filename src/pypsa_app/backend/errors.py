@@ -28,6 +28,7 @@ __all__ = [
     "ForbiddenError",
     "GoneError",
     "LocalTokenRequiredError",
+    "NetworkConvertingError",
     "NotFoundError",
     "PayloadTooLargeError",
     "PaymentRequiredError",
@@ -63,6 +64,7 @@ class ErrorCode(StrEnum):
     TURN_RUNNING = "turn_running"
     PROJECT_FILE_REFUSED = "project_file_refused"
     LOCAL_TOKEN_REQUIRED = "local_token_required"  # noqa: S105
+    NETWORK_CONVERTING = "network_converting"
 
 
 class DomainError(Exception):
@@ -246,6 +248,19 @@ class DeliveryPendingError(ConflictError):
 
     def extras(self) -> dict[str, Any]:
         return {"run_id": str(self.run_id)}
+
+
+class NetworkConvertingError(ConflictError):
+    """The network is asked for and not converted yet."""
+
+    code = ErrorCode.NETWORK_CONVERTING
+
+    def __init__(self, path: str) -> None:
+        super().__init__(f"Network {path} is being prepared. Try again in a moment.")
+        self.path = path
+
+    def extras(self) -> dict[str, Any]:
+        return {"path": self.path, "state": "converting"}
 
 
 # `recordstats` errors carry no HTTP status; the handler reads it from here.

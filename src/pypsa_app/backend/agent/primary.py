@@ -35,6 +35,7 @@ from pypsa_app.backend.agent.instructions import (
     backends_instructions,
     model_context_instructions,
     monitor_instructions,
+    networks_instructions,
     project_instructions,
     view_instructions,
 )
@@ -67,6 +68,7 @@ SHARED_INSTRUCTIONS: list[Callable[[RunContext[TurnDeps]], str | None]] = [
     model_context_instructions,
     project_instructions,
     backends_instructions,
+    networks_instructions,
     monitor_instructions,
     view_instructions,
 ]

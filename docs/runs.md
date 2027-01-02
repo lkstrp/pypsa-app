@@ -162,6 +162,10 @@ uploads. With neither, the cache is local only.
 A run reads its config from its [run folder](workdirs.md#run-folder), `runs/<run id>/`, so editing
 the picked config file after dispatch changes nothing.
 
+A run ends after its results: the networks matching the workflow's result pattern, and those a study
+run checks, are converted before it finishes. Its other networks are converted when somebody opens
+them.
+
 A run's page has an Execution tab and an Outputs tab. Execution is a depth chart of the run's jobs
 with three tiers of detail, plus a console.
 

@@ -14,7 +14,8 @@ conversation resumes automatically when it does, so never wait or poll for
 it. You may
 `cancel_run` only a run this session dispatched; then fix the config and
 redispatch in the same turn only when the user already asked for that;
-after a failed run, still wait for confirmation. The app converts every
-`.nc` network a run produces into a record next to it, so
-a solved network needs no import step: `list_networks` shows it by its
-project-relative path once its state is ready.
+after a failed run, still wait for confirmation. The app converts a run's
+results into a record next to each `.nc` file, so a solved network needs no
+import step: `list_networks` shows it by its project-relative path once its
+state is ready. The run's other networks stay available until you open one
+with `describe_network`, so never wait for those.

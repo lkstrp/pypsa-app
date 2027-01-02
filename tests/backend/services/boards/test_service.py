@@ -14,10 +14,17 @@ from sqlalchemy.dialects import postgresql
 from pypsa_app.backend.errors import (
     ConflictError,
     ForbiddenError,
+    NetworkConvertingError,
     NotFoundError,
     UnprocessableError,
 )
-from pypsa_app.backend.models import BoardEntry, Document, DocumentVersion, ProjectRole
+from pypsa_app.backend.models import (
+    BoardEntry,
+    Document,
+    DocumentVersion,
+    ProjectRole,
+    VerdictKind,
+)
 from pypsa_app.backend.schemas.address import Address
 from pypsa_app.backend.schemas.boards import (
     PlaceAddress,
@@ -32,9 +39,11 @@ from pypsa_app.backend.services.boards.service import resolve_figure
 from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.services.charts.recipes import recipes
 from pypsa_app.backend.services.documents import service as documents
+from pypsa_app.backend.services.networks.verdicts import read_verdicts
 from pypsa_app.backend.workdir.paths import project_dir
 from tests.support.boards import seed_added_rows
 from tests.support.networks import (
+    add_available_network,
     add_example_project,
     add_example_record,
     stamp_example_record,
@@ -916,3 +925,69 @@ def test_a_full_board_still_shows_and_hides_what_it_has(scope: Scope) -> None:
     assert [(p.entry_id, p.existing) for p in (by_chart, by_definition)] == [
         (last.entry_id, True)
     ] * 2
+
+
+def test_a_board_version_asks_for_nothing(scope: Scope) -> None:
+    other = add_available_network(scope.db, scope.project, "other.nc")
+    [placed] = scope.place(PlaceDefinition(definition=variant(scope)))
+    assert placed.document_id is not None
+    scope.rewrite_body(placed.document_id, networks=[other])
+
+    assert scope.board().version == scope.board().version
+    scope.db.rollback()
+
+    assert read_verdicts(scope.db, scope.project)["other.nc"].kind is (
+        VerdictKind.NETWORK
+    )
+
+
+@pytest.mark.parametrize("via", ["place", "point", "save"])
+def test_a_write_naming_an_available_network_asks_and_writes_nothing(
+    scope: Scope, via: str
+) -> None:
+    other = add_available_network(scope.db, scope.project, "other.nc")
+    [placed] = scope.place(PlaceDefinition(definition=variant(scope)))
+    assert placed.document_id is not None
+    body = variant(scope).model_dump(mode="json") | {"networks": [scope.path, other]}
+    definition = parse_definition(body)
+    spare = scope.chart(definition).id
+    rows = [r.document_id for r in scope.rows()]
+
+    def save() -> None:
+        documents.save(
+            scope.db,
+            scope.editor,
+            placed.document_id,
+            body=ChartBody(definition=definition),
+            version=1,
+        )
+
+    writes = {
+        "place": lambda: scope.place(PlaceAddress(address=f"chart:{spare}")),
+        "point": lambda: scope.point_at(FOLDED, spare),
+        "save": save,
+    }
+    with pytest.raises(NetworkConvertingError):
+        writes[via]()
+    scope.db.rollback()
+
+    assert [r.document_id for r in scope.rows()] == rows
+    assert read_verdicts(scope.db, scope.project)["other.nc"].kind is (
+        VerdictKind.FAILED
+    )
+
+
+def test_a_network_converted_meanwhile_refuses_the_write_it_rolled_back(
+    scope: Scope,
+) -> None:
+    items = PlaceDefinition(definition=variant(scope))
+    record = project_dir(scope.project) / scope.path
+    aside = record.with_name("aside")
+    record.rename(aside)
+    # Converted between the board's first look and the ask, which rolls back first.
+    event.listen(
+        scope.db, "after_rollback", lambda _db: aside.rename(record), once=True
+    )
+
+    with pytest.raises(NetworkConvertingError):
+        scope.place(items)

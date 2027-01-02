@@ -17,6 +17,7 @@ from pypsa_app.backend.services.assistant.turn_types import (
     BackendInfo,
     MonitorContext,
     ProjectDirInfo,
+    ProjectNetworkInfo,
 )
 from tests.support.agent import (
     backticked_tool_mentions,
@@ -53,6 +54,14 @@ def maximal_deps(**fields: object) -> TurnDeps:
                 "- topic_card (text, required before bundle): settled: heat-pumps -- "
                 "The user asked what heat pumps do to the power system."
             ),
+            networks=[
+                ProjectNetworkInfo(
+                    path="results/base.record", name="base", state="ready"
+                ),
+                ProjectNetworkInfo(
+                    path="resources/step.record", name="step", state="available"
+                ),
+            ],
         ),
         "exec": local_exec(),
         "knowledge": fixture_knowledge(),
@@ -249,3 +258,29 @@ def test_a_plain_folder_names_what_needs_git(*, inside: bool) -> None:
     assert "`git init` unless the user asks" in text
     assert ("repository's root" in text) is inside
     assert "empty" not in text
+
+
+def test_the_networks_cap_leaves_out_no_ready_one() -> None:
+    deps = maximal_deps()
+    deps.project.networks[:] = [
+        *(
+            ProjectNetworkInfo(path=f"a{i}.record", name="a", state="available")
+            for i in range(30)
+        ),
+        ProjectNetworkInfo(path="solved.record", name="solved", state="ready"),
+    ]
+
+    text = instructions.networks_instructions(run_context(deps))
+
+    assert "- solved.record (ready)" in text
+
+
+def test_a_network_name_stays_on_its_line() -> None:
+    deps = maximal_deps()
+    deps.project.networks[:] = [
+        ProjectNetworkInfo(path="a\nNew line.record", name="a", state="available")
+    ]
+
+    text = instructions.networks_instructions(run_context(deps))
+
+    assert text.splitlines()[-1] == r"- a\nNew line.record (available)"

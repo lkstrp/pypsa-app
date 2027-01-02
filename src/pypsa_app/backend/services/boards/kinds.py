@@ -11,7 +11,11 @@ from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 from sqlalchemy import select
 
-from pypsa_app.backend.errors import NotFoundError, UnprocessableError
+from pypsa_app.backend.errors import (
+    NetworkConvertingError,
+    NotFoundError,
+    UnprocessableError,
+)
 from pypsa_app.backend.models import Run
 from pypsa_app.backend.schemas.chart_inputs import normalized_path
 from pypsa_app.backend.schemas.charts import CompareChart
@@ -38,6 +42,7 @@ from pypsa_app.backend.services.charts.render import (
 )
 from pypsa_app.backend.services.networks.records import (
     network_name,
+    open_networks,
     optional_network,
     require_network,
 )
@@ -49,7 +54,8 @@ from pypsa_app.backend.workdir.tree import resolve_workdir_file
 from pypsa_app.backend.workflows.profile import knowledge_for
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
+    from pathlib import Path
 
     from sqlalchemy.orm import Session
 
@@ -128,10 +134,22 @@ def board_name(db: Session, project: Project, kind: ScopeKind, scope_id: str) ->
     return scope_id
 
 
+def _opened(db: Session, project: Project, paths: Sequence[str]) -> list[Path]:
+    """`open_networks` for a board, which a caller may reach holding a write lock."""
+    found = [optional_network(project, path) for path in paths]
+    records = [record for record in found if record is not None]
+    if len(records) == len(paths):
+        return records
+    # The ask commits on its own session, which an open write would block.
+    db.rollback()
+    open_networks(db, project, paths)
+    # Converted meanwhile, but the caller's locks and writes are gone: retry.
+    raise NetworkConvertingError(paths[0])
+
+
 def _open_results(db: Session, access: Access, scope_id: str) -> View:
-    del db
     path = normalized_path(scope_id)
-    record = require_network(access.project, path)
+    [record] = _opened(db, access.project, [path])
     return View(
         path,
         network_name(record, path),
@@ -249,6 +267,7 @@ def _check_results_item(
             "Place input figures with inputs= on the run folder's board."
         )
         raise UnprocessableError(msg)
+    _opened(scope.db, access.project, getattr(item.definition, "networks", ()))
     _draw_checked(scope, access, item.definition)
     if scope.scope_id not in bind(scope.db, access.project, item.definition).paths:
         msg = f"{label} does not draw the network {scope.scope_id!r}."
@@ -277,8 +296,8 @@ def _check_compare_item(
     if not isinstance(definition, CompareChart):
         msg = f"{label}: a Compare board takes compare-source definitions."
         raise UnprocessableError(msg)
-    for network in definition.networks:
-        record = require_network(access.project, network)
+    records = _opened(scope.db, access.project, definition.networks)
+    for network, record in zip(definition.networks, records, strict=True):
         if not record_profile(record).solved:
             msg = f"{label}: the network {network!r} is not solved."
             raise UnprocessableError(msg)

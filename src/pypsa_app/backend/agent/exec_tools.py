@@ -3,6 +3,7 @@
 The `_impl` functions are the bodies the diagnosis family narrows.
 """
 
+import asyncio
 import re
 import time
 import uuid
@@ -116,7 +117,9 @@ async def _run_exec(
     live = await _live_run_or_error(deps)
     if isinstance(live, dict):
         return live
-    policy = deps.project.policy(workdir_readonly=live is not None)
+    policy = await asyncio.to_thread(
+        deps.project.policy, workdir_readonly=live is not None
+    )
     call = Call(
         argv=argv,
         cwd=root,

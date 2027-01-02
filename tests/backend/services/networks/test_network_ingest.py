@@ -681,7 +681,7 @@ def test_a_staging_dir_without_a_file_is_not_listed(db: Session) -> None:
 # --- workflow checkout -------------------------------------------------------
 
 
-def test_a_checkout_after_an_upload_keeps_the_upload_and_converts_the_checkout(
+def test_a_checkout_after_an_upload_keeps_the_upload_and_lists_the_checkout(
     app: FastAPI, sources: dict[str, Path], sample_network: pypsa.Network, db: Session
 ) -> None:
     client = TestClient(app)
@@ -694,12 +694,12 @@ def test_a_checkout_after_an_upload_keeps_the_upload_and_converts_the_checkout(
 
     seed_workflow(project.id, origin)
 
-    base = settled(client, project.id, "base.record", "ready")
+    base = settled(client, project.id, "base.record", "available")
     assert base["origin"] == "converted"
     assert listing(client, project.id)["networks/grid.record"]["state"] == "ready"
     root = workdir_of(project.id)
     assert (root / "networks" / "grid.record").is_dir()
-    assert (root / "base.record").is_dir()
+    assert not (root / "base.record").exists()
 
 
 # --- deletion -------------------------------------------------------------

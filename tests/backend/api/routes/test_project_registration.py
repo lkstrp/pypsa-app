@@ -26,6 +26,7 @@ from pypsa_app.backend.services.projects.local import register_project_dir
 from pypsa_app.backend.services.projects.project import current_workflow
 from tests.support.git import git
 from tests.support.jobs import drain_jobs
+from tests.support.networks import check_by_study
 from tests.support.settings import data_dir_apart
 from tests.support.waiting import wait_for
 
@@ -85,7 +86,7 @@ def networks_of(client: TestClient, project_id: str) -> dict[str, dict]:
 
 
 def test_register_surfaces_the_directorys_networks(
-    app: FastAPI, tmp_path: Path, nc_file: Path
+    app: FastAPI, tmp_path: Path, nc_file: Path, db: Session
 ) -> None:
     repo = make_repo(tmp_path / "my-study")
     (repo / "results").mkdir()
@@ -96,6 +97,7 @@ def test_register_surfaces_the_directorys_networks(
 
     assert res.status_code == 201, res.text
     project_id = res.json()["id"]
+    check_by_study(db, db.get(Project, uuid.UUID(project_id)), "results/net.nc")
 
     def converted() -> dict | None:
         drain_jobs(kinds=("reconcile",))

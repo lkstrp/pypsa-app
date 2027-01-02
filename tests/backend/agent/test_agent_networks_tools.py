@@ -14,6 +14,8 @@ from pypsa_app.backend.schemas.network import NetworkEntry, ProjectNetworkListRe
 from pypsa_app.backend.workdir.paths import project_dir
 from tests.support.agent import run_context
 from tests.support.agent_services import stub_service
+from tests.support.jobs import drain_jobs
+from tests.support.networks import add_available_network
 
 BASE_RUN = uuid.UUID("0000000a-0000-0000-0000-000000000001")
 
@@ -59,6 +61,12 @@ async def test_list_networks_returns_paths_and_states(
                     name="slow",
                     origin="converted",
                 ),
+                NetworkEntry(
+                    path="results/old.record",
+                    state="available",
+                    name="old",
+                    origin="converted",
+                ),
             ]
         ),
     )
@@ -66,7 +74,7 @@ async def test_list_networks_returns_paths_and_states(
     result = await networks_tools.list_networks(run_context(deps))
 
     assert listing.called
-    assert (result["total"], result["note"]) == (4, "")
+    assert (result["total"], result["note"]) == (5, "")
     assert result["rows"] == [
         {
             "path": "results/base.record",
@@ -89,6 +97,7 @@ async def test_list_networks_returns_paths_and_states(
             "error": "not a network",
         },
         {"path": "results/slow.nc", "state": "converting", "name": "slow"},
+        {"path": "results/old.record", "state": "available", "name": "old"},
     ]
 
 
@@ -181,6 +190,27 @@ def test_networks_family_text_teaches_no_renaming() -> None:
     networks = TREE.family("networks")
     assert "-<Type>" not in networks
     assert "rename note" not in networks
+
+
+async def test_describe_network_converts_an_available_one_and_then_profiles_it(
+    engine_db, deps: TurnDeps
+) -> None:
+    from pypsa_app.backend.models import Project
+
+    project = engine_db.get(Project, deps.project_id)
+    path = add_available_network(engine_db, project, "results/old.nc")
+
+    first = await networks_tools.describe_network(run_context(deps), path)
+    drain_jobs(kinds=("reconcile",))
+    second = await networks_tools.describe_network(run_context(deps), path)
+
+    assert first == {
+        "path": path,
+        "state": "converting",
+        "note": "The network is being prepared, which takes a moment. "
+        "Call describe_network again.",
+    }
+    assert second["profile"]["bus_count"] > 0
 
 
 def _board(*, hidden: bool = False):
@@ -280,15 +310,15 @@ async def _described(deps, monkeypatch, board):
             ],
         }
     )
-    require = stub_service(
-        monkeypatch, networks_tools, "require_network", returns=Path("no-record")
+    opened = stub_service(
+        monkeypatch, networks_tools, "open_network", returns=Path("no-record")
     )
     stub_service(monkeypatch, networks_tools, "network_catalogue", returns=catalogue)
     stub_service(monkeypatch, networks_tools.boards, "board", returns=board)
     result = await networks_tools.describe_network(
         run_context(deps), "results/base.record"
     )
-    assert require.args[1] == "results/base.record"
+    assert opened.args[2] == "results/base.record"
     return result
 
 

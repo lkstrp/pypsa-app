@@ -31,7 +31,11 @@ from pypsa_app.backend.schemas.boards import (
 )
 from pypsa_app.backend.schemas.documents import ChartBody
 from pypsa_app.backend.services.access.policy import require
-from pypsa_app.backend.services.boards.compare import run_members
+from pypsa_app.backend.services.boards.compare import (
+    open_run_networks,
+    run_members,
+    unconverted_networks,
+)
 from pypsa_app.backend.services.boards.kinds import (
     KINDS,
     open_compare,
@@ -214,21 +218,43 @@ class _Scope:
         )
 
 
-def board(db: Session, access: Access, kind: ScopeKind, scope_id: str) -> Board:
-    """Return the board of a network, a run folder or a run comparison."""
+def board(
+    db: Session,
+    access: Access,
+    kind: ScopeKind,
+    scope_id: str,
+    *,
+    convert: bool = False,
+) -> Board:
+    """Return the board of a network, a run folder or a run comparison.
+
+    With `convert` a comparison asks for the run's networks that have no record yet.
+    """
+    if convert and kind == "compare":
+        run = project_run(db, access.project, scope_id)
+        open_run_networks(db, access.project, run)
     return _Scope(db, access, kind, scope_id).board()
 
 
 class CompareView(NamedTuple):
     subject: RunSubject
     board: Board
+    unconverted: list[str]
 
 
 def compare_view(db: Session, access: Access, run_id: str) -> CompareView:
-    """Return a run's compare members and board, from one walk of its records."""
-    subject = run_members(db, access.project, project_run(db, access.project, run_id))
+    """Return a run's compare members and board, from one walk of its records.
+
+    `unconverted` names the networks that may still join them, without asking for any.
+    """
+    run = project_run(db, access.project, run_id)
+    subject = run_members(db, access.project, run)
     view = open_compare(db, access, run_id, subject)
-    return CompareView(subject, _Scope(db, access, "compare", run_id, view).board())
+    return CompareView(
+        subject,
+        _Scope(db, access, "compare", run_id, view).board(),
+        unconverted_networks(db, access.project, run),
+    )
 
 
 def _merged_match(

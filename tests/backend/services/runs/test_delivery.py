@@ -31,7 +31,7 @@ from tests.support.delivery import (
     folder_run,
     run_dir,
 )
-from tests.support.networks import write_nc
+from tests.support.networks import check_by_study, write_nc
 from tests.support.settings import settings_override
 from tests.support.study import study_of, study_run
 from tests.support.users import editor_access
@@ -405,7 +405,8 @@ async def test_a_history_not_ready_holds_with_its_reason(world) -> None:
 
 
 async def test_a_network_not_applied_is_not_the_runs(world) -> None:
-    _, _, _, wd, run = world
+    db, _, project, wd, run = world
+    check_by_study(db, project, "mine.nc", "made.nc")
     for name in ("mine.nc", "made.nc"):
         write_nc(wd / name)
     theirs = {"mine.nc": "theirs"}

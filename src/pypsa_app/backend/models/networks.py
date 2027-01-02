@@ -13,6 +13,8 @@ from pypsa_app.backend.models.base import Base, str_enum
 
 class VerdictKind(enum.StrEnum):
     FAILED = "failed"
+    # Head checked, and nobody asked for a conversion.
+    NETWORK = "network"
     NOT_NETWORK = "not_network"
 
 

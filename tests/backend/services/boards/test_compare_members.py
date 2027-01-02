@@ -7,13 +7,22 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from pypsa_app.backend.errors import NotFoundError
+from pypsa_app.backend.errors import NetworkConvertingError, NotFoundError
 from pypsa_app.backend.models import AgentSession, Run, Study
 from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.boards.compare import run_members
 from pypsa_app.backend.workdir.paths import project_dir
-from tests.support.agent_monitors import add_run
-from tests.support.networks import break_record, stamp_run_record
+from tests.support.agent_monitors import add_run, finish_writing
+from tests.support.jobs import drain_jobs
+from tests.support.networks import (
+    add_available_network,
+    break_record,
+    convert_in_place,
+    listed_states,
+    stamp_run_record,
+    write_nc,
+)
+from tests.support.record_copies import solved_dispatch_network
 from tests.support.users import add_project, add_user, admin_user, editor_access
 
 if TYPE_CHECKING:
@@ -107,6 +116,21 @@ def test_no_profile_falls_back_to_stems(db: Session) -> None:
     assert all(m.scenario is None and m.horizon is None for m in members)
 
 
+def test_a_member_whose_source_changed_is_dropped(db: Session) -> None:
+    project, run = _setup(db)
+    for horizon in ("2030", "2040"):
+        source = project_dir(project) / _solved_path("base", horizon)
+        write_nc(source)
+        convert_in_place(project, _solved_path("base", horizon), run_id=run.id)
+    horizons = [m.horizon for m in run_members(db, project, run).members]
+    assert horizons == ["2030", "2040"]
+
+    write_nc(project_dir(project) / _solved_path("base", "2040"), name="rewritten")
+
+    horizons = [m.horizon for m in run_members(db, project, run).members]
+    assert horizons == ["2030"]
+
+
 def test_results_beside_many_intermediates_are_the_only_records_opened(
     db: Session,
 ) -> None:
@@ -126,3 +150,40 @@ def test_unknown_run_is_404(db: Session) -> None:
     access = editor_access(project)
     with pytest.raises(NotFoundError):
         boards.compare_view(db, access, str(uuid.uuid4()))
+
+
+def _compared(db: Session, project: Project, run: Run) -> list[str]:
+    boards.board(db, editor_access(project), "compare", str(run.id), convert=True)
+    return _labels(db, project, run)
+
+
+def test_opening_a_comparison_converts_networks_no_path_tells_solved(
+    db: Session,
+) -> None:
+    project, run = _setup(db, model_id=None)
+    finish_writing(db, run, "out/a.nc", "out/b.nc")
+    for name in ("a", "b", "other"):
+        add_available_network(db, project, f"out/{name}.nc", solved_dispatch_network())
+
+    # A read in the background shows what there is.
+    boards.board(db, editor_access(project), "compare", str(run.id))
+    assert set(listed_states(db, project).values()) == {"available"}
+
+    with pytest.raises(NetworkConvertingError):
+        _compared(db, project, run)
+    db.rollback()
+    drain_jobs(kinds=("reconcile",))
+
+    assert _compared(db, project, run) == ["a", "b"]
+    assert listed_states(db, project)["out/other.record"] == "available"
+
+
+def test_opening_a_comparison_of_results_leaves_the_steps(db: Session) -> None:
+    project, run = _setup(db)
+    result, step = _solved_path("base", "2030"), "resources/base/step.nc"
+    finish_writing(db, run, result, step)
+    add_available_network(db, project, step)
+    add_available_network(db, project, result, solved_dispatch_network())
+
+    assert _compared(db, project, run) == ["solved_2030"]
+    assert listed_states(db, project)["resources/base/step.record"] == "available"

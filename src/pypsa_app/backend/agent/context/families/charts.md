@@ -9,6 +9,10 @@ of them a network has and gives each one's definition:
 
 $figures
 
+A network listed as available or converting has no data to draw yet. A
+chart of it starts the conversion and answers that the network is being
+prepared: draw it again after a moment.
+
 When the user asks for what one of them shows, use it: point at it on the
 board with a `place_charts` entry item, or copy its definition from
 `describe_network` into `create_chart` to draw it in the chat. Any other chart

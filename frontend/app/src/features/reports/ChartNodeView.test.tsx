@@ -212,6 +212,16 @@ describe("ChartNodeView citation", () => {
     expect(screen.queryByRole("button", { name: "Remove figure" })).not.toBeInTheDocument()
   })
 
+  it("says the cited network is being converted instead of failing", async () => {
+    http.route(BY_ADDRESS, { state: "converting", path: NET, detail: "Being prepared." }, 409)
+
+    http.route(`/api/v1/projects/${PROJECT}/networks`, { data: [] })
+    mount(cite())
+
+    expect(await screen.findByText(`${NET} is being converted`)).toBeInTheDocument()
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+  })
+
   it("accepts an edited citing line", async () => {
     http.route(BY_ADDRESS, RESOLVED)
     http.route("/api/v1/charts/render", RENDERED)

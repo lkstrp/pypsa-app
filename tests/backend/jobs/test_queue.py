@@ -19,6 +19,9 @@ from pypsa_app.backend.models import (
     AgentSession,
     Job,
     MessageStatus,
+    NetworkSourceVerdict,
+    SourceOrigin,
+    VerdictKind,
 )
 from pypsa_app.backend.settings import JOB_KINDS, JobKind
 from tests.support.agent_monitors import add_session
@@ -480,3 +483,29 @@ def test_a_run_of_another_group_or_none_ignores_a_delivery(engine_db) -> None:
     assert first is not None
     assert second is not None
     assert {first.id, second.id} == {other.id, free.id}
+
+
+def test_a_reconcile_job_with_an_asked_network_is_claimed_first(engine_db) -> None:
+    older = _enqueue(engine_db, "reconcile", age=100)
+    project = add_project(engine_db, add_user(engine_db))
+    asked = queue.enqueue(engine_db, "reconcile", project.id, group_key=None)
+    engine_db.add(
+        NetworkSourceVerdict(
+            project_id=project.id,
+            path="z.nc",
+            size=1,
+            mtime_ns=1,
+            kind=VerdictKind.FAILED,
+            transient=True,
+            attempts=0,
+            origin=SourceOrigin.CONVERTED,
+        )
+    )
+    engine_db.commit()
+
+    first = _claim(engine_db, kinds=("reconcile",))
+    second = _claim(engine_db, kinds=("reconcile",))
+
+    assert first is not None
+    assert second is not None
+    assert (first.id, second.id) == (asked.id, older.id)

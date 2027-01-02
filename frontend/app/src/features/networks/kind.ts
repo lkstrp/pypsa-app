@@ -188,8 +188,12 @@ export const NETWORK_KIND = {
             ? createElement(CircleAlert, { className: "size-3.5 shrink-0 text-destructive" })
             : createElement(PypsaIcon, { className: "size-3.5 shrink-0 text-muted-foreground" }),
       status: n.state === "converting" ? "running" : n.state === "failed" ? "failed" : undefined,
-      title:
-        n.state === "failed" ? (n.error ?? n.path) : n.state === "converting" ? n.path : undefined,
+      title: {
+        ready: undefined,
+        available: "Prepared when you open it",
+        converting: n.path,
+        failed: n.error ?? n.path,
+      }[n.state],
       note:
         n.state === "converting"
           ? "Converting…"
