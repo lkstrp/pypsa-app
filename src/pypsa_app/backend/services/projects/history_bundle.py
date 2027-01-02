@@ -13,8 +13,8 @@ from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import NotFoundError
 from pypsa_app.backend.models import Project
 from pypsa_app.backend.services.projects.history import refuse_half_rebuilt
+from pypsa_app.backend.services.projects.locks import history_lock
 from pypsa_app.backend.services.projects.project import current_workflow
-from pypsa_app.backend.services.projects.publish import history_lock
 from pypsa_app.backend.services.projects.template import is_unfilled, manifest_pin
 from pypsa_app.backend.workdir import history
 from pypsa_app.backend.workdir.paths import (

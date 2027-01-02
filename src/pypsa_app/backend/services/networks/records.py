@@ -20,6 +20,7 @@ from pypsa_app.backend.services.networks.scan import (
 )
 from pypsa_app.backend.services.networks.verdicts import read_verdicts, set_verdict
 from pypsa_app.backend.services.projects.publish import request_publish
+from pypsa_app.backend.services.runs.live import require_workdir_writable
 from pypsa_app.backend.workdir import networks as workdir_networks
 from pypsa_app.backend.workdir import tree as workdir_tree
 from pypsa_app.backend.workdir import uploads as workdir_uploads
@@ -136,6 +137,8 @@ def delete_network(access: Access, path: str) -> MessageResponse:
     """Remove the uploaded network at `path`, or a failed upload's verdict."""
     require(access, ProjectRole.EDITOR)
     project = access.project
+    with new_session() as db:
+        require_workdir_writable(db, project)
     record_dir = optional_network(project, path)
     if record_dir is None:
         with new_session() as db:

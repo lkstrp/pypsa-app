@@ -31,7 +31,9 @@ from runner.calls import LEASES, EnvStore
 from runner.contentstore import is_digest
 from runner.pixi import ENV_READY_FILE
 from runner.plugin.pypsa_app_snapshot import (
+    NOT_THERE,
     TOUCH_INTERVAL_S,
+    open_regular,
     raw_link_target,
     use_record,
 )
@@ -232,8 +234,11 @@ def _link_digest(target: str) -> str | None:
 def _proposal_digests(control_dir: Path) -> set[str]:
     path = control_dir / PROPOSAL_FILE
     try:
-        text = path.read_text()
-    except FileNotFoundError:
+        with open_regular(path) as file:
+            text = file.read()
+    except OSError as exc:
+        if exc.errno not in NOT_THERE:
+            raise
         return set()
     # An unreadable proposal names unknown blobs, so raise rather than sweep on a guess.
     document = json.loads(text)
@@ -567,8 +572,9 @@ def has_live_run(workdir: Path) -> bool:
         return True
     for control in controls:
         try:
-            if not (control / EXIT_FILE).read_text().strip():
-                return True
+            with open_regular(control / EXIT_FILE) as file:
+                if not file.read().strip():
+                    return True
         except OSError:
             return True
     return False

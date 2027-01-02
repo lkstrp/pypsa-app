@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Literal
 
 from . import _gitbundle as gitbundle
 from ._client import BlobMissing, StoreError
+from ._nofollow import NOT_THERE, open_parent, open_regular
 from ._rules import (
     OLD_MTIME_NS,
     beneath_link,
@@ -28,6 +29,7 @@ from ._walk import (
     STATE_DIR,
     fs_now_ns,
     hash_file,
+    hash_open,
     link_text,
     load_other,
     load_state,
@@ -189,30 +191,57 @@ def _row_mode(row: FileRow) -> int | None:
     return None if row.mode is None else row.mode & 0o777
 
 
-def _place(row: FileRow, workdir: Path, tier: Path, *, copy: bool) -> None:
-    dest = workdir / row.path
-    if dest.is_symlink() or dest.is_file():
-        dest.unlink()
-    elif dest.is_dir():
-        shutil.rmtree(dest)
-    dest.parent.mkdir(parents=True, exist_ok=True)
+def _place(row: FileRow, workdir: Path, tier: Path, *, copy: bool) -> os.stat_result:
+    """Put the row's file or link at its path and return its `lstat`.
+
+    Raises `OSError` when a folder above the path is a link.
+    """
     blob = tier_object(tier, row.hash)
-    if blob.exists():
-        touch_use(tier, row.hash)
-    if copy:
-        # Renamed into place, so a copy cut off halfway never reads as an edit.
-        tmp = workdir / STATE_DIR / "copy.tmp"
-        tmp.unlink(missing_ok=True)
-        shutil.copyfile(blob, tmp)
-        mode = _row_mode(row)
-        tmp.chmod(mode if mode is not None else _DEFAULT_MODE)
-        if row.mtime_ns is not None:
-            os.utime(tmp, ns=(row.mtime_ns, row.mtime_ns))
-        tmp.replace(dest)
+    with open_parent(workdir, row.path, create=True) as (fd, name):
+        _remove_at(fd, name)
+        if blob.exists():
+            touch_use(tier, row.hash)
+        if copy:
+            _copy_into(row, blob, workdir, fd, name)
+        else:
+            os.symlink(blob.absolute(), name, dir_fd=fd)
+            if row.mtime_ns is not None:
+                times = (row.mtime_ns, row.mtime_ns)
+                os.utime(name, ns=times, dir_fd=fd, follow_symlinks=False)
+        return os.stat(name, dir_fd=fd, follow_symlinks=False)
+
+
+def _remove_at(fd: int, name: str) -> None:
+    """Remove whatever is at `name` in the folder `fd`, if anything is."""
+    try:
+        mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
+    except FileNotFoundError:
         return
-    dest.symlink_to(blob.absolute())
-    if row.mtime_ns is not None:
-        os.utime(dest, ns=(row.mtime_ns, row.mtime_ns), follow_symlinks=False)
+    if stat.S_ISDIR(mode):
+        shutil.rmtree(name, dir_fd=fd)
+    else:
+        os.unlink(name, dir_fd=fd)
+
+
+def _copy_into(row: FileRow, blob: Path, workdir: Path, fd: int, name: str) -> None:
+    """Copy `blob` to `name` in the folder `fd`, with the row's mode and mtime."""
+    staging = (STATE_DIR / "copy.tmp").as_posix()
+    # Renamed into place, so a copy cut off halfway never reads as an edit.
+    with open_parent(workdir, staging, create=True) as (state_fd, tmp):
+        _remove_at(state_fd, tmp)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        with (
+            blob.open("rb") as inp,
+            os.fdopen(os.open(tmp, flags, 0o600, dir_fd=state_fd), "wb") as out,
+        ):
+            shutil.copyfileobj(inp, out, _CHUNK)
+            # Before the times, which a later flush would move.
+            out.flush()
+            mode = _row_mode(row)
+            os.fchmod(out.fileno(), mode if mode is not None else _DEFAULT_MODE)
+            if row.mtime_ns is not None:
+                os.utime(out.fileno(), ns=(row.mtime_ns, row.mtime_ns))
+        os.replace(tmp, name, src_dir_fd=state_fd, dst_dir_fd=fd)
 
 
 def _is_kept(
@@ -273,7 +302,7 @@ def _edited_since_walk(
     except OSError:
         return False
     if entry is None:
-        return not _holds_row(path, st, row, tier)
+        return not _holds_row(workdir, st, row, tier)
     if stat.S_ISREG(st.st_mode):
         return entry[:3] != [st.st_ino, st.st_size, st.st_mtime_ns]
     if len(entry) != _LINK_ENTRY or not stat.S_ISLNK(st.st_mode):
@@ -306,16 +335,25 @@ def _written_since_walk(
     return entry is None or entry[3] != digest
 
 
-def _holds_row(path: Path, st: os.stat_result, row: FileRow, tier: Path) -> bool:
-    """Whether `path` is a file with the row's bytes or a link to its tier blob."""
+def _holds_row(workdir: Path, st: os.stat_result, row: FileRow, tier: Path) -> bool:
+    """Whether the row's path is a file with its bytes or a link to its tier blob."""
+    path = workdir / row.path
     if stat.S_ISLNK(st.st_mode):
         blob = tier_object(tier, row.hash).absolute()
         return Path(os.path.normpath(path.absolute().parent / path.readlink())) == blob
-    return (
-        stat.S_ISREG(st.st_mode)
-        and st.st_size == row.size
-        and hash_file(path) == row.hash
-    )
+    if not stat.S_ISREG(st.st_mode) or st.st_size != row.size:
+        return False
+    try:
+        # A running tool call may have swapped the file since `st` was taken.
+        with (
+            open_parent(workdir, row.path) as (folder, name),
+            open_regular(name, dir_fd=folder) as file,
+        ):
+            return hash_open(file) == row.hash
+    except OSError as exc:
+        if exc.errno not in NOT_THERE:
+            raise
+        return False
 
 
 def _edited_paths(
@@ -581,15 +619,13 @@ def _place_plan(
             nkept += 1
             entries[row.path] = known[row.path]
             continue
-        _place(row, workdir, tier, copy=copy)
+        st = _place(row, workdir, tier, copy=copy)
         if copy:
             copied += 1
-            st = (workdir / row.path).stat()
             entries[row.path] = [st.st_ino, st.st_size, st.st_mtime_ns, row.hash]
         else:
             linked += 1
-            mtime = (workdir / row.path).lstat().st_mtime_ns
-            entries[row.path] = [0, row.size, mtime, row.hash, _row_mode(row)]
+            entries[row.path] = [0, row.size, st.st_mtime_ns, row.hash, _row_mode(row)]
     return linked, copied, nkept, entries
 
 

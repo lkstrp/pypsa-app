@@ -130,6 +130,29 @@ class FakeKatalog:
         )
         self._index = None
 
+    def publish_kept(
+        self, entry: Path, kept: Path, *, reason: str | None = None
+    ) -> None:
+        """Publish `entry`, converting only on the first call for `kept`.
+
+        `kept` holds the bucket's objects for the later calls, which must publish
+        the same entry onto the same bucket content.
+        """
+        if kept.is_dir():
+            for path in kept.rglob("*"):
+                if path.is_file():
+                    key = path.relative_to(kept).as_posix()
+                    self.bucket.put_bytes(key, path.read_bytes())
+            self._index = None
+            return
+        self.publish(entry, reason=reason)
+        staged = kept.with_name(f"{kept.name}.staged")
+        for obj in self.bucket.list_objects(""):
+            path = staged / obj.key
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(self.bucket.get_bytes(obj.key))
+        staged.rename(kept)
+
     def withdraw(self, run_id: str, reason: str, now: datetime | None = None) -> None:
         publish.withdraw_run(
             self.bucket,

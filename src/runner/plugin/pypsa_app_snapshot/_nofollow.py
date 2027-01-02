@@ -19,6 +19,16 @@ if TYPE_CHECKING:
 
 # What opening a path raises when it is gone or a folder of it is no folder.
 NOT_THERE = frozenset({errno.ENOENT, errno.ENOTDIR, errno.ELOOP})
+# What opening a socket raises, on Linux and on macOS.
+_UNOPENABLE = frozenset({errno.ENXIO, errno.EOPNOTSUPP})
+# A folder that is only walked through needs no read permission, by O_PATH on Linux
+# and O_SEARCH on macOS.
+_WALK_ONLY = getattr(os, "O_PATH", getattr(os, "O_SEARCH", 0))
+_WALK_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | _WALK_ONLY
+
+
+class NotRegularError(FileNotFoundError):
+    """What is at the path is no regular file."""
 
 
 @contextlib.contextmanager
@@ -47,6 +57,48 @@ def open_parent(
         os.close(fd)
 
 
+def _open_file(path: str | Path, dir_fd: int | None = None) -> int:
+    """Return a read descriptor of the regular file at `path`, through no link."""
+    # Without O_NONBLOCK, opening a FIFO waits for its writer.
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        fd = os.open(path, flags, dir_fd=dir_fd)
+    except OSError as exc:
+        if exc.errno in _UNOPENABLE:
+            raise NotRegularError(errno.ENOENT, "no regular file") from exc
+        raise
+    try:
+        regular = stat.S_ISREG(os.fstat(fd).st_mode)
+    except BaseException:
+        os.close(fd)
+        raise
+    if not regular:
+        os.close(fd)
+        raise NotRegularError(errno.ENOENT, "no regular file")
+    return fd
+
+
+def open_resolved(path: Path) -> int:
+    """Return a read descriptor of the regular file at the resolved `path`.
+
+    `path` is absolute and already resolved, so a link in any part of it was
+    swapped in since. The caller closes the descriptor. Raises `OSError` with an
+    errno in `NOT_THERE` when it is gone, a link or anything else that is no
+    regular file.
+    """
+    root, *parts = path.parts
+    *folders, name = parts or ["."]
+    fd = os.open(root, _WALK_FLAGS)
+    try:
+        for folder in folders:
+            child = os.open(folder, _WALK_FLAGS, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        return _open_file(name, fd)
+    finally:
+        os.close(fd)
+
+
 @contextlib.contextmanager
 def open_regular(path: str | Path, *, dir_fd: int | None = None) -> Generator[BinaryIO]:
     """Yield the regular file at `path`, relative to the folder `dir_fd`.
@@ -54,11 +106,8 @@ def open_regular(path: str | Path, *, dir_fd: int | None = None) -> Generator[Bi
     Raises `OSError` with an errno in `NOT_THERE` when it is gone, a symlink or
     anything else that is no regular file.
     """
-    # Without O_NONBLOCK, opening a FIFO waits for its writer.
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+    fd = _open_file(path, dir_fd)
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise FileNotFoundError(errno.ENOENT, "no regular file", str(path))
         with os.fdopen(fd, "rb", closefd=False) as file:
             yield file
     finally:

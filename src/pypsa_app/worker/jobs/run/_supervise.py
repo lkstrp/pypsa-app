@@ -24,6 +24,7 @@ from pypsa_app.backend.models import (
     StorePublishRequest,
 )
 from pypsa_app.backend.services.projects.history import commit_pending
+from pypsa_app.backend.services.projects.locks import tool_calls_held_off
 from pypsa_app.backend.services.projects.publish import ensure_current, publish_project
 from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.compute import ExecHostMissingError
@@ -245,6 +246,9 @@ def _restore_workdir(run_id: uuid.UUID, *, eager: bool) -> bool:
                 db.commit()
 
     try:
+        # Tool calls from now on are read-only, so only running writable ones remain.
+        with tool_calls_held_off(project_id, wait=None):
+            pass
         if unfinished:
             # Else the commit takes the files not placed yet as deleted.
             ensure_current(project_id, progress=progress, own_run=run_id, eager=eager)

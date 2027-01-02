@@ -36,10 +36,8 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.metering.wallets import admit
 from pypsa_app.backend.services.projects.history import commit_pending, commit_run
-from pypsa_app.backend.services.projects.publish import (
-    REQUEST_LOCK_WAIT,
-    ensure_current,
-)
+from pypsa_app.backend.services.projects.locks import REQUEST_LOCK_WAIT
+from pypsa_app.backend.services.projects.publish import ensure_current
 from pypsa_app.backend.services.projects.source import fill_project
 from pypsa_app.backend.services.projects.template import is_unfilled
 from pypsa_app.backend.services.runs.backends import (

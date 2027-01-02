@@ -20,6 +20,7 @@ from pypsa_app.backend.services.charts.inputs.readers import (
     need,
     open_dataset,
     open_raster,
+    read_frame,
     read_vector,
 )
 from tests.support.linked_files import (
@@ -289,6 +290,51 @@ def test_geojson_with_a_linked_crs_is_refused(tmp_path: Path, text: str) -> None
     assert "127.0.0.1" not in str(exc.value)
 
 
+def _read_csv(path: Path) -> object:
+    return list(read_frame(path).columns)
+
+
+def _read_tif(path: Path) -> object:
+    with open_raster(path) as src:
+        return src.read(1).tolist()
+
+
+def _read_netcdf(path: Path) -> object:
+    with open_dataset(path) as ds:
+        return list(ds)
+
+
+_SWAPPABLE = {
+    "csv": (lambda path: path.write_text("marker\n1\n"), _read_csv),
+    "tif": (_write_tif, _read_tif),
+    "nc": (lambda path: xr.Dataset({"v": ("x", [1])}).to_netcdf(path), _read_netcdf),
+}
+
+
+@pytest.mark.parametrize("swapped", ["file", "folder"])
+@pytest.mark.parametrize("suffix", _SWAPPABLE)
+def test_an_input_swapped_for_a_link_after_the_check_is_refused(
+    tmp_path: Path, suffix: str, swapped: str
+) -> None:
+    write, read = _SWAPPABLE[suffix]
+    folder, outside = tmp_path / "inputs", tmp_path / "outside"
+    folder.mkdir()
+    outside.mkdir()
+    path = folder / f"data.{suffix}"
+    write(path)
+    write(outside / path.name)
+    if swapped == "file":
+        path.unlink()
+        path.symlink_to(outside / path.name)
+    else:
+        folder.rename(tmp_path / "aside")
+        folder.symlink_to(outside)
+
+    with pytest.raises(UnprocessableError) as refusal:
+        read(path)
+    assert str(tmp_path) not in str(refusal.value)
+
+
 def test_geojson_swapped_after_the_check_is_not_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -337,6 +383,14 @@ def test_self_contained_geojson_still_reads(
     path = tmp_path / "shapes.geojson"
     path.write_text(_collection(crs), encoding=encoding)
     assert read_vector(path)["a"].tolist() == [1]
+
+
+@pytest.mark.parametrize("suffix", [".gz", ".BZ2", ".xz", ".zip", ".tar", ".tar.gz"])
+def test_a_compressed_csv_reads(tmp_path: Path, suffix: str) -> None:
+    path = tmp_path / f"costs.csv{suffix}"
+    frame = pd.DataFrame({"a": [1, 2]})
+    frame.to_csv(path, index=False)
+    pd.testing.assert_frame_equal(read_frame(path), frame)
 
 
 def test_a_refused_column_lists_the_others_cut_and_capped() -> None:

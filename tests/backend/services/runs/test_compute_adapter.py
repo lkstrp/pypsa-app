@@ -10,8 +10,9 @@ underlying shell's `start()` runs, and the exact mapping from `Settings` to
 from __future__ import annotations
 
 import asyncio
+import os
 import uuid
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import httpx
 import pytest
@@ -56,6 +57,9 @@ JOB_ID = "job-1"
 
 POSTGRES_URL = "postgresql+psycopg2://u:p@localhost:5432/db"
 REDIS_URL = "redis://localhost:6379/0"
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def _live_transport() -> FakeTransport:
@@ -501,10 +505,10 @@ async def test_read_workdir_tail_surfaces_a_permission_error(
     backend = _backend(_live_transport())
     (tmp_path / "a.log").write_text("x")
 
-    def _denied(self: Path, *args: object, **kwargs: object) -> None:
+    def _denied(*args: object, **kwargs: object) -> None:
         raise PermissionError
 
-    monkeypatch.setattr(Path, "open", _denied)
+    monkeypatch.setattr(os, "open", _denied)
 
     with pytest.raises(PermissionError):
         await backend.read_workdir_tail(str(tmp_path), "a.log", 10)

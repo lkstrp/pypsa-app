@@ -66,6 +66,7 @@ from pypsa_app.backend.services.documents import service as documents
 from pypsa_app.backend.services.documents import store
 from pypsa_app.backend.services.pointers import resolve_chart
 from pypsa_app.backend.services.projects.history import commit_pending
+from pypsa_app.backend.services.projects.locks import ToolCallRunningError
 from pypsa_app.backend.services.projects.workdir import upload_workdir_file
 from pypsa_app.backend.services.study.leftovers import revert_leftovers
 from pypsa_app.backend.workdir.paths import NO_GIT_DETAIL, rebuild_marker
@@ -75,8 +76,10 @@ from tests.support.documents import table_body
 from tests.support.git import clone_seeded, git
 from tests.support.networks import add_example_project
 from tests.support.settings import settings_override
+from tests.support.skipped_sleeps import skip_sleeps
 from tests.support.study import study_for
-from tests.support.turns import add_prompt, add_reply, own_paths
+from tests.support.tool_calls import running_tool_call
+from tests.support.turns import add_prompt, add_reply, commit_turn, own_paths
 from tests.support.users import add_project, admin_user, editor_access
 
 if TYPE_CHECKING:
@@ -1066,6 +1069,36 @@ def test_undo_with_a_held_run_and_changed_files_is_refused_untouched(
     assert (wd / "config.yaml").read_text() == "scenario: base\n"
 
 
+def test_undo_during_a_tool_call_is_refused_untouched_and_passes_after(
+    chat: _Chat, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    skip_sleeps(monkeypatch)
+    wd, row = _edited_workdir(chat, tmp_path)
+    row_id = row.id
+    made_id = chat.report("fresh", turn=row)
+    chat.db.execute(delete(StorePublishRequest))
+    chat.db.commit()
+    head = _git(wd, "rev-parse", "HEAD")
+
+    with (
+        running_tool_call(chat.project.id),
+        pytest.raises(ToolCallRunningError, match="running a command"),
+    ):
+        undo_turn(chat.db, chat.access, chat.session.id, row_id)
+
+    chat.db.rollback()
+    assert _git(wd, "rev-parse", "HEAD") == head
+    assert (wd / "config.yaml").read_text() == "scenario: agent\n"
+    assert (wd / "added.txt").exists()
+    assert chat.db.get(Document, made_id) is not None
+    assert chat.db.scalars(select(StorePublishRequest)).all() == []
+    assert chat.db.get(AgentMessage, row_id).turn_changes.get("undone") is None
+
+    undone = undo_turn(chat.db, chat.access, chat.session.id, row_id).undone
+
+    assert undone.restored_files == 2
+
+
 def _start_run(project_id: uuid.UUID) -> None:
     """Insert a queued run as another request does, without the workdir lock."""
     with new_session() as other:
@@ -1229,13 +1262,7 @@ def test_an_open_turn_and_a_turn_without_a_record_are_refused(chat: _Chat) -> No
 
 def _finish(chat: _Chat, row: AgentMessage) -> ChangeCardPart:
     """Commit and settle the streaming reply as a turn's end does, return its card."""
-    commit_pending(chat.project.id, user_id=None, turn_id=row.id)
-    chat.db.refresh(row)
-    row.turn_changes = {**row.turn_changes, "committed": True}
-    parts = AgentMessageParts.model_validate(row.parts).parts
-    finalize_row(chat.db, row, MessageStatus.COMPLETE, parts, None)
-    chat.db.commit()
-    chat.db.refresh(row)
+    commit_turn(chat.db, chat.project.id, row)
     return _card(row)
 
 

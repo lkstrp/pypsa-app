@@ -21,15 +21,18 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.projects.history import commit_pending_locked
-from pypsa_app.backend.services.projects.publish import (
+from pypsa_app.backend.services.projects.locks import (
     REQUEST_LOCK_WAIT,
+    ToolCallRunningError,
+    history_lock,
+    workdir_lock,
+)
+from pypsa_app.backend.services.projects.publish import (
     _marker_version,
     _materialise_locked,
     _publish,
     _write_marker,
-    history_lock,
     spend_requests,
-    workdir_lock,
 )
 from pypsa_app.backend.services.projects.template import (
     is_unfilled,
@@ -82,14 +85,17 @@ def ensure_source(
     A failure is recorded on the project, leaves it unfilled for a later call to
     retry and raises `UnavailableError`. So does a workdir lock still held after
     `wait` seconds, which is no failed fill and records nothing. None waits without
-    a limit.
+    a limit. A tool call that still writes the project's files after as long again
+    raises `ToolCallRunningError`, which is no failed fill either.
     """
     with new_session() as db:
         if not _wants_fill(db.get(Project, project_id)):
             return False
     with workdir_lock(project_id, wait=wait):
         try:
-            return _fill_locked(project_id)
+            return _fill_locked(project_id, wait=wait)
+        except ToolCallRunningError:
+            raise
         except Exception as exc:
             logger.exception(
                 "Filling the source failed", extra={"project_id": str(project_id)}
@@ -150,7 +156,7 @@ def _holds_work(workdir: Path) -> bool:
     return any(child.name != APP_DIR for child in workdir.iterdir())
 
 
-def _fill_locked(project_id: uuid.UUID) -> bool:
+def _fill_locked(project_id: uuid.UUID, *, wait: float | None) -> bool:
     with new_session() as db:
         project = db.get(Project, project_id)
         if project is None or not _wants_fill(project):
@@ -191,7 +197,7 @@ def _fill_locked(project_id: uuid.UUID) -> bool:
                 _write_marker(workdir, 0)
             version = adopt_template(db, tier, project_id, template)
     # Keeps unpublished files, such as the app dir's own, and edits made meanwhile.
-    _materialise_locked(project_id, tier, workdir, None, None, filling=True)
+    _materialise_locked(project_id, tier, workdir, None, None, filling=True, wait=wait)
     if _marker_version(workdir) != version:
         msg = "the workdir could not be brought to the template snapshot"
         raise RuntimeError(msg)

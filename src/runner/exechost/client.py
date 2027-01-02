@@ -1,8 +1,12 @@
 """HTTP client for the exec host: a `JobSurface`, an `Executor` and an `EnvSurface`."""
 
+import asyncio
 import json
+import logging
+import time
 from collections.abc import AsyncGenerator, Mapping
 from typing import Any
+from uuid import uuid4
 
 import httpx
 from pydantic import ValidationError
@@ -20,8 +24,9 @@ from runner._models import (
     TailResponse,
     UsageSample,
 )
-from runner.calls import Call, EnvRef, ExecResult, JobClass
+from runner.calls import Call, EnvRef, ExecResult, JobClass, dropped_at, see_out
 from runner.exechost._wire import (
+    CALL_HEADER,
     RUNTIME_HEADER,
     STREAM_NO_RESULT,
     EnsureEnvRequest,
@@ -31,11 +36,17 @@ from runner.exechost._wire import (
 
 __all__ = ["ExecHostClient"]
 
+logger = logging.getLogger(__name__)
+
 # Job-surface calls answer at once; a stalled host must not wedge their callers.
 _JOB_TIMEOUT = httpx.Timeout(10.0, read=30.0)
 # A call holds its response open for as long as the command runs.
 _CALL_TIMEOUT = httpx.Timeout(10.0, read=None)
 _HTTP_ERROR = 400
+# Between two tries to have a dropped call's end confirmed.
+_END_PAUSE = 0.5
+# A guest lives at most this long past its call's timeout.
+_GUEST_OVERRUN = 30
 # Raised before a request is sent.
 _CONNECT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 
@@ -221,19 +232,32 @@ class ExecHostClient:
         return HealthResponse.model_validate(response.json())
 
     async def stream(self, call: Call) -> AsyncGenerator[str | ExecResult]:
+        """Yield each stdout line, then the result.
+
+        A call that can write its workdir and is dropped before its end, by a cancel
+        or a lost connection, is only left once the host has torn it down.
+        """
         await self._require_verified()
         body = call.model_dump(mode="json")
+        call_id = uuid4().hex
+        over = call.policy.workdir_readonly
         try:
             async with self._http.stream(
-                "POST", "/calls/stream", json=body, timeout=_CALL_TIMEOUT
+                "POST",
+                "/calls/stream",
+                json=body,
+                headers={CALL_HEADER: call_id},
+                timeout=_CALL_TIMEOUT,
             ) as response:
                 if response.status_code >= _HTTP_ERROR:
                     await response.aread()
+                    over = True
                     raise self._refusal(response)
                 async for raw in response.aiter_lines():
                     if not raw:
                         continue
                     outcome = _parse_line(raw)
+                    over = over or not isinstance(outcome, str | TransportError)
                     if isinstance(outcome, Exception):
                         raise outcome
                     yield outcome
@@ -241,8 +265,38 @@ class ExecHostClient:
                         return
         except (httpx.TransportError, httpx.TimeoutException) as exc:
             self._verified = False
+            over = over or isinstance(exc, _CONNECT_ERRORS)
             raise _unreachable(exc) from exc
+        finally:
+            if not over:
+                dropped_at.set(time.monotonic())
+                await self._see_out(call_id, call.timeout + _GUEST_OVERRUN)
         raise TransportError(STREAM_NO_RESULT)
+
+    async def _see_out(self, call_id: str, limit: float) -> None:
+        """Run `_confirm_end` to its end, raising a cancel that landed in it after."""
+        ending = asyncio.ensure_future(self._confirm_end(call_id, limit))
+        cancelled = await see_out(ending)
+        ending.result()
+        if cancelled is not None:
+            raise cancelled
+
+    async def _confirm_end(self, call_id: str, limit: float) -> None:
+        """Ask the host until it confirms the call's end, for `limit` seconds."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + limit
+        while True:
+            try:
+                await self._request("POST", f"/calls/{call_id}/end")
+            except TransportError as exc:
+                if loop.time() >= deadline:
+                    logger.warning(
+                        "The end of a dropped call was never confirmed", exc_info=exc
+                    )
+                    return
+                await asyncio.sleep(_END_PAUSE)
+            else:
+                return
 
     async def ensure_env(self, workdir: str) -> EnvRef:
         await self._require_verified()

@@ -6,8 +6,9 @@ import asyncio
 import hashlib
 import json
 import os
-import pathlib
+import traceback
 from datetime import UTC, datetime
+from pathlib import PurePath
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -22,15 +23,18 @@ from pypsa_app.backend.services.charts.bind import (
     materialize_now,
 )
 from pypsa_app.backend.services.charts.definition import parse_definition
+from pypsa_app.backend.services.store.digest import content_digest, file_stamp
 from pypsa_app.backend.workdir.paths import content_store, project_dir
 from pypsa_app.backend.workdir.record import record_version
+from pypsa_app.backend.workdir.verified import FileChangedError
+from tests.support.fifo import call_without_blocking
 from tests.support.memo_cache import MemoCache, installed_memo_cache
 from tests.support.networks import tiny
 from tests.support.record_copies import add_record_copy
 from tests.support.workdir import link_cached_output, put_file
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
@@ -234,21 +238,19 @@ def test_materialize_keys_a_file_replaced_after_bind_by_its_new_bytes(
     assert done.version == _combined(("a.csv", _sha(b"two!")))
 
 
-def test_materialize_reads_an_unchanged_file_once_without_a_memo(
-    store_env, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_materialize_reads_an_unchanged_file_once_without_a_memo(store_env) -> None:
     db, _user, project = store_env
-    local = put_file(project, "a.csv", b"abc")
-    cache_module.service.install(DummyCacheService())
-    reads: list[Path] = []
-    real = pathlib.Path.open
+    put_file(project, "a.csv", b"abc")
+    hashed: list[str] = []
 
-    def counted(self: Path, *args: Any, **kwargs: Any) -> Any:
-        if self == local:
-            reads.append(self)
-        return real(self, *args, **kwargs)
+    class CountHashes(DummyCacheService):
+        """A memo that keeps nothing, and is written once per file hashed."""
 
-    monkeypatch.setattr(pathlib.Path, "open", counted)
+        def set(self, key: str, value: Any, ttl: int) -> bool:
+            hashed.append(key)
+            return super().set(key, value, ttl)
+
+    cache_module.service.install(CountHashes())
     try:
         bound = bind(db, project, _grid("a.csv"))
         done = asyncio.run(materialize(db, project, bound))
@@ -256,7 +258,56 @@ def test_materialize_reads_an_unchanged_file_once_without_a_memo(
         cache_module.service.reset()
 
     assert done.version == _combined(("a.csv", _sha(b"abc")))
-    assert len(reads) == 1
+    assert len(hashed) == 1
+
+
+def _swap_as_it_is_opened(
+    monkeypatch: pytest.MonkeyPatch, file: Path, outside: Path
+) -> None:
+    """Link `file` to `outside` as `open_verified` opens it, past every check."""
+    real = os.open
+
+    def swap_then_open(path: Any, *args: Any, **kwargs: Any) -> int:
+        verifying = any(f.name == "open_verified" for f in traceback.extract_stack())
+        if verifying and PurePath(path).name == file.name and not file.is_symlink():
+            file.unlink()
+            file.symlink_to(outside)
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", swap_then_open)
+
+
+@pytest.mark.parametrize("step", ["bind", "materialize"])
+def test_a_file_swapped_for_a_link_before_it_is_opened_is_a_422(
+    store_env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    db, _user, project = store_env
+    local = put_file(project, "a.csv", b"abc")
+    outside = tmp_path / "outside.csv"
+    outside.write_bytes(b"abc")
+    bound = bind(db, project, _grid("a.csv"))
+    _swap_as_it_is_opened(monkeypatch, local, outside)
+
+    def run() -> None:
+        if step == "bind":
+            bind(db, project, _grid("a.csv"))
+        else:
+            asyncio.run(materialize(db, project, bound))
+
+    with pytest.raises(UnprocessableError, match=r"a\.csv could not be read") as exc:
+        run()
+    assert str(tmp_path) not in str(exc.value)
+
+
+@pytest.mark.parametrize("read", [content_digest, file_stamp])
+def test_a_fifo_is_refused_without_blocking(
+    tmp_path: Path, read: Callable[[Path], object]
+) -> None:
+    fifo = tmp_path.resolve() / "a.csv"
+    os.mkfifo(fifo)
+
+    with pytest.raises(FileChangedError):
+        call_without_blocking(fifo, lambda: read(fifo))
 
 
 def test_materialize_now_refuses_a_file_bound_definition(store_env) -> None:

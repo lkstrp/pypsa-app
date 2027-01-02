@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import os
 import shutil
-import stat
 import tempfile
 import threading
 import weakref
@@ -16,6 +16,11 @@ from typing import TYPE_CHECKING, BinaryIO
 
 from pypsa_app.backend.errors import UnavailableError, UnprocessableError
 from recordstats import private_dir
+from runner.plugin.pypsa_app_snapshot import (
+    NOT_THERE,
+    NotRegularError,
+    open_resolved,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -26,24 +31,19 @@ class FileChangedError(OSError):
 
 
 def open_verified(resolved: Path) -> BinaryIO:
-    """Open a resolved path for reading, refusing a symlink swapped in after the check.
+    """Open a resolved path for reading, refusing a link swapped in after the check.
 
-    Compares the lstat and fstat inodes around an `O_NOFOLLOW` open.
+    A link in any part of it, or anything but a regular file, is a
+    `FileChangedError`. A missing file stays a `FileNotFoundError`.
     """
-    st = resolved.lstat()
-    if not stat.S_ISREG(st.st_mode):
-        msg = "not a regular file"
-        raise FileChangedError(msg)
-    fd = os.open(resolved, os.O_RDONLY | os.O_NOFOLLOW)
     try:
-        opened = os.fstat(fd)
-    except BaseException:
-        os.close(fd)
-        raise
-    if (opened.st_dev, opened.st_ino) != (st.st_dev, st.st_ino):
-        os.close(fd)
-        msg = "the file changed while being opened"
-        raise FileChangedError(msg)
+        fd = open_resolved(resolved)
+    except OSError as exc:
+        missing = exc.errno == errno.ENOENT and not isinstance(exc, NotRegularError)
+        if missing or exc.errno not in NOT_THERE:
+            raise
+        msg = "not a regular file"
+        raise FileChangedError(msg) from exc
     return os.fdopen(fd, "rb")
 
 

@@ -27,6 +27,8 @@ from runner._errors import (
 STREAM_NO_RESULT = "call stream ended without a result"
 # The runtime a client expects; the host refuses a request naming another one.
 RUNTIME_HEADER = "X-Exec-Runtime"
+# The client's id of a call, by which it asks for the call's end.
+CALL_HEADER = "X-Call-Id"
 
 
 class EnsureEnvRequest(BaseModel):

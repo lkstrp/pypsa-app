@@ -10,7 +10,7 @@ import time
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from datetime import timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, BinaryIO
 
 import pytest
 import sqlalchemy as sa
@@ -602,14 +602,15 @@ def test_a_rebuild_that_stopped_halfway_is_finished_and_never_committed(
     publish_project(project.id)
     shutil.rmtree(wd)
 
-    def fail(_src: Path, dst: Path) -> None:
-        dst.write_text("cut")
+    def fail(_src: BinaryIO, dst: BinaryIO, _length: int = 0) -> None:
+        dst.write(b"cut")
+        dst.flush()
         msg = "disk full"
         raise OSError(msg)
 
     with monkeypatch.context() as patch:
         # The files come after git's HEAD.
-        patch.setattr(shutil, "copyfile", fail)
+        patch.setattr(shutil, "copyfileobj", fail)
         with pytest.raises(OSError, match="disk full"):
             ensure_current(project.id)
     head = git("rev-parse", "HEAD", cwd=wd)

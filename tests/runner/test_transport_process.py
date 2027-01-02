@@ -19,6 +19,7 @@ from runner._errors import TransportError
 from runner._transports.local_files import LocalFiles
 from runner._transports.process import ProcessTransport
 from tests.runner.helpers import write_executable
+from tests.support.fifo import call_without_blocking
 from tests.support.procs import group_alive
 from tests.support.waiting import async_wait_for
 
@@ -58,6 +59,28 @@ class TestWriteFile:
         await transport.write_file(str(path), "#!/bin/bash\necho hi\n", **kwargs)
         assert path.read_text() == "#!/bin/bash\necho hi\n"
         assert bool(path.stat().st_mode & stat.S_IXUSR) is bool(kwargs)
+
+
+class TestNoRegularFile:
+    @pytest.mark.parametrize(
+        "name",
+        [control.EXIT_FILE, control.CONSOLE_LOG, control.PID_FILE, "proposal.json"],
+    )
+    def test_a_fifo_reads_as_absent_at_once(self, transport, tmp_path, name):
+        fifo = tmp_path / name
+        os.mkfifo(fifo)
+
+        read = call_without_blocking(
+            fifo, lambda: asyncio.run(transport.read_range(str(fifo), 0, 100))
+        )
+
+        assert read == b""
+
+    async def test_a_link_reads_as_absent(self, transport, tmp_path):
+        (tmp_path / "secret").write_text("secret")
+        (tmp_path / "log").symlink_to(tmp_path / "secret")
+
+        assert await transport.read_range(str(tmp_path / "log"), 0, 100) == b""
 
 
 class TestSpawnDetachedIsAliveAndTerminate:

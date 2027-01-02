@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -26,6 +27,7 @@ from pypsa_app.backend.workdir.record import (
 )
 from recordstats import set_record_pin_dir
 from tests.support.conversion_children import stub_child
+from tests.support.fifo import call_without_blocking
 from tests.support.settings import settings_override
 
 # What the platform or Python adds to a child's environment by itself.
@@ -172,6 +174,55 @@ def test_the_child_ends_when_its_stdin_closes(tmp_path: Path) -> None:
     assert result.returncode == 1, result.stderr
     assert not (tmp_path / "result.json").exists()
     assert not (tmp_path / "staged").exists()
+
+
+def test_a_folder_swapped_for_a_link_is_not_converted(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    n = pypsa.Network(name="study")
+    n.set_snapshots(pd.date_range("2024-01-01", periods=2, freq="h"))
+    n.add("Bus", "b")
+    n.export_to_netcdf(outside / "study.nc")
+    # The swap comes after the caller resolved the source.
+    (tmp_path / "results").symlink_to(outside)
+
+    with pytest.raises(UnprocessableError):
+        convert_to_record(
+            tmp_path / "results" / "study.nc",
+            tmp_path / "study.record",
+            staging_root=tmp_path / "staging",
+            origin="converted",
+            source_path="results/study.nc",
+            run_id=None,
+            display_name="study.nc",
+            replace=True,
+            currency=None,
+        )
+
+    assert not (tmp_path / "study.record").exists()
+
+
+def test_a_fifo_source_is_refused_without_blocking(tmp_path: Path) -> None:
+    fifo = tmp_path / "study.nc"
+    os.mkfifo(fifo)
+
+    with pytest.raises(UnprocessableError, match=r"study\.nc could not be read"):
+        call_without_blocking(
+            fifo,
+            lambda: convert_to_record(
+                fifo,
+                tmp_path / "study.record",
+                staging_root=tmp_path / "staging",
+                origin="converted",
+                source_path="study.nc",
+                run_id=None,
+                display_name="study.nc",
+                replace=True,
+                currency=None,
+            ),
+        )
+
+    assert not (tmp_path / "study.record").exists()
 
 
 def test_an_unset_memory_limit_is_8_gb_or_half_of_the_machine() -> None:

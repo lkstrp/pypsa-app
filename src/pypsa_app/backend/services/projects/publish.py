@@ -7,8 +7,6 @@ project row lock, so no change is lost between a walk and the job's mark-done.
 
 from __future__ import annotations
 
-import contextlib
-import fcntl
 import json
 import logging
 import os
@@ -18,11 +16,11 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
-from sqlalchemy import and_, or_, select, text, true, update
+from sqlalchemy import and_, or_, select, true, update
 
 from pypsa_app.backend.bucket import bucket
 from pypsa_app.backend.bucket.client import BUCKET_ERRORS
-from pypsa_app.backend.database import get_engine, new_session
+from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import (
     BlobGoneError,
     NotFoundError,
@@ -51,6 +49,13 @@ from pypsa_app.backend.schemas.store import (
     UploadRequest,
 )
 from pypsa_app.backend.services.katalog import blobs as katalog_blobs
+from pypsa_app.backend.services.projects.locks import (
+    REQUEST_LOCK_WAIT,
+    ToolCallRunningError,
+    history_lock,
+    tool_calls_held_off,
+    workdir_lock,
+)
 from pypsa_app.backend.services.projects.template import template_holder_ids
 from pypsa_app.backend.services.runs.live import live_run
 from pypsa_app.backend.services.store import snapshots, uploads
@@ -64,7 +69,6 @@ from pypsa_app.backend.workdir.paths import (
     rebuild_marker,
     snapshot_marker,
     store_dir,
-    workdir_locks_dir,
 )
 from pypsa_app.backend.workflows.profile import retrieved_rows
 from runner.plugin.pypsa_app_snapshot import (
@@ -87,7 +91,7 @@ from runner.plugin.pypsa_app_snapshot import (
 from runner.sitetier import tier_root
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Sequence
+    from collections.abc import Callable, Sequence
     from contextlib import AbstractContextManager
 
     from sqlalchemy.orm import Session
@@ -494,106 +498,6 @@ def _publish(
     )
 
 
-# The first key of the two-int advisory locks.
-_WORKDIR_NAMESPACE = 0x70797073  # "pyps"
-_HISTORY_NAMESPACE = 0x70796869  # "pyhi"
-
-
-# How long a request waits for the workdir lock, in seconds.
-REQUEST_LOCK_WAIT = 10.0
-_FIRST_PAUSE = 0.05
-_LONGEST_PAUSE = 1.0
-
-
-def workdir_lock(
-    project_id: uuid.UUID, *, wait: float | None
-) -> AbstractContextManager[None]:
-    """Serialise the publishes, fills and rebuilds of one project across processes.
-
-    A publish holds it through its uploads and a rebuild through its downloads, so
-    what must not wait for the network takes `history_lock` alone. Raises
-    `UnavailableError` when it is still held after `wait` seconds, None waits
-    without a limit.
-    """
-    return _project_lock(project_id, _WORKDIR_NAMESPACE, f"{project_id}.lock", wait)
-
-
-def history_lock(project_id: uuid.UUID) -> AbstractContextManager[None]:
-    """Serialise the commits of one project with what reads or rewrites its workdir.
-
-    Taken inside `workdir_lock` by a caller that needs both.
-    """
-    return _project_lock(
-        project_id, _HISTORY_NAMESPACE, f"{project_id}.history.lock", None
-    )
-
-
-@contextlib.contextmanager
-def _project_lock(
-    project_id: uuid.UUID, namespace: int, file_name: str, wait: float | None
-) -> Generator[None]:
-    """Poll for the lock, so a waiter holds no database connection between tries."""
-    deadline = None if wait is None else time.monotonic() + wait
-    pause = _FIRST_PAUSE
-    while True:
-        with _try_project_lock(project_id, namespace, file_name) as held:
-            if held:
-                yield
-                return
-        if deadline is not None:
-            left = deadline - time.monotonic()
-            if left <= 0:
-                msg = (
-                    "The project's files are being prepared or published, "
-                    "try again shortly"
-                )
-                raise UnavailableError(msg)
-            pause = min(pause, left)
-        time.sleep(pause)
-        pause = min(pause * 2, _LONGEST_PAUSE)
-
-
-@contextlib.contextmanager
-def _try_project_lock(
-    project_id: uuid.UUID, namespace: int, file_name: str
-) -> Generator[bool]:
-    """Try the lock once, yielding whether this call holds it."""
-    engine = get_engine()
-    if engine.dialect.name != "postgresql":
-        lock_dir = workdir_locks_dir()
-        lock_dir.mkdir(parents=True, exist_ok=True)
-        with (lock_dir / file_name).open("a") as handle:
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                held = False
-            else:
-                held = True
-            try:
-                yield held
-            finally:
-                if held:
-                    fcntl.flock(handle, fcntl.LOCK_UN)
-        return
-    key = int.from_bytes(project_id.bytes[:4], "big", signed=True)
-    params = {"ns": namespace, "key": key}
-    with engine.connect() as conn:
-        taken = conn.execute(text("SELECT pg_try_advisory_lock(:ns, :key)"), params)
-        held = bool(taken.scalar_one())
-        try:
-            # The lock outlives the transaction, which must not stay open for the body.
-            conn.commit()
-            yield held
-        finally:
-            # A failed unlock must not hide the body's error, a dead connection drops
-            # the lock anyway.
-            if held:
-                with contextlib.suppress(Exception):
-                    conn.rollback()
-                    conn.execute(text("SELECT pg_advisory_unlock(:ns, :key)"), params)
-                    conn.commit()
-
-
 def _marker_version(workdir: Path) -> int | None:
     try:
         version = json.loads(snapshot_marker(workdir).read_text())["version"]
@@ -651,7 +555,8 @@ def ensure_current(
     Linked rows of `store.lazy_min_bytes` or more stay dangling links unless `eager`,
     which also fills them when the workdir is already current. That fill only
     writes the hub's tier and never touches the tree. `wait` limits the wait for the
-    workdir lock, as in `workdir_lock`.
+    workdir lock, as in `workdir_lock`, and that for the running tool calls when the
+    workdir is half rebuilt, which then raises `ToolCallRunningError`.
     """
     done, _held = sync_to_snapshot(
         project_id, progress=progress, own_run=own_run, eager=eager, wait=wait
@@ -670,8 +575,8 @@ def sync_to_snapshot(
 ) -> tuple[Materialised | None, bool]:
     """Run `ensure_current`, also reporting whether the sync was held.
 
-    A hold comes from another live run or a pending publish, with the workdir
-    below the snapshot.
+    A hold comes from another live run, a running tool call or a pending publish,
+    with the workdir below the snapshot.
     """
     with new_session() as db:
         project = db.get(Project, project_id)
@@ -695,6 +600,7 @@ def sync_to_snapshot(
             own_run,
             eager=eager,
             started_only=started_only,
+            wait=wait,
         )
     if done is not None:
         logger.info(
@@ -795,6 +701,7 @@ def _materialise_locked(  # noqa: PLR0913 the options are keyword-only
     eager: bool = False,
     started_only: bool = False,
     filling: bool = False,
+    wait: float | None = REQUEST_LOCK_WAIT,
 ) -> tuple[Materialised | None, bool]:
     """Materialise under the workdir lock.
 
@@ -803,8 +710,10 @@ def _materialise_locked(  # noqa: PLR0913 the options are keyword-only
     unpublished or edited since the last walk stays for a later publish. A rebuild
     that stopped halfway is finished the same way, whatever version is recorded.
 
-    The history lock is taken here, and only once the blobs are in the tier, so no
-    commit waits for the download.
+    A starting run's sync waits for the running tool calls. A fill and what finishes
+    a half rebuilt workdir give them `wait` seconds, None no limit, and then raise
+    `ToolCallRunningError`. Any other sync, that of a finished run (`started_only`)
+    too, is held by one, as by a live run.
     """
 
     def now() -> _Sync | None:
@@ -832,14 +741,30 @@ def _materialise_locked(  # noqa: PLR0913 the options are keyword-only
             progress=progress,
             **found[1],
         )
-        with history_lock(project_id):
-            # A commit made during the download holds the rebuild by its request.
-            sync = now()
-            if sync is not None and sync.plan.action == "materialise":
-                done = _rebuild(project_id, store, workdir, sync, eager=eager)
-                if done is None:
-                    return None, False
-                return replace(done, fetched=done.fetched + fetched), False
+        # The caller reads the tree next, which must not be half rebuilt.
+        must_finish = own_run is None and sync.keep_edits
+        if own_run and not started_only:
+            wait = None
+        elif not must_finish:
+            wait = 0
+        try:
+            with (
+                tool_calls_held_off(project_id, wait=wait),
+                history_lock(project_id),
+            ):
+                # A commit made during the download holds the rebuild by its request.
+                sync = now()
+                if sync is not None and sync.plan.action == "materialise":
+                    done = _rebuild(project_id, store, workdir, sync, eager=eager)
+                    if done is not None:
+                        done = replace(done, fetched=done.fetched + fetched)
+                    return done, False
+        except ToolCallRunningError:
+            if must_finish:
+                raise
+            if eager:
+                fetched += fetch_lazy(workdir, Path(tier_root(str(store_dir()))), store)
+            return (Materialised(0, 0, fetched) if fetched else None), True
     if sync is None:
         return None, False
     if sync.plan.action == "fill_tier":

@@ -19,11 +19,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from pypsa_app.backend.api.routes.project_networks import router
-from pypsa_app.backend.errors import UnavailableError
+from pypsa_app.backend.errors import NotFoundError, UnavailableError
 from pypsa_app.backend.models import (
     NetworkSourceVerdict,
     Project,
     ProjectRole,
+    RunStatus,
     SourceOrigin,
     User,
     VerdictKind,
@@ -35,13 +36,23 @@ from pypsa_app.backend.services.networks.verdicts import (
     set_verdict,
 )
 from pypsa_app.backend.workdir.conversion import convert_to_record
-from pypsa_app.backend.workdir.networks import discard_orphan_record, scan_networks
-from pypsa_app.backend.workdir.paths import project_dir
+from pypsa_app.backend.workdir.networks import (
+    delete_network_record,
+    discard_orphan_record,
+    discard_record,
+    scan_networks,
+)
+from pypsa_app.backend.workdir.paths import project_dir, store_dir
 from pypsa_app.backend.workdir.record import (
     RECORD_FORMAT,
     read_stamp,
 )
-from pypsa_app.backend.workdir.uploads import place_upload_source, publish_upload_source
+from pypsa_app.backend.workdir.uploads import (
+    place_upload_source,
+    publish_upload_source,
+    remove_source,
+)
+from tests.support.agent_monitors import add_run
 from tests.support.conversion_children import stub_child
 from tests.support.git import mark_checkout
 from tests.support.jobs import drain_jobs
@@ -451,6 +462,157 @@ def test_deleting_an_upload_removes_its_record_and_source(env) -> None:
     assert not (root / rel).exists()
     assert not (root / "networks" / "up.nc").exists()
     assert rel not in listing(client, project.id)
+
+
+def test_deleting_during_a_live_run_is_409_and_changes_nothing(
+    env, db: Session
+) -> None:
+    app, project, root = env
+    rel = add_upload(project, "networks/up.record", tiny("up"))
+    add_run(db, project=project, status=RunStatus.RUNNING, exit_code=None)
+
+    res = TestClient(app).delete(url(project), params={"path": rel})
+
+    assert res.status_code == 409, res.text
+    assert res.json()["code"] == "run_in_progress"
+    assert (root / rel).is_dir()
+    assert (root / "networks" / "up.nc").is_file()
+
+
+def _other_records(root: Path) -> Path:
+    """A `networks` folder of another project, holding what `root`'s one holds."""
+    other = Project(id=uuid.uuid4())
+    add_upload(other, "networks/up.record", tiny("theirs"))
+    return project_dir(other) / "networks"
+
+
+def _before(monkeypatch: pytest.MonkeyPatch, module: object, name: str, swap) -> None:
+    """Run `swap` once, just before the first call of `module.name`."""
+    real = getattr(module, name)
+    pending = [swap]
+
+    def patched(*args, **kwargs):
+        if pending:
+            pending.pop()()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, patched)
+
+
+def _link_away(path: Path, target: Path, aside: Path) -> None:
+    path.rename(aside)
+    path.symlink_to(target)
+
+
+def test_a_folder_swapped_for_a_link_keeps_the_other_projects_record(
+    workdir, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, root = workdir
+    add_upload(project, "networks/up.record", tiny("up"))
+    theirs = _other_records(root)
+    _before(
+        monkeypatch,
+        uuid,
+        "uuid4",
+        lambda: _link_away(root / "networks", theirs, tmp_path / "aside"),
+    )
+
+    with pytest.raises(NotFoundError):
+        delete_network_record(project, "networks/up.record")
+
+    assert sorted(p.name for p in theirs.iterdir()) == ["up.nc", "up.record"]
+
+
+def test_a_record_swapped_for_a_link_is_unlinked_not_followed(
+    workdir, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, root = workdir
+    add_upload(project, "networks/up.record", tiny("up"))
+    theirs = _other_records(root) / "up.record"
+    _before(
+        monkeypatch,
+        uuid,
+        "uuid4",
+        lambda: _link_away(root / "networks/up.record", theirs, tmp_path / "aside"),
+    )
+
+    delete_network_record(project, "networks/up.record")
+
+    assert any(theirs.iterdir())
+    assert [p.name for p in (root / "networks").iterdir()] == ["up.nc"]
+
+
+def test_deleting_a_record_outside_the_project_is_not_found(workdir) -> None:
+    project, root = workdir
+    stored = store_dir() / uuid.uuid4().hex
+    add_upload(project, "networks/up.record", tiny("up"))
+    stored.parent.mkdir(parents=True, exist_ok=True)
+    (root / "networks/up.record").rename(stored)
+    (root / "networks/up.record").symlink_to(stored)
+
+    with pytest.raises(NotFoundError):
+        delete_network_record(project, "networks/up.record")
+    discard_record(project, "networks/up.nc")
+
+    assert any(stored.iterdir())
+
+
+def test_discarding_through_a_swapped_folder_keeps_the_other_projects_record(
+    workdir, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, root = workdir
+    add_upload(project, "networks/up.record", tiny("up"))
+    theirs = _other_records(root)
+    _before(
+        monkeypatch,
+        shutil,
+        "rmtree",
+        lambda: _link_away(root / "networks", theirs, tmp_path / "aside"),
+    )
+
+    discard_record(project, "networks/up.nc")
+
+    assert (theirs / "up.record").is_dir()
+    assert not (tmp_path / "aside" / "up.record").exists()
+
+
+def test_removing_a_source_through_a_swapped_folder_keeps_the_other_projects_file(
+    workdir, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, root = workdir
+    add_upload(project, "networks/up.record", tiny("up"))
+    theirs = _other_records(root)
+    _before(
+        monkeypatch,
+        os,
+        "unlink",
+        lambda: _link_away(root / "networks", theirs, tmp_path / "aside"),
+    )
+
+    remove_source(project, "networks/up.nc")
+
+    assert (theirs / "up.nc").is_file()
+    assert not (tmp_path / "aside" / "up.nc").exists()
+
+
+def test_deleting_a_linked_source_keeps_the_blob(workdir) -> None:
+    project, root = workdir
+    blob = store_dir() / uuid.uuid4().hex
+    blob.parent.mkdir(parents=True, exist_ok=True)
+    blob.write_bytes(b"shared")
+    (root / "networks").mkdir(parents=True)
+    (root / "networks/up.nc").symlink_to(blob)
+
+    remove_source(project, "networks/up.nc")
+
+    assert not os.path.lexists(root / "networks/up.nc")
+    assert blob.read_bytes() == b"shared"
+
+
+def test_removing_a_source_already_gone_is_fine(workdir) -> None:
+    project, _root = workdir
+
+    remove_source(project, "networks/gone.nc")
 
 
 def test_touching_an_uploaded_source_reconverts_it_and_keeps_it_deletable(env) -> None:

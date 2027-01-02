@@ -103,4 +103,7 @@ def test_convert_env_network(tmp_path: Path) -> None:
     named = os.environ.get(NETWORK_ENV)
     if not named:
         pytest.skip(f"{NETWORK_ENV} is not set")
-    check_budget(_run_convert(Path(named), tmp_path))
+    network = Path(named)
+    # The conversion opens its source through no link.
+    source = network.parent.resolve() / network.name
+    check_budget(_run_convert(source, tmp_path))

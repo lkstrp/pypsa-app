@@ -6,6 +6,7 @@ own workdir, so the log fallback reads straight from ``tmp_path``.
 
 from __future__ import annotations
 
+import os
 from datetime import datetime
 from typing import TYPE_CHECKING
 
@@ -24,6 +25,8 @@ from pypsa_app.backend.services.runs.failures import (
     innermost_frame,
     status_failed_jobs,
 )
+from tests.support.fifo import call_without_blocking
+from tests.support.folder_swap import swap_on_open
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -403,3 +406,35 @@ def test_block_cuts_each_grouped_rule_name(tmp_path: Path) -> None:
     jobs = [_job(1, rule="a" * 300), _job(2, rule="b" * 300)]
     block = failed_jobs_block(_project(tmp_path), jobs)
     assert block.endswith(f" (2 jobs: {'a' * 199}…, {'b' * 199}…)")
+
+
+def _logged_block(tmp_path: Path) -> str | None:
+    job = _job(4, "solve", traceback=None, log_path="solve.log")
+    return failed_jobs_block(_project(tmp_path), [job])
+
+
+def test_a_fifo_as_job_log_gives_no_tail_at_once(tmp_path: Path) -> None:
+    os.mkfifo(tmp_path / "solve.log")
+
+    block = call_without_blocking(
+        tmp_path / "solve.log", lambda: _logged_block(tmp_path)
+    )
+
+    assert "no exception captured" in block
+    assert "tail of" not in block
+
+
+def test_a_job_log_swapped_for_a_link_gives_no_tail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workdir = tmp_path / "project"
+    workdir.mkdir()
+    (workdir / "solve.log").write_text("ordinary\n")
+    outside = tmp_path / "secret"
+    outside.write_text("SECRET\n")
+    swap_on_open(monkeypatch, workdir.resolve() / "solve.log", outside)
+
+    block = _logged_block(workdir)
+
+    assert (workdir / "solve.log").is_symlink()
+    assert "SECRET" not in block

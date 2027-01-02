@@ -1,6 +1,7 @@
 import hashlib
 import os
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,7 @@ from pypsa_app.backend.filehost.tokens import (
 )
 from pypsa_app.backend.settings import FileHostKey
 from tests.backend.filehost.helpers import APP, BASE, KEY, get, make_client
+from tests.support.fifo import call_without_blocking
 from tests.support.waiting import fs_clock_past
 
 OLD = FileHostKey(kid="k0", secret=SecretStr("o" * 32))
@@ -374,8 +376,10 @@ def test_huge_range_bound_is_unsatisfiable_and_closes_the_file(
 
     def tracking_open(path: str, *a: Any, **k: Any) -> int:
         fd = real_open(path, *a, **k)
-        if str(path) == str(p):
+        if str(path) == p.name:
             fds.append(fd)
+            # A folder walked on the way may have had the same number.
+            closed.clear()
         return fd
 
     closed: list[int] = []
@@ -399,3 +403,35 @@ def test_huge_range_end_and_suffix_are_clamped(png: Path) -> None:
     assert (r.status_code, len(r.content)) == (206, len(PNG))
     r = get(c, url, range="bytes=-" + "9" * 5000)
     assert (r.status_code, len(r.content)) == (206, len(PNG))
+
+
+def _swap_leaf(path: Path) -> None:
+    aside = path.parent.parent / "aside"
+    path.rename(aside)
+    path.symlink_to(aside)
+
+
+def _swap_parent(path: Path) -> None:
+    aside = path.parent.parent / "aside"
+    path.parent.rename(aside)
+    path.parent.symlink_to(aside)
+
+
+def _swap_for_fifo(path: Path) -> None:
+    path.unlink()
+    os.mkfifo(path)
+
+
+@pytest.mark.parametrize("swap", [_swap_leaf, _swap_parent, _swap_for_fifo])
+def test_a_workdir_file_swapped_after_signing_is_gone(
+    tmp_path: Path, swap: Callable[[Path], None]
+) -> None:
+    p = tmp_path / "d" / "out.csv"
+    p.parent.mkdir()
+    p.write_bytes(b"a,b")
+    url = mint(p)
+    swap(p)
+
+    response = call_without_blocking(p, lambda: get(make_client(), url))
+
+    assert response.status_code == 404

@@ -7,6 +7,7 @@ import hashlib
 import os
 import shutil
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -17,11 +18,13 @@ from pypsa_app.backend.errors import BlobCorruptError
 from pypsa_app.backend.models import Job, Project, Run, RunStatus
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.projects import publish as hub
+from pypsa_app.backend.services.projects.locks import ToolCallRunningError
 from pypsa_app.backend.services.store.tier import durable_tier
 from pypsa_app.backend.workdir.paths import (
     content_store,
     local_store,
     project_dir,
+    rebuild_marker,
     store_dir,
 )
 from runner.plugin.pypsa_app_snapshot._materialise import BlobMissing
@@ -30,6 +33,7 @@ from runner.sitetier import tier_root
 from tests.support.git import git
 from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
+from tests.support.tool_calls import running_tool_call
 from tests.support.workdir import put_file
 
 if TYPE_CHECKING:
@@ -314,6 +318,70 @@ def _live_run(db: Session, project: Project) -> None:
         )
     )
     db.commit()
+
+
+def test_a_running_tool_call_holds_the_rebuild_and_eager_fills_only_the_tier(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, root, version = _lazy_world(world, monkeypatch)
+    hub._write_marker(root, version - 1)
+    digest = hashlib.sha256(b"b" * 500).hexdigest()
+    tier = Path(tier_root(str(store_dir())))
+    before = _tree_state(root)
+
+    with running_tool_call(project.id):
+        assert hub.sync_to_snapshot(project.id)[1] is True
+        assert _tree_state(root) == before
+        _done, held = hub.sync_to_snapshot(project.id, eager=True)
+        assert held is True
+        assert tier_object(tier, digest).read_bytes() == b"b" * 500
+        assert _tree_state(root) == before
+        assert hub._marker_version(root) == version - 1
+
+    assert hub.sync_to_snapshot(project.id, eager=True)[1] is False
+    assert hub._marker_version(root) == version
+
+
+def test_finishing_a_half_rebuilt_workdir_waits_for_the_running_tool_call(
+    world,
+) -> None:
+    db, project = world
+    root = project_dir(project)
+    put_file(project, "a.txt", b"a")
+    _publish(db, project)
+    (root / "a.txt").unlink()
+    rebuild_marker(root).touch()
+    project_id = project.id
+
+    with ThreadPoolExecutor(1) as pool:
+        with running_tool_call(project_id):
+            with pytest.raises(ToolCallRunningError):
+                hub.ensure_current(project_id, wait=0)
+            rebuild = pool.submit(hub.ensure_current, project_id, wait=None)
+            with pytest.raises(TimeoutError):
+                rebuild.result(timeout=1)
+        assert rebuild.result(timeout=30) is not None
+    assert (root / "a.txt").read_bytes() == b"a"
+    assert not rebuild_marker(root).exists()
+
+
+def test_a_run_start_rebuilds_once_the_running_tool_call_ends(world) -> None:
+    db, project = world
+    root = project_dir(project)
+    put_file(project, "a.txt", b"a")
+    v1 = _publish(db, project)
+    put_file(project, "a.txt", b"stale")
+    hub._write_marker(root, v1 - 1)
+    project_id = project.id
+
+    with ThreadPoolExecutor(1) as pool:
+        with running_tool_call(project_id):
+            rebuild = pool.submit(hub.ensure_current, project_id, own_run=uuid.uuid4())
+            with pytest.raises(TimeoutError):
+                rebuild.result(timeout=2)
+            assert (root / "a.txt").read_bytes() == b"stale"
+        assert rebuild.result(timeout=30) is not None
+    assert (root / "a.txt").read_bytes() == b"a"
 
 
 def test_a_live_run_still_fills_the_tier_for_eager_and_leaves_the_tree_alone(

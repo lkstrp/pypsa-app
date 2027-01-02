@@ -6,6 +6,7 @@ import fcntl
 import logging
 import os
 import shutil
+import stat
 import time
 from pathlib import Path
 from typing import IO, Protocol
@@ -23,6 +24,7 @@ from runner.pixi import (
     PixiLayout,
     read_env,
 )
+from runner.plugin.pypsa_app_snapshot import NOT_THERE, open_parent
 
 logger = logging.getLogger(__name__)
 
@@ -59,17 +61,30 @@ def discard_project_env(workdir: Path) -> None:
     a workflow may track some there (a `.gitignore`, a `config.toml`). The
     folder itself goes once it is empty.
     """
-    pixi_dir = workdir / ".pixi"
-    if pixi_dir.is_symlink():
-        logger.warning("not removing %s: it is a symlink", pixi_dir)
-        return
-    if not pixi_dir.is_dir():
-        return
-    for entry in pixi_dir.iterdir():
-        if entry.is_dir() and not entry.is_symlink():
-            _rmtree(entry)
-    with contextlib.suppress(OSError):
-        pixi_dir.rmdir()
+    with (
+        contextlib.suppress(FileNotFoundError),
+        open_parent(workdir, ".pixi") as (parent, name),
+    ):
+        try:
+            fd = os.open(
+                name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent
+            )
+        except OSError as exc:
+            if exc.errno not in NOT_THERE:
+                raise
+            if stat.S_ISLNK(os.lstat(name, dir_fd=parent).st_mode):
+                logger.warning("not removing %s: it is a symlink", workdir / name)
+            return
+        try:
+            with os.scandir(fd) as entries:
+                folders = [e.name for e in entries if e.is_dir(follow_symlinks=False)]
+            for folder in folders:
+                with contextlib.suppress(FileNotFoundError):
+                    shutil.rmtree(folder, dir_fd=fd)
+        finally:
+            os.close(fd)
+        with contextlib.suppress(OSError):
+            os.rmdir(name, dir_fd=parent)
 
 
 def _touch_ready(ready: Path) -> None:

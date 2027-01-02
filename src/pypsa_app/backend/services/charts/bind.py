@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+from contextlib import contextmanager
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
@@ -23,10 +24,11 @@ from pypsa_app.backend.services.projects.workdir import workdir_file
 from pypsa_app.backend.services.store.digest import content_digest, file_stamp
 from pypsa_app.backend.workdir.record import record_version
 from pypsa_app.backend.workdir.tree import resolve_workdir_file
+from pypsa_app.backend.workdir.verified import FileChangedError
 from runner.contentstore import is_digest
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Generator, Mapping, Sequence
     from pathlib import Path
 
     from sqlalchemy.orm import Session
@@ -51,8 +53,22 @@ def _combine(paths: Sequence[str], versions: Sequence[str]) -> str:
     return hashlib.sha256(json.dumps(pairs).encode()).hexdigest()
 
 
+@contextmanager
+def _reading(path: str) -> Generator[None]:
+    """Refuse the project file `path` when it was swapped since it was resolved."""
+    try:
+        yield
+    except FileChangedError as exc:
+        msg = f"{path} could not be read"
+        raise UnprocessableError(msg) from exc
+
+
 def _hashes(locals_: Mapping[str, Path]) -> dict[str, tuple[Stamp | None, str]]:
-    return {path: content_digest(local) for path, local in locals_.items()}
+    out = {}
+    for path, local in locals_.items():
+        with _reading(path):
+            out[path] = content_digest(local)
+    return out
 
 
 def _bind_records(
@@ -145,13 +161,13 @@ def _rekeyed(bound: Bound, locals_: Mapping[str, Path]) -> Bound:
     A file replaced since `bind` then cannot render under the old version. A file whose
     stamp `bind` saw is not re-read.
     """
-    hashes = {
-        p: bound.read[p][1]
-        for p, local in locals_.items()
-        if p in bound.read
-        and not is_digest(local.name)
-        and bound.read[p][0] == file_stamp(local)
-    }
+    hashes = {}
+    for p, local in locals_.items():
+        if p not in bound.read or is_digest(local.name):
+            continue
+        with _reading(p):
+            if bound.read[p][0] == file_stamp(local):
+                hashes[p] = bound.read[p][1]
     fresh = {p: local for p, local in locals_.items() if p not in hashes}
     hashes |= {p: digest for p, (_, digest) in _hashes(fresh).items()}
     version = _combine(bound.paths, [hashes[p] for p in bound.paths])

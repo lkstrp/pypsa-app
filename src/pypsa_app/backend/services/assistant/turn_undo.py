@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select
@@ -40,7 +40,12 @@ from pypsa_app.backend.services.projects.history import (
     refuse_half_rebuilt,
     user_identity,
 )
-from pypsa_app.backend.services.projects.publish import history_lock, request_publish
+from pypsa_app.backend.services.projects.locks import (
+    REQUEST_LOCK_WAIT,
+    history_lock,
+    tool_calls_held_off,
+)
+from pypsa_app.backend.services.projects.publish import request_publish
 from pypsa_app.backend.services.runs.control import cancel_run
 from pypsa_app.backend.services.runs.live import (
     hold_off_runs,
@@ -66,6 +71,8 @@ from pypsa_app.backend.workdir.paths import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.services.access.policy import Access
@@ -87,7 +94,8 @@ def undo_turn(
     has no record, or was already undone, and when files must be restored while a
     run is live on the project (the turn's runs are cancelled first, so the user can
     undo again once they stop). Raises ``UnavailableError`` while the workdir is
-    only half rebuilt. Nothing but that cancel is changed on a refusal,
+    only half rebuilt, and when files must be restored while a tool call of another
+    turn still writes them. Nothing but that cancel is changed on a refusal,
     except that a run started after the publish request leaves that request queued.
     """
     require(access, ProjectRole.EDITOR)
@@ -119,7 +127,7 @@ def undo_turn(
     _undo_runs(db, access, row, changes, undone)
     if restores_files:
         require_workdir_writable(db, project)
-    lock = history_lock(project.id) if restores_files else nullcontext()
+    lock = _files_lock(project.id) if restores_files else nullcontext()
     # The history lock comes ahead of any row lock, so end the transaction first.
     db.commit()
     with lock:
@@ -154,6 +162,16 @@ def undo_turn(
         session.updated_at = utcnow()
         db.commit()
     return TurnUndoResponse(undone=undone)
+
+
+@contextmanager
+def _files_lock(project_id: uuid.UUID) -> Generator[None]:
+    """Keep tool calls and commits off the files while they go back."""
+    with (
+        tool_calls_held_off(project_id, wait=REQUEST_LOCK_WAIT),
+        history_lock(project_id),
+    ):
+        yield
 
 
 def _require_record(row: AgentMessage) -> dict:

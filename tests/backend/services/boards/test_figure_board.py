@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
-import pathlib
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
@@ -374,22 +374,16 @@ def test_a_file_is_not_hashed_without_a_cache(
     project: Project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     local = put_file(project, "a.csv", CSV)
-    opened: list[Path] = []
-    real = pathlib.Path.open
 
-    def counted(self: Path, *args: Any, **kwargs: Any) -> Any:
-        opened.append(self)
-        return real(self, *args, **kwargs)
+    def hashed(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("the file was hashed")
 
-    # pandas opens by name, so only hashing goes through `Path.open`.
-    monkeypatch.setattr(pathlib.Path, "open", counted)
+    monkeypatch.setattr(hashlib, "sha256", hashed)
     cache_module.service.install(cache_module.DummyCacheService())
     try:
         assert described(local, "a.csv").kind == "csv"
     finally:
         cache_module.service.reset()
-
-    assert local not in opened
 
 
 def test_a_failed_description_is_not_stored(project: Project) -> None:

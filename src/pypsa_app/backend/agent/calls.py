@@ -72,7 +72,7 @@ def _from_domain(error: DomainError) -> CallRefusal:
     return CallRefusal(error.status_code, error.detail, error.code, error.body())
 
 
-def _classify(error: Exception, action: str) -> CallError:
+def classify(error: Exception, action: str) -> CallError:
     """Return the `CallError` a service's exception becomes."""
     if isinstance(error, DomainError):
         if error.status_code < HTTPStatus.INTERNAL_SERVER_ERROR:
@@ -117,7 +117,7 @@ async def call[T](
     except CallError:
         raise
     except Exception as e:
-        raise _classify(e, action) from e
+        raise classify(e, action) from e
 
 
 async def acall[T](
@@ -137,7 +137,7 @@ async def acall[T](
     except CallError:
         raise
     except Exception as e:
-        raise _classify(e, action) from e
+        raise classify(e, action) from e
 
 
 async def save_changes(deps: TurnDeps) -> None:

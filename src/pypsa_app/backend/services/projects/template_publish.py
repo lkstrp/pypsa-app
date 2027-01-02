@@ -17,8 +17,9 @@ from knowledge import Registry
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import ConflictError
 from pypsa_app.backend.models import Project, StoreSnapshot, WorkflowTemplate
+from pypsa_app.backend.services.projects.locks import workdir_lock
 from pypsa_app.backend.services.projects.project import add_template_holder
-from pypsa_app.backend.services.projects.publish import _publish, workdir_lock
+from pypsa_app.backend.services.projects.publish import _publish
 from pypsa_app.backend.services.projects.template import manifest_pin
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.git import head_sha_at

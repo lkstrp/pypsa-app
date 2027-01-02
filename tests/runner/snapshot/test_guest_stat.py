@@ -125,6 +125,40 @@ def test_guest_symlink_target_is_none_for_a_real_symlink(tmp_path: Path) -> None
     assert guest_symlink_target(link) is None
 
 
+_NEEDS_GETXATTR = pytest.mark.skipif(
+    not hasattr(os, "getxattr"), reason="no os.getxattr"
+)
+
+
+@_NEEDS_GETXATTR
+def test_guest_symlink_target_is_none_for_a_file_too_large_to_hold_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "large"
+    path.write_bytes(b"x" * (guest_stat.MAX_TARGET_BYTES + 1))
+    monkeypatch.setattr(os, "getxattr", lambda *_a, **_k: _RECORDED_SYMLINK_VALUE)
+
+    assert guest_symlink_target(path) is None
+
+
+@_NEEDS_GETXATTR
+def test_guest_symlink_target_reads_the_file_it_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "pseudo-link"
+    path.write_text("results/net.nc")
+    large = tmp_path / "large"
+    large.write_bytes(b"x" * (1 << 20))
+
+    def swap_then_getxattr(*_a: object, **_k: object) -> bytes:
+        large.replace(path)
+        return _RECORDED_SYMLINK_VALUE
+
+    monkeypatch.setattr(os, "getxattr", swap_then_getxattr)
+
+    assert guest_symlink_target(path) == "results/net.nc"
+
+
 # --- raw_link_target ---------------------------------------------------------
 
 

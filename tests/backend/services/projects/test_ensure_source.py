@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
@@ -22,11 +23,14 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
 from pypsa_app.backend.services.projects.fork import copy_project, copy_project_files
+from pypsa_app.backend.services.projects.locks import (
+    ToolCallRunningError,
+    workdir_lock,
+)
 from pypsa_app.backend.services.projects.publish import (
     ensure_current,
     publish_project,
     request_publish,
-    workdir_lock,
 )
 from pypsa_app.backend.services.projects.source import (
     ensure_source,
@@ -47,6 +51,7 @@ from tests.support.gitstate import (
 )
 from tests.support.hubstore import current_files
 from tests.support.template import evict_bundles, failed_fill
+from tests.support.tool_calls import running_tool_call
 from tests.support.turns import add_prompt, add_reply
 from tests.support.users import admin_user
 from tests.support.worlds import single_connection
@@ -386,6 +391,24 @@ def test_a_fill_that_waited_too_long_is_no_failed_fill(world) -> None:
     db.refresh(project)
     assert project.workflow_error is None
     assert workflow_state(project)[0] != "failed"
+
+
+def test_a_fill_that_meets_a_running_tool_call_is_no_failed_fill(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, project, _commit = world
+
+    with running_tool_call(project.id), monkeypatch.context() as patch:
+        # A wait of 0 never sleeps, for neither lock.
+        patch.setattr(time, "sleep", lambda _seconds: pytest.fail("waited"))
+        with pytest.raises(ToolCallRunningError):
+            ensure_source(project.id, wait=0)
+
+    db.refresh(project)
+    assert project.workflow_error is None
+    assert workflow_state(project)[0] != "failed"
+    assert not (project_dir(project) / "Snakefile").exists()
+    assert ensure_source(project.id) is True
 
 
 def test_a_failed_fill_stays_failed_once_the_template_is_gone(world) -> None:

@@ -10,7 +10,6 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
-import stat
 import uuid
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -37,22 +36,21 @@ from pypsa_app.backend.services.katalog.attached import (
     attached_run,
     holds,
     object_digest,
+    resolved_folders,
     run_dir,
     standing,
 )
 from pypsa_app.backend.services.katalog.index import read_index
 from pypsa_app.backend.services.networks.scan import queue_record_conversion
-from pypsa_app.backend.services.projects.publish import (
-    HubStore,
-    history_lock,
-    request_publish,
-)
+from pypsa_app.backend.services.projects.locks import history_lock
+from pypsa_app.backend.services.projects.publish import HubStore, request_publish
 from pypsa_app.backend.services.runs.live import require_workdir_writable
 from pypsa_app.backend.services.store.tier import durable_tier
 from pypsa_app.backend.workdir.networks import exclude_records, record_rel_for
 from pypsa_app.backend.workdir.paths import local_store, project_dir
 from pypsa_app.backend.workdir.record import MANIFEST_FILE, RECORD_FORMAT, read_stamp
 from pypsa_app.backend.workdir.tree import resolve_visible, store_file, tier_blob_digest
+from pypsa_app.backend.workdir.verified import open_verified
 from runner.plugin.pypsa_app_snapshot import StoreError, upload_blob
 
 if TYPE_CHECKING:
@@ -224,7 +222,7 @@ def _report(workdir: Path, attached: AttachedRun, view: IndexView) -> AttachResu
 
 def _has_record(workdir: Path, rel: str, file: RunFile) -> bool:
     """Whether the network at `rel` already has a current record."""
-    record = workdir / record_rel_for(rel)
+    record = resolved_folders(workdir / record_rel_for(rel))
     if record.is_symlink():
         return False
     published = _published_record(file)
@@ -257,7 +255,7 @@ def _missing(workdir: Path, plan: _Plan) -> set[str]:
     needed: set[str] = set()
     for file in plan.files:
         rel = f"{run_dir(plan.run.id)}/{file.path}"
-        if not holds(workdir / rel, file):
+        if not holds(resolved_folders(workdir / rel), file):
             needed.add(file.sha256)
         record = _published_record(file)
         if record is not None and not _has_record(workdir, rel, file):
@@ -313,18 +311,17 @@ def _check_written(project: Project, rel: str, *ours: str) -> None:
 def _holds_text(path: Path, *texts: str) -> bool:
     """Whether the file at `path` is one of `texts`.
 
-    A guest can write here, so a file of another size is not read.
+    A guest can write here, so no more is read than the longest text has.
     """
     wanted = {text.encode() for text in texts}
     if path.is_symlink():
         digest = tier_blob_digest(Path(os.path.realpath(path)))
         return digest in {hashlib.sha256(data).hexdigest() for data in wanted}
-    st = path.lstat()
-    return (
-        stat.S_ISREG(st.st_mode)
-        and st.st_size in {len(data) for data in wanted}
-        and path.read_bytes() in wanted
-    )
+    try:
+        with open_verified(path) as file:
+            return file.read(max(map(len, wanted)) + 1) in wanted
+    except OSError:
+        return False
 
 
 def _app_record(path: Path, rel: str) -> bool:
@@ -499,7 +496,7 @@ def _place(project: Project, plan: _Plan, view: IndexView) -> AttachResult:
             placed.append(record_rel)
         else:
             converting.append(rel)
-        if holds(workdir / rel, file):
+        if holds(resolved_folders(workdir / rel), file):
             present.append(rel)
         else:
             _link(project, rel, file.sha256, named)

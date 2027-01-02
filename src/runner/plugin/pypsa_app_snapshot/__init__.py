@@ -33,7 +33,13 @@ from ._materialise import (
     materialise,
     prefetch,
 )
-from ._nofollow import NOT_THERE, open_parent, open_regular
+from ._nofollow import (
+    NOT_THERE,
+    NotRegularError,
+    open_parent,
+    open_regular,
+    open_resolved,
+)
 from ._publish import GitBase, Producer, PublishResult, publish, upload_blob
 from ._rules import (
     EXCLUDED,
@@ -78,6 +84,7 @@ __all__ = [
     "Header",
     "HttpStore",
     "Materialised",
+    "NotRegularError",
     "Producer",
     "PublishResult",
     "Published",
@@ -111,6 +118,7 @@ __all__ = [
     "materialise",
     "open_parent",
     "open_regular",
+    "open_resolved",
     "path_problem",
     "prefetch",
     "publish",

@@ -1,6 +1,7 @@
 """Agent session routes: create, CRUD, visibility, rename and report binding."""
 
 import asyncio
+import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -60,9 +61,11 @@ from pypsa_app.backend.services.assistant.versions import BLANK_TOPIC_PROMPT, la
 from pypsa_app.backend.services.documents import reports as document_reports
 from pypsa_app.backend.services.documents import service as document_service
 from pypsa_app.backend.services.documents.chat_uses import chat_uses
+from pypsa_app.backend.services.projects.locks import workdir_lock
 from pypsa_app.backend.services.study.asks import open_batch
 from pypsa_app.backend.workdir.paths import (
     NO_GIT_DETAIL,
+    project_dir,
     projects_dir,
     session_dir,
 )
@@ -81,8 +84,10 @@ from tests.support.knowledge import FIXTURE_TREE
 from tests.support.ratelimit import limit_expensive_to_one
 from tests.support.settings import settings_override
 from tests.support.side_rows import add_side_row, spawn_open
+from tests.support.skipped_sleeps import skip_sleeps
 from tests.support.streaming_asgi import StreamingASGITransport
 from tests.support.study import settle_all, study_for
+from tests.support.tool_calls import running_tool_call
 from tests.support.users import (
     add_member,
     add_user,
@@ -1390,6 +1395,107 @@ def _board_counts(db: Session, *project_ids: uuid.UUID) -> tuple[int, ...]:
         )
         for pid in project_ids
     )
+
+
+@pytest.mark.parametrize(
+    ("holder", "detail"),
+    [("tool-call", "running a command"), ("workdir", "being prepared or published")],
+)
+def test_fork_of_a_busy_project_is_503_and_passes_once_it_is_free(
+    agent_client,
+    db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    holder: str,
+    detail: str,
+) -> None:
+    skip_sleeps(monkeypatch)
+    project = _add_project(db, _caller(db))
+    sid = agent_client.post(
+        f"{AGENT_PREFIX}/sessions/",
+        json={"name": "chat", "project_id": str(project.id)},
+    ).json()["id"]
+    first = _seed_reply(db, sid, "user", "one", seconds=0)
+    reply = _seed_reply(db, sid, "assistant", "done", prompt_id=first.id, seconds=1)
+    db.commit()
+    reply_id = reply.id
+    projects = db.scalars(select(Project.id)).all()
+    projects_root = project_dir(project).parent
+    folders = set(projects_root.glob("[!.]*"))
+    busy = {
+        "tool-call": lambda: running_tool_call(project.id),
+        "workdir": lambda: workdir_lock(project.id, wait=None),
+    }[holder]
+
+    with busy():
+        refused = _fork(agent_client, sid, reply_id)
+
+    assert refused.status_code == 503, refused.text
+    assert detail in refused.json()["detail"]
+    db.expire_all()
+    assert db.scalars(select(Project.id)).all() == projects
+    assert set(projects_root.glob("[!.]*")) == folders
+    assert _fork(agent_client, sid, reply_id).status_code == 201
+
+
+def test_a_fork_that_waited_copies_the_project_as_it_is_after_the_wait(
+    agent_client, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _add_project(db, _caller(db))
+    project_id = project.id
+    sid = _create_session(agent_client, str(project_id))
+    first = _seed_reply(db, sid, "user", "one", seconds=0)
+    reply = _seed_reply(db, sid, "assistant", "done", prompt_id=first.id, seconds=1)
+    db.commit()
+    reply_id = reply.id
+    filling = workdir_lock(project_id, wait=None)
+    held = True
+
+    def finish_the_fill(_seconds: float) -> None:
+        nonlocal held
+        if held:
+            held = False
+            with new_session() as other:
+                other.get(Project, project_id).workflow_error = "filled meanwhile"
+                other.commit()
+            filling.__exit__(None, None, None)
+
+    filling.__enter__()
+    monkeypatch.setattr(time, "sleep", finish_the_fill)
+    forked = _fork(agent_client, sid, reply_id)
+
+    assert forked.status_code == 201, forked.text
+    db.expire_all()
+    copy = db.get(Project, uuid.UUID(forked.json()["project"]["id"]))
+    assert copy.workflow_error == "filled meanwhile"
+
+
+def test_a_fork_is_refused_when_a_turn_opened_during_its_wait(
+    agent_client, db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _add_project(db, _caller(db))
+    sid = _create_session(agent_client, str(project.id))
+    first = _seed_reply(db, sid, "user", "one", seconds=0)
+    reply = _seed_reply(db, sid, "assistant", "done", prompt_id=first.id, seconds=1)
+    db.commit()
+    reply_id = reply.id
+    publishing = workdir_lock(project.id, wait=None)
+    held = True
+
+    def open_a_turn(_seconds: float) -> None:
+        nonlocal held
+        if held:
+            held = False
+            with new_session() as other:
+                _seed_reply(other, sid, "assistant", "", status="queued", seconds=2)
+                other.commit()
+            publishing.__exit__(None, None, None)
+
+    publishing.__enter__()
+    monkeypatch.setattr(time, "sleep", open_a_turn)
+    refused = _fork(agent_client, sid, reply_id)
+
+    assert refused.status_code == 409, refused.text
+    assert "already running" in refused.json()["detail"]
 
 
 def test_fork_gets_a_fresh_document_and_its_copied_rows_carry_its_step(

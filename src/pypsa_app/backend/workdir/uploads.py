@@ -14,10 +14,14 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.errors import NotFoundError, UnprocessableError
-from pypsa_app.backend.workdir.networks import delete_network_record
+from pypsa_app.backend.workdir.networks import (
+    delete_network_record,
+    path_in_project,
+)
 from pypsa_app.backend.workdir.paths import UPLOADS_DIR, app_dir, project_dir
 from pypsa_app.backend.workdir.record import RECORD_SUFFIX, SUPPORTED_SOURCE_SUFFIXES
 from pypsa_app.backend.workdir.tree import resolve_visible
+from runner.plugin.pypsa_app_snapshot import NOT_THERE, open_parent
 
 if TYPE_CHECKING:
     from pypsa_app.backend.models import Project
@@ -157,8 +161,25 @@ def publish_upload_source(
 
 
 def remove_source(project: Project, source_rel: str) -> None:
-    """Delete the source file at `source_rel`, tolerating one already gone."""
-    resolve_visible(project, source_rel, must_exist=False).unlink(missing_ok=True)
+    """Delete the entry at `source_rel`, tolerating one already gone.
+
+    A link there is removed itself, what it points to stays.
+    """
+    rel = PurePosixPath(source_rel)
+    if rel.is_absolute() or any(part.startswith(".") for part in rel.parts):
+        return
+    parent = resolve_visible(
+        project, rel.parent.as_posix(), must_exist=False, fetch=False
+    )
+    at = path_in_project(project, parent / rel.name)
+    if at is None:
+        return
+    try:
+        with open_parent(*at) as (folder, name):
+            os.unlink(name, dir_fd=folder)
+    except OSError as exc:
+        if exc.errno not in NOT_THERE:
+            raise
 
 
 def _staged_dir(project: Project, upload_id: str) -> Path:

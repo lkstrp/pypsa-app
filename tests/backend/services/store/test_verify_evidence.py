@@ -199,6 +199,7 @@ def test_workdir_evidence_marks_a_file_present_without_reading_it(
     def no_read(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("evidence must not read the network")
 
+    monkeypatch.setattr(hashlib, "sha256", no_read)
     monkeypatch.setattr("pathlib.Path.open", no_read)
     monkeypatch.setattr("pathlib.Path.read_bytes", no_read)
 

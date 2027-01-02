@@ -145,6 +145,15 @@ access already implies that content. Object names are content hashes the hub ver
 under a name unnoticed. Anyone with bucket access can still read every project's content and delete
 objects, which makes the bucket as sensitive as the database.
 
+## Rewriting a project's files
+
+A tool call with a writable project can swap a file or folder for a link at any time. Turn
+undo, chat fork and the rebuild from a snapshot therefore take a per-project lock that such a
+call holds while it runs. A call that is stopped or loses its connection holds the lock until the
+exec host confirms that its VM is gone, or for as long as the VM could still live when the exec host
+does not answer. A run counts the same way: its start waits for the writable calls, and
+later calls are read-only.
+
 ## Metering
 
 Metering reads only state the host writes. A guest can write the control dir, the exit file and

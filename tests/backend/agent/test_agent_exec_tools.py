@@ -1,6 +1,7 @@
 """Exec tools run and edit inside the session's project directory."""
 
 import asyncio
+import fcntl
 import re
 import shutil
 import threading
@@ -10,9 +11,12 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
+import httpx
 import pytest
 from pydantic_ai import ModelRetry
-from sqlalchemy import select
+from sqlalchemy import Engine, event, select
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from knowledge import Registry
 from knowledge.quantities import extraction_script
@@ -32,6 +36,7 @@ from pypsa_app.backend.services.assistant.turn_types import (
     ProjectDirInfo,
 )
 from pypsa_app.backend.services.metering.entries import UsageContext, usage_context
+from pypsa_app.backend.services.projects import locks
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.runs.compute.local import build_local_exec
 from pypsa_app.backend.workdir import tree
@@ -44,6 +49,7 @@ from runner._errors import (
     TransportError,
 )
 from runner.calls._call import ExecResult
+from runner.exechost.client import ExecHostClient
 from tests.support.agent import (
     bare_deps,
     deps_for,
@@ -510,6 +516,137 @@ async def test_run_shell_under_local_executor_while_live_reports_the_refusal(
     result = await exec_tools.run_shell(run_context(deps), "ls")
 
     assert "A run is live on this project" in result["error"]
+
+
+def _tool_calls_free(project: Project) -> bool:
+    try:
+        with locks.tool_calls_held_off(project.id, wait=0):
+            return True
+    except locks.ToolCallRunningError:
+        return False
+
+
+@pytest.mark.parametrize("live", [False, True], ids=["idle", "live-run"])
+async def test_only_a_writable_call_holds_the_tool_call_lock(
+    deps: TurnDeps,
+    project_row: Project,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    live: bool,
+) -> None:
+    if live:
+        stub_live_run(monkeypatch, cancellable=True)
+    free: list[bool] = []
+    recorder = RecordingExecutor(
+        on_run=lambda: free.append(_tool_calls_free(project_row))
+    )
+    deps.exec = replace(deps.exec, executor=recorder)
+
+    await exec_tools.run_shell(run_context(deps), "ls")
+
+    assert free == [live]
+    assert _tool_calls_free(project_row)
+
+
+async def test_a_read_only_call_does_not_wait_for_the_tool_call_lock(
+    deps: TurnDeps,
+    project_row: Project,
+    rec: RecordingExecutor,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stub_live_run(monkeypatch, cancellable=True)
+
+    with locks.tool_calls_held_off(project_row.id, wait=None):
+        await asyncio.wait_for(exec_tools.run_shell(run_context(deps), "ls"), 30)
+
+    assert rec.calls[0].policy.workdir_readonly is True
+
+
+async def test_a_call_queued_across_a_dispatch_is_read_only(
+    engine_db, deps: TurnDeps, project_row: Project, rec: RecordingExecutor
+) -> None:
+    with locks.tool_calls_held_off(project_row.id, wait=None):
+        task = asyncio.create_task(exec_tools.run_shell(run_context(deps), "ls"))
+        await asyncio.wait([task], timeout=0.5)
+        assert not task.done()
+        add_live_run(engine_db, project_row)
+    await asyncio.wait_for(task, 30)
+
+    assert rec.calls[0].policy.workdir_readonly is True
+
+
+async def test_a_call_held_off_too_long_is_an_error_result(
+    deps: TurnDeps,
+    project_row: Project,
+    rec: RecordingExecutor,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = time.monotonic
+    skipped = 0.0
+
+    def leaping() -> float:
+        nonlocal skipped
+        skipped += 30
+        return clock() + skipped
+
+    with locks.tool_calls_held_off(project_row.id, wait=None):
+        monkeypatch.setattr(time, "monotonic", leaping)
+        result = await exec_tools.run_shell(run_context(deps), "ls")
+        monkeypatch.setattr(time, "monotonic", clock)
+
+    assert "try again" in result["error"]
+    assert rec.calls == []
+
+
+def _fail_the_lock_acquire(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    def fail(*_args: object) -> None:
+        raise error
+
+    if engine.dialect.name != "postgresql":
+        monkeypatch.setattr(fcntl, "flock", fail)
+        return
+
+    def fail_the_lock_query(_conn, _cursor, statement: str, *_args: object) -> None:
+        if "pg_try_advisory_lock" in statement:
+            fail()
+
+    event.listen(engine, "before_cursor_execute", fail_the_lock_query)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        OperationalError("SELECT", {}, Exception("server closed the connection")),
+        PoolTimeoutError("QueuePool limit reached"),
+    ],
+    ids=["database-gone", "pool-exhausted"],
+)
+async def test_a_database_error_taking_the_lock_is_an_error_result(
+    engine_db,
+    deps: TurnDeps,
+    rec: RecordingExecutor,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+) -> None:
+    _fail_the_lock_acquire(engine_db.get_bind(), monkeypatch, error)
+
+    result = await exec_tools.run_shell(run_context(deps), "ls")
+
+    assert "internal error" in result["error"]
+    assert rec.calls == []
+
+
+async def test_an_error_of_the_command_is_not_an_error_result(deps: TurnDeps) -> None:
+    def broken() -> None:
+        msg = "bug"
+        raise RuntimeError(msg)
+
+    deps.exec = replace(deps.exec, executor=RecordingExecutor(on_run=broken))
+
+    with pytest.raises(RuntimeError, match="bug"):
+        await exec_tools.run_shell(run_context(deps), "ls")
 
 
 async def test_dry_run_without_a_source_gives_the_model_the_no_source_detail(
@@ -1024,6 +1161,30 @@ async def test_a_failed_call_writes_an_estimated_row(
         else:
             result = await exec_tools.run_python(run_context(deps), "print(1)")
             assert "error" in result
+
+    _assert_estimated(engine_db, caplog, "tool")
+
+
+async def test_the_wait_for_a_lost_calls_end_is_not_charged(
+    deps: TurnDeps,
+    engine_db,
+    caplog,
+    pass_2_5_seconds,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        pass_2_5_seconds()
+        if request.url.path == "/calls/stream":
+            raise httpx.ReadError("lost", request=request)
+        return httpx.Response(204)
+
+    client = ExecHostClient("http://x", "s", transport=httpx.MockTransport(handle))
+    monkeypatch.setattr(client, "vm_cpus", lambda _job: 4)
+    deps.exec = replace(deps.exec, executor=client)
+
+    with usage_context(_context(deps)):
+        await exec_tools.run_python(run_context(deps), "print(1)")
+    await client.stop()
 
     _assert_estimated(engine_db, caplog, "tool")
 

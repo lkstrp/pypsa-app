@@ -84,25 +84,26 @@ def decode_symlink_target(raw: bytes) -> str | None:
     return None if "\x00" in text else text
 
 
+def _pseudo_link_target(path: str | Path, dir_fd: int | None = None) -> str | None:
+    """Return the pseudo-symlink's target, None when it is none or cannot decode."""
+    with open_regular(path, dir_fd=dir_fd) as file:
+        if os.fstat(file.fileno()).st_size > MAX_TARGET_BYTES:
+            return None
+        guest_stat = read_guest_stat_strict(file.fileno())
+        if guest_stat is None or not stat.S_ISLNK(guest_stat.mode):
+            return None
+        return decode_symlink_target(file.read(MAX_TARGET_BYTES))
+
+
 def guest_symlink_target(path: Path) -> str | None:
     """Return the pseudo-symlink target recorded at `path`.
 
     The result is `None` when it is not one or cannot decode.
     """
     try:
-        leaf_stat = path.lstat()
+        return _pseudo_link_target(path)
     except OSError:
         return None
-    if not stat.S_ISREG(leaf_stat.st_mode):
-        return None
-    guest_stat = read_guest_stat(path)
-    if guest_stat is None or not stat.S_ISLNK(guest_stat.mode):
-        return None
-    try:
-        raw = path.read_bytes()
-    except OSError:
-        return None
-    return decode_symlink_target(raw)
 
 
 def raw_link_target(
@@ -131,10 +132,6 @@ def raw_link_target(
     if not stat.S_ISREG(leaf_stat.st_mode) or leaf_stat.st_size > MAX_TARGET_BYTES:
         return None
     try:
-        with open_regular(path, dir_fd=dir_fd) as file:
-            guest_stat = read_guest_stat_strict(file.fileno())
-            if guest_stat is None or not stat.S_ISLNK(guest_stat.mode):
-                return None
-            return decode_symlink_target(file.read(MAX_TARGET_BYTES))
+        return _pseudo_link_target(path, dir_fd)
     except FileNotFoundError:
         return None

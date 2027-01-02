@@ -7,8 +7,11 @@ from typing import TYPE_CHECKING
 from pypsa_app.backend.models import AgentMessage, MessageStatus
 from pypsa_app.backend.schemas.agent import AgentMessageParts, MessagePart, TextPart
 from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
+from pypsa_app.backend.services.assistant.turn_sink import finalize_row
+from pypsa_app.backend.services.projects.history import commit_pending
 
 if TYPE_CHECKING:
+    import uuid
     from datetime import datetime
 
     from sqlalchemy.orm import Session
@@ -64,3 +67,14 @@ def add_reply(
     db.add(row)
     db.commit()
     return row
+
+
+def commit_turn(db: Session, project_id: uuid.UUID, row: AgentMessage) -> None:
+    """Commit and settle the streaming reply ``row`` as a turn's end does."""
+    commit_pending(project_id, user_id=None, turn_id=row.id)
+    db.refresh(row)
+    row.turn_changes = {**row.turn_changes, "committed": True}
+    parts = AgentMessageParts.model_validate(row.parts).parts
+    finalize_row(db, row, MessageStatus.COMPLETE, parts, None)
+    db.commit()
+    db.refresh(row)

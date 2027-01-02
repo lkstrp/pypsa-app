@@ -7,7 +7,7 @@ behind it are private.
 """
 
 from runner.calls._budget import BudgetedExecutor, TurnBudget
-from runner.calls._call import Call, ExecResult, JobClass, collect
+from runner.calls._call import Call, ExecResult, JobClass, collect, dropped_at
 from runner.calls._envstore import (
     DEADLINE_GRACE,
     DEFAULT_INSTALL_TIMEOUT,
@@ -34,6 +34,7 @@ from runner.calls._runtime import (
     RuntimeHealth,
     build_runtime,
 )
+from runner.calls._see_out import see_out
 
 __all__ = [
     "DEADLINE_GRACE",
@@ -64,4 +65,6 @@ __all__ = [
     "build_runtime",
     "collect",
     "decode_capped",
+    "dropped_at",
+    "see_out",
 ]

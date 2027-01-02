@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 import pytest
@@ -18,6 +19,7 @@ from pypsa_app.worker.jobs import delivery as job
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.hubstore import hub_bucket
 from tests.support.study import study_of
+from tests.support.tool_calls import running_tool_call
 from tests.support.workdir import put_file
 from tests.worker.jobs.run.helpers import _backend, _queued_run
 
@@ -237,6 +239,20 @@ def test_a_held_sync_defers_the_study_settlement_until_it_frees(world) -> None:
     assert _open_settles(db, run) == 1
     assert hub._marker_version(workdir) == 2
     assert (workdir / "results/out.csv").read_bytes() == b"1\n"
+
+
+def test_a_running_tool_call_holds_the_sync_of_a_finished_run(world) -> None:
+    db, project, _bkt = world
+    _fake, run, _other, workdir = _behind_a_queued_run(db, project)
+
+    # The pool is left last, so a sync that waits fails the test instead of hanging it.
+    with ThreadPoolExecutor(1) as pool, running_tool_call(project.id):
+        settled = pool.submit(settle_run_version, run.id, started_only=True)
+        assert settled.result(timeout=10) is False
+    assert hub._marker_version(workdir) == 1
+
+    assert settle_run_version(run.id, started_only=True) is True
+    assert hub._marker_version(workdir) == 2
 
 
 def test_an_unclaimed_queued_run_does_not_hold_the_sync(world) -> None:

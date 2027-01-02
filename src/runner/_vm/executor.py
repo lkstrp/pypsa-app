@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
-from microsandbox import MicrosandboxError
+from microsandbox import MicrosandboxError, SandboxNotFoundError
 
 from runner._checkpoint import checkpoint
 from runner._control import APP_DIR
@@ -49,6 +49,7 @@ from runner.calls import (
     RuntimeHealth,
     WorkdirLocks,
     decode_capped,
+    see_out,
 )
 
 logger = logging.getLogger(__name__)
@@ -100,6 +101,10 @@ class MicroVMRuntime:
 # starts before ours, so at the same value it ends an overrun exec as a plain FAILED
 # event and the call is never reported as timed out.
 _GUEST_TIMEOUT_SLACK = 10
+# The SDK ends a call VM itself this long past the call's timeout.
+_VM_OVERRUN = 30
+# Between two tries to destroy a VM that may still write.
+_DESTROY_PAUSE = 1.0
 
 # a `stdin` call's script, under the app-dir shadow the guest sees at `<cwd>/.pypsa-app`
 _STDIN_FILE = ".stdin"
@@ -165,6 +170,9 @@ class MicroVMExecutor:
         the `Vm`, so `destroy` releases both. The span's `seconds` is set once the VM
         is destroyed, from the slot reservation (boot start) on, so the wait for a
         slot is not counted.
+
+        A VM that can write the workdir and is not destroyed keeps the block open until
+        it is, or until its `max_duration` has passed, so the call never ends before it.
         """
         host = self._host
         span = _VmSpan(
@@ -201,7 +209,7 @@ class MicroVMExecutor:
                 ephemeral=True,
                 detached=False,
                 labels={LABEL_KIND: KIND_CALL},
-                max_duration=timeout + 30,
+                max_duration=timeout + _VM_OVERRUN,
                 shadow_root=shadow_root,
                 busy=VmBusyError,
                 wait=host.cap.busy_wait,
@@ -210,6 +218,9 @@ class MicroVMExecutor:
             logger.warning("VM failed to start", exc_info=True, extra={"vm": name})
             msg = "The VM failed to start"
             raise VmStartError(msg) from None
+        lives_until = loop.time() + (
+            0 if policy.workdir_readonly else timeout + _VM_OVERRUN
+        )
         logger.info(
             "VM booted",
             extra={"vm": name, "boot_seconds": round(loop.time() - requested, 3)},
@@ -217,14 +228,33 @@ class MicroVMExecutor:
         try:
             yield vm, span
         finally:
-            try:
-                await vm.destroy(force=True)
-            except MicrosandboxError:
-                logger.warning(
-                    "failed to destroy VM", exc_info=True, extra={"vm": name}
-                )
-            assert vm.boot_started is not None  # noqa: S101 set by `host.create`
-            span.seconds = loop.time() - vm.boot_started
+            # A dropped request cancels every await of its teardown, this one included.
+            ending = asyncio.ensure_future(self._tear_down(vm, span, lives_until))
+            cancelled = await see_out(ending)
+            ending.result()
+            if cancelled is not None:
+                raise cancelled
+
+    async def _tear_down(self, vm: Vm, span: _VmSpan, lives_until: float) -> None:
+        """Destroy `vm`, trying again until `lives_until` when the SDK fails to."""
+        loop = asyncio.get_running_loop()
+        gone = await self._destroyed(vm)
+        assert vm.boot_started is not None  # noqa: S101 set by `host.create`
+        span.seconds = loop.time() - vm.boot_started
+        while not gone and loop.time() < lives_until:
+            await asyncio.sleep(_DESTROY_PAUSE)
+            gone = await self._destroyed(vm)
+
+    async def _destroyed(self, vm: Vm) -> bool:
+        """Try to destroy `vm`, returning whether it is gone."""
+        try:
+            await vm.destroy(force=True)
+        except SandboxNotFoundError:
+            return True
+        except MicrosandboxError:
+            logger.warning("failed to destroy VM", exc_info=True, extra={"vm": vm.name})
+            return False
+        return True
 
     async def _start_exec(self, vm: Vm, call: Call) -> VmExec | ExecResult:
         """Start `call`'s command in `vm`, or the result for a start failure."""

@@ -197,6 +197,70 @@ class _StreamExecutor:
             yield item
 
 
+class _SlowToDie(_HangingExecutor):
+    """`stream` takes until `torn_down` is set to unwind."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.torn_down = asyncio.Event()
+
+    async def stream(
+        self, *args: object, **kwargs: object
+    ) -> AsyncGenerator[str | ExecResult]:
+        self.started.set()
+        try:
+            yield "line"
+            await asyncio.Event().wait()
+        finally:
+            await self.torn_down.wait()
+
+
+async def test_the_end_of_a_call_is_answered_once_it_is_torn_down(
+    tmp_path: Path, project: Path
+) -> None:
+    executor = _SlowToDie()
+    async with exec_host_http(
+        runtime=ExecutorRuntime(executor), projects_root=tmp_path
+    ) as http:
+        call = asyncio.create_task(
+            http.post(
+                "/calls/stream",
+                json=_body(project, ["true"]),
+                headers={"X-Call-Id": "c1"},
+            )
+        )
+        await asyncio.wait_for(executor.started.wait(), 5)
+        end = asyncio.create_task(http.post("/calls/c1/end"))
+        call.cancel()
+        await asyncio.wait([end], timeout=0.2)
+        assert not end.done()
+        executor.torn_down.set()
+        answer = await asyncio.wait_for(end, 5)
+        with pytest.raises(asyncio.CancelledError):
+            await call
+
+    assert answer.status_code == 204
+
+
+async def test_a_call_that_arrives_after_its_end_is_refused(
+    tmp_path: Path, project: Path
+) -> None:
+    executor = _HangingExecutor()
+    async with exec_host_http(
+        runtime=ExecutorRuntime(executor), projects_root=tmp_path
+    ) as http:
+        end = await http.post("/calls/c1/end")
+        late = await http.post(
+            "/calls/stream",
+            json=_body(project, ["true"]),
+            headers={"X-Call-Id": "c1"},
+        )
+
+    assert end.status_code == 204
+    assert late.status_code == 400
+    assert not executor.started.is_set()
+
+
 async def test_stream_ending_before_any_item_is_503(
     tmp_path: Path, project: Path
 ) -> None:

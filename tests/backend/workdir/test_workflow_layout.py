@@ -1,5 +1,6 @@
 """parse_layout: the workflow's declared workdir-layout.yaml, as pure text parsing."""
 
+import os
 import uuid
 from pathlib import Path
 
@@ -13,6 +14,8 @@ from pypsa_app.backend.workdir.layout import (
 )
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.backend.workdir.tree import read_workflow_layout
+from tests.support.fifo import call_without_blocking
+from tests.support.folder_swap import swap_on_open
 from tests.support.settings import settings_override
 
 
@@ -131,3 +134,29 @@ def test_layout_symlink_to_a_hidden_or_dangling_target_is_a_422(
         read_workflow_layout(project)
 
     assert exc.value.status_code == 422
+
+
+def test_a_fifo_as_layout_file_is_refused_at_once(
+    workdir: tuple[Project, Path],
+) -> None:
+    project, root = workdir
+    os.mkfifo(root / LAYOUT_FILE)
+
+    with pytest.raises(UnprocessableError):
+        call_without_blocking(root / LAYOUT_FILE, lambda: read_workflow_layout(project))
+
+
+def test_a_layout_file_swapped_for_a_link_is_not_read(
+    workdir: tuple[Project, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, root = workdir
+    (root / LAYOUT_FILE).write_text("keep: [a]\n")
+    outside = tmp_path / "secret.yaml"
+    outside.write_text("keep: [secret]\n")
+    swap_on_open(monkeypatch, root.resolve() / LAYOUT_FILE, outside)
+
+    with pytest.raises(UnprocessableError) as exc:
+        read_workflow_layout(project)
+
+    assert (root / LAYOUT_FILE).is_symlink()
+    assert "secret" not in exc.value.detail

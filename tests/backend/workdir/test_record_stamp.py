@@ -30,6 +30,7 @@ from pypsa_app.backend.workdir.record import (
     write_network_record,
 )
 from recordstats import open_record
+from tests.support.fifo import call_without_blocking
 
 
 def _network(name: str) -> pypsa.Network:
@@ -337,3 +338,26 @@ def test_linked_manifests_placed_at_different_times_have_different_versions(
         os.utime(linked / "manifest.json", (placed, placed), follow_symlinks=False)
         versions.append(record_version(linked))
     assert versions[0] != versions[1]
+
+
+def test_a_fifo_as_manifest_is_no_record_at_once(tmp_path: Path) -> None:
+    os.mkfifo(tmp_path / "manifest.json")
+
+    read = lambda: (is_record_dir(tmp_path), read_stamp(tmp_path))  # noqa: E731
+
+    assert call_without_blocking(tmp_path / "manifest.json", read) == (False, None)
+
+
+def test_a_linked_manifest_is_read(record: Path, tmp_path: Path) -> None:
+    linked = tmp_path / "linked"
+    linked.mkdir()
+    (linked / "manifest.json").symlink_to(record / "manifest.json")
+
+    assert is_record_dir(linked)
+
+
+def test_an_oversized_manifest_is_not_read(record: Path) -> None:
+    with (record / "manifest.json").open("ab") as manifest:
+        manifest.write(b" " * (64 << 20))
+
+    assert not is_record_dir(record)

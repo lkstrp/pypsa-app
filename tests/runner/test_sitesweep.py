@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from runner import _sitesweep as sitesweep
+from runner._control import APP_DIR, EXIT_FILE, RUNS_DIR
 from runner._sitesweep import (
     control_dirs,
     has_live_run,
@@ -35,6 +36,7 @@ from runner.plugin.pypsa_app_snapshot._uses import (
     use_record,
 )
 from tests.support import sweep as sweep_support
+from tests.support.fifo import call_without_blocking
 from tests.support.waiting import fs_clock_past
 
 if TYPE_CHECKING:
@@ -214,6 +216,39 @@ def test_live_digests_refuses_a_corrupt_proposal(tmp_path):
     (ctl / "proposal.json").write_text("{")
     with pytest.raises(ValueError, match="Expecting"):
         live_digests([], [ctl])
+
+
+@pytest.mark.parametrize("kind", ["fifo", "link"])
+def test_a_proposal_that_is_no_regular_file_names_nothing(store, tmp_path, kind):
+    other = _blob(store, b"other")
+    planted, honest = tmp_path / "planted", tmp_path / "honest"
+    planted.mkdir()
+    honest.mkdir()
+    (honest / "proposal.json").write_text(json.dumps({"files": [{"hash": other}]}))
+    proposal = planted / "proposal.json"
+    if kind == "fifo":
+        os.mkfifo(proposal)
+    else:
+        (tmp_path / "outside").write_text(json.dumps({"files": [{"hash": "f" * 64}]}))
+        proposal.symlink_to(tmp_path / "outside")
+
+    live = call_without_blocking(proposal, lambda: live_digests([], [planted, honest]))
+
+    assert live == {other}
+
+
+@pytest.mark.parametrize("kind", ["fifo", "link"])
+def test_an_exit_file_that_is_no_regular_file_reads_as_live(tmp_path, kind):
+    control = tmp_path / "wd" / APP_DIR / RUNS_DIR / "job"
+    control.mkdir(parents=True)
+    exit_file = control / EXIT_FILE
+    if kind == "fifo":
+        os.mkfifo(exit_file)
+    else:
+        (tmp_path / "outside").write_text("0\n")
+        exit_file.symlink_to(tmp_path / "outside")
+
+    assert call_without_blocking(exit_file, lambda: has_live_run(tmp_path / "wd"))
 
 
 def test_live_workdir_links_and_proposal_blobs_survive_a_sweep(store, tmp_path):

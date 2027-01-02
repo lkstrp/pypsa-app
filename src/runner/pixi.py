@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, ConfigDict
 
 from runner._errors import EnvInstallError
+from runner.plugin.pypsa_app_snapshot import NOT_THERE, open_parent, open_regular
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -143,9 +144,18 @@ def read_env(workdir: Path) -> EnvSnapshot | None:
 
 def _read_file(workdir: Path, name: str) -> EnvFile:
     """Open `name` once; its bytes and mode come from that one descriptor."""
-    with (workdir / name).open("rb") as fh:
-        mode = stat.S_IMODE(os.fstat(fh.fileno()).st_mode)
-        return EnvFile(name=name, data=fh.read(), mode=mode)
+    try:
+        with (
+            open_parent(workdir, name) as (folder, leaf),
+            open_regular(leaf, dir_fd=folder) as fh,
+        ):
+            mode = stat.S_IMODE(os.fstat(fh.fileno()).st_mode)
+            return EnvFile(name=name, data=fh.read(), mode=mode)
+    except OSError as exc:
+        if exc.errno not in NOT_THERE:
+            raise
+        msg = f"{name} in the workflow changed while it was read; refusing to install"
+        raise EnvInstallError(msg) from exc
 
 
 def _path_deps(name: str, data: bytes) -> list[str]:

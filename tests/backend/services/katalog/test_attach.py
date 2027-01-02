@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import io
 import json
+import os
 import shutil
 import stat
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import yaml
@@ -52,6 +54,8 @@ from tests.support.users import add_project, editor_access
 from tests.support.workdir import add_live_run
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from sqlalchemy.orm import Session
 
 MODEL = "pypsa-eur"
@@ -76,11 +80,17 @@ def project(db: Session) -> Project:
     return project
 
 
+@pytest.fixture(scope="module")
+def kept(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Where the module keeps what it published, since converting is slow."""
+    return tmp_path_factory.mktemp("kept")
+
+
 @pytest.fixture
-def alpha(katalog: FakeKatalog, tmp_path: Path) -> Path:
+def alpha(katalog: FakeKatalog, tmp_path: Path, kept: Path) -> Path:
     """The published run `alpha` with two horizons."""
     entry = write_run(tmp_path / "v1", "alpha", horizons=(2030, 2040))
-    katalog.publish(entry)
+    katalog.publish_kept(entry, kept / "v1")
     return entry
 
 
@@ -98,11 +108,20 @@ def init_repo(project: Project) -> Path:
     return root
 
 
-def next_version(katalog: FakeKatalog, tmp_path: Path, horizons=(2030, 2040)) -> Path:
-    entry = write_run(tmp_path / "v2", "alpha", horizons=horizons, version=2)
-    katalog.publish(entry, reason="solved again")
-    age_copy(settings.data_dir_path)
-    return entry
+@pytest.fixture
+def next_version(
+    katalog: FakeKatalog, tmp_path: Path, alpha: Path, kept: Path
+) -> Callable[..., Path]:
+    """Publish version 2 of `alpha`, called before anything else changes the bucket."""
+
+    def publish(horizons: tuple[int, ...] = (2030, 2040)) -> Path:
+        entry = write_run(tmp_path / "v2", "alpha", horizons=horizons, version=2)
+        name = "-".join(["v2", *map(str, horizons)])
+        katalog.publish_kept(entry, kept / name, reason="solved again")
+        age_copy(settings.data_dir_path)
+        return entry
+
+    return publish
 
 
 def source(tmp_path: Path, file: str, version: int = 1) -> bytes:
@@ -461,7 +480,11 @@ def copy_links(root: Path) -> None:
 
 
 def test_copies_of_the_files_count_as_attached(
-    db: Session, project: Project, alpha: Path, katalog: FakeKatalog, tmp_path: Path
+    db: Session,
+    project: Project,
+    alpha: Path,
+    tmp_path: Path,
+    next_version: Callable[..., Path],
 ) -> None:
     root = project_dir(project)
     attach_run(db, project, "alpha")
@@ -473,7 +496,7 @@ def test_copies_of_the_files_count_as_attached(
     assert sorted(held.files) == [FIRST, SECOND]
     assert again.placed == []
 
-    next_version(katalog, tmp_path, horizons=(2030,))
+    next_version(horizons=(2030,))
     attach_run(db, project, "alpha", [FIRST], replace=True)
 
     assert (root / BASE / FIRST).read_bytes() == source(tmp_path, FIRST, 2)
@@ -499,10 +522,14 @@ def test_an_edited_copy_is_the_users_own(
 
 
 def test_an_outdated_version_is_reported_and_kept(
-    db: Session, project: Project, alpha: Path, katalog: FakeKatalog, tmp_path: Path
+    db: Session,
+    project: Project,
+    alpha: Path,
+    tmp_path: Path,
+    next_version: Callable[..., Path],
 ) -> None:
     attach_run(db, project, "alpha", [FIRST])
-    next_version(katalog, tmp_path)
+    next_version()
 
     result = attach_run(db, project, "alpha")
 
@@ -517,10 +544,14 @@ def test_an_outdated_version_is_reported_and_kept(
 
 
 def test_replace_swaps_the_version_and_keeps_the_selection(
-    db: Session, project: Project, alpha: Path, katalog: FakeKatalog, tmp_path: Path
+    db: Session,
+    project: Project,
+    alpha: Path,
+    tmp_path: Path,
+    next_version: Callable[..., Path],
 ) -> None:
     attach_run(db, project, "alpha", [FIRST])
-    next_version(katalog, tmp_path)
+    next_version()
 
     result = attach_run(db, project, "alpha", replace=True)
 
@@ -535,10 +566,15 @@ def test_replace_swaps_the_version_and_keeps_the_selection(
 
 
 def test_replace_removes_a_version_the_index_no_longer_names(
-    db: Session, project: Project, alpha: Path, katalog: FakeKatalog, tmp_path: Path
+    db: Session,
+    project: Project,
+    alpha: Path,
+    katalog: FakeKatalog,
+    tmp_path: Path,
+    next_version: Callable[..., Path],
 ) -> None:
     attach_run(db, project, "alpha")
-    next_version(katalog, tmp_path, horizons=(2030,))
+    next_version(horizons=(2030,))
     clean(katalog.bucket, now=datetime.now(UTC) + timedelta(31), dry_run=False)
     assert [r.objects for r in read_index().index.retired] == [[]]
 
@@ -583,10 +619,13 @@ def test_replace_stores_the_record_that_follows_one_converted_here(
 
 
 def test_replace_removes_what_the_new_version_has_not(
-    db: Session, project: Project, alpha: Path, katalog: FakeKatalog, tmp_path: Path
+    db: Session,
+    project: Project,
+    alpha: Path,
+    next_version: Callable[..., Path],
 ) -> None:
     attach_run(db, project, "alpha")
-    next_version(katalog, tmp_path, horizons=(2030,))
+    next_version(horizons=(2030,))
 
     with pytest.raises(UnprocessableError, match=FIRST):
         attach_run(db, project, "alpha", replace=True)
@@ -598,12 +637,16 @@ def test_replace_removes_what_the_new_version_has_not(
 
 
 def test_an_attach_without_its_entry_is_repaired(
-    db: Session, project: Project, alpha: Path, katalog: FakeKatalog, tmp_path: Path
+    db: Session,
+    project: Project,
+    alpha: Path,
+    tmp_path: Path,
+    next_version: Callable[..., Path],
 ) -> None:
     attach_run(db, project, "alpha", [FIRST])
     root = project_dir(project)
     (root / BASE / "entry.yaml").unlink()
-    next_version(katalog, tmp_path)
+    next_version()
     assert attached.attached_run(root, "alpha") is None
 
     attach_run(db, project, "alpha", [FIRST])
@@ -638,10 +681,14 @@ def test_an_attached_withdrawn_run_is_reported(
 
 
 def test_an_attached_superseded_run_withdrawn_later_is_withdrawn(
-    db: Session, project: Project, alpha: Path, katalog: FakeKatalog, tmp_path: Path
+    db: Session,
+    project: Project,
+    alpha: Path,
+    katalog: FakeKatalog,
+    next_version: Callable[..., Path],
 ) -> None:
     attach_run(db, project, "alpha", [FIRST])
-    next_version(katalog, tmp_path)
+    next_version()
     katalog.withdraw("alpha", "wrong costs")
 
     result = attach_run(db, project, "alpha")
@@ -708,7 +755,7 @@ def test_a_users_own_read_only_file_stays(
 
 
 @pytest.mark.parametrize("name", ["entry.yaml", "config.yaml"])
-def test_a_file_of_another_size_is_refused_unread(
+def test_a_users_own_file_is_not_read_whole(
     db: Session,
     project: Project,
     alpha: Path,
@@ -718,16 +765,29 @@ def test_a_file_of_another_size_is_refused_unread(
     own = project_dir(project) / BASE / name
     own.parent.mkdir(parents=True)
     own.write_text("mine")
-    read_bytes = Path.read_bytes
 
-    def read(path: Path) -> bytes:
-        assert path.name != name, "read whole"
-        return read_bytes(path)
+    class Bounded(io.BufferedReader):
+        def read(self, size: int | None = -1) -> bytes:
+            assert size is not None
+            assert size >= 0, "read whole"
+            return super().read(size)
 
-    monkeypatch.setattr(Path, "read_bytes", read)
+    real, inode = io.open, own.stat().st_ino
+    guarded: list[str] = []
+
+    # `os.fdopen` and `Path.read_bytes` both open through `io.open`.
+    def bounded_open(file: Any, *args: Any, **kwargs: Any) -> Any:
+        opened = real(file, *args, **kwargs)
+        if os.fstat(opened.fileno()).st_ino != inode:
+            return opened
+        guarded.append(name)
+        return Bounded(opened.detach())
+
+    monkeypatch.setattr(io, "open", bounded_open)
 
     with pytest.raises(ConflictError, match=name):
         attach_run(db, project, "alpha")
+    assert guarded, "read past the guard"
 
 
 def test_a_readable_entry_dumped_otherwise_is_the_apps_own(
@@ -751,13 +811,13 @@ def test_a_replace_cut_short_leaves_nothing_behind(
     db: Session,
     project: Project,
     alpha: Path,
-    katalog: FakeKatalog,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     mode: str,
+    next_version: Callable[..., Path],
 ) -> None:
     attach_run(db, project, "alpha")
-    next_version(katalog, tmp_path, horizons=(2030,))
+    next_version(horizons=(2030,))
     folder = project_dir(project) / BASE
 
     unlink = Path.unlink
@@ -847,3 +907,20 @@ def test_standing_without_an_index_is_unknown(
     settings_override(katalog={"url": ""})
     off = read_index()
     assert attached.standing(held, off) == (Standing.UNKNOWN, off.note)
+
+
+def test_an_attached_run_behind_a_link_inside_the_project_keeps_its_files(
+    db: Session, project: Project, alpha: Path, tmp_path: Path
+) -> None:
+    attach_run(db, project, "alpha", [FIRST])
+    root = project_dir(project)
+    (root / "katalog").rename(root / "kept")
+    (root / "katalog").symlink_to("kept")
+    # A copy, as a registered folder gets from a snapshot.
+    (root / BASE / FIRST).unlink()
+    (root / BASE / FIRST).write_bytes(source(tmp_path, FIRST))
+
+    held = attached.attached_run(root, "alpha")
+
+    assert held is not None
+    assert held.files == [FIRST]

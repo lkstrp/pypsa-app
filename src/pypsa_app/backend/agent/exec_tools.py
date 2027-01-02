@@ -3,6 +3,7 @@
 The `_impl` functions are the bodies the diagnosis family narrows.
 """
 
+import contextlib
 import re
 import time
 import uuid
@@ -25,10 +26,11 @@ from knowledge.quantities import (
 from pypsa_app.backend.agent import calls, effects, family
 from pypsa_app.backend.agent.calls import CallError, CallRefusal
 from pypsa_app.backend.agent.deps import Exec, TurnDeps
-from pypsa_app.backend.errors import ErrorCode
+from pypsa_app.backend.errors import ErrorCode, UnavailableError
 from pypsa_app.backend.services.assistant import files as agent_files
 from pypsa_app.backend.services.assistant import turn_actions
 from pypsa_app.backend.services.metering.exec_calls import record_exec_call
+from pypsa_app.backend.services.projects.locks import writing_tool_call
 from pypsa_app.backend.services.projects.source import prepare_source
 from pypsa_app.backend.services.projects.workdir import write_workdir_file
 from pypsa_app.backend.utils.text_edit import Ambiguous, NotFound, replace_once
@@ -40,7 +42,7 @@ from runner import (
     RuntimeUnavailableError,
     TransportError,
 )
-from runner.calls import Call, ExecResult, JobClass, collect
+from runner.calls import Call, ExecResult, JobClass, collect, dropped_at
 from runner.snakemake_args import SnakemakeArgsError, parse_client_args, render
 
 toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="exec")
@@ -112,11 +114,6 @@ async def _run_exec(
 
     `timeout` defaults to the tool-call timeout.
     """
-    # Mode is fixed at queue time, a run dispatched during the wait does not flip it.
-    live = await _live_run_or_error(deps)
-    if isinstance(live, dict):
-        return live
-    policy = deps.project.policy(workdir_readonly=live is not None)
     call = Call(
         argv=argv,
         cwd=root,
@@ -124,10 +121,43 @@ async def _run_exec(
         output_cap=surface.config.output_cap,
         job=job,
         stdin=stdin,
-        policy=policy,
+        policy=deps.project.policy(workdir_readonly=True),
     )
+    live = await _live_run_or_error(deps)
+    if isinstance(live, dict):
+        return live
+    if live is not None:
+        # Read-only already, so it needs no hold on the project's files.
+        return await _collect_exec(surface, call)
+    return await _run_held(deps, surface, call)
+
+
+async def _run_held(deps: TurnDeps, surface: Exec, call: Call) -> dict[str, Any]:
+    """Run `call` on a writable workdir, unless a run started before it got the lock."""
+    project_id = uuid.UUID(deps.project.project_id)
+    async with contextlib.AsyncExitStack() as held:
+        try:
+            # Held before the live run is read again, so a run that starts later waits
+            # for this call to end.
+            await held.enter_async_context(writing_tool_call(project_id))
+        except UnavailableError as e:
+            return {"error": e.detail}
+        except Exception as e:  # noqa: BLE001 classify logs it and fails the call
+            return await calls.error_result(deps, calls.classify(e, "tool_call_lock"))
+        live = await _live_run_or_error(deps)
+        if isinstance(live, dict):
+            return live
+        if live is None:
+            writable = deps.project.policy(workdir_readonly=False)
+            call = call.model_copy(update={"policy": writable})
+            return await _collect_exec(surface, call)
+    return await _collect_exec(surface, call)
+
+
+async def _collect_exec(surface: Exec, call: Call) -> dict[str, Any]:
     result = None
     reached = True
+    dropped_at.set(None)
     started = time.monotonic()
     try:
         result = await collect(surface.executor, call)
@@ -141,13 +171,14 @@ async def _run_exec(
     finally:
         # A cancelled or failed call used its VM too, one never sent did not.
         if reached:
+            ended = dropped_at.get() or time.monotonic()
             await record_exec_call(
-                job,
+                call.job,
                 result,
                 str(uuid.uuid4()),
-                elapsed=time.monotonic() - started,
+                elapsed=ended - started,
                 # Read after the call, a client's first one may load the counts.
-                vm_cpus=surface.executor.vm_cpus(job),
+                vm_cpus=surface.executor.vm_cpus(call.job),
             )
     return _exec_result(result)
 

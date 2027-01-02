@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import os
 import shutil
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import TYPE_CHECKING
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from pypsa_app.backend.api.routes.agent import router as agent_router
 from pypsa_app.backend.errors import UnavailableError, UnprocessableError
 from pypsa_app.backend.models import (
     AgentMessage,
@@ -20,6 +26,7 @@ from pypsa_app.backend.models import (
     Document,
     DocumentVersion,
     EntryOrigin,
+    MessageStatus,
     NetworkSourceVerdict,
     ProjectRole,
     SourceOrigin,
@@ -27,7 +34,10 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.services.projects import fork
 from pypsa_app.backend.services.projects.fork import IdMap
+from pypsa_app.backend.services.projects.locks import writing_tool_call
 from pypsa_app.backend.services.projects.project import create_project
+from pypsa_app.backend.services.runs.dispatch import RunCreateParams, dispatch_run
+from pypsa_app.backend.settings import API_V1_PREFIX
 from pypsa_app.backend.workdir import history
 from pypsa_app.backend.workdir.paths import (
     app_dir,
@@ -35,14 +45,33 @@ from pypsa_app.backend.workdir.paths import (
     read_project_identity,
     rebuild_marker,
 )
-from tests.support.git import add_worktree, checkout_state, git, history_ref_of
+from pypsa_app.worker.jobs import run as run_job
+from runner._models import JobStatusResponse
+from tests.support.agent_monitors import add_session
+from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
+from tests.support.folder_swap import swap_on_open
+from tests.support.git import (
+    add_worktree,
+    checkout_state,
+    clone_seeded,
+    git,
+    history_ref_of,
+)
 from tests.support.settings import settings_override
-from tests.support.users import add_user
+from tests.support.skipped_sleeps import skip_sleeps
+from tests.support.turns import add_prompt, add_reply, commit_turn, own_paths
+from tests.support.users import add_project, add_user, admin_user, editor_access
+from tests.worker.jobs.run.helpers import _backend
 
 if TYPE_CHECKING:
     from pathlib import Path
+    from typing import BinaryIO
 
+    from fastapi import APIRouter, FastAPI
     from sqlalchemy.orm import Session
+
+
+AGENT_PREFIX = f"{API_V1_PREFIX}/agent"
 
 
 @pytest.fixture
@@ -434,17 +463,17 @@ def test_a_commit_made_during_a_copy_leaves_no_ref_without_its_object(
     _git(src_dir, "add", "a.txt")
     _git(src_dir, "commit", "-qm", "one")
     copy, _ = fork.copy_project(db, source, owner)
-    real_copy2 = shutil.copy2
+    real_open = os.open
     committed: list[str] = []
 
-    def commit_before_the_first_ref(src: str, dst: str, **kwargs: bool) -> object:
-        if "/.git/refs/" in os.fspath(src) and not committed:
+    def commit_before_the_refs(path: str, *args: int, **kwargs: int) -> int:
+        if path == "refs" and not committed:
+            committed.append(path)
             (src_dir / "a.txt").write_text("two")
             _git(src_dir, "commit", "-qam", "two")
-            committed.append(src)
-        return real_copy2(src, dst, **kwargs)
+        return real_open(path, *args, **kwargs)
 
-    monkeypatch.setattr(shutil, "copy2", commit_before_the_first_ref)
+    monkeypatch.setattr(os, "open", commit_before_the_refs)
     fork.copy_project_files(source, copy, session_ids={})
 
     assert committed
@@ -612,6 +641,79 @@ def test_a_fork_of_an_app_owned_project_follows_no_gitfile(
     assert not (project_dir(copy) / ".git").exists()
 
 
+def test_a_fork_takes_no_repository_from_a_linked_git_dir_of_an_app_owned_project(
+    db: Session, tmp_path: Path
+) -> None:
+    owner, source = _source(db, tmp_path)
+    other = tmp_path / "other"
+    _commit_two_versions(other)
+    (project_dir(source) / ".git").symlink_to(other / ".git")
+    copy, _ = fork.copy_project(db, source, owner)
+
+    fork.copy_project_files(source, copy, session_ids={})
+
+    assert not os.path.lexists(project_dir(copy) / ".git")
+
+
+def test_a_fork_drops_the_links_in_an_app_owned_git_dir(
+    db: Session, tmp_path: Path
+) -> None:
+    owner, source = _source(db, tmp_path)
+    src_dir = project_dir(source)
+    _git(src_dir, "init", "-q")
+    (src_dir / "a.txt").write_text("one")
+    _git(src_dir, "add", "a.txt")
+    _git(src_dir, "commit", "-qm", "one")
+    (tmp_path / "secret").write_text("host secret")
+    (src_dir / ".git" / "leak").symlink_to(tmp_path / "secret")
+    (src_dir / "kept").symlink_to("a.txt")
+    copy, _ = fork.copy_project(db, source, owner)
+
+    fork.copy_project_files(source, copy, session_ids={})
+
+    dest = project_dir(copy)
+    assert not os.path.lexists(dest / ".git" / "leak")
+    assert str((dest / "kept").readlink()) == "a.txt"
+
+
+@pytest.mark.parametrize(
+    ("swapped", "target"),
+    [("a.txt", "secret"), ("sub", ""), (".git", ""), ("objects", "")],
+    ids=["file", "folder", "git-dir", "git-objects"],
+)
+def test_a_swap_for_a_link_during_a_fork_brings_no_outside_content(
+    db: Session,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    swapped: str,
+    target: str,
+) -> None:
+    owner, source = _source(db, tmp_path)
+    src_dir = project_dir(source)
+    _git(src_dir, "init", "-q")
+    (src_dir / "sub").mkdir()
+    (src_dir / "a.txt").write_text("one")
+    _git(src_dir, "add", "a.txt")
+    _git(src_dir, "commit", "-qm", "one")
+    outside = tmp_path / "host" / "outside"
+    outside.mkdir(parents=True)
+    (outside / "secret").write_text("host secret")
+    at = src_dir / ".git" / swapped if swapped == "objects" else src_dir / swapped
+    copy, _ = fork.copy_project(db, source, owner)
+    swap_on_open(monkeypatch, at, outside / target)
+    # A refused fork removes its destination, which would hide what it copied.
+    monkeypatch.setattr(shutil, "rmtree", lambda *_a, **_k: None)
+
+    # A repository whose objects went missing may be refused as a whole.
+    with contextlib.suppress(UnprocessableError):
+        fork.copy_project_files(source, copy, session_ids={})
+
+    assert at.is_symlink()
+    dest = project_dir(copy)
+    copied = [path.read_bytes() for path in dest.rglob("*") if path.is_file()]
+    assert b"host secret" not in copied
+
+
 def test_copy_project_files_removes_partial_dest_on_failure(
     db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -619,17 +721,17 @@ def test_copy_project_files_removes_partial_dest_on_failure(
     (project_dir(source) / "a.txt").write_text("x")
     (project_dir(source) / "b.txt").write_text("y")
     copy, _ = fork.copy_project(db, source, owner)
-    real_copy2 = shutil.copy2
+    real_copy = shutil.copyfileobj
     calls: list[object] = []
 
-    def copy_once_then_fail(src: str, dst: str, **kwargs: bool) -> object:
+    def copy_once_then_fail(src: BinaryIO, dst: BinaryIO) -> None:
         if calls:
             msg = "disk full"
             raise OSError(msg)
         calls.append(src)
-        return real_copy2(src, dst, **kwargs)
+        real_copy(src, dst)
 
-    monkeypatch.setattr(shutil, "copy2", copy_once_then_fail)
+    monkeypatch.setattr(shutil, "copyfileobj", copy_once_then_fail)
     with pytest.raises(OSError, match="disk full"):
         fork.copy_project_files(source, copy, session_ids={})
     assert not project_dir(copy).exists()
@@ -657,3 +759,87 @@ def test_copy_project_copies_map_documents(db: Session, tmp_path: Path) -> None:
     )
     assert (new_doc.name, version.body) == ("m", spec)
     assert db.get(Document, doc.id) is doc
+
+
+@pytest.fixture
+def routers() -> tuple[tuple[APIRouter, str], ...]:
+    return ((agent_router, AGENT_PREFIX),)
+
+
+def _files(root: Path) -> dict[str, bytes]:
+    """Every file of every project folder under `root`, lock folders left out."""
+    return {
+        str(path.relative_to(root)): path.read_bytes()
+        for folder in root.glob("[!.]*")
+        for path in folder.rglob("*")
+        if path.is_file()
+    }
+
+
+def test_a_writable_tool_call_holds_off_fork_undo_and_a_run_start(
+    app: FastAPI, db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = TestClient(app)
+    user = admin_user(db)
+    project = add_project(db, user)
+    wd = clone_seeded(
+        project, tmp_path, {"Snakefile": "rule all:\n", "config.yaml": "a: 1\n"}
+    )
+    project.workflow_sha = git("rev-parse", "HEAD", cwd=wd)
+    db.commit()
+    session = add_session(db, user, project)
+    changes = own_paths("config.yaml")
+    reply = add_reply(
+        db, add_prompt(db, session), changes, status=MessageStatus.STREAMING
+    )
+    (wd / "config.yaml").write_text("a: 2\n")
+    commit_turn(db, project.id, reply)
+    turn = f"{AGENT_PREFIX}/sessions/{session.id}"
+    fork_request = (f"{turn}/fork", {"message_id": str(reply.id)})
+    undo_url = f"{turn}/messages/{reply.id}/undo"
+    backend = _backend(db)
+    fake = FakeComputeBackend(
+        statuses=[JobStatusResponse(job_id="x", state="exited", exit_code=0)]
+    )
+    install_fake_backend(fake)
+    held, dispatched, started = (threading.Event() for _ in range(3))
+    launched_while_held: list[object] = []
+
+    async def tool_call() -> None:
+        async with writing_tool_call(project.id):
+            held.set()
+            assert await asyncio.to_thread(dispatched.wait, 60)
+            ended = await asyncio.to_thread(started.wait, 3)
+            assert not ended, "the run job ran past the tool call"
+            launched_while_held.extend(fake.created)
+
+    with ThreadPoolExecutor(1) as pool:
+        call = pool.submit(asyncio.run, tool_call())
+        assert held.wait(timeout=30)
+        before = _files(wd.parent)
+        with monkeypatch.context() as patch:
+            skip_sleeps(patch)
+            forked = client.post(fork_request[0], json=fork_request[1])
+            undone = client.post(undo_url)
+        assert (forked.status_code, undone.status_code) == (503, 503)
+        assert _files(wd.parent) == before
+        run = asyncio.run(
+            dispatch_run(
+                db,
+                access=editor_access(project, user),
+                backend=backend,
+                params=RunCreateParams(workflow="w"),
+            )
+        )
+        dispatched.set()
+        run_job.entry(run.id)
+        started.set()
+        call.result(timeout=30)
+
+    assert launched_while_held == []
+    assert [spec.git_sha for _, spec in fake.created] == [run.git_sha]
+    forked = client.post(fork_request[0], json=fork_request[1])
+    assert forked.status_code == 201, forked.text
+    undone = client.post(undo_url)
+    assert undone.status_code == 200, undone.text
+    assert (wd / "config.yaml").read_text() == "a: 1\n"

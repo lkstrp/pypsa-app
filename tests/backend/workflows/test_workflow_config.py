@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import functools
-from typing import TYPE_CHECKING, Any
+import os
+from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 
+from pypsa_app.backend import settings as settings_module
 from pypsa_app.backend.workflows.config import (
     MISSING,
     deep_get,
@@ -16,10 +19,11 @@ from pypsa_app.backend.workflows.config import (
     first_present,
     layered_get,
     load_yaml,
+    read_config_text,
 )
-
-if TYPE_CHECKING:
-    from pathlib import Path
+from runner.sitetier import tier_root
+from tests.support.fifo import call_without_blocking
+from tests.support.site_tier import stock
 
 
 def test_merge_recurses_and_replaces_lists() -> None:
@@ -176,3 +180,37 @@ def test_layered_get_reads_what_the_merge_holds(layers: tuple[dict, ...]) -> Non
 )
 def test_load_yaml_reads_what_safe_load_reads(text: str) -> None:
     assert load_yaml(text) == yaml.safe_load(text)
+
+
+def test_a_config_swapped_for_a_fifo_is_refused_without_blocking(
+    tmp_path: Path,
+) -> None:
+    fifo = tmp_path / "config.yaml"
+    os.mkfifo(fifo)
+
+    with pytest.raises(FileNotFoundError):
+        call_without_blocking(fifo, lambda: read_config_text(tmp_path, fifo.name))
+
+
+def test_a_config_linked_out_of_the_project_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "secret.yaml").write_text("a: 1")
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "config.yaml").symlink_to(tmp_path / "secret.yaml")
+
+    with pytest.raises(FileNotFoundError, match="out of the project"):
+        read_config_text(root, "config.yaml")
+
+
+def test_a_config_linked_into_the_content_store_is_read(
+    tmp_path: Path,
+) -> None:
+    store = tmp_path / "store"
+    settings_module.install_overrides(store={"local_dir": str(store)})
+    stock(Path(tier_root(str(store))), b"a: 1")
+    [blob] = (p for p in store.rglob("*") if p.is_file())
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "config.yaml").symlink_to(blob)
+
+    assert read_config_text(root, "config.yaml") == "a: 1"

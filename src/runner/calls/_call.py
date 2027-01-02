@@ -4,6 +4,7 @@
 the whole output at once.
 """
 
+from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -49,6 +50,11 @@ class ExecResult(BaseModel):
     # Boot start to destroy of the call's VM and its class cpus, zero without a VM.
     vm_seconds: float = 0.0
     vm_cpus: int = 0
+
+
+# When an executor lost the current task's call, by `time.monotonic`. It may then wait
+# for the call's end, which is no time the call ran.
+dropped_at: ContextVar[float | None] = ContextVar("dropped_at", default=None)
 
 
 async def collect(executor: "Executor", call: Call) -> ExecResult:

@@ -302,7 +302,8 @@ def _convert(
     rel = record_rel_for(file.path)
     dest = scratch / rel
     stamp = convert_to_record(
-        network,
+        # The operator's folder may be linked, and the child opens through no link.
+        network.parent.resolve() / network.name,
         dest,
         staging_root=scratch / ".staging",
         origin="converted",

@@ -68,12 +68,11 @@ def read_workflow_layout(project: Project) -> WorkflowLayout | None:
     if not os.path.lexists(project_dir(project) / LAYOUT_FILE):
         return None
     try:
-        path = resolve_workdir_file(project, LAYOUT_FILE)
+        with open_workdir_file(project, LAYOUT_FILE) as handle:
+            text = handle.read().decode("utf-8")
     except (NotFoundError, ForbiddenError) as e:
         msg = f"{LAYOUT_FILE} must be a regular file inside the workflow"
         raise UnprocessableError(msg) from e
-    try:
-        text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return None
     except UnicodeDecodeError as e:
@@ -85,7 +84,7 @@ def read_workflow_layout(project: Project) -> WorkflowLayout | None:
     return parse_layout(text)
 
 
-def _is_link_root(target: Path) -> bool:
+def is_link_root(target: Path) -> bool:
     """Whether `target` is under the content store.
 
     Under the tier's `objects/` only a well-formed blob counts, since a shard folder
@@ -134,7 +133,7 @@ def store_file(leaf: Path, raw_target: str) -> Path | None:
     None for any other link. Raises `BlobGoneError` for a blob gone everywhere.
     """
     target = _resolve_guest_target(leaf, raw_target)
-    if not _is_link_root(target):
+    if not is_link_root(target):
         return None
     if not target.exists():
         _fetch_if_lazy(leaf, target)
@@ -226,7 +225,7 @@ def _resolve_pseudo_symlink(
     It is under the same containments as a real link.
     """
     target = _resolve_guest_target(leaf, raw_target)
-    if _is_link_root(target):
+    if is_link_root(target):
         if must_exist and not _is_pseudo_symlink_terminus(target):
             msg = f"File not found: {leaf.name}"
             raise NotFoundError(msg)
@@ -274,7 +273,7 @@ def resolve_visible(
     leaf = candidate.parent.resolve() / candidate.name
     target = leaf.resolve()
     if target != leaf:
-        if _is_link_root(target):
+        if is_link_root(target):
             if must_exist and fetch and not target.exists():
                 _fetch_if_lazy(leaf, target)
             if must_exist and not target.exists() and not is_lazy_link(target):
@@ -294,7 +293,12 @@ def resolve_visible(
             msg = f"File not found: {path.name}"
             raise NotFoundError(msg)
 
-    hidden = path.relative_to(root.resolve()).parts
+    root_resolved = root.resolve()
+    # A parent swapped since the containment check can lead outside.
+    if not path.is_relative_to(root_resolved):
+        msg = f"File not found: {path.name}"
+        raise NotFoundError(msg)
+    hidden = path.relative_to(root_resolved).parts
     if any(part.startswith(".") for part in hidden):
         msg = f"File not found: {path.name}"
         raise NotFoundError(msg)

@@ -7,7 +7,9 @@ database nor a real workdir is involved.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import os
 import uuid
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
@@ -26,6 +28,7 @@ from pypsa_app.backend.services.runs.cause import (
     classify,
 )
 from pypsa_app.backend.services.runs.compute.kinds.slurm_ssh import _KILL
+from pypsa_app.backend.services.runs.compute.mirror import HubMirror
 from pypsa_app.backend.services.runs.job_logs import (
     MAX_LOG_FILES,
     TAIL_BYTES,
@@ -34,10 +37,13 @@ from pypsa_app.backend.services.runs.job_logs import (
 from pypsa_app.backend.services.runs.record import FailedJobLogs
 from tests.support import evidence
 from tests.support.cpu import best_cpu_ms
+from tests.support.fifo import call_without_blocking
+from tests.support.folder_swap import swap_on_open
 
 if TYPE_CHECKING:
     import re
     from collections.abc import Iterator
+    from pathlib import Path
 
 WORKDIR = "/data/projects/p1"
 GENERIC = "Error in rule solve:"
@@ -478,3 +484,43 @@ def test_the_scheduler_verdict_only_counts_for_the_slurm_kind() -> None:
     assert run("slurm-ssh").cause_class == RunJobCauseClass.RESOURCE_KILL
     assert run("local").cause is None
     assert run("local").cause_class == RunJobCauseClass.UNKNOWN
+
+
+def _hub_tail(workdir: Path, path: str) -> str | None:
+    return asyncio.run(HubMirror().read_workdir_tail(str(workdir), path, 100))
+
+
+def test_a_fifo_as_job_log_reads_as_none_at_once(tmp_path: Path) -> None:
+    os.mkfifo(tmp_path / "a.log")
+
+    read = lambda: _hub_tail(tmp_path, "a.log")  # noqa: E731
+
+    assert call_without_blocking(tmp_path / "a.log", read) is None
+
+
+def test_a_job_log_swapped_for_a_link_reads_as_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workdir = tmp_path / "project"
+    workdir.mkdir()
+    (workdir / "a.log").write_text("ordinary")
+    (tmp_path / "secret").write_text("SECRET")
+    swap_on_open(monkeypatch, workdir.resolve() / "a.log", tmp_path / "secret")
+
+    assert _hub_tail(workdir, "a.log") is None
+    assert (workdir / "a.log").is_symlink()
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"), [("project/real", "inside"), ("elsewhere", None)]
+)
+def test_a_linked_log_folder_is_read_only_inside_the_project(
+    tmp_path: Path, target: str, expected: str | None
+) -> None:
+    workdir = tmp_path / "project"
+    workdir.mkdir()
+    (tmp_path / target).mkdir()
+    (tmp_path / target / "a.log").write_text("inside")
+    (workdir / "logs").symlink_to(tmp_path / target)
+
+    assert _hub_tail(workdir, "logs/a.log") == expected

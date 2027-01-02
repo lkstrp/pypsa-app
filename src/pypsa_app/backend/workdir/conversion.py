@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import os
 import shutil
 import signal
 import sys
@@ -30,6 +31,7 @@ from pypsa_app.backend.workdir.record import (
     ConversionStamp,
     read_stamp,
 )
+from pypsa_app.backend.workdir.verified import FileChangedError, open_verified
 from recordstats import private_dir
 from runner.contentstore import stream_digest
 
@@ -77,6 +79,20 @@ def conversion_memory_limit() -> int:
     return min(_DEFAULT_MEMORY_MB << 20, physical_memory() // 2)
 
 
+def _identity(
+    source: Path, display_name: str, sha256: str | None
+) -> tuple[os.stat_result, str]:
+    """Return the stat and sha256 of `source`, hashed unless `sha256` is given."""
+    try:
+        with open_verified(source) as stream:
+            # With the hash the record stays current when a link of another mtime
+            # replaces it.
+            return os.fstat(stream.fileno()), sha256 or stream_digest(stream)
+    except FileChangedError as exc:
+        msg = f"{display_name} could not be read"
+        raise UnprocessableError(msg) from exc
+
+
 def convert_to_record(  # noqa: PLR0913
     source: Path,
     dest: Path,
@@ -98,11 +114,9 @@ def convert_to_record(  # noqa: PLR0913
     an `UnavailableError`. A source that cannot be loaded, or that takes more memory
     or time than a conversion may, is an `UnprocessableError`.
     """
-    stat = source.stat()
-    # With the hash the record stays current when a link of another mtime replaces it.
-    if source_sha256 is None:
-        with source.open("rb") as stream:
-            source_sha256 = stream_digest(stream)
+    # Resolving here would follow a link swapped in after the check.
+    source = source.absolute()
+    stat, source_sha256 = _identity(source, display_name, source_sha256)
     stamp = ConversionStamp(
         format=RECORD_FORMAT,
         name="",
@@ -122,7 +136,7 @@ def convert_to_record(  # noqa: PLR0913
         staging_root.mkdir(parents=True, exist_ok=True)
         scratch = Path(tempfile.mkdtemp(prefix="convert-", dir=private_dir()))
         request = ConversionRequest(
-            source=source.absolute(),
+            source=source,
             display_name=display_name,
             staged=staged,
             scratch=scratch.absolute(),

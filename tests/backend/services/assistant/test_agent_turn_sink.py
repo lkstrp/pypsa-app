@@ -93,10 +93,8 @@ from pypsa_app.backend.services.assistant.turn_sink import (
 )
 from pypsa_app.backend.services.metering.entries import UsageContext, usage_context
 from pypsa_app.backend.services.projects.history import commit_pending
-from pypsa_app.backend.services.projects.publish import (
-    history_lock,
-    request_publish,
-)
+from pypsa_app.backend.services.projects.locks import history_lock
+from pypsa_app.backend.services.projects.publish import request_publish
 from tests.support.agent import deps_for, handover_line, session_frames
 from tests.support.agent_llm import patch_build_model
 from tests.support.agent_monitors import add_run, add_session, arm_run, make_ready

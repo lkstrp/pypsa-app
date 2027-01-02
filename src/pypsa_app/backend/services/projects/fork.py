@@ -21,6 +21,7 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.services.projects.history import refuse_half_rebuilt
 from pypsa_app.backend.services.projects.project import add_fork_project
 from pypsa_app.backend.workdir import history
+from pypsa_app.backend.workdir.copy import copy_tree
 from pypsa_app.backend.workdir.git import clone_worktree
 from pypsa_app.backend.workdir.paths import (
     is_checkout,
@@ -200,9 +201,13 @@ def _copy_checkout(
 ) -> None:
     """Copy a working directory, git objects last so no ref lacks its object.
 
-    No write to the copy may reach the source, so a `.git` file is never copied.
+    No write to the copy may reach the source, so a `.git` file is never copied. The
+    guest writes an app-owned directory, so its `.git` counts only as a real folder
+    and no link in it is kept.
     """
     git_dir, objects = src / ".git", src / ".git" / "objects"
+    # Only a registered folder has a `ref`, and its links are the user's own.
+    app_owned = ref is None
 
     def ignore_git(directory: str, names: list[str]) -> list[str]:
         # A lock belongs to a command in the source and would block the copy.
@@ -212,44 +217,38 @@ def _copy_checkout(
         return skipped
 
     linked = git_dir.is_file()
+    repository = git_dir.is_dir() and not (app_owned and git_dir.is_symlink())
 
     def ignore_tree(directory: str, names: list[str]) -> list[str]:
         skipped = ignore(directory, names)
         here = Path(directory)
         # A nested `.git` file points into the source's repository, which a clone lacks.
         nested = linked and ".git" in names and (here / ".git").is_file()
-        if nested or (here == src and (linked or git_dir.is_dir())):
+        if nested or (here == src and (app_owned or linked or git_dir.is_dir())):
             skipped.append(".git")
         return skipped
 
+    def copy_git(below: str) -> None:
+        if app_owned:
+            copy_tree(src, dst / below, below=below, ignore=ignore_git, links="drop")
+        else:
+            shutil.copytree(
+                src / below,
+                dst / below,
+                copy_function=shutil.copy2,
+                ignore=ignore_git,
+                ignore_dangling_symlinks=True,
+                dirs_exist_ok=True,
+            )
+
     dst.mkdir(parents=True)
-    # Only a registered folder has a `ref`, and no guest-written `.git` file counts.
-    if linked and is_checkout(src, follow_gitfile=ref is not None):
+    if linked and is_checkout(src, follow_gitfile=not app_owned):
         clone_worktree(src, dst, ref)
-    elif git_dir.is_dir():
-        shutil.copytree(
-            git_dir,
-            dst / ".git",
-            copy_function=shutil.copy2,
-            ignore=ignore_git,
-            ignore_dangling_symlinks=True,
-        )
-    shutil.copytree(
-        src,
-        dst,
-        symlinks=True,
-        copy_function=shutil.copy2,
-        ignore=ignore_tree,
-        dirs_exist_ok=True,
-    )
-    if objects.is_dir():
-        shutil.copytree(
-            objects,
-            dst / ".git" / "objects",
-            copy_function=shutil.copy2,
-            ignore=ignore_git,
-            dirs_exist_ok=True,
-        )
+    elif repository:
+        copy_git(".git")
+    copy_tree(src, dst, ignore=ignore_tree, links="keep")
+    if repository and objects.is_dir():
+        copy_git(".git/objects")
 
 
 def copy_project_files(

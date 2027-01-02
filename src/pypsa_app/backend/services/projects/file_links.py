@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import mimetypes
+import os
 import posixpath
 import re
 import uuid
@@ -73,11 +74,10 @@ from pypsa_app.backend.workdir.tree import (
     tier_blob_digest,
     walk_visible,
 )
+from pypsa_app.backend.workdir.verified import FileChangedError, open_verified
 from runner.plugin.pypsa_app_snapshot import load_state
 
 if TYPE_CHECKING:
-    import os
-
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import StoreSnapshot
@@ -250,7 +250,9 @@ def _current_with_mtime(
         target = resolve_visible(project, path, must_exist=True, fetch=False)
         digest = tier_blob_digest(target)
         if digest is None:
-            st = target.stat()
+            # Signed from the opened file, so a link swapped in is not signed.
+            with open_verified(target) as handle:
+                st = os.fstat(handle.fileno())
             ref = WorkdirRef(
                 str(target),
                 st.st_ino,
@@ -268,7 +270,7 @@ def _current_with_mtime(
         size = state.size
         if size is None:
             size = content_store().size(digest)
-    except FileNotFoundError:
+    except (FileNotFoundError, FileChangedError, PermissionError):
         msg = f"File not found: {path}"
         raise NotFoundError(msg) from None
     if size is None or state.mtime_ns is None:
@@ -672,7 +674,7 @@ def _differs_from(
     try:
         target = resolve_visible(project, path, must_exist=True, fetch=False)
         return content_digest(target)[1] != kept.digest
-    except (NotFoundError, FileNotFoundError):
+    except (NotFoundError, FileNotFoundError, FileChangedError):
         return True
 
 

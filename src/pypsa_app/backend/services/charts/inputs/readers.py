@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import geopandas as gpd
 import pandas as pd
@@ -19,7 +19,7 @@ from pypsa_app.backend.errors import UnavailableError, UnprocessableError
 from pypsa_app.backend.services.charts.inputs.kinds import COORDINATE_PAIRS
 from pypsa_app.backend.utils.hdf5 import HDF5_LOCK, require_self_contained
 from pypsa_app.backend.utils.text import cut, cut_list
-from pypsa_app.backend.workdir.verified import private_copy
+from pypsa_app.backend.workdir.verified import open_verified, private_copy
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterable, Mapping
@@ -46,6 +46,20 @@ _NAMES_SHOWN = 50
 NAME_CHARS = 200
 
 _WKT_COLUMNS = ("wkt", "geometry")
+
+_Compression = Literal["tar", "gzip", "bz2", "zip", "xz", "zstd"]
+# pandas infers no compression from an open handle. The tar endings come first.
+_CSV_COMPRESSION: tuple[tuple[str, _Compression], ...] = (
+    (".tar", "tar"),
+    (".tar.gz", "tar"),
+    (".tar.bz2", "tar"),
+    (".tar.xz", "tar"),
+    (".gz", "gzip"),
+    (".bz2", "bz2"),
+    (".zip", "zip"),
+    (".xz", "xz"),
+    (".zst", "zstd"),
+)
 
 # The GeoTIFF tags, by domain, whose value GDAL opens as a file or URL.
 _RASTER_REFERENCES = (
@@ -103,14 +117,18 @@ def open_raster(
     driver and is read on every decimated read. A file whose tags name another
     file is refused, as GDAL opens that one with any driver too.
     """
-    with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR"):
+    shown = name or path.name
+    with (
+        private_copy(path, shown, keep=True) as source,
+        rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR"),
+    ):
         try:
-            src = rasterio.open(path, driver="GTiff")
+            src = rasterio.open(source, driver="GTiff")
         except rasterio.errors.RasterioIOError as exc:
-            msg = f"{name or path.name} could not be read as a GeoTIFF file"
+            msg = f"{shown} could not be read as a GeoTIFF file"
             raise UnprocessableError(msg) from exc
         with src:
-            _refuse_raster_references(src, name or path.name)
+            _refuse_raster_references(src, shown)
             yield src
 
 
@@ -161,8 +179,13 @@ def raster_crs(
 
 def read_frame(path: Path, name: str | None = None) -> pd.DataFrame:
     """Return the CSV at `path` as a frame; `name` as for `open_dataset`."""
+    lowered = path.name.lower()
+    compression = next(
+        (kind for end, kind in _CSV_COMPRESSION if lowered.endswith(end)), None
+    )
     try:
-        return pd.read_csv(path)
+        with open_verified(path) as handle:
+            return pd.read_csv(handle, compression=compression)
     except Exception as exc:
         msg = f"{name or path.name} could not be read as a CSV file"
         raise UnprocessableError(msg) from exc

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import shutil
+import stat
 import uuid
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -33,7 +35,7 @@ from pypsa_app.backend.workdir.tree import (
     tier_blob_digest,
     visible_stat,
 )
-from runner.plugin.pypsa_app_snapshot import load_state
+from runner.plugin.pypsa_app_snapshot import NOT_THERE, load_state, open_parent
 
 if TYPE_CHECKING:
     from pypsa_app.backend.models import Project
@@ -181,20 +183,39 @@ def network_record_dir(project: Project, rel: str) -> Path:
     return path
 
 
+def path_in_project(project: Project, resolved: Path) -> tuple[Path, str] | None:
+    """Return `open_parent`'s arguments for `resolved`, None unless below the root."""
+    root = project_dir(project).resolve()
+    if resolved == root or not resolved.is_relative_to(root):
+        return None
+    return root, resolved.relative_to(root).as_posix()
+
+
 def delete_network_record(project: Project, rel: str) -> None:
     """Remove the record directory at project path `rel`, or `NotFoundError`.
 
     Renamed aside first, so of two concurrent deletes one reads 404 instead of failing
     mid-rmtree.
     """
-    record = network_record_dir(project, rel)
-    aside = record.with_name(f".{record.name}.deleting-{uuid.uuid4().hex}")
+    msg = "Network not found"
+    at = path_in_project(project, network_record_dir(project, rel))
+    if at is None:
+        raise NotFoundError(msg)
+    suffix = f".deleting-{uuid.uuid4().hex}"
     try:
-        record.rename(aside)
-    except FileNotFoundError as exc:
-        msg = "Network not found"
+        with open_parent(*at) as (folder, name):
+            aside = f".{name}{suffix}"
+            os.rename(name, aside, src_dir_fd=folder, dst_dir_fd=folder)
+            mode = os.stat(aside, dir_fd=folder, follow_symlinks=False).st_mode
+            # A link swapped in since the check goes, what it points to stays.
+            if stat.S_ISDIR(mode):
+                shutil.rmtree(aside, dir_fd=folder)
+            else:
+                os.unlink(aside, dir_fd=folder)
+    except OSError as exc:
+        if exc.errno not in NOT_THERE:
+            raise
         raise NotFoundError(msg) from exc
-    shutil.rmtree(aside)
 
 
 def conversion_staging_root(project: Project) -> Path:
@@ -233,7 +254,11 @@ def source_present(project: Project, source_rel: str) -> bool:
 
 def discard_record(project: Project, source_rel: str) -> None:
     """Remove the record converted from `source_rel`, if there is one."""
-    shutil.rmtree(record_dest(project, source_rel), ignore_errors=True)
+    at = path_in_project(project, record_dest(project, source_rel))
+    if at is None:
+        return
+    with contextlib.suppress(OSError), open_parent(*at) as (folder, name):
+        shutil.rmtree(name, dir_fd=folder, ignore_errors=True)
 
 
 def discard_orphan_record(project: Project, record_rel: str) -> None:

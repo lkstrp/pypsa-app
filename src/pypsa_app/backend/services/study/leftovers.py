@@ -16,8 +16,9 @@ from pypsa_app.backend.services.projects.history import (
     refuse_half_rebuilt,
     user_identity,
 )
+from pypsa_app.backend.services.projects.locks import history_lock
 from pypsa_app.backend.services.projects.project import current_workflow
-from pypsa_app.backend.services.projects.publish import history_lock, request_publish
+from pypsa_app.backend.services.projects.publish import request_publish
 from pypsa_app.backend.services.runs.dispatch import ensure_workdir
 from pypsa_app.backend.services.runs.live import (
     hold_off_runs,

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import shlex
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import anyio
 import pytest
 from microsandbox import (
     ExecEventType,
@@ -44,6 +46,22 @@ def created(fake_sdk: FakeSandboxSDK) -> list[FakeSandbox]:
 
     async def _create(name: str, **kwargs: Any) -> FakeSandbox:
         sandbox = await real_create(name, **kwargs)
+        sandboxes.append(sandbox)
+        return sandbox
+
+    fake_sdk.create = _create
+    return sandboxes
+
+
+@pytest.fixture
+def stuck(fake_sdk: FakeSandboxSDK) -> list[FakeSandbox]:
+    """Every call VM, whose destroy fails until the test clears its `destroy_error`."""
+    sandboxes: list[FakeSandbox] = []
+    real_create = fake_sdk.create
+
+    async def _create(name: str, **kwargs: Any) -> FakeSandbox:
+        sandbox = await real_create(name, **kwargs)
+        sandbox.destroy_error = MicrosandboxError("stuck")
         sandboxes.append(sandbox)
         return sandbox
 
@@ -422,20 +440,39 @@ async def test_a_boot_failure_raises_vm_start_error_and_leaves_nothing(
     _assert_clean(started_host)
 
 
-async def test_a_destroy_failure_is_swallowed_and_still_frees_the_slot(
+def _skip_sleeps(
+    monkeypatch: pytest.MonkeyPatch, on_sleep: Callable[[int], None]
+) -> None:
+    """Have `asyncio.sleep` move the loop's clock, calling `on_sleep` with its count."""
+    loop = asyncio.get_running_loop()
+    clock, real_sleep = loop.time, asyncio.sleep
+    skipped, count = 0.0, 0
+
+    async def sleep(seconds: float) -> None:
+        nonlocal skipped, count
+        skipped += seconds
+        count += 1
+        on_sleep(count)
+        await real_sleep(0)
+
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    monkeypatch.setattr(loop, "time", lambda: clock() + skipped)
+
+
+@pytest.mark.parametrize("ends", ["destroyed", "expired"])
+async def test_a_result_waits_for_a_vm_that_was_not_destroyed(
     runtime: MicroVMRuntime,
     started_host: VmHost,
-    fake_sdk: FakeSandboxSDK,
+    stuck: list[FakeSandbox],
     workdir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ends: str,
 ) -> None:
-    real_create = fake_sdk.create
+    def recover(count: int) -> None:
+        if ends == "destroyed" and count == 3:
+            stuck[0].destroy_error = None
 
-    async def _create(name: str, **kwargs: Any) -> FakeSandbox:
-        sandbox = await real_create(name, **kwargs)
-        sandbox.destroy_error = MicrosandboxError("stuck")
-        return sandbox
-
-    fake_sdk.create = _create
+    _skip_sleeps(monkeypatch, recover)
 
     result = await collect(
         runtime.surface().executor,
@@ -443,7 +480,49 @@ async def test_a_destroy_failure_is_swallowed_and_still_frees_the_slot(
     )
 
     assert result.exit_code == 0
+    if ends == "destroyed":
+        assert stuck[0].destroy_calls == 4
+    else:
+        assert stuck[0].destroy_calls > 30
     _assert_clean(started_host)
+
+
+async def test_a_dropped_call_waits_for_a_vm_that_was_not_destroyed(
+    runtime: MicroVMRuntime,
+    stuck: list[FakeSandbox],
+    workdir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def recover(count: int) -> None:
+        if count == 3:
+            stuck[0].destroy_error = None
+
+    _skip_sleeps(monkeypatch, recover)
+    gen = runtime.surface().executor.stream(
+        _call(["echo"], workdir, timeout=5, output_cap=1024)
+    )
+
+    # As starlette ends the stream of a client that is gone.
+    with anyio.CancelScope() as scope:
+        async with contextlib.aclosing(gen):
+            await anext(gen)
+            scope.cancel()
+            await anext(gen)
+
+    assert stuck[0].destroy_calls == 4
+
+
+async def test_a_read_only_call_does_not_wait_for_its_vm(
+    runtime: MicroVMRuntime, stuck: list[FakeSandbox], workdir: Path
+) -> None:
+    call = _call(["echo", "hi"], workdir, timeout=5, output_cap=1024).model_copy(
+        update={"policy": MountPolicy(workdir_readonly=True)}
+    )
+
+    result = await asyncio.wait_for(collect(runtime.surface().executor, call), 5)
+
+    assert result.exit_code == 0
+    assert stuck[0].destroy_calls == 1
 
 
 def test_executor_answers_its_hosts_call_class_cpus(started_host: VmHost) -> None:

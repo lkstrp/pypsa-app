@@ -5,8 +5,8 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
-import stat
 import threading
+from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from pypsa_app.backend.bucket.tiered import TieredStore
@@ -15,6 +15,7 @@ from pypsa_app.backend.filehost.display import detect
 from pypsa_app.backend.filehost.tokens import BlobSource, WorkdirRef
 from pypsa_app.backend.workdir.paths import content_store
 from runner.contentstore import Fill
+from runner.plugin.pypsa_app_snapshot import open_resolved
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -87,19 +88,12 @@ class WorkdirFile:
         self.size = ref.size
         self._close_lock = threading.Lock()
         try:
-            st = os.lstat(ref.path)
-            if not stat.S_ISREG(st.st_mode):
-                msg = "not a regular file"
-                raise SourceGoneError(msg)
-            fd = os.open(ref.path, os.O_RDONLY | os.O_NOFOLLOW)
+            fd = open_resolved(Path(ref.path))
         except OSError as e:
             msg = "file gone"
             raise SourceGoneError(msg) from e
         try:
             opened = os.fstat(fd)
-            if (opened.st_dev, opened.st_ino) != (st.st_dev, st.st_ino):
-                msg = "the file changed while being opened"
-                raise SourceGoneError(msg)  # noqa: TRY301
             self.head = os.pread(fd, HEAD_BYTES, 0)
             if not _same_stats(opened, ref, self.head):
                 msg = "the file differs from the signed stats"

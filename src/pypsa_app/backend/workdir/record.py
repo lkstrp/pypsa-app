@@ -28,7 +28,7 @@ from pydantic import BaseModel, ValidationError
 from pypsa_app.backend.errors import UnavailableError, UnprocessableError
 from pypsa_app.backend.utils.hdf5 import HDF5_LOCK, require_self_contained
 from pypsa_app.backend.utils.text import cut
-from pypsa_app.backend.workdir.verified import private_copy
+from pypsa_app.backend.workdir.verified import open_verified, private_copy
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +44,7 @@ REFUSED_SOURCE_FORMATS = {".h5": "HDF5", ".xlsx": "Excel"}
 RECORD_SUFFIX = ".record"
 
 MANIFEST_FILE = "manifest.json"
+_MANIFEST_MAX_BYTES = 64 << 20
 _STAMP_KEY = "pypsa_app"
 
 TRANSIENT_DETAIL = "the record could not be written"
@@ -267,7 +268,12 @@ class ConversionResult(BaseModel):
 def _read_manifest(record_dir: Path) -> dict[str, Any] | None:
     """Return the raw manifest JSON, `None` when absent or unreadable."""
     try:
-        data = json.loads((record_dir / MANIFEST_FILE).read_text())
+        # Resolved, since a snapshot places manifests as links into the tier.
+        with open_verified((record_dir / MANIFEST_FILE).resolve()) as handle:
+            raw = handle.read(_MANIFEST_MAX_BYTES + 1)
+        if len(raw) > _MANIFEST_MAX_BYTES:
+            return None
+        data = json.loads(raw.decode())
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None

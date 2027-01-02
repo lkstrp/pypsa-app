@@ -10,6 +10,7 @@ drill-down list the agent run-status route returns.
 from __future__ import annotations
 
 import logging
+import os
 import re
 from typing import TYPE_CHECKING
 
@@ -23,7 +24,7 @@ from pypsa_app.backend.services.runs.evidence import (
 )
 from pypsa_app.backend.services.runs.record import failed_jobs_of
 from pypsa_app.backend.utils.text import cut
-from pypsa_app.backend.workdir.tree import resolve_workdir_file
+from pypsa_app.backend.workdir.tree import open_workdir_file
 from runner import exception_line
 
 if TYPE_CHECKING:
@@ -85,10 +86,10 @@ def _log_tail(project: Project, job: RunJob) -> str | None:
     if not job.log_path:
         return None
     try:
-        path = resolve_workdir_file(project, job.log_path)
-        with path.open("rb") as handle:
-            handle.seek(max(0, path.stat().st_size - _LOG_READ_WINDOW))
-            text = handle.read().decode("utf-8", errors="replace")
+        with open_workdir_file(project, job.log_path) as handle:
+            size = os.fstat(handle.fileno()).st_size
+            handle.seek(max(0, size - _LOG_READ_WINDOW))
+            text = handle.read(_LOG_READ_WINDOW).decode("utf-8", errors="replace")
     except (DomainError, OSError):
         logger.debug("No log tail for job %s", job.id, exc_info=True)
         return None

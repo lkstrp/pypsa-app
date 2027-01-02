@@ -3,6 +3,7 @@
 The snapshot is read once at creation, and the content stays out of list payloads.
 """
 
+import os
 import uuid
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from pypsa_app.backend.models import (
     User,
 )
 from pypsa_app.backend.services.runs.config_snapshot import read_run_config
+from tests.support.fifo import call_without_blocking
 from tests.support.users import add_project
 
 CONFIGFILE = "config/test/config.validator.yaml"
@@ -65,6 +67,17 @@ def test_a_file_a_run_may_not_read_is_refused(
 
     with pytest.raises(UnprocessableError, match=path):
         read_run_config(project, path)
+
+
+def test_a_fifo_as_config_file_is_refused_at_once(tmp_path: Path) -> None:
+    os.mkfifo(tmp_path / "config.yaml")
+    project = Project(name="p", path=str(tmp_path))
+
+    with pytest.raises(UnprocessableError, match=r"config\.yaml"):
+        call_without_blocking(
+            tmp_path / "config.yaml",
+            lambda: read_run_config(project, "config.yaml"),
+        )
 
 
 @pytest.mark.parametrize(

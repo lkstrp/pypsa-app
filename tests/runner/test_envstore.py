@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import fcntl
+import shutil
 import stat
 import sys
 from typing import TYPE_CHECKING
@@ -305,6 +306,30 @@ async def test_symlinked_project_pixi_dir_survives(
     await EnvStore(layout, RecordingExecutor()).ensure_env(str(a))
     assert (a / ".pixi").is_symlink()
     assert target.is_dir()
+
+
+def test_pixi_dir_swapped_for_a_link_during_the_delete_spares_the_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a = _project(tmp_path, "a")
+    (a / ".pixi" / "envs").mkdir(parents=True)
+    outside = tmp_path / "elsewhere"
+    (outside / "envs").mkdir(parents=True)
+    (outside / "envs" / "keep").write_text("keep")
+    rmtree = shutil.rmtree
+
+    def swap_then_rmtree(*args, **kwargs):
+        if not (a / ".pixi").is_symlink():
+            (a / ".pixi").rename(a / "aside")
+            (a / ".pixi").symlink_to(outside)
+        rmtree(*args, **kwargs)
+
+    monkeypatch.setattr(shutil, "rmtree", swap_then_rmtree)
+
+    envstore.discard_project_env(a)
+
+    assert (outside / "envs" / "keep").read_text() == "keep"
+    assert not (a / "aside" / "envs").exists()
 
 
 @pytest.mark.parametrize(

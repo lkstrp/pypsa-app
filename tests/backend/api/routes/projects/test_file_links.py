@@ -903,3 +903,30 @@ def test_only_zip_links_count_against_the_expensive_limit(local) -> None:
     assert codes("d/a.txt", "download") == [307, 307]
     assert codes("d", "zip") == [307, 429]
     assert codes("d/a.txt", "download") == [307, 307]
+
+
+@pytest.mark.parametrize("swapped", ["out/kept.csv", "out"], ids=["leaf", "parent"])
+def test_a_file_swapped_for_a_link_while_its_link_is_made_is_404(
+    local, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, swapped: str
+) -> None:
+    _db, project, app = local
+    put_file(project, "out/kept.csv", b"abc")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "kept.csv").write_bytes(b"secret")
+    real = os.open
+
+    def swap_then_open(path: Any, *args: Any, **kwargs: Any) -> int:
+        leaf = project_dir(project) / swapped
+        # The opener starts at `/`, after the path was resolved and checked.
+        if str(path) == "/" and not leaf.is_symlink():
+            leaf.rename(tmp_path / "aside")
+            leaf.symlink_to(outside if leaf.name == "out" else outside / "kept.csv")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", swap_then_open)
+
+    out = one(app, project, path="out/kept.csv")
+
+    assert out["status"] == 404
+    assert "url" not in out

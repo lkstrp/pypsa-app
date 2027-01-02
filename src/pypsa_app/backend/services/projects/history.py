@@ -29,7 +29,8 @@ from pypsa_app.backend.models import (
     utcnow,
 )
 from pypsa_app.backend.process.command import GIT_APP_EMAIL, GIT_APP_NAME
-from pypsa_app.backend.services.projects.publish import history_lock, request_publish
+from pypsa_app.backend.services.projects.locks import history_lock
+from pypsa_app.backend.services.projects.publish import request_publish
 from pypsa_app.backend.services.projects.template import is_unfilled
 from pypsa_app.backend.services.runs.live import run_label
 from pypsa_app.backend.settings import settings

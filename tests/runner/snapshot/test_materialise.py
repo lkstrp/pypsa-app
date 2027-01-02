@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Literal
 import pytest
 
 from runner.plugin.pypsa_app_snapshot import (
+    NOT_THERE,
     OLD_MTIME_NS,
     EntryRow,
     FileRow,
@@ -41,6 +42,7 @@ from runner.plugin.pypsa_app_snapshot._walk import (
     save_state,
     tier_object,
 )
+from tests.support.folder_tree import folder_tree
 from tests.support.git import git as support_git
 from tests.support.gitstate import (
     commit_file,
@@ -48,6 +50,7 @@ from tests.support.gitstate import (
     git_state,
     pinned_clone,
 )
+from tests.support.site_tier import stock
 from tests.support.snapshot_tree import link_tree
 from tests.support.xattr import plant_guest_stat
 
@@ -473,6 +476,7 @@ def test_fetching_and_placing_a_blob_record_its_use(
     assert use_record(tier, row.hash).exists()
 
     use_record(tier, row.hash).unlink()
+    (tmp_path / "dst").mkdir()
     _place(row, tmp_path / "dst", tier, copy=False)
     assert use_record(tier, row.hash).exists()
 
@@ -1235,3 +1239,82 @@ def test_a_row_with_special_bits_is_placed_without_them_and_stays_in_place(
 
     assert stat.S_IMODE((work / "run.sh").stat().st_mode) == 0o755
     assert materialise(snap, work, tier, store).kept == 1
+
+
+def _tier_row(tier: Path, path: str, data: bytes, mode: int) -> FileRow:
+    stock(tier, data)
+    return FileRow(path, sha(data), len(data), 1_600_000_000 * SECOND, mode)
+
+
+@pytest.mark.parametrize("mode", [0o644, 0o755], ids=["link", "copy"])
+@pytest.mark.parametrize(
+    ("swapped", "there"),
+    [("sub", "sub/a"), ("sub", "sub/a/keep"), (".pypsa-app/state", "copy.tmp")],
+    ids=["file", "folder", "state"],
+)
+def test_a_folder_swapped_for_a_link_during_a_rebuild_takes_nothing_outside(
+    tmp_path: Path, store: HttpStore, mode: int, swapped: str, there: str
+) -> None:
+    if swapped != "sub" and mode == 0o644:
+        pytest.skip("only a copy passes through the state folder")
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    row = _tier_row(tier, "sub/a", b"new bytes", mode)
+    snap = Snapshot(Header(version=1, base_version=0), [row])
+    outside = tmp_path / "outside"
+    target = outside / there.removeprefix("sub/")
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"host file")
+    before = folder_tree(outside)
+
+    def swap(_done: int, _total: int) -> None:
+        # Called between the clearing of links above the rows and their placing.
+        at = work / swapped
+        if at.is_dir():
+            at.rename(tmp_path / "aside")
+        at.parent.mkdir(parents=True, exist_ok=True)
+        at.symlink_to(outside)
+
+    with pytest.raises(OSError, match=r"Not a directory|symbolic links") as caught:
+        materialise(snap, work, tier, store, prune="known", progress=swap)
+
+    assert caught.value.errno in NOT_THERE
+    assert folder_tree(outside) == before
+    assert not (work / ".pypsa-app" / "state" / "snapshot.json").exists()
+
+    (work / swapped).unlink()
+    materialise(snap, work, tier, store)
+
+    assert (work / "sub" / "a").read_bytes() == b"new bytes"
+
+
+@pytest.mark.parametrize("mode", [0o644, 0o755], ids=["link", "copy"])
+def test_a_rebuild_replaces_a_folder_standing_where_a_file_belongs(
+    tmp_path: Path, store: HttpStore, mode: int
+) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    row = _tier_row(tier, "sub/a", b"new bytes", mode)
+    snap = Snapshot(Header(version=1, base_version=0), [row])
+    put(work, "sub/a/inner", b"old", 1_600_000_000)
+
+    materialise(snap, work, tier, store, prune="known")
+
+    assert (work / "sub" / "a").read_bytes() == b"new bytes"
+
+
+@pytest.mark.parametrize(
+    ("at", "mode"),
+    [(".pypsa-app/state/copy.tmp", 0o755), ("sub/a", 0o644)],
+    ids=["staging", "link"],
+)
+def test_a_rebuild_replaces_a_fifo_standing_in_its_way(
+    tmp_path: Path, store: HttpStore, at: str, mode: int
+) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    row = _tier_row(tier, "sub/a", b"new bytes", mode)
+    snap = Snapshot(Header(version=1, base_version=0), [row])
+    (work / at).parent.mkdir(parents=True)
+    os.mkfifo(work / at)
+
+    materialise(snap, work, tier, store)
+
+    assert (work / "sub" / "a").read_bytes() == b"new bytes"

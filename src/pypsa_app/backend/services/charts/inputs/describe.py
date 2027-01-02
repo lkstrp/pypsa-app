@@ -44,6 +44,7 @@ from pypsa_app.backend.services.charts.inputs.readers import (
 from pypsa_app.backend.services.projects.workdir import workdir_file
 from pypsa_app.backend.services.store.digest import content_digest
 from pypsa_app.backend.utils.text import cut
+from pypsa_app.backend.workdir.verified import FileChangedError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -240,7 +241,12 @@ def described(local: Path, path: str) -> FileDescription:
     memo = get_cache_service()
     if isinstance(memo, DummyCacheService):
         return describe_path(local, suffix, path)
-    key = f"filedesc:{_MEMO_SALT}:{content_digest(local)[1]}:{suffix}"
+    try:
+        digest = content_digest(local)[1]
+    except FileChangedError as exc:
+        msg = f"{path} could not be read"
+        raise UnprocessableError(msg) from exc
+    key = f"filedesc:{_MEMO_SALT}:{digest}:{suffix}"
     if (hit := memo.get(key)) is not None:
         return _DESCRIPTION.validate_python(hit)
     description = describe_path(local, suffix, path)

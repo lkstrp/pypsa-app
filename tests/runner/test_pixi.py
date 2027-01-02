@@ -4,6 +4,7 @@ import hashlib
 import os
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -15,6 +16,7 @@ from runner.pixi import (
     lock_hash,
     read_env,
 )
+from tests.support.fifo import call_without_blocking
 
 DOCKERFILE = Path(__file__).resolve().parents[2] / "Dockerfile"
 
@@ -208,6 +210,51 @@ def test_read_env_refuses_a_fifo_in_a_path_dependency(tmp_path: Path):
 
     with pytest.raises(EnvInstallError, match="not a regular file"):
         read_env(tmp_path)
+
+
+def _link_leaf(dep: Path, outside: Path) -> None:
+    (dep / "setup.py").unlink()
+    (dep / "setup.py").symlink_to(outside / "setup.py")
+
+
+def _link_parent(dep: Path, outside: Path) -> None:
+    dep.rename(dep.parent / "aside")
+    dep.symlink_to(outside)
+
+
+def _fifo_leaf(dep: Path, outside: Path) -> None:
+    (dep / "setup.py").unlink()
+    os.mkfifo(dep / "setup.py")
+
+
+def _remove_leaf(dep: Path, outside: Path) -> None:
+    (dep / "setup.py").unlink()
+
+
+@pytest.mark.parametrize("swap", [_link_leaf, _link_parent, _fifo_leaf, _remove_leaf])
+def test_read_env_refuses_a_dependency_file_swapped_after_the_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, swap
+):
+    workdir, outside = tmp_path / "w", tmp_path / "outside"
+    workdir.mkdir()
+    outside.mkdir()
+    (outside / "setup.py").write_text("secret")
+    dep = _vendored(workdir)
+    dep.mkdir(parents=True)
+    (dep / "setup.py").write_text("ok")
+    real_open, swapped = os.open, []
+
+    # The first open of "vendor" is the read that follows the dependency check.
+    def swap_then_open(path: Any, *args: Any, **kwargs: Any) -> int:
+        if path == "vendor" and not swapped:
+            swapped.append(path)
+            swap(dep, outside)
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", swap_then_open)
+
+    with pytest.raises(EnvInstallError, match=r"vendor/x/setup\.py"):
+        call_without_blocking(dep / "setup.py", lambda: read_env(workdir))
 
 
 def test_lock_hash_refuses_an_unparsable_manifest(tmp_path: Path):

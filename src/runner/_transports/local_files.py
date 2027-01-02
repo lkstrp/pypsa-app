@@ -19,6 +19,7 @@ from runner import _control as control
 from runner._env import ceiling_env, subprocess_env
 from runner._errors import TransportError
 from runner._transport import CommandResult, Transport
+from runner.plugin.pypsa_app_snapshot import NOT_THERE, open_regular
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -95,12 +96,14 @@ class LocalFiles(Transport):
 
     async def read_range(self, path: str, offset: int, limit: int) -> bytes:
         def _read() -> bytes:
-            p = Path(path)
-            if not p.exists():
+            try:
+                with open_regular(path) as f:
+                    f.seek(offset)
+                    return f.read(limit)
+            except OSError as exc:
+                if exc.errno not in NOT_THERE:
+                    raise
                 return b""
-            with p.open("rb") as f:
-                f.seek(offset)
-                return f.read(limit)
 
         return await asyncio.to_thread(_read)
 

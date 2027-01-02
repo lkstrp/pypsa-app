@@ -7,7 +7,6 @@ the bundle, config-static, citation and pre-bundle specs verdicts.
 
 from __future__ import annotations
 
-import contextlib
 import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -35,7 +34,12 @@ from pypsa_app.backend.services.study.lifecycle import prior_run_ids
 from pypsa_app.backend.services.study.run_spec import fold_config, run_folder
 from pypsa_app.backend.services.study.specs import check_specs
 from pypsa_app.backend.workdir.paths import has_source, no_source_detail, project_dir
-from pypsa_app.backend.workflows.config import first_present, load_yaml
+from pypsa_app.backend.workflows.config import (
+    base_layers,
+    first_present,
+    load_yaml,
+    read_config_text,
+)
 from pypsa_app.backend.workflows.profile import knowledge_for, profile_for_project
 
 if TYPE_CHECKING:
@@ -87,8 +91,8 @@ def load_default_config(
     rel = first_present(model_root, candidates)
     if rel is not None:
         try:
-            doc = load_yaml((model_root / rel).read_text())
-        except (ValueError, yaml.YAMLError) as e:
+            doc = load_yaml(read_config_text(model_root, rel))
+        except (OSError, ValueError, yaml.YAMLError) as e:
             # The text of `e` can hold a line of a linked file.
             verdict.fail(
                 "config-default-unparseable",
@@ -137,7 +141,7 @@ def load_default_schema(
         )
         return None
     try:
-        doc = json.loads(candidate.read_text())
+        doc = json.loads(read_config_text(model_root, rel))
     except (OSError, ValueError) as e:
         verdict.fail("schema-unparseable", f"{rel}: {e}")
         return None
@@ -204,10 +208,17 @@ def gate(db: Session, study: Study, project: Project) -> Gated:
     config = reference.run.config if reference and reference.run else None
     run_dir = None
     if model_root.is_dir():
-        # An unparseable config already failed above; the folder check then skips.
-        with contextlib.suppress(ValueError, yaml.YAMLError):
+        try:
+            # `build_run_spec` merges these layers, also without a profile.
+            base_layers(model_root, layout)
             run_dir = run_folder(
                 model_root, profile, fold_config(profile, bundle, config)
+            )
+        except (OSError, ValueError, yaml.YAMLError) as e:
+            # The text of `e` can hold a host path or a line of a linked file.
+            verdict.fail(
+                "config-unparseable",
+                f"the checkout's config could not be read as YAML ({type(e).__name__})",
             )
 
     specs = study.specs or {}

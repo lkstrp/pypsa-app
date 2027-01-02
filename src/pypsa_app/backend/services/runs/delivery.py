@@ -22,7 +22,7 @@ from pypsa_app.backend.services.projects.history import (
     commit_delivered,
     commit_pending,
 )
-from pypsa_app.backend.services.projects.publish import history_lock
+from pypsa_app.backend.services.projects.locks import history_lock
 from pypsa_app.backend.services.runs.status import REASON_COMMIT_FAILED
 from pypsa_app.backend.services.store.verify_evidence import workdir_evidence
 from pypsa_app.backend.workdir.delivery import (

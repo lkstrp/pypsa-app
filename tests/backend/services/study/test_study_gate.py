@@ -192,6 +192,22 @@ def test_an_impossible_date_in_the_default_config_is_a_finding(
     assert "config-default-unparseable" in fail_codes(verdict)
 
 
+@pytest.mark.parametrize("workflow_url", [None, FIXTURE_URL])
+def test_a_config_linked_out_of_the_project_is_a_finding(
+    db: Session, tmp_path: Path, workflow_url: str | None
+) -> None:
+    project, study = _study(db, tmp_path, bundle_doc(), workflow_url=workflow_url)
+    outside = tmp_path / "outside.yaml"
+    outside.write_text("foresight: myopic\n")
+    installed = Path(project.path) / "config" / "config.yaml"
+    installed.unlink(missing_ok=True)
+    installed.symlink_to(outside)
+
+    verdict = gate(db, study, project).verdict
+
+    assert "config-unparseable" in fail_codes(verdict)
+
+
 def test_a_bundle_model_differing_from_the_bound_model_fails(
     db: Session, tmp_path: Path
 ) -> None:

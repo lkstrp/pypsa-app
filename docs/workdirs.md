@@ -148,7 +148,9 @@ not follow the user's HEAD: each move of it becomes an outside commit, described
   folder's commit or a later one that contains it.
 - **Undo.** Undo of the last turn adds a commit that reverts the turn's and restores its files. A
   file changed since is kept, and so is a link that leads out of the project or could together with
-  another link. History is never rewritten.
+  another link. History is never rewritten. While a tool call of another chat writes the
+  project's files, an undo that restores files and a chat fork wait up to 10 seconds and then
+  ask to try again.
 
 A user commits as `<username>@<instance host>`, never with the account's email, as everyone who can
 read the project can download its commits.
@@ -292,6 +294,12 @@ is committed, and keeps the files edited since. Every blob downloaded from the b
 tier is stamped 2000-01-01T00:00:00Z, whichever reader fetched it, so Snakemake never takes a
 fetched input for a changed one. A run on a rebuilt workdir finds its outputs and ends up to date
 with zero jobs computed (`RunResponse.work`).
+
+A rebuild never moves files under a running tool call that can write them. A run waits for the
+call to end, and so does what finishes an interrupted rebuild, within its caller's time limit.
+Anything else leaves the tree as it is, as during a run, and only fills the tier.
+The first fill from a template waits up to 10 seconds and then fails without being recorded as
+a failed fill.
 
 **Backfill.** `pypsa-app manage publish-all` (server mode) publishes every provisioned project's
 existing workdir as a `backfill` snapshot, skipping registered projects and projects without a

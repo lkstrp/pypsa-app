@@ -10,8 +10,18 @@ import logging
 from collections.abc import AsyncGenerator, Awaitable
 from pathlib import Path
 from typing import Annotated
+from uuid import uuid4
 
-from fastapi import APIRouter, Depends, FastAPI, Query, Request, Response, params
+from fastapi import (
+    APIRouter,
+    Depends,
+    FastAPI,
+    Header,
+    Query,
+    Request,
+    Response,
+    params,
+)
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from runner._backend import ShellBackend, build_backend
@@ -40,9 +50,11 @@ from runner.calls import (
     build_runtime,
 )
 from runner.exechost._auth import GuardMiddleware, runtime_dependency
+from runner.exechost._calls import RunningCalls
 from runner.exechost._settings import ExecHostSettings
 from runner.exechost._sweep import running_sweep
 from runner.exechost._wire import (
+    CALL_HEADER,
     ERROR_STATUS,
     STREAM_NO_RESULT,
     EnsureEnvRequest,
@@ -256,9 +268,15 @@ def _env_routes(secured: APIRouter, guard: params.Depends) -> None:
 
 
 def _call_routes(secured: APIRouter, guard: params.Depends) -> None:
+    calls = RunningCalls()
+
     @secured.post("/calls/stream", dependencies=[guard])
     async def call_stream(
-        body: Call, request: Request, active: RuntimeDep, root: RootDep
+        body: Call,
+        request: Request,
+        active: RuntimeDep,
+        root: RootDep,
+        call_id: Annotated[str | None, Header(alias=CALL_HEADER)] = None,
     ) -> StreamingResponse:
         _refuse_reserved(body)
         confined = confine(str(body.cwd), root)
@@ -267,8 +285,11 @@ def _call_routes(secured: APIRouter, guard: params.Depends) -> None:
             for path in body.policy.readonly_paths
         )
         policy = body.policy.model_copy(update={"readonly_paths": records})
-        items = active.surface().executor.stream(
-            body.model_copy(update={"cwd": confined, "policy": policy})
+        items = calls.track(
+            call_id or uuid4().hex,
+            active.surface().executor.stream(
+                body.model_copy(update={"cwd": confined, "policy": policy})
+            ),
         )
 
         async def first() -> str | ExecResult:
@@ -313,6 +334,11 @@ def _call_routes(secured: APIRouter, guard: params.Depends) -> None:
                     yield _ndjson({"error": mapped[1].model_dump()})
 
         return StreamingResponse(body_lines(), media_type="application/x-ndjson")
+
+    @secured.post("/calls/{call_id}/end", status_code=204)
+    async def call_end(call_id: str) -> Response:
+        await calls.wait_ended(call_id)
+        return Response(status_code=204)
 
 
 def _secured_router(settings: ExecHostSettings) -> APIRouter:

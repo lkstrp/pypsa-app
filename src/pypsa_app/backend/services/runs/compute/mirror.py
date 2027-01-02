@@ -17,17 +17,22 @@ from pypsa_app.backend.services.runs.compute import (
     contained_path,
     require_valid_workdir,
 )
+from pypsa_app.backend.workdir.verified import FileChangedError, open_verified
 
 __all__ = ["HubMirror"]
 
 
-def _read_tail(resolved: str, limit: int) -> str | None:
+def _read_tail(workdir: str, path: str, limit: int) -> str | None:
+    # A linked log folder is fine as long as it stays inside the workdir.
+    resolved = Path(path).resolve()
+    if not resolved.is_relative_to(Path(workdir).resolve()):
+        return None
     try:
-        with Path(resolved).open("rb") as handle:
+        with open_verified(resolved) as handle:
             size = handle.seek(0, os.SEEK_END)
             handle.seek(max(0, size - limit))
             raw = handle.read(limit)
-    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+    except (FileNotFoundError, FileChangedError):
         return None
     return raw.decode("utf-8", errors="replace")
 
@@ -61,4 +66,4 @@ class HubMirror:
         resolved = contained_path(workdir, path)
         if resolved is None:
             return None
-        return await asyncio.to_thread(_read_tail, resolved, limit)
+        return await asyncio.to_thread(_read_tail, workdir, resolved, limit)

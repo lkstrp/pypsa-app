@@ -47,6 +47,11 @@ from pypsa_app.backend.services.projects.fork import (
     copy_project,
     copy_project_files,
 )
+from pypsa_app.backend.services.projects.locks import (
+    REQUEST_LOCK_WAIT,
+    tool_calls_held_off,
+    workdir_lock,
+)
 from pypsa_app.backend.services.projects.project import owner_project_response
 from pypsa_app.backend.workdir.paths import (
     create_session_dir,
@@ -185,6 +190,8 @@ def fork_session(
 
     A user message leaves a prompt nothing answers, so that fork queues the reply
     turn. Commits once. A failure rolls back and removes the partial directory.
+    Raises ``UnavailableError`` while the project's files are being rebuilt,
+    published or written by a tool call.
     """
     require(access, ProjectRole.VIEWER)
     # Held until the commit or rollback below, one copy per user at a time.
@@ -192,9 +199,7 @@ def fork_session(
         msg = "another fork of yours is still being copied, try again"
         raise TooManyRequestsError(30, msg)
     target = _find_target(db, session, message_id)
-    if any(m.status in OPEN_STATUSES for m in session.messages):
-        msg = "A turn is already running in this session"
-        raise ConflictError(msg)
+    _refuse_open_turn(session)
     kept = _thread_to(session, target)
     # The copy is app-owned, and without git it would refuse every file write.
     if session.project.path is not None:
@@ -255,12 +260,23 @@ def fork_session(
         return branch, new_ids[kept[-1].id]
 
     reply_id: uuid.UUID | None = None
+    source_id = session.project.id
     try:
-        if target.role == "user":
-            branch, reply_id = open_fork_reply_turn(db, copy_rows)
-        else:
-            branch, _ = copy_rows()
-        db.commit()
+        # Ahead of the first write, so a waiting fork holds no write lock.
+        with (
+            workdir_lock(source_id, wait=REQUEST_LOCK_WAIT),
+            tool_calls_held_off(source_id, wait=REQUEST_LOCK_WAIT),
+        ):
+            # A fill or rebuild that was waited for changed the project's row.
+            db.refresh(session.project)
+            # A turn opened during the wait may have changed the files.
+            db.refresh(session, ["messages"])
+            _refuse_open_turn(session)
+            if target.role == "user":
+                branch, reply_id = open_fork_reply_turn(db, copy_rows)
+            else:
+                branch, _ = copy_rows()
+            db.commit()
     except BaseException:
         dest = project_dir(holder[0]) if holder else None
         db.rollback()
@@ -268,6 +284,12 @@ def fork_session(
             shutil.rmtree(dest, ignore_errors=True)
         raise
     return ForkResult(session=branch, project=holder[0], message_id=reply_id)
+
+
+def _refuse_open_turn(session: AgentSession) -> None:
+    if any(m.status in OPEN_STATUSES for m in session.messages):
+        msg = "A turn is already running in this session"
+        raise ConflictError(msg)
 
 
 def _copy_runs(

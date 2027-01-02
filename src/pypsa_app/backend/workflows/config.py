@@ -1,16 +1,21 @@
 """Dict helpers for workflow configs: merge, dotted get/set, first-present file.
 
-A leaf module: no imports from the rest of the app.
+Of the rest of the app it imports only the workdir's containment rule.
 """
 
 from __future__ import annotations
 
 import copy
+import errno
 import functools
+import os
 import posixpath
 from typing import TYPE_CHECKING, Any
 
 import yaml
+
+from pypsa_app.backend.workdir.tree import is_link_root
+from runner.plugin.pypsa_app_snapshot import open_resolved
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping, Sequence
@@ -221,6 +226,19 @@ def first_present(root: Path, candidates: Sequence[str]) -> str | None:
     return next((c for c in candidates if (root / c).is_file()), None)
 
 
+def read_config_text(root: Path, rel: str) -> str:
+    """Return the text of `root/rel`, which a guest may swap at any time.
+
+    `OSError` when it is no regular file, or a link that leads neither below `root`
+    nor into the content store.
+    """
+    path = (root / rel).resolve()
+    if not path.is_relative_to(root.resolve()) and not is_link_root(path):
+        raise FileNotFoundError(errno.ENOENT, "leads out of the project")
+    with os.fdopen(open_resolved(path), encoding="utf-8") as file:
+        return file.read()
+
+
 def base_config(workdir: Path, layout: ConfigLayout) -> dict[str, Any]:
     """Return the config a workflow run in `workdir` sees before its overlay.
 
@@ -252,7 +270,7 @@ def _loaded(
     workdir: Path, stamps: tuple[tuple[str, int, int], ...]
 ) -> tuple[dict[str, Any], ...]:
     return tuple(
-        _mapping(load_yaml((workdir / rel).read_text())) for rel, _, _ in stamps
+        _mapping(load_yaml(read_config_text(workdir, rel))) for rel, _, _ in stamps
     )
 
 

@@ -64,11 +64,16 @@ def run_dir(run_id: str) -> str:
     return f"{KATALOG_DIR}/{run_id}"
 
 
+def resolved_folders(path: Path) -> Path:
+    """Return `path` with its folders resolved and its last entry as it is."""
+    return path.parent.resolve() / path.name
+
+
 def object_digest(path: Path, sizes: Collection[int]) -> str | None:
     """Return the digest of the store object at `path`, a link or a copy of it.
 
-    A registered folder gets copies from a snapshot. Only a file of one of `sizes`
-    is hashed, and one that cannot be read has no digest.
+    Only a file of one of `sizes` is hashed, and `path` must have its folders
+    resolved already.
     """
     try:
         if path.is_symlink():
@@ -82,7 +87,7 @@ def object_digest(path: Path, sizes: Collection[int]) -> str | None:
 
 
 def holds(path: Path, obj: NamedObject) -> bool:
-    """Whether `path` is the store object `obj`, a link fetched or not or a copy."""
+    """Whether `path` is the store object `obj`, as `object_digest` reads it."""
     return object_digest(path, (obj.size,)) == obj.sha256
 
 
@@ -106,7 +111,7 @@ class _Loader(yaml.SafeLoader):
 
 
 def _read(workdir: Path, leaf: Path) -> bytes:
-    path = leaf.parent.resolve() / leaf.name
+    path = resolved_folders(leaf)
     if not path.is_relative_to(workdir.resolve()):
         msg = "outside the project"
         raise ValueError(msg)
@@ -178,7 +183,7 @@ def attached_run(workdir: Path, run_id: str) -> AttachedRun | None:
     present = [
         file.path
         for file in run.files
-        if (path := folder / file.path).parent.resolve().is_relative_to(root)
+        if (path := resolved_folders(folder / file.path)).is_relative_to(root)
         and holds(path, file)
     ]
     return AttachedRun(run, present)

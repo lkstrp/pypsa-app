@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -24,7 +25,8 @@ from runner._errors import (
     WorkdirBusyError,
 )
 from runner._models import JobCreate, UsageSample
-from runner.calls._call import Call, ExecResult
+from runner.calls._call import Call, ExecResult, collect
+from runner.calls._policy import MountPolicy
 from runner.calls._runtime import ProcessRuntime
 from runner.exechost._app import create_app
 from runner.exechost.client import ExecHostClient
@@ -41,7 +43,7 @@ from tests.support.fakes.exec_host import ExecutorRuntime
 from tests.support.fakes.transport import FakeTransport, make_vm_health
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, AsyncIterator
+    from collections.abc import AsyncGenerator, AsyncIterator, Callable
 
     from runner._protocols import JobSurface
 
@@ -207,6 +209,62 @@ async def test_wrong_secret_is_transport_error_not_crash(tmp_path: Path) -> None
             await client.status("j", workdir(tmp_path))
 
 
+def _call_host(stream: Callable[[], httpx.AsyncByteStream]) -> httpx.MockTransport:
+    """Answer each call with a fresh `stream`, and confirm each call's end."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/end"):
+            return httpx.Response(204)
+        return httpx.Response(200, stream=stream())
+
+    return httpx.MockTransport(handle)
+
+
+@pytest.mark.parametrize("readonly", [False, True], ids=["writable", "read-only"])
+@pytest.mark.parametrize("drop", ["cancel", "lost"])
+async def test_a_dropped_call_is_left_once_the_host_confirms_its_end(
+    drop: str, *, readonly: bool
+) -> None:
+    started, ending, gone = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    called: list[str] = []
+    ends: list[str] = []
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/calls/stream":
+            called.append(request.headers["X-Call-Id"])
+            started.set()
+            if drop == "lost":
+                raise httpx.ReadError("lost", request=request)
+            await asyncio.Event().wait()
+        ends.append(request.url.path)
+        if len(ends) == 1:
+            raise httpx.ConnectError("restarting", request=request)
+        ending.set()
+        await gone.wait()
+        return httpx.Response(204)
+
+    client = ExecHostClient("http://x", SECRET, transport=httpx.MockTransport(handle))
+    call = _call(["true"], tmp_cwd(), 60, 1).model_copy(
+        update={"policy": MountPolicy(workdir_readonly=readonly)}
+    )
+    task = asyncio.create_task(collect(client, call))
+    await asyncio.wait_for(started.wait(), 5)
+    if drop == "cancel":
+        task.cancel()
+    if not readonly:
+        await asyncio.wait_for(ending.wait(), 5)
+        task.cancel()
+        await asyncio.wait([task], timeout=0.05)
+        assert not task.done()
+        gone.set()
+    await asyncio.wait([task], timeout=5)
+    await client.stop()
+
+    assert task.done()
+    assert task.cancelled() is (drop == "cancel" or not readonly)
+    assert set(ends) == (set() if readonly else {f"/calls/{called[0]}/end"})
+
+
 async def test_early_aclose_closes_the_response() -> None:
     closed: list[bool] = []
 
@@ -218,8 +276,7 @@ async def test_early_aclose_closes_the_response() -> None:
         async def aclose(self) -> None:
             closed.append(True)
 
-    transport = httpx.MockTransport(lambda _r: httpx.Response(200, stream=Body()))
-    client = ExecHostClient("http://x", SECRET, transport=transport)
+    client = ExecHostClient("http://x", SECRET, transport=_call_host(Body))
     stream = client.stream(_call(["true"], tmp_cwd(), 1, 1))
     assert await anext(stream) == "one"
     await stream.aclose()
@@ -275,7 +332,7 @@ async def test_a_call_lost_mid_stream_is_not_host_unreachable() -> None:
     client = ExecHostClient(
         "http://x",
         SECRET,
-        transport=httpx.MockTransport(lambda _: httpx.Response(200, stream=Lost())),
+        transport=_call_host(Lost),
     )
     with pytest.raises(TransportError) as raised:
         [i async for i in client.stream(_call(["true"], tmp_cwd(), 1, 1))]

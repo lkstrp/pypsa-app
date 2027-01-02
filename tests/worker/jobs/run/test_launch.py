@@ -6,7 +6,9 @@ import asyncio
 import hashlib
 import os
 import subprocess
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -31,6 +33,7 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.schemas.store import SnapshotPublish
 from pypsa_app.backend.services.projects.history import commit_pending
+from pypsa_app.backend.services.projects.locks import writing_tool_call
 from pypsa_app.backend.services.projects.publish import publish_project
 from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.compute import BackendBusyError
@@ -740,6 +743,40 @@ def test_a_run_config_changed_while_queued_is_put_back_before_launch(
     run_job.entry(run.id)
 
     assert config.read_text() == "a: 1\n"
+    assert _handed(fake) == [run.git_sha]
+
+
+def test_a_run_start_waits_for_a_writable_tool_call(db: Session) -> None:
+    project = _project(db)
+    _filled_checkout(db, project)
+    run = asyncio.run(
+        dispatch_run(
+            db,
+            access=editor_access(project, add_user(db)),
+            backend=_backend(db),
+            params=RunCreateParams(workflow="w"),
+        )
+    )
+    fake = _one_shot_fake()
+    install_fake_backend(fake)
+    held, started = threading.Event(), threading.Event()
+    launched_while_held: list[str | None] = []
+
+    async def tool_call() -> None:
+        async with writing_tool_call(project.id):
+            held.set()
+            ended = await asyncio.to_thread(started.wait, 3)
+            assert not ended, "the run job ran past the tool call"
+            launched_while_held.extend(_handed(fake))
+
+    with ThreadPoolExecutor(1) as pool:
+        call = pool.submit(asyncio.run, tool_call())
+        assert held.wait(timeout=30)
+        run_job.entry(run.id)
+        started.set()
+        call.result(timeout=30)
+
+    assert launched_while_held == []
     assert _handed(fake) == [run.git_sha]
 
 
