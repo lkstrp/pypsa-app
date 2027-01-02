@@ -1,6 +1,7 @@
 import createClient, { type Middleware } from "openapi-fetch"
 import type { Readable } from "openapi-typescript-helpers"
 import { recordApiFailure } from "../evidence"
+import { hasUserLeft } from "../user-storage"
 import { ApiError, LOCAL_TOKEN_REQUIRED, NetworkError } from "./errors"
 import type { paths } from "./schema"
 
@@ -52,6 +53,9 @@ export const api = createClient<paths>({
   // test can stand in for the network without reordering imports.
   // A TypeError means no response, an abort or timeout stays as is.
   fetch: async (request) => {
+    // A pending edit must not go out under the next user's session.
+    if (hasUserLeft() && request.method !== "GET")
+      throw new NetworkError("The signed-in user may have changed.")
     try {
       return await globalThis.fetch(request)
     } catch (error) {

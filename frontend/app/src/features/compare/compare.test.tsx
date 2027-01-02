@@ -8,7 +8,8 @@ import { documentKeys } from "@/lib/api/queries"
 import { queryClientOptions } from "@/lib/api/query-client"
 import { compareCommands } from "@/shell/commands"
 import { mapDoc } from "@/test/fixtures/documents"
-import { renderApp, RUN, stubFetch, type FetchStub } from "@/test/query-harness"
+import { ME, renderApp, RUN, stubFetch, type FetchStub } from "@/test/query-harness"
+import { bindUser } from "@/lib/user-storage"
 import {
   focusedGroup,
   focusedRef,
@@ -106,6 +107,7 @@ describe("compare tab", () => {
   const desc = compare(network("n1.nc"), network("n2.nc"))
 
   beforeEach(() => {
+    bindUser(ME.id)
     original.content = Probe
     original.useName = (d) => (d as unknown as { path: string }).path
     original.useOwner = (d) => ({ projectId: (d as unknown as SingleDescriptor).projectId })
@@ -206,7 +208,7 @@ describe("compare tab", () => {
 
   it("keeps the halves' view state when the browser stores the workspace", () => {
     useLayoutStore.getState().setFields(refOf(network("n1.nc")), { component: "picked" })
-    const stored = JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY)!).state
+    const stored = JSON.parse(localStorage.getItem(`${LAYOUT_STORAGE_KEY}:${ME.id}`)!).state
     expect(Object.keys(stored.projects.p1.viewState)).toContain(refKey(refOf(network("n1.nc"))))
   })
 

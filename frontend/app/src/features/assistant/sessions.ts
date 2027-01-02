@@ -4,8 +4,9 @@ import { create } from "zustand"
 import { persist } from "zustand/middleware"
 import { projectFilterQ, sessionShowsMessage, toast, useAgentSessions } from "@/lib/api/queries"
 import type { AgentSessionSummary } from "@/lib/api/types"
-import { isRecord, persisted } from "@/lib/persisted"
+import { isRecord } from "@/lib/persisted"
 import { useAuth } from "@/lib/stores/auth"
+import { persistedPerUser, rehydrateOnBind } from "@/lib/user-storage"
 import { showChat } from "@/workspace/actions"
 
 export interface ActiveSessionsState {
@@ -64,7 +65,7 @@ export const useActiveSessions = create<ActiveSessionsState>()(
       startNewChat: (projectId) =>
         set((s) => ({ activeSessions: { ...s.activeSessions, [projectId]: null } })),
     }),
-    persisted<ActiveSessionsState, SessionsData>(
+    persistedPerUser<ActiveSessionsState, SessionsData>(
       "pypsa-assistant-sessions",
       parseSessions,
       (s) => ({
@@ -73,6 +74,8 @@ export const useActiveSessions = create<ActiveSessionsState>()(
     ),
   ),
 )
+
+rehydrateOnBind(useActiveSessions)
 
 /** Ask the project's chat to show its empty composer, and show the chat. */
 export function requestNewChat(projectId: string): void {

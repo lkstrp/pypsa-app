@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it } from "vitest"
+import { ME } from "@/test/query-harness"
 import { parseShellState, RECENTS_CAP, useShellStore, VIEW_IDS } from "./store"
+import { bindUser } from "@/lib/user-storage"
 
 const store = () => useShellStore.getState()
 
 beforeEach(() => {
   useShellStore.setState(useShellStore.getInitialState())
   localStorage.clear()
+  bindUser(ME.id)
 })
 
 describe("visitProject", () => {
@@ -39,7 +42,7 @@ describe("palette open flag", () => {
     store().setPaletteOpen(true)
     expect(store().paletteOpen).toBe(true)
     store().visitProject("p1")
-    expect(JSON.parse(localStorage.getItem("pypsa-sidebar")!).state).not.toHaveProperty(
+    expect(JSON.parse(localStorage.getItem(`pypsa-sidebar:${ME.id}`)!).state).not.toHaveProperty(
       "paletteOpen",
     )
   })
@@ -48,13 +51,13 @@ describe("palette open flag", () => {
 describe("persistence", () => {
   const rehydrateWith = async (payload: unknown) => {
     useShellStore.setState(useShellStore.getInitialState())
-    localStorage.setItem("pypsa-sidebar", JSON.stringify({ state: payload, version: 0 }))
+    localStorage.setItem(`pypsa-sidebar:${ME.id}`, JSON.stringify({ state: payload, version: 0 }))
     await useShellStore.persist.rehydrate()
   }
 
-  it("writes the recents under pypsa-sidebar and no actions", () => {
+  it("writes the recents under the user's pypsa-sidebar key and no actions", () => {
     store().visitProject("p1")
-    expect(JSON.parse(localStorage.getItem("pypsa-sidebar")!).state).toEqual({
+    expect(JSON.parse(localStorage.getItem(`pypsa-sidebar:${ME.id}`)!).state).toEqual({
       recentProjects: ["p1"],
       views: {},
       lastViews: {},
@@ -63,7 +66,7 @@ describe("persistence", () => {
 
   it("restores what it wrote", async () => {
     store().visitProject("p1")
-    await rehydrateWith(JSON.parse(localStorage.getItem("pypsa-sidebar")!).state)
+    await rehydrateWith(JSON.parse(localStorage.getItem(`pypsa-sidebar:${ME.id}`)!).state)
     expect(store().recentProjects).toEqual(["p1"])
     expect(typeof store().visitProject).toBe("function")
   })
@@ -92,7 +95,7 @@ describe("persistence", () => {
 describe("views", () => {
   const rehydrate = async (payload: unknown) => {
     useShellStore.setState(useShellStore.getInitialState())
-    localStorage.setItem("pypsa-sidebar", JSON.stringify({ state: payload, version: 0 }))
+    localStorage.setItem(`pypsa-sidebar:${ME.id}`, JSON.stringify({ state: payload, version: 0 }))
     await useShellStore.persist.rehydrate()
   }
 
@@ -105,7 +108,7 @@ describe("views", () => {
   it("remembers a different view per project after a rehydrate", async () => {
     store().openView("p1", "chats")
     store().openView("p2", "explorer")
-    await rehydrate(JSON.parse(localStorage.getItem("pypsa-sidebar")!).state)
+    await rehydrate(JSON.parse(localStorage.getItem(`pypsa-sidebar:${ME.id}`)!).state)
     expect(store().views).toEqual({ p1: "chats", p2: "explorer" })
   })
 
@@ -120,7 +123,7 @@ describe("views", () => {
   it("remembers the last view past a close and a rehydrate", async () => {
     store().openView("p1", "explorer")
     store().closeView("p1")
-    await rehydrate(JSON.parse(localStorage.getItem("pypsa-sidebar")!).state)
+    await rehydrate(JSON.parse(localStorage.getItem(`pypsa-sidebar:${ME.id}`)!).state)
     expect(store().lastViews).toEqual({ p1: "explorer" })
     expect(store().views).toEqual({})
   })
@@ -138,7 +141,7 @@ describe("views", () => {
 
   it("keeps the drawer out of storage", () => {
     store().openDrawer("p1", "chats")
-    expect(JSON.parse(localStorage.getItem("pypsa-sidebar")!).state).not.toHaveProperty(
+    expect(JSON.parse(localStorage.getItem(`pypsa-sidebar:${ME.id}`)!).state).not.toHaveProperty(
       "drawerOpen",
     )
   })

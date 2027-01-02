@@ -3,14 +3,17 @@ import { act, cleanup } from "@testing-library/react"
 import { useEffect } from "react"
 import { Route, Routes, useLocation, useNavigate, type NavigateFunction } from "react-router"
 import { toast } from "sonner"
-import { expect, it, vi } from "vitest"
-import { renderApp, stubFetch } from "@/test/query-harness"
+import { beforeEach, expect, it, vi } from "vitest"
+import { bindUser } from "@/lib/user-storage"
+import { ME, renderApp, stubFetch } from "@/test/query-harness"
 import { refOf, useLayoutStore } from "./layout/store"
 import { resetLayoutStore, stageKeys } from "./layout/test-support"
 import { UrlSync } from "./UrlSync"
 
 const net = (path: string) => ({ kind: "network" as const, path, projectId: "p1" })
 const s = () => useLayoutStore.getState()
+
+beforeEach(() => bindUser(ME.id))
 
 it("restores a fold on Back without an undo step", async () => {
   resetLayoutStore()

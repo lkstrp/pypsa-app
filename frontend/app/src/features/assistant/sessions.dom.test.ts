@@ -1,7 +1,8 @@
 import { renderHook, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { AgentSessionSummary } from "@/lib/api/types"
-import { stubFetch, toasts } from "@/test/query-harness"
+import { bindUser } from "@/lib/user-storage"
+import { ME, stubFetch, toasts } from "@/test/query-harness"
 import { assistantMessage, session } from "./chat-pane.test.fixtures"
 import {
   parseSessions,
@@ -60,18 +61,19 @@ describe("persistence", () => {
   beforeEach(() => {
     useActiveSessions.setState(useActiveSessions.getInitialState())
     localStorage.clear()
+    bindUser(ME.id)
   })
 
   it("writes only the sessions under its own key", () => {
     store().setActiveSession("p1", "s1")
-    expect(JSON.parse(localStorage.getItem("pypsa-assistant-sessions")!).state).toEqual({
+    expect(JSON.parse(localStorage.getItem(`pypsa-assistant-sessions:${ME.id}`)!).state).toEqual({
       activeSessions: { p1: "s1" },
     })
   })
 
   it("writes a null choice", () => {
     store().startNewChat("p1")
-    expect(JSON.parse(localStorage.getItem("pypsa-assistant-sessions")!).state).toEqual({
+    expect(JSON.parse(localStorage.getItem(`pypsa-assistant-sessions:${ME.id}`)!).state).toEqual({
       activeSessions: { p1: null },
     })
   })
@@ -84,7 +86,7 @@ describe("persistence", () => {
 
   it("hydration keeps string ids", async () => {
     localStorage.setItem(
-      "pypsa-assistant-sessions",
+      `pypsa-assistant-sessions:${ME.id}`,
       JSON.stringify({ state: { activeSessions: { p1: "s1", p2: 7 } }, version: 0 }),
     )
     await useActiveSessions.persist.rehydrate()

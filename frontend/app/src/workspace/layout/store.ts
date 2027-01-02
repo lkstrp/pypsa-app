@@ -5,8 +5,7 @@
 import { useMemo } from "react"
 import { create } from "zustand"
 import { persist } from "zustand/middleware"
-import { persisted } from "@/lib/persisted"
-import { removeString } from "@/lib/storage"
+import { persistedPerUser, rehydrateOnBind } from "@/lib/user-storage"
 import { normalizeField, type FieldPatch } from "../codec"
 import { kindOf, type FieldName, type ScratchSection, type TabDescriptor } from "../kinds"
 import { rendererOf } from "../registry"
@@ -22,8 +21,6 @@ import {
 } from "./persistence"
 
 export const LAYOUT_STORAGE_KEY = "pypsa-layout"
-/** The old two-group workspace key, deleted on load. */
-export const LEGACY_STORAGE_KEY = "pypsa-workspace"
 
 export interface ProjectSlice {
   history: H.History<M.Layout>
@@ -297,7 +294,7 @@ type Stored = {
   frame: Pick<FrameState, "sizes" | "chatHidden">
 }
 
-const persistOptions = persisted<LayoutStore, Stored>(
+const persistOptions = persistedPerUser<LayoutStore, Stored>(
   LAYOUT_STORAGE_KEY,
   (raw) => {
     const parsed = parseStoredWorkspace(raw)
@@ -305,7 +302,7 @@ const persistOptions = persisted<LayoutStore, Stored>(
       projects: Object.fromEntries(
         Object.entries(parsed.projects).map(([id, p]) => [id, sliceOf(p)]),
       ),
-      // Hydration runs at store creation, so the default mobileView is the live one and is never written.
+      // Hydration runs at the bind, before the shell mounts, so the default mobileView is the live one and is never written.
       frame: { ...DEFAULT_FRAME, ...parsed.frame },
     }
   },
@@ -328,11 +325,6 @@ const persistOptions = persisted<LayoutStore, Stored>(
 export function parseStored(raw: unknown) {
   const parsed = persistOptions.merge!(raw, useLayoutStore.getInitialState()) as LayoutStore
   return { projects: parsed.projects, frame: parsed.frame }
-}
-
-/** Delete the old store's key. Its groups are not migrated. */
-export function dropLegacyWorkspace(): void {
-  removeString(LEGACY_STORAGE_KEY)
 }
 
 /** All of a layout but which tab each group shows. */
@@ -710,7 +702,7 @@ export const useLayoutStore = create<LayoutStore>()(
   }, persistOptions),
 )
 
-dropLegacyWorkspace()
+rehydrateOnBind(useLayoutStore)
 
 /** The active project's slice, undefined while none is active. */
 export const activeSlice = (s: Pick<LayoutStore, "projects" | "activeProjectId">) =>

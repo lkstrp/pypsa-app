@@ -3,7 +3,7 @@ import { useEffect, useState } from "react"
 import { act, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it } from "vitest"
-import { renderApp } from "@/test/query-harness"
+import { ME, renderApp } from "@/test/query-harness"
 import {
   Host,
   MESSAGES_PATH,
@@ -85,7 +85,7 @@ describe("ChatPane composer", () => {
     http.route(
       MESSAGES_PATH,
       () => {
-        watchedAtPost = localStorage.getItem(TURNS_KEY)
+        watchedAtPost = localStorage.getItem(`${TURNS_KEY}:${ME.id}`)
         return { message_id: "m9" }
       },
       200,

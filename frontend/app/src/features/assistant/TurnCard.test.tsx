@@ -5,7 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { documentKeys } from "@/lib/api/queries"
 import type { ChangeCardPart, ChartRefPart, MessagePart } from "@/lib/api/types"
 import { mapDoc, reportDoc } from "@/test/fixtures/documents"
-import { LIST_META, PROJECT, RUN, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
+import {
+  ME,
+  LIST_META,
+  PROJECT,
+  RUN,
+  renderApp,
+  stubFetch,
+  type FetchStub,
+} from "@/test/query-harness"
+import { bindUser } from "@/lib/user-storage"
 import { useHighlight } from "@/workspace/highlight"
 import {
   activeSlice,
@@ -37,6 +46,7 @@ vi.mock("echarts", () => ({
 let http: FetchStub
 beforeEach(() => {
   localStorage.clear()
+  bindUser(ME.id)
   useLayoutStore.setState(useLayoutStore.getInitialState(), true)
   useLayoutStore.getState().setActiveProject("p1")
   useHighlight.setState({ key: null })
@@ -659,7 +669,10 @@ describe("undone turn card", () => {
   it("says kept on the tabs Undo left alone, once it recorded them", () => {
     const slot = { ref: refOf(NET), group: 0, mates: [], others: [] }
     const ledger = { applied: 1, opened: [slot], closed: [], activeBefore: [], shownAfter: [] }
-    localStorage.setItem(TURNS_KEY, JSON.stringify({ s1: { m1: { ...ledger, sections: [] } } }))
+    localStorage.setItem(
+      `${TURNS_KEY}:${ME.id}`,
+      JSON.stringify({ s1: { m1: { ...ledger, sections: [] } } }),
+    )
     renderTurn([
       card({
         tabs: [
@@ -682,7 +695,10 @@ describe("undone turn card", () => {
 
   it("says kept on the tabs still on this stage after an undo in another browser", () => {
     const ledger = { applied: 1, opened: [], closed: [], activeBefore: [], shownAfter: [] }
-    localStorage.setItem(TURNS_KEY, JSON.stringify({ s1: { m1: { ...ledger, sections: [] } } }))
+    localStorage.setItem(
+      `${TURNS_KEY}:${ME.id}`,
+      JSON.stringify({ s1: { m1: { ...ledger, sections: [] } } }),
+    )
     openTab(NET)
     renderTurn([
       card({

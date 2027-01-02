@@ -2,7 +2,8 @@
 import { QueryClient } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it } from "vitest"
 import { useDialogStore } from "@/lib/stores/dialogs"
-import { recordInvalidations, stubFetch, toasts, type FetchStub } from "@/test/query-harness"
+import { bindUser } from "@/lib/user-storage"
+import { ME, recordInvalidations, stubFetch, toasts, type FetchStub } from "@/test/query-harness"
 import { markDirty, openTab, refOf, turnLedger, useLayoutStore } from "@/workspace"
 import { listTabs, refKey } from "@/workspace/layout/model"
 import { TURNS_KEY } from "@/workspace/assistant-layout/controller"
@@ -36,12 +37,13 @@ beforeEach(() => {
   useLayoutStore.getState().setActiveProject("p1")
   useDialogStore.setState({ open: null })
   localStorage.clear()
+  bindUser(ME.id)
 })
 
 /** A ledger whose turn opened `TAB`. */
 function turnOpenedTab() {
   localStorage.setItem(
-    TURNS_KEY,
+    `${TURNS_KEY}:${ME.id}`,
     JSON.stringify({
       s1: {
         m1: {
@@ -67,7 +69,7 @@ function turnSwitchedSection() {
   useLayoutStore.getState().setFields(refOf(NET), { section: "results" })
   useLayoutStore.getState().markTurn("p1", TURN)
   localStorage.setItem(
-    TURNS_KEY,
+    `${TURNS_KEY}:${ME.id}`,
     JSON.stringify({
       s1: {
         m1: {

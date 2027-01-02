@@ -296,7 +296,7 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
     }
 
     it("starts from the draft, sends origin and context, and marks the draft sent", async () => {
-      localStorage.removeItem("pypsa-feedback-draft-sent:draft-1")
+      localStorage.removeItem(`pypsa-feedback-draft-sent:draft-1:${ME.id}`)
       const user = userEvent.setup()
       renderDialog("server", undefined, undefined, undefined, PREFILL)
       expect(await screen.findByLabelText(/What would help/, {}, SLOW_FIND)).toHaveValue(

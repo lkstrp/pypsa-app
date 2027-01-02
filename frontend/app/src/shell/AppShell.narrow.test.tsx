@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { isMac } from "@/lib/keys"
 import { reportDoc } from "@/test/fixtures/documents"
 import {
+  ME,
   EMPTY_CONTENTS,
   LIST_META,
   PROJECT,
@@ -13,6 +14,7 @@ import {
   routeProject,
   stubFetch,
 } from "@/test/query-harness"
+import { bindUser } from "@/lib/user-storage"
 import { LAYOUT_STORAGE_KEY } from "@/workspace/layout/store"
 import { inspectorOpen, openTab, rendererOf, useLayoutStore } from "@/workspace"
 import { resetLayoutStore } from "@/workspace/layout/test-support"
@@ -32,6 +34,7 @@ const width = window.innerWidth
 let inspector: unknown
 
 beforeEach(() => {
+  bindUser(ME.id)
   resetLayoutStore()
   useShellStore.setState(useShellStore.getInitialState())
   const kind = rendererOf("report")!
@@ -250,7 +253,7 @@ const chat = () => screen.getByRole("region", { name: "Chat" })
 const chatReachable = () => !chat().closest("[inert]")
 const toggle = () => userEvent.keyboard(`{${MOD}>}j{/${MOD}}`)
 const persisted = () => {
-  const { frame } = JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY)!).state
+  const { frame } = JSON.parse(localStorage.getItem(`${LAYOUT_STORAGE_KEY}:${ME.id}`)!).state
   return { chatHidden: frame.chatHidden, sizes: frame.sizes }
 }
 const SPLIT = { "workspace-split": { assistant: 30, "editor-area": 70 } }

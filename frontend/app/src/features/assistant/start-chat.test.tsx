@@ -8,6 +8,7 @@ import {
   stubFetch,
   type FetchStub,
 } from "@/test/query-harness"
+import { bindUser } from "@/lib/user-storage"
 import { agentKeys, projectFilterQ } from "@/lib/api/queries"
 import type { AgentSessionView } from "@/lib/api/types"
 import { useLayoutStore } from "@/workspace"
@@ -30,6 +31,7 @@ const view = {
 let http: FetchStub
 
 beforeEach(() => {
+  bindUser(ME.id)
   http = stubFetch()
   http.route(SESSIONS_PATH, view, 200)
   http.route("/api/v1/agent/sessions/s9/messages", { message_id: "m9" }, 200)
@@ -199,7 +201,7 @@ describe("useStartChat", () => {
     http.route(
       "/api/v1/agent/sessions/s9/messages",
       () => {
-        watchedAtPost = localStorage.getItem(TURNS_KEY)
+        watchedAtPost = localStorage.getItem(`${TURNS_KEY}:${ME.id}`)
         return { message_id: "m9" }
       },
       200,
