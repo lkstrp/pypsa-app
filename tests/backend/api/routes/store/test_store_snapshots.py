@@ -37,7 +37,7 @@ from pypsa_app.backend.services.store import snapshots
 from pypsa_app.backend.services.store.snapshots import commit_proposal
 from runner.plugin.pypsa_app_snapshot import FileRow, Header
 from tests.backend.api.routes.store.helpers import NAME
-from tests.support.bucket import put_chunked
+from tests.support.bucket import PeakBucket, put_chunked
 from tests.support.hubstore import pending
 from tests.support.settings import settings_override
 from tests.support.users import add_member, add_user, authenticate_as
@@ -274,6 +274,34 @@ def test_an_unreachable_bucket_during_blob_checks_is_503(
 
     assert res.status_code == 503
     assert "the store is unavailable" in res.json()["detail"]
+
+
+def test_a_commit_of_many_new_files_heads_them_in_parallel(
+    client: TestClient,
+    project: Project,
+    editor: dict[str, str],
+    bkt: Bucket,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    files = []
+    for i in range(2000):
+        data = f"file {i}".encode()
+        digest = hashlib.sha256(data).hexdigest()
+        bkt.put_bytes(f"objects/{digest}", data)
+        row = {"path": f"f{i}", "hash": digest, "size": len(data)}
+        files.append({**row, "mtime_ns": 5, "mode": 420})
+    peak = PeakBucket(bkt, "head_blob")
+    monkeypatch.setattr(bkt, "head_blob", peak.head_blob)
+    requests: list[str] = []
+    bkt._client.meta.events.register(
+        "before-call.s3.HeadObject", lambda **_: requests.append("head")
+    )
+
+    res = client.post(_url(project), json=_body(0, files), headers=editor)
+
+    assert res.status_code == 200, res.text
+    assert len(requests) == 2000
+    assert peak.peak > 1
 
 
 def _run_auth(db: Session, project: Project) -> tuple[dict[str, str], uuid.UUID]:

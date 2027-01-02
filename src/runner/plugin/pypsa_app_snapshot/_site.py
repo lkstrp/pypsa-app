@@ -13,12 +13,14 @@ import os
 import shutil
 import sys
 from dataclasses import asdict, replace
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from ._client import EntryRow, FileRow, Header, Snapshot
 from ._materialise import materialise
 from ._publish import meets_held, upload_blob
 from ._rules import matches_any
+from ._side_by_side import side_by_side
 from ._walk import STATE_DIR, tier_object, walk
 
 if TYPE_CHECKING:
@@ -192,7 +194,9 @@ def propose(
     return path
 
 
-def deliver(control: Path, tier: Path, store: SnapshotStore) -> dict[str, Any]:
+def deliver(
+    control: Path, tier: Path, store: SnapshotStore, *, jobs: int = 8
+) -> dict[str, Any]:
     """Upload the proposal's blobs and post it, then mark it delivered.
 
     Returns `{}` when no proposal is pending, and any failure leaves it pending.
@@ -201,8 +205,22 @@ def deliver(control: Path, tier: Path, store: SnapshotStore) -> dict[str, Any]:
     document: dict[str, Any] | None = _read_json(path)
     if document is None:
         return {}
-    for blob in document["blobs"]:
-        upload_blob(store, blob["hash"], blob["size"], tier_object(tier, blob["hash"]))
+
+    def progress(done: int, total: int) -> None:
+        print(f"deliver: sent {done}/{total}", flush=True)  # noqa: T201
+
+    uploads = {
+        b["hash"]: partial(
+            upload_blob,
+            store,
+            b["hash"],
+            b["size"],
+            tier_object(tier, b["hash"]),
+            retry=True,
+        )
+        for b in document["blobs"]
+    }
+    side_by_side(uploads, jobs, progress)
     header = Header(
         version=None,
         base_version=document["base_version"],

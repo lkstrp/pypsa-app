@@ -42,7 +42,7 @@ async def _deliver(
 ) -> DeliveryAnswer:
     backend = _resolve_backend(backend_id, project_id)
     try:
-        return await backend.deliver_results(str(run_id), workdir)
+        return await backend.deliver_results(str(run_id), workdir, late=True)
     finally:
         await backend.stop()
 

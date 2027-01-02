@@ -27,7 +27,11 @@ from pypsa_app.backend.api.local_token import (
 from pypsa_app.backend.api.no_store import NoStoreMiddleware
 from pypsa_app.backend.api.nul_text import refuse_nul_text
 from pypsa_app.backend.api.openapi_merge import fold_mode_pairs
-from pypsa_app.backend.api.ratelimit import build_rate_limiter, rate_limit_default
+from pypsa_app.backend.api.ratelimit import (
+    build_rate_limiter,
+    rate_limit_default,
+    rate_limit_store,
+)
 from pypsa_app.backend.api.routes import (
     admin,
     agent,
@@ -105,7 +109,8 @@ def _add_middleware(app: FastAPI, settings: Settings, token: str | None) -> None
 def _include_routers(app: FastAPI, settings: Settings) -> None:
     """Mount the routers this deployment offers.
 
-    Everything hangs off one parent router carrying the default rate limit.
+    Everything hangs off one parent router carrying the default rate limit,
+    except the store, whose parent carries its own.
     """
     api = APIRouter(
         dependencies=[Depends(refuse_nul_text), Depends(rate_limit_default)]
@@ -173,13 +178,17 @@ def _include_routers(app: FastAPI, settings: Settings) -> None:
     )
     # Mounted with runs off too, so that a launch can say why it is refused.
     api.include_router(runs.router, prefix=f"{API_V1_PREFIX}/runs", tags=["runs"])
-    if settings.store_bucket_enabled:
-        api.include_router(
-            store.router, prefix=f"{API_V1_PREFIX}/store", tags=["store"]
-        )
     # Each turn gates on the per-request capability.
     api.include_router(agent.router, prefix=f"{API_V1_PREFIX}/agent", tags=["agent"])
     app.include_router(api)
+    if settings.store_bucket_enabled:
+        store_api = APIRouter(
+            dependencies=[Depends(refuse_nul_text), Depends(rate_limit_store)]
+        )
+        store_api.include_router(
+            store.router, prefix=f"{API_V1_PREFIX}/store", tags=["store"]
+        )
+        app.include_router(store_api)
 
 
 def _add_service_routes(app: FastAPI, settings: Settings) -> None:

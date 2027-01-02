@@ -6,18 +6,20 @@ Standard library only, like the storage plugin's client it mirrors.
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import http.client
 import io
 import json
 import re
-import time
+import threading
 import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass, field
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal, Protocol
 
+from ._patience import Broken, Refused429, once, patiently
 from ._rules import beneath_link, is_hash, link_destination, link_inside
 
 if TYPE_CHECKING:
@@ -26,6 +28,8 @@ if TYPE_CHECKING:
 
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "[::1]"})
 TIMEOUT = 30
+# The app holds the project lock while it merges a large tree.
+PUBLISH_TIMEOUT = 300
 _CHUNK = 1 << 20
 # Cloudflare refuses the default Python-urllib agent (error 1010).
 USER_AGENT = "pypsa-app-snapshot"
@@ -257,6 +261,8 @@ class _PartReader(io.BufferedIOBase):
     def __init__(self, f: BinaryIO, length: int) -> None:
         self._f = f
         self._left = length
+        # Set when the disk failed, which urllib reports like a network error.
+        self.error: OSError | None = None
 
     def readable(self) -> bool:
         return True
@@ -264,7 +270,11 @@ class _PartReader(io.BufferedIOBase):
     def read(self, size: int | None = -1) -> bytes:
         if size is None or size < 0 or size > self._left:
             size = self._left
-        data = self._f.read(size)
+        try:
+            data = self._f.read(size)
+        except OSError as e:
+            self.error = e
+            raise
         self._left -= len(data)
         return data
 
@@ -284,7 +294,39 @@ def _failure(method: str, url: str, e: Exception) -> tuple[str, Exception | None
     return f"{method} {_public(url)}: {e}", e
 
 
-def put_part(url: str, path: Path, offset: int, length: int, digest: str) -> None:
+def _status_error(status: int, headers: Any, error: StoreError) -> Exception:
+    """Give what to raise for a refused call, by whether it is worth another try."""
+    if status == HTTPStatus.TOO_MANY_REQUESTS:
+        return Refused429(_retry_after(headers), error)
+    if status >= HTTPStatus.INTERNAL_SERVER_ERROR:
+        return Broken(error)
+    return error
+
+
+def _broken(method: str, url: str, e: Exception) -> Broken:
+    msg, cause = _failure(method, url, e)
+    error = StoreError(msg)
+    error.__cause__ = cause
+    return Broken(error)
+
+
+def _retry_after(headers: Any) -> float:
+    """Read `Retry-After` in seconds, 0 when the answer names none."""
+    try:
+        return float(int(str(headers.get("Retry-After", "")).strip()))
+    except (AttributeError, ValueError):
+        return 0.0
+
+
+def put_part(
+    url: str,
+    path: Path,
+    offset: int,
+    length: int,
+    digest: str,
+    *,
+    retry: bool = False,
+) -> None:
     """PUT `length` bytes of `path` from `offset` to a presigned URL.
 
     The URL refuses a body not hashing to `digest`.
@@ -294,20 +336,29 @@ def put_part(url: str, path: Path, offset: int, length: int, digest: str) -> Non
         "Content-Length": str(length),
         "x-amz-checksum-sha256": base64.b64encode(bytes.fromhex(digest)).decode(),
     }
-    with path.open("rb") as f:
-        f.seek(offset)
-        request = urllib.request.Request(  # noqa: S310
-            url, data=_PartReader(f, length), method="PUT", headers=headers
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT):  # noqa: S310
-                pass
-        except urllib.error.HTTPError as e:
-            msg = f"PUT {_public(url)}: unexpected status {e.code}"
-            raise StoreError(msg) from e
-        except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
-            msg, cause = _failure("PUT", url, e)
-            raise StoreError(msg) from cause
+
+    def send() -> None:
+        with path.open("rb") as f:
+            f.seek(offset)
+            body = _PartReader(f, length)
+            request = urllib.request.Request(  # noqa: S310
+                url, data=body, method="PUT", headers=headers
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=TIMEOUT):  # noqa: S310
+                    pass
+            except urllib.error.HTTPError as e:
+                msg = f"PUT {_public(url)}: unexpected status {e.code}"
+                error = StoreError(msg)
+                error.__cause__ = e
+                raise _status_error(e.code, e.headers, error) from e
+            except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
+                if body.error is not None:
+                    msg = f"PUT {_public(url)}: cannot read {path}: {body.error}"
+                    raise StoreError(msg) from body.error
+                raise _broken(request.get_method(), url, e) from e
+
+    (patiently if retry else once)(send)
 
 
 def part_hashes(path: Path, part_size: int) -> list[tuple[str, int]]:
@@ -339,22 +390,6 @@ def base_url(host: str) -> str:
     return f"{scheme}://{host}/api/v1/store"
 
 
-RETRIES = 3
-# Outlasts other uploads' joins on a completion, and a spent rate limit on a
-# completion, parts request or publish.
-COMPLETE_RETRIES = 20
-MAX_RETRY_AFTER = 30.0
-
-
-def _retry_after(headers: Any) -> float:
-    """Seconds to wait after a 429: `Retry-After` as an integer, else 1, in [0, 30]."""
-    try:
-        seconds = float(int(str(headers.get("Retry-After", "")).strip()))
-    except (AttributeError, ValueError):
-        seconds = 1.0
-    return min(max(seconds, 0.0), MAX_RETRY_AFTER)
-
-
 class HttpStore:
     """The store routes of the app, authorised by a run token or a session token."""
 
@@ -362,6 +397,8 @@ class HttpStore:
         self.token = token
         self.project_id = project_id
         self.base = base_url(host)
+        # The app joins one large file of a project at a time and refuses the rest.
+        self._join = threading.Lock()
 
     def _request(
         self,
@@ -371,7 +408,7 @@ class HttpStore:
         expected: tuple[int, ...] = (HTTPStatus.OK,),
         *,
         auth: bool = True,
-        retries: int = RETRIES,
+        timeout: float = TIMEOUT,
     ) -> tuple[int, bytes]:
         headers = {"User-Agent": USER_AGENT}
         data = None
@@ -381,27 +418,23 @@ class HttpStore:
         if auth:
             headers["Authorization"] = f"Bearer {self.token}"
         request = urllib.request.Request(url, data=data, method=method, headers=headers)  # noqa: S310
-        for attempt in range(retries + 1):
+
+        def send() -> tuple[int, bytes]:
+            hdrs = None
             try:
-                with urllib.request.urlopen(request, timeout=TIMEOUT) as resp:  # noqa: S310
-                    status, payload = resp.status, resp.read()
-                    hdrs = getattr(resp, "headers", None)
-            except urllib.error.HTTPError as e:
-                status, payload, hdrs = e.code, e.read(), e.headers
+                try:
+                    with urllib.request.urlopen(request, timeout=timeout) as resp:  # noqa: S310
+                        status, payload = resp.status, resp.read()
+                except urllib.error.HTTPError as e:
+                    status, payload, hdrs = e.code, e.read(), e.headers
             except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
-                msg, cause = _failure(method, url, e)
-                raise StoreError(msg) from cause
-            if (
-                status != HTTPStatus.TOO_MANY_REQUESTS
-                or status in expected
-                or attempt == retries
-            ):
-                break
-            time.sleep(_retry_after(hdrs))
-        if status not in expected:
-            msg = f"{method} {_public(url)}: unexpected status {status}"
-            raise StoreError(msg)
-        return status, payload
+                raise _broken(method, url, e) from e
+            if status not in expected:
+                msg = f"{method} {_public(url)}: unexpected status {status}"
+                raise _status_error(status, hdrs, StoreError(msg))
+            return status, payload
+
+        return patiently(send)
 
     def _json(self, payload: bytes) -> dict[str, Any]:
         try:
@@ -456,7 +489,6 @@ class HttpStore:
             "POST",
             f"{self.base}/uploads/parts",
             {"hash": hash, "size": size, "parts": parts},
-            retries=COMPLETE_RETRIES,
         )
         urls = self._json(payload).get("urls")
         if (
@@ -477,9 +509,8 @@ class HttpStore:
         body: dict[str, Any] = {"hash": hash, "size": size}
         if parts is not None:
             body["parts"] = parts
-        self._request(
-            "POST", f"{self.base}/uploads/complete", body, retries=COMPLETE_RETRIES
-        )
+        with contextlib.nullcontext() if parts is None else self._join:
+            self._request("POST", f"{self.base}/uploads/complete", body)
 
     def publish(
         self,
@@ -509,8 +540,7 @@ class HttpStore:
             "POST",
             f"{self.base}/projects/{self.project_id}/snapshots",
             body,
-            (HTTPStatus.OK,),
-            retries=COMPLETE_RETRIES,
+            timeout=PUBLISH_TIMEOUT,
         )
         resp = self._json(payload)
         try:
@@ -543,21 +573,42 @@ class HttpStore:
 
     def fetch(self, digest: str, dest: Path) -> None:
         """Download the blob `digest` to `dest`, sending no credential."""
+        patiently(lambda: self._download(digest, dest))
+
+    def _download(self, digest: str, dest: Path) -> None:
+        """Ask for the blob once, which signs a fresh link, and write it whole."""
+        url = f"objects/{digest}"
         request = urllib.request.Request(  # noqa: S310
-            f"{self.base}/objects/{digest}", headers={"User-Agent": USER_AGENT}
+            f"{self.base}/{url}", headers={"User-Agent": USER_AGENT}
         )
+        network = (urllib.error.URLError, OSError, http.client.HTTPException)
         try:
-            with (
-                urllib.request.urlopen(request, timeout=TIMEOUT) as resp,  # noqa: S310
-                dest.open("wb") as out,
-            ):
-                while chunk := resp.read(_CHUNK):
-                    out.write(chunk)
+            resp = urllib.request.urlopen(request, timeout=TIMEOUT)  # noqa: S310
         except urllib.error.HTTPError as e:
-            msg = f"GET objects/{digest}: status {e.code}"
-            if e.code == HTTPStatus.NOT_FOUND:
-                raise BlobMissing(msg) from e
+            msg = f"GET {url}: status {e.code}"
+            kind = BlobMissing if e.code == HTTPStatus.NOT_FOUND else StoreError
+            error = kind(msg)
+            error.__cause__ = e
+            raise _status_error(e.code, e.headers, error) from e
+        except network as e:
+            raise _broken(request.get_method(), url, e) from e
+        received = 0
+        try:
+            with resp as body, dest.open("wb") as out:
+                length = body.headers.get("Content-Length")
+                while True:
+                    try:
+                        chunk = body.read(_CHUNK)
+                    except network as e:
+                        raise _broken(request.get_method(), url, e) from e
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    received += len(chunk)
+        except OSError as e:
+            msg = f"GET {url}: cannot write {dest}: {e}"
             raise StoreError(msg) from e
-        except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
-            msg, cause = _failure("GET", f"objects/{digest}", e)
-            raise StoreError(msg) from cause
+        # `read(n)` returns short without raising when the connection drops.
+        if length is not None and received < int(length):
+            msg = f"GET {url}: got {received} of {length} bytes"
+            raise Broken(StoreError(msg))

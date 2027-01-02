@@ -54,6 +54,7 @@ from pypsa_app.backend.services.store.uploads import (
     request_upload,
 )
 from tests.support import s3
+from tests.support.bucket import PeakBucket, put_chunked
 from tests.support.log_segments import add_segment
 from tests.support.settings import settings_override
 from tests.support.statements import captured_statements
@@ -959,6 +960,22 @@ def test_a_commit_that_claims_first_stops_the_collector_deleting_its_blob(
 
     assert result.deleted == 0
     assert _exists(bkt, digest)
+
+
+def test_a_claim_reads_the_candidates_chunk_lists_in_parallel(
+    db: Session, bkt: Bucket
+) -> None:
+    wholes = [
+        put_chunked(bkt, [f"{i}-a".encode(), f"{i}-b".encode()]) for i in range(40)
+    ]
+    for digest in wholes:
+        _stale_candidate(db, digest)
+    peak = PeakBucket(bkt, "chunk_list")
+
+    claim_digests(db, peak, wholes, check=[])
+
+    assert peak.peak > 1
+    assert _candidates(db) == set()
 
 
 def test_a_chunked_commit_claims_the_parts_with_the_blob(

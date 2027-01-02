@@ -709,8 +709,26 @@ class TestSiteStepScript:
         assert "$CTL/proposal.sh" in script
         assert "propose" in script
         assert "deliver" in script
-        assert "timeout 900" in script
         assert "--exclude 'tmp/*'" in script
         assert "--run-id job-1" in script
         assert "delivered.json" in script
         assert "proposal.json" in script
+
+    @pytest.mark.parametrize(
+        ("args", "limit"), [([], "900"), (["3300"], "3300")], ids=["own", "given"]
+    )
+    def test_the_proposal_script_limits_its_delivery(self, tmp_path, args, limit):
+        ctl = tmp_path / "ctl"
+        ctl.mkdir()
+        (ctl / "proposal.json").write_text("{}")
+        _, _, body = self._site(control_dir=str(ctl)).partition("<<'PROPOSAL_EOF'\n")
+        script = tmp_path / "proposal.sh"
+        script.write_text("PY=true\n" + body.partition("PROPOSAL_EOF\n")[0])
+        write_executable(
+            tmp_path, "timeout", f'#!/bin/bash\necho "$1" > {tmp_path}/limit\n'
+        )
+        env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+
+        subprocess.run(["bash", str(script), *args], env=env, check=True)
+
+        assert (tmp_path / "limit").read_text().strip() == limit

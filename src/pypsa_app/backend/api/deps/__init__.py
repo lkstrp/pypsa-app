@@ -26,6 +26,7 @@ from pypsa_app.backend.api.deps.db import (
 )
 from pypsa_app.backend.api.deps.run_token import (
     StoreCaller,
+    get_run_grant_optional,
     require_run_token,
     require_run_token_or_session,
     require_store_upload,
@@ -42,6 +43,7 @@ __all__ = [
     "get_active_user",
     "get_current_user_optional",
     "get_db",
+    "get_run_grant_optional",
     "get_scratch_dir",
     "get_session_log",
     "release_db",

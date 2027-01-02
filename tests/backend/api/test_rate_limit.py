@@ -27,9 +27,11 @@ from pypsa_app.backend.api.ratelimit import (
     rate_limit_login,
 )
 from pypsa_app.backend.api.routes.charts import router as charts_router
+from pypsa_app.backend.database import new_session
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
 from pypsa_app.backend.settings import API_V1_PREFIX, Settings
+from tests.support.live_run import live_run
 from tests.support.schema import install_schema
 from tests.support.settings import (
     BUCKET_ENV,
@@ -37,6 +39,7 @@ from tests.support.settings import (
     merged,
     settings_override,
 )
+from tests.support.statements import captured_statements
 from tests.support.worker import IdleWorker
 
 _SERVER_ENV = {
@@ -510,3 +513,99 @@ def test_disabled_settings_leave_the_limiter_unset(real_app) -> None:
     client = TestClient(app)
     codes = [client.get(f"{API_V1_PREFIX}/version/").status_code for _ in range(5)]
     assert codes == [200] * 5, codes
+
+
+# --- the store routes' own tier ------------------------------------------------
+
+
+def _run_auth() -> tuple[uuid.UUID, dict[str, str]]:
+    """A live run in a new project, and the header carrying its token."""
+    with new_session() as db:
+        run, token = live_run(db)
+        return run.project_id, {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def store_app(real_app):
+    """The real app, its limit tiers counted in memory."""
+
+    def _make(**tiers: str) -> FastAPI:
+        app = real_app(
+            mode="server",
+            infra={"redis_url": "redis://:pw@localhost:6379/0", **tiers},
+        )
+        app.state.rate_limiter = build_rate_limiter(
+            settings_module.settings.infra, storage=MemoryStorage()
+        )
+        return app
+
+    return _make
+
+
+_POINTER = f"{API_V1_PREFIX}/store/pointers/absent"
+
+
+def test_store_calls_count_per_run(store_app) -> None:
+    client = TestClient(store_app(ratelimit_store="2/minute"))
+    _, first = _run_auth()
+    _, second = _run_auth()
+
+    codes = [client.get(_POINTER, headers=first).status_code for _ in range(3)]
+
+    assert codes == [404, 404, 429], codes
+    assert client.get(_POINTER, headers=second).status_code == 404
+
+
+def test_a_wrong_store_token_counts_by_address(store_app) -> None:
+    app = store_app(ratelimit_store="2/minute")
+    client = TestClient(app)
+    wrong = {"Authorization": "Bearer nope"}
+
+    codes = [
+        client.get(_POINTER, headers=headers).status_code
+        for headers in (wrong, {}, wrong)
+    ]
+
+    assert codes == [404, 404, 429], codes
+    # A signed-in user counts apart from the address, unless a header is sent.
+    app.dependency_overrides[get_current_user_optional] = lambda: _ALICE
+    assert client.get(_POINTER).status_code == 404
+    assert client.get(_POINTER, headers=wrong).status_code == 429
+
+
+def test_store_calls_leave_the_default_count_untouched(store_app) -> None:
+    client = TestClient(store_app(ratelimit_default="1/minute"))
+
+    codes = [client.get(_POINTER).status_code for _ in range(3)]
+
+    assert codes == [404] * 3, codes
+    assert client.get(f"{API_V1_PREFIX}/version/").status_code == 200
+
+
+def test_a_publish_still_counts_against_the_expensive_tier(store_app) -> None:
+    client = TestClient(store_app(ratelimit_expensive="1/minute"))
+    project_id, auth = _run_auth()
+    url = f"{API_V1_PREFIX}/store/projects/{project_id}/snapshots"
+    body = {"cause": "run", "base_version": 0, "files": []}
+
+    first, second = [client.post(url, json=body, headers=auth) for _ in range(2)]
+
+    assert first.status_code not in (422, 429), first.text
+    assert second.status_code == 429
+
+
+def test_a_store_call_resolves_its_token_once(store_app) -> None:
+    client = TestClient(store_app())
+    project_id, auth = _run_auth()
+
+    with captured_statements() as statements:
+        response = client.get(
+            f"{API_V1_PREFIX}/store/projects/{project_id}/snapshots/current",
+            headers=auth,
+        )
+
+    assert response.status_code != 401, response.text
+    lookups = [
+        e for e in statements.selects_from("runs") if "store_token_hash =" in e.sql
+    ]
+    assert len(lookups) == 1

@@ -8,8 +8,8 @@ import os
 import shutil
 import stat
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal
 
@@ -23,6 +23,7 @@ from ._rules import (
     is_excluded,
     link_destination,
 )
+from ._side_by_side import side_by_side
 from ._uses import touch_use
 from ._walk import (
     STATE_DIR,
@@ -92,23 +93,16 @@ def _fetch_missing(
     A miss raises `BlobMissing` naming its path.
     """
     missing = {d: n for d, n in blobs.items() if not tier_object(tier, d).exists()}
-    done = 0
-    if progress:
-        progress(0, len(missing))
-    with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
-        futures = [
-            pool.submit(store.fetch_to_tier, tier, d, n) for d, n in missing.items()
-        ]
-        for digest, future in zip(missing, futures, strict=True):
-            try:
-                future.result()
-            except BlobMissing as exc:
-                msg = f"blob {digest} for {paths[digest]} is not in the site tier"
-                raise BlobMissing(msg) from exc
-            done += 1
-            if progress:
-                progress(done, len(missing))
-    return done
+
+    def fetch(digest: str, size: int | None) -> None:
+        try:
+            store.fetch_to_tier(tier, digest, size)
+        except BlobMissing as exc:
+            msg = f"blob {digest} for {paths[digest]} is not in the site tier"
+            raise BlobMissing(msg) from exc
+
+    side_by_side({d: partial(fetch, d, n) for d, n in missing.items()}, jobs, progress)
+    return len(missing)
 
 
 def fetch_lazy(

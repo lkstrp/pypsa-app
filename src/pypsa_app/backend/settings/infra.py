@@ -204,7 +204,18 @@ class InfraSettings(BaseModel):
 
     ratelimit_default: str = Field(
         default="120/minute",
-        description="Default per key rate limit applied to all routes",
+        description="Default per key rate limit applied to all routes but the store's",
+        json_schema_extra={
+            "restricts": True,
+            "scope": "server",
+            "editable": "restart",
+            "category": "Rate limiting",
+        },
+    )
+
+    ratelimit_store: str = Field(
+        default="3000/minute",
+        description="Rate limit for the store routes, per run, user or address.",
         json_schema_extra={
             "restricts": True,
             "scope": "server",

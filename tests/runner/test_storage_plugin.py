@@ -6,13 +6,16 @@ import asyncio
 import base64
 import errno
 import hashlib
+import http.client
 import importlib.util
+import io
 import logging
 import os
 import stat
 import sys
 import time
 import types
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -36,13 +39,16 @@ from runner.plugin.snakemake_storage_plugin_pypsa_app import (
     StorageProviderSettings,
 )
 from runner.plugin.snakemake_storage_plugin_pypsa_app.remote import (
+    BACKOFF,
     USER_AGENT,
+    BlobMissing,
     Entry,
     Refused,
     StoreClient,
     Unreachable,
     base_url,
 )
+from tests.support.fakes.flaky import FakeClock, Reply, answers, refusal
 from tests.support.fakes.rate_limited import rate_limited
 from tests.support.fakes.storeapi import FakeStoreApi
 from tests.support.presigned import FAILURES, assert_unsigned, failing_url
@@ -75,6 +81,11 @@ def _object(provider: StorageProvider, name: str, local: Path, host: str = ""):
     obj = provider.object(f"pypsa-app://{host}/{name}")
     obj.set_local_path(local)
     return obj
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
+    return FakeClock(monkeypatch)
 
 
 @pytest.fixture
@@ -511,7 +522,7 @@ def test_put_of_bytes_not_matching_the_hash_is_refused_by_the_bucket(
 
 @pytest.mark.parametrize("status", [400, 422, 507])
 def test_a_refused_bucket_put_keeps_the_store_local(
-    remote, api, root, tmp_path, run, caplog, status
+    remote, api, root, tmp_path, run, caplog, clock, status
 ) -> None:
     api.put_status = status
     caplog.set_level(logging.WARNING, logger="test")
@@ -600,7 +611,7 @@ def test_store_tree_writes_one_pointer(remote, api, tmp_path, run) -> None:
     assert {f["path"] for f in api.pointers[KEY]} == {"a.txt", "sub/b.txt"}
 
 
-def test_unreachable_host_warns_once(api, root, tmp_path, run, caplog) -> None:
+def test_unreachable_host_warns_once(api, root, tmp_path, run, caplog, clock) -> None:
     host = "127.0.0.1:1"  # not the fake's host, so the handler refuses the connection
     provider = _provider(root, tmp_path / "prefix", token=TOKEN)
     caplog.set_level(logging.WARNING, logger="test")
@@ -616,9 +627,10 @@ def test_unreachable_host_warns_once(api, root, tmp_path, run, caplog) -> None:
 
     assert _blob(root, b"payload").exists()
     assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
+    assert clock.sleeps == list(BACKOFF)
 
 
-def test_server_error_is_unreachable(api, tmp_path) -> None:
+def test_server_error_is_unreachable(api, tmp_path, clock) -> None:
     api.fail = 503
     client = StoreClient(api.host, TOKEN)
     with pytest.raises(Unreachable):
@@ -737,63 +749,154 @@ def test_malformed_upload_response_is_unreachable(api, tmp_path, body) -> None:
         StoreClient(api.host, TOKEN).upload(_digest(b"data"), 4, source)
 
 
-def test_repro_a_rate_limited_store_call_is_retried(monkeypatch) -> None:
+def test_repro_a_rate_limited_store_call_is_retried(monkeypatch, clock) -> None:
     calls = rate_limited(monkeypatch, 1)
     client = StoreClient("http://localhost", TOKEN)
 
     client._request("POST", "http://localhost/x", body={"a": 1}, auth=True)
 
     assert len(calls) == 2
+    assert clock.sleeps == [1]
 
 
-def test_a_persistent_429_raises_after_four_calls(monkeypatch) -> None:
-    calls = rate_limited(monkeypatch, 99)
-    sleeps: list[float] = []
-    monkeypatch.setattr(time, "sleep", sleeps.append)
-    client = StoreClient("http://localhost", TOKEN)
+@pytest.mark.parametrize(
+    ("retry_after", "wait"), [(None, 1), ("0", 1), ("7", 7), ("900", 60)]
+)
+def test_a_refusal_waits_as_asked_within_bounds(
+    monkeypatch, clock, retry_after, wait
+) -> None:
+    answers(monkeypatch, refusal(429, retry_after), Reply(b"{}"))
+
+    StoreClient("http://localhost", TOKEN)._complete({"hash": KEY, "size": 1})
+
+    assert clock.sleeps == [wait]
+
+
+def test_a_persistent_429_raises_after_ten_minutes(monkeypatch, clock) -> None:
+    calls = answers(monkeypatch, refusal(429, "60"))
 
     with pytest.raises(Unreachable, match="429"):
-        client._request("POST", "http://localhost/x", body={"a": 1}, auth=True)
+        StoreClient("http://localhost", TOKEN).write_pointer("p", [])
 
-    assert len(calls) == 4
-    assert sleeps == [0, 0, 0]
-
-
-def test_a_completion_outlasts_the_retries_of_other_calls(monkeypatch) -> None:
-    calls = rate_limited(monkeypatch, 20)
-    monkeypatch.setattr(time, "sleep", lambda _: None)
-
-    StoreClient("http://localhost", TOKEN)._complete({"hash": "a" * 64, "size": 1})
-
-    assert len(calls) == 21
+    assert clock.now == 600
+    assert len(calls) == 11
 
 
-def test_a_pointer_write_outlasts_the_retries_of_other_calls(monkeypatch) -> None:
-    calls = rate_limited(monkeypatch, 20)
-    monkeypatch.setattr(time, "sleep", lambda _: None)
-
-    StoreClient("http://localhost", TOKEN).write_pointer("p", [])
-
-    assert len(calls) == 21
-
-
-def test_a_parts_request_outlasts_the_retries_of_other_calls(
-    monkeypatch, tmp_path
+@pytest.mark.parametrize(
+    "failure",
+    [refusal(500), refusal(503), ConnectionResetError(), http.client.BadStatusLine("")],
+    ids=["500", "503", "reset", "bad-status"],
+)
+def test_a_broken_call_is_tried_again_after_growing_pauses(
+    monkeypatch, clock, failure
 ) -> None:
-    calls = rate_limited(monkeypatch, 20, b'{"urls": [null]}')
-    monkeypatch.setattr(time, "sleep", lambda _: None)
-    blob = tmp_path / "blob"
-    blob.write_bytes(b"ab")
-    client = StoreClient("http://localhost", TOKEN)
+    calls = answers(monkeypatch, failure)
 
-    client._upload_parts(_digest(b"ab"), 2, blob, 2)
+    with pytest.raises(Unreachable):
+        StoreClient("http://localhost", TOKEN).lookup(KEY)
 
-    assert len(calls) == 22
+    assert len(calls) == 6
+    assert clock.sleeps == [1, 2, 4, 8, 16]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        refusal(429, "3"),
+        refusal(502),
+        ConnectionResetError(),
+        Reply(b"da", length=4),
+        Reply(b"da", broken=True),
+    ],
+    ids=["refused", "502", "reset", "short", "cut"],
+)
+def test_a_fetch_that_fails_once_succeeds(
+    monkeypatch, clock, tmp_path, failure
+) -> None:
+    calls = answers(monkeypatch, failure, Reply(b"data", length=4))
+
+    StoreClient("http://localhost", TOKEN).fetch(_digest(b"data"), tmp_path / "x")
+
+    assert (tmp_path / "x").read_bytes() == b"data"
+    assert len(calls) == 2
+    assert len(clock.sleeps) == 1
+
+
+@pytest.mark.parametrize(
+    ("status", "error"), [(404, BlobMissing), (403, Unreachable), (422, Unreachable)]
+)
+def test_a_refused_fetch_makes_one_call(
+    monkeypatch, clock, tmp_path, status, error
+) -> None:
+    calls = answers(monkeypatch, refusal(status))
+
+    with pytest.raises(error):
+        StoreClient("http://localhost", TOKEN).fetch(KEY, tmp_path / "x")
+
+    assert len(calls) == 1
+    assert not clock.sleeps
+
+
+@pytest.mark.parametrize("part_size", [1 << 30, 4], ids=["single", "chunked"])
+def test_a_put_that_breaks_once_sends_its_whole_body_again(
+    monkeypatch, api, tmp_path, clock, part_size
+) -> None:
+    api.part_size = part_size
+    data = b"0123456789"
+    source = tmp_path / "s"
+    source.write_bytes(data)
+    real = urllib.request.urlopen
+    broken: list[bytes] = []
+
+    def urlopen(request, **kwargs):
+        if request.get_method() == "PUT" and not broken:
+            broken.append(request.data.read(3))
+            raise urllib.error.URLError(ConnectionResetError())
+        return real(request, **kwargs)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+
+    StoreClient(api.host, TOKEN).upload(_digest(data), len(data), source)
+
+    assert broken == [b"012"]
+    assert clock.sleeps == [1]
+    assert api.blob_bytes(_digest(data)) == data
+
+
+def test_a_disk_error_while_sending_is_not_retried(
+    monkeypatch, api, tmp_path, clock
+) -> None:
+    source = tmp_path / "s"
+    source.write_bytes(b"data")
+    real = urllib.request.urlopen
+    failed = OSError(errno.EIO, "bad disk")
+
+    class BadDisk(io.BytesIO):
+        def read(self, *_a: object) -> bytes:
+            raise failed
+
+    def urlopen(request, **kwargs):
+        if request.get_method() != "PUT":
+            return real(request, **kwargs)
+        # As http.client and urllib do with a body that fails to read.
+        try:
+            request.data.read(1)
+        except OSError as e:
+            raise urllib.error.URLError(e) from e
+        return None
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(Path, "open", lambda *_a, **_k: BadDisk(b"data"))
+
+    with pytest.raises(OSError, match="bad disk"):
+        StoreClient(api.host, TOKEN).upload(_digest(b"data"), 4, source)
+
+    assert not clock.sleeps
 
 
 @pytest.mark.parametrize("failure", FAILURES)
 def test_an_error_about_a_presigned_url_leaves_out_its_query(
-    monkeypatch: pytest.MonkeyPatch, failure: str
+    monkeypatch: pytest.MonkeyPatch, clock: FakeClock, failure: str
 ) -> None:
     url, signature = failing_url(failure, monkeypatch)
 

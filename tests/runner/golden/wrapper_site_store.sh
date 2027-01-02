@@ -38,7 +38,7 @@ if [ ! -e "$CTL/proposal.json" ] && [ ! -e "$CTL/delivered.json" ]; then
 fi
 if [ ! -e "$CTL/delivered.json" ]; then
     LIMIT=()
-    if command -v timeout >/dev/null 2>&1; then LIMIT=(timeout 900); fi
+    if command -v timeout >/dev/null 2>&1; then LIMIT=(timeout "${1:-900}"); fi
     "${LIMIT[@]}" "$PY" -m pypsa_app_snapshot deliver --tier /tier --control "$CTL" --host h:1 --token-file "$CTL/store-token" --project proj >> "$CTL/stdout.log" 2>&1
 fi
 PROPOSAL_EOF

@@ -94,6 +94,7 @@ def test_closing_the_job_queues_the_deferred_study_settlement(
     assert job.entry(run.id) == Outcome.SETTLED
     assert _open_settles(db, run) == 1
     assert [p[0] for p in fake.deliveries] == [str(run.id)] * 2
+    assert fake.late_deliveries == [True, True]
     assert set(fake.resolved_for) == {run.project_id}
     assert db.get(Run, run.id).delivery == delivery
 

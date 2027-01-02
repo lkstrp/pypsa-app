@@ -167,6 +167,22 @@ async def test_a_failing_hub_leaves_the_proposal_pending_until_it_recovers(
     assert await transport.deliver_results(JOB_ID, str(workdir)) == "delivered"
 
 
+async def test_only_a_late_delivery_gives_the_script_a_longer_limit(
+    make_transport: Callable[..., SlurmSshTransport], workdir: Path
+) -> None:
+    transport = make_transport()
+    _, ctl = await _mirror_ctl(make_transport, workdir)
+    ctl.mkdir(parents=True)
+    (ctl / control.PROPOSAL_SCRIPT).write_text(
+        'echo "${1:-own}" >> "$(dirname "$0")/limits"\n'
+    )
+
+    assert await transport.deliver_results(JOB_ID, str(workdir)) == "pending"
+    assert await transport.deliver_results(JOB_ID, str(workdir), late=True) == "pending"
+
+    assert (ctl / "limits").read_text().split() == ["own", "3300"]
+
+
 async def test_a_hub_that_cannot_materialise_fails_the_run_with_its_reason(
     shell: ShellBackend,
     make_transport: Callable[..., SlurmSshTransport],

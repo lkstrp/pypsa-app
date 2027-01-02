@@ -163,7 +163,8 @@ Behind a reverse proxy, set `FORWARDED_ALLOW_IPS` too, or all visitors count as 
 | Variable | Description | Default | Mode | Editable |
 |----------|-------------|---------|------|----------|
 | `PYPSA_APP_INFRA_RATELIMIT_ENABLED` | Enable per route rate limiting and the count of wrong passwords per account. | `true` | server | restart |
-| `PYPSA_APP_INFRA_RATELIMIT_DEFAULT` | Default per key rate limit applied to all routes | `120/minute` | server | restart |
+| `PYPSA_APP_INFRA_RATELIMIT_DEFAULT` | Default per key rate limit applied to all routes but the store's | `120/minute` | server | restart |
+| `PYPSA_APP_INFRA_RATELIMIT_STORE` | Rate limit for the store routes, per run, user or address. | `3000/minute` | server | restart |
 | `PYPSA_APP_INFRA_RATELIMIT_LOGIN` | Rate limit for the auth routes (setup, register, login). | `5/minute;20/hour` | server | restart |
 | `PYPSA_APP_INFRA_RATELIMIT_EXPENSIVE` | Rate limit for the app's expensive synchronous routes (network export, statistics and chart renders, map reads, board figures, folder zips, forks and store publishes). | `60/minute;600/hour` | server | restart |
 | `PYPSA_APP_INFRA_RATELIMIT_FEEDBACK` | Rate limit for feedback reports relayed to the console. | `10/hour` | server | restart |

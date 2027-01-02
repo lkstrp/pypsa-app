@@ -70,6 +70,8 @@ GRANDFATHERED: dict[str, int] = {
     # structural: blob presence pool
     "pypsa_app.backend.services.projects.file_links": 1,
     "pypsa_app.backend.services.runs.compute.adapter": 1,  # structural: shell start
+    # structural: bucket head pool
+    "pypsa_app.backend.services.store.pending": 1,
     "pypsa_app.backend.workdir.conversion_child": 1,  # structural: parent death watch
     "pypsa_app.cli": 1,  # structural: browser opener
     "pypsa_app.worker.__main__": 2,  # structural: heartbeat, settings watch

@@ -59,7 +59,11 @@ def launcher(directory: Path, state: Path) -> Path:
 def main(argv: list[str]) -> int:
     state = Path(argv[0])
     assert argv[1:3] == ["-m", "pypsa_app_snapshot"], argv
+    from pypsa_app_snapshot import _patience
     from pypsa_app_snapshot.__main__ import main as site_main
+
+    # A refusing store is asked again without the waits.
+    _patience.time.sleep = lambda _seconds: None
 
     api = load(state)
     urllib.request.install_opener(urllib.request.build_opener(api))

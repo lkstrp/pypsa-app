@@ -149,14 +149,21 @@ def meets_held(path: str, held: Sequence[str]) -> bool:
     )
 
 
-def upload_blob(store: SnapshotStore, digest: str, size: int, source: Path) -> bool:
+def upload_blob(
+    store: SnapshotStore,
+    digest: str,
+    size: int,
+    source: Path,
+    *,
+    retry: bool = False,
+) -> bool:
     """Make the store hold the blob, True when bytes were sent."""
     upload = store.request_upload(digest, size, source=source)
     if upload.state == "present":
         return False
     if upload.state == "single":
         assert upload.url is not None  # noqa: S101
-        put_part(upload.url, source, 0, size, digest)
+        put_part(upload.url, source, 0, size, digest, retry=retry)
         store.complete_upload(digest, size, None)
         return True
     assert upload.part_size is not None  # noqa: S101
@@ -166,7 +173,7 @@ def upload_blob(store: SnapshotStore, digest: str, size: int, source: Path) -> b
     offset = 0
     for (part_hash, length), url in zip(parts, urls, strict=True):
         if url is not None:
-            put_part(url, source, offset, length, part_hash)
+            put_part(url, source, offset, length, part_hash, retry=retry)
         offset += length
     store.complete_upload(digest, size, hashes)
     return True

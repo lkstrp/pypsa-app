@@ -22,6 +22,23 @@ from pypsa_app.backend.services.accounts.auth import require_active
 from pypsa_app.backend.services.runs.tokens import RunGrant, resolve_run_token
 
 
+def get_run_grant_optional(
+    request: Request, db: Annotated[Session, Depends(get_db)]
+) -> RunGrant | None:
+    """Return the grant of the request's run token, None without a valid one."""
+    if not hasattr(request.state, "run_grant"):
+        token = _bearer_token(request)
+        request.state.run_grant = (
+            resolve_run_token(db, token, now=utcnow()) if token else None
+        )
+    return request.state.run_grant
+
+
+def _bearer_token(request: Request) -> str:
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    return token if scheme.lower() == "bearer" else ""
+
+
 def require_run_token(
     request: Request, db: Annotated[Session, Depends(get_db)]
 ) -> RunGrant:
@@ -29,11 +46,10 @@ def require_run_token(
 
     Raises 401 on a missing, unknown or expired token.
     """
-    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
-    if scheme.lower() != "bearer" or not token:
+    if not _bearer_token(request):
         msg = "missing run token"
         raise UnauthenticatedError(msg)
-    grant = resolve_run_token(db, token, now=utcnow())
+    grant = get_run_grant_optional(request, db)
     if grant is None:
         msg = "unknown or expired run token"
         raise UnauthenticatedError(msg)

@@ -2,7 +2,9 @@
 
 Keyed by `user:<id>` for authenticated users, `run:<id>` for run-token callers,
 otherwise by client IP, an IPv6 one by its /64 network. The login tier always
-counts by client IP, so a session brings no new tries.
+counts by client IP, so a session brings no new tries. On the store tier a
+request with an `Authorization` header counts by its run or else by client IP,
+never by user.
 Counters live in the storage of `app.state.rate_limiter` (Redis in server mode),
 and an app without that attribute is not rate limited at all. Storage failure is
 a 503 on the request, fail closed rather than open.
@@ -27,13 +29,17 @@ from limits.aio.strategies import (
 from limits.errors import StorageError
 from redis.asyncio import ConnectionPool
 
-from pypsa_app.backend.api.deps import get_current_user_optional
+from pypsa_app.backend.api.deps import (
+    get_current_user_optional,
+    get_run_grant_optional,
+)
 from pypsa_app.backend.errors import TooManyRequestsError, UnavailableError
 from pypsa_app.backend.models import User
 from pypsa_app.backend.services.accounts.password_attempts import (
     RATE_LIMIT_UNAVAILABLE,
     PasswordAttempts,
 )
+from pypsa_app.backend.services.runs.tokens import RunGrant
 from pypsa_app.backend.settings import InfraSettings, settings
 
 logger = logging.getLogger(__name__)
@@ -87,6 +93,7 @@ class RateLimiter:
     login: list[RateLimitItem]
     expensive: list[RateLimitItem]
     feedback: list[RateLimitItem]
+    store: list[RateLimitItem]
     pool: ConnectionPool | None = None
     """The connections of a Redis storage built here, None for an injected one."""
 
@@ -118,6 +125,7 @@ def build_rate_limiter(
         login=parse_many(settings.ratelimit_login),
         expensive=parse_many(settings.ratelimit_expensive),
         feedback=parse_many(settings.ratelimit_feedback),
+        store=parse_many(settings.ratelimit_store),
         pool=pool,
     )
 
@@ -165,6 +173,16 @@ async def rate_limit_default(
     request: Request, user: User | None = Depends(get_current_user_optional)
 ) -> None:
     await _enforce(request, user, "default")
+
+
+async def rate_limit_store(
+    request: Request,
+    user: User | None = Depends(get_current_user_optional),
+    grant: RunGrant | None = Depends(get_run_grant_optional),
+) -> None:
+    if request.headers.get("Authorization"):
+        user = None
+    await _enforce(request, user, "store", grant.run_id if grant else None)
 
 
 async def rate_limit_login(request: Request) -> None:

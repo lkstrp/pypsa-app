@@ -98,7 +98,12 @@ class Bucket:
             aws_access_key_id=access_key_id,
             aws_secret_access_key=secret_access_key,
             region_name=region,
-            config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+            config=Config(
+                signature_version="s3v4",
+                s3={"addressing_style": "path"},
+                # Commits head blobs from many threads, over the default of 10.
+                max_pool_connections=32,
+            ),
         )
 
     @classmethod

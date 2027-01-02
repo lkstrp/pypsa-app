@@ -8,6 +8,7 @@ import os
 import stat
 import subprocess
 import time
+import urllib.request
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -16,11 +17,13 @@ import pytest
 
 from runner.plugin.pypsa_app_snapshot import (
     OLD_MTIME_NS,
+    BlobMissing,
     EntryRow,
     FileRow,
     Header,
     Snapshot,
     StoreError,
+    _side_by_side,
     fetch_blob,
     materialise,
     publish,
@@ -41,6 +44,8 @@ from runner.plugin.pypsa_app_snapshot._walk import (
     save_state,
     tier_object,
 )
+from tests.support.fakes.flaky import Reply, answers, refusal
+from tests.support.fakes.gate import gate_until_cancelled
 from tests.support.git import git as support_git
 from tests.support.gitstate import (
     commit_file,
@@ -53,6 +58,7 @@ from tests.support.xattr import plant_guest_stat
 
 if TYPE_CHECKING:
     from runner.plugin.pypsa_app_snapshot import HttpStore
+    from tests.support.fakes.flaky import FakeClock
     from tests.support.fakes.storeapi import FakeStoreApi
 
 SECOND = 10**9
@@ -209,6 +215,106 @@ def test_a_tampered_blob_is_refused(
     api.tamper[sha(b"meta")] = b"evil"
     with pytest.raises(StoreError):
         materialise(snap, tmp_path / "dst", tmp_path / "dst-tier", store)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        refusal(429, "7"),
+        refusal(502),
+        ConnectionResetError(),
+        Reply(b"me", length=4),
+        Reply(b"me", length=4, broken=True),
+    ],
+    ids=["refused", "5xx", "reset", "short_body", "reset_halfway"],
+)
+def test_a_download_that_fails_once_succeeds(
+    published: Path,
+    tmp_path: Path,
+    store: HttpStore,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: FakeClock,
+    failure: object,
+) -> None:
+    real = urllib.request.urlopen
+    calls = answers(monkeypatch, failure, real)
+    dest = tmp_path / "out"
+
+    store.fetch(sha(b"meta"), dest)
+
+    assert dest.read_bytes() == b"meta"
+    assert [c.full_url for c in calls] == [calls[0].full_url] * 2
+    assert clock.sleeps == ([7] if getattr(failure, "code", None) == 429 else [1])
+
+
+@pytest.mark.parametrize("wrong", ["missing", "tampered"])
+def test_a_download_no_retry_can_mend_makes_one_call(
+    published: Path,
+    tmp_path: Path,
+    store: HttpStore,
+    api: FakeStoreApi,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: FakeClock,
+    wrong: str,
+) -> None:
+    digest = sha(b"meta" if wrong == "tampered" else b"absent")
+    api.tamper[digest] = b"evil"
+    calls = answers(monkeypatch, urllib.request.urlopen)
+
+    with pytest.raises(StoreError):
+        fetch_blob(store, tmp_path / "dst-tier", digest, None)
+
+    assert len(calls) == 1
+
+
+def test_a_missing_blob_stops_the_downloads_still_queued(
+    tmp_path: Path,
+    store: HttpStore,
+    api: FakeStoreApi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    src, work = tmp_path / "many", tmp_path / "dst"
+    src.mkdir()
+    work.mkdir()
+    for i in range(40):
+        put(src, f"f{i:02}.txt", b"%02d" % i, 1_600_000_000)
+    publish(src, tmp_path / "st", store, base=None, producer=Producer("run"))
+    snap = store.snapshot(None)
+    assert snap is not None
+    api.blobs.pop(snap.files[0].hash)
+    real = store.fetch
+    fetched: list[str] = []
+    cancelled = gate_until_cancelled(monkeypatch, _side_by_side)
+
+    def fetch(digest: str, dest: Path) -> None:
+        fetched.append(digest)
+        if digest != snap.files[0].hash:
+            cancelled.wait(10)
+        real(digest, dest)
+
+    monkeypatch.setattr(store, "fetch", fetch)
+
+    with pytest.raises(BlobMissing, match=r"for f00\.txt is not in the site tier"):
+        materialise(snap, work, tmp_path / "dst-tier", store, jobs=2)
+
+    # Two in flight and the one the failed fetcher picked up before the cancel.
+    assert len(fetched) <= 3
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="/dev/full is Linux only")
+def test_a_full_disk_fails_a_download_at_once(
+    published: Path,
+    tmp_path: Path,
+    store: HttpStore,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: FakeClock,
+) -> None:
+    calls = answers(monkeypatch, urllib.request.urlopen)
+
+    with pytest.raises(StoreError, match="No space left"):
+        store.fetch(sha(b"meta"), Path("/dev/full"))
+
+    assert len(calls) == 1
 
 
 def test_materialise_then_walk_equals_the_snapshot(

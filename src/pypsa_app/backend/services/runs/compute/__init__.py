@@ -85,8 +85,13 @@ class ExecHostMissingError(UnavailableError):
 class Mirror(Protocol):
     """How a backend's outputs and workdir paths reach the hub."""
 
-    async def deliver_results(self, job_id: str, workdir: str) -> DeliveryAnswer:
-        """Report where the run's results stand."""
+    async def deliver_results(
+        self, job_id: str, workdir: str, *, late: bool = False
+    ) -> DeliveryAnswer:
+        """Report where the run's results stand.
+
+        A `late` call is one no run is waiting on, so it may take longer.
+        """
         ...
 
     @property

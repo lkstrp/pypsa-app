@@ -39,6 +39,8 @@ class HubMirror:
         self,
         job_id: str,  # noqa: ARG002 matches Mirror interface
         workdir: str,  # noqa: ARG002 matches Mirror interface
+        *,
+        late: bool = False,  # noqa: ARG002 matches Mirror interface
     ) -> DeliveryAnswer:
         """Return 'none', since a hub run has no cluster to propose from."""
         return "none"

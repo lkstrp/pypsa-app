@@ -242,9 +242,9 @@ async def test_keyboard_interrupt_mid_monitor_settles_cancelled_cancelling_befor
             order.append("cancel")
             return await super().cancel(job_id, workdir)
 
-        async def deliver_results(self, job_id, workdir):
+        async def deliver_results(self, job_id, workdir, *, late=False):
             order.append("delivery")
-            return await super().deliver_results(job_id, workdir)
+            return await super().deliver_results(job_id, workdir, late=late)
 
     install_fake_backend(_Interrupted(stop_after=3, shares_storage=False))
 
@@ -293,7 +293,7 @@ async def test_a_stop_cancel_during_the_epilogue_proposal_becomes_worker_stoppin
     run = _queued_run(db, project, backend_row)
 
     class _CancelledInDelivery(FakeComputeBackend):
-        async def deliver_results(self, job_id, workdir):
+        async def deliver_results(self, job_id, workdir, *, late=False):
             self.deliveries.append((job_id, workdir))
             await _cancel_with_stop_set()
 

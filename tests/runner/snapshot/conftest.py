@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from runner.plugin.pypsa_app_snapshot._client import HttpStore
+from tests.support.fakes.flaky import FakeClock
 from tests.support.fakes.storeapi import PROJECT, TOKEN, FakeStoreApi
 
 if TYPE_CHECKING:
@@ -26,6 +27,11 @@ def api(monkeypatch: pytest.MonkeyPatch) -> FakeStoreApi:
 @pytest.fixture
 def store(api: FakeStoreApi) -> HttpStore:
     return HttpStore(api.host, TOKEN, PROJECT)
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
+    return FakeClock(monkeypatch)
 
 
 @pytest.fixture

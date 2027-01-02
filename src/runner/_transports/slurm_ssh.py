@@ -519,9 +519,13 @@ class SlurmSshTransport(Transport):
         await self._session.run(f"mkdir -p {shlex.quote(mirror)} {shlex.quote(rctl)}")
         return await self._transfer.send(await self._site(), job_id, spec)
 
-    async def deliver_results(self, job_id: str, workdir: str) -> DeliveryAnswer:
+    async def deliver_results(
+        self, job_id: str, workdir: str, *, late: bool = False
+    ) -> DeliveryAnswer:
         """Bring the run's results back from the cluster, as the transfer does it."""
-        return await self._transfer.collect(await self._site(), job_id, workdir)
+        return await self._transfer.collect(
+            await self._site(), job_id, workdir, late=late
+        )
 
     async def _site(self) -> Site:
         return Site(

@@ -410,11 +410,12 @@ or `http://` for `localhost`, `127.0.0.1` and `::1`. On a local miss, `exists()`
 pointer, fetches each missing blob without a credential into `tmp/<uuid>.part`, checks its hash
 and size against the pointer, then moves it to `objects/<aa>/<hash>` and writes the local
 pointer. Any failure there is a miss and the job rebuilds. `store_object()` stores locally, and
-with a token (`SNAKEMAKE_STORAGE_PYPSA_APP_TOKEN`) uploads each blob and writes the pointer. The
-first unreachable answer (a connection error, a timeout, a 5xx or any unexpected status) logs one
-warning and the plugin stays local-only for the rest of the run; a PUT the bucket refuses counts as
-one. A `422` keeps that output local with a warning
-and the plugin stays online. It uploads nothing it fetched from the tier.
+with a token (`SNAKEMAKE_STORAGE_PYPSA_APP_TOKEN`) uploads each blob and writes the pointer. A
+connection error, a timeout, a 5xx or a 429 is [tried again](runs.md#shared-content-store) first.
+When the retries are spent, or at once on any other unexpected status, the plugin logs one warning
+and stays local-only for the rest of the run; a PUT the bucket refuses counts the same. A `422`
+keeps that output local with a warning and the plugin stays online. It uploads nothing it fetched
+from the tier.
 
 #### The bucket layout
 

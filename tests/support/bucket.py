@@ -1,6 +1,8 @@
 """Seed a bucket with chunked blobs, wrap one to fail, evict the hub's local copies."""
 
 import hashlib
+import threading
+import time
 from typing import Any
 
 from pypsa_app.backend.bucket.client import Bucket, ChunkList, Part
@@ -67,6 +69,34 @@ class FailingBucket(WrappedBucket):
             raise OSError(self._message)
 
         return fail
+
+
+class PeakBucket(WrappedBucket):
+    """``real`` recording in ``peak`` how many calls of ``method`` ran at once."""
+
+    def __init__(self, real: Bucket, method: str) -> None:
+        super().__init__(real)
+        self._method = method
+        self._call = getattr(real, method)
+        self._lock = threading.Lock()
+        self._running = 0
+        self.peak = 0
+
+    def __getattr__(self, name: str) -> Any:
+        if name != self._method:
+            return super().__getattr__(name)
+        return self._count
+
+    def _count(self, digest: str) -> Any:
+        with self._lock:
+            self._running += 1
+            self.peak = max(self.peak, self._running)
+        try:
+            time.sleep(0.001)  # long enough for a concurrent caller to arrive
+            return self._call(digest)
+        finally:
+            with self._lock:
+                self._running -= 1
 
 
 def evict_local(digests: list[str]) -> None:

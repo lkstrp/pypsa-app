@@ -13,6 +13,7 @@ from pypsa_app.backend.api.ratelimit import (
     rate_limit_expensive,
     rate_limit_feedback,
     rate_limit_login,
+    rate_limit_store,
 )
 from pypsa_app.backend.api.routes.project_files import limit_zip
 from pypsa_app.backend.settings import API_V1_PREFIX
@@ -26,8 +27,17 @@ if TYPE_CHECKING:
 
 Route = tuple[str, str]
 
-TIERS = ("none", "default", "login", "expensive", "partly expensive", "feedback")
-# Health and the frontend sit outside the router that carries the default tier.
+TIERS = (
+    "none",
+    "default",
+    "store",
+    "login",
+    "expensive",
+    "partly expensive",
+    "store, partly expensive",
+    "feedback",
+)
+# Health and the frontend sit outside the routers that carry a tier.
 UNLIMITED: set[Route] = {
     ("GET", "/"),
     ("GET", "/health"),
@@ -191,15 +201,18 @@ TABLE: dict[Route, str] = {
     ("GET", "/api/v1/settings/instance"): "default",
     ("DELETE", "/api/v1/settings/instance/{name}"): "default",
     ("PUT", "/api/v1/settings/instance/{name}"): "default",
-    ("GET", "/api/v1/store/objects/{digest}"): "default",
-    ("GET", "/api/v1/store/pointers/{name}"): "default",
-    ("PUT", "/api/v1/store/pointers/{name}"): "partly expensive",
-    ("POST", "/api/v1/store/projects/{project_id}/snapshots"): "partly expensive",
-    ("GET", "/api/v1/store/projects/{project_id}/snapshots/current"): "default",
-    ("GET", "/api/v1/store/projects/{project_id}/snapshots/{version}"): "default",
-    ("POST", "/api/v1/store/uploads"): "default",
-    ("POST", "/api/v1/store/uploads/complete"): "partly expensive",
-    ("POST", "/api/v1/store/uploads/parts"): "partly expensive",
+    ("GET", "/api/v1/store/objects/{digest}"): "store",
+    ("GET", "/api/v1/store/pointers/{name}"): "store",
+    ("PUT", "/api/v1/store/pointers/{name}"): "store, partly expensive",
+    (
+        "POST",
+        "/api/v1/store/projects/{project_id}/snapshots",
+    ): "store, partly expensive",
+    ("GET", "/api/v1/store/projects/{project_id}/snapshots/current"): "store",
+    ("GET", "/api/v1/store/projects/{project_id}/snapshots/{version}"): "store",
+    ("POST", "/api/v1/store/uploads"): "store",
+    ("POST", "/api/v1/store/uploads/complete"): "store, partly expensive",
+    ("POST", "/api/v1/store/uploads/parts"): "store, partly expensive",
     ("POST", "/api/v1/tables/render"): "expensive",
     ("GET", "/api/v1/version/"): "default",
     ("GET", "/health"): "none",
@@ -227,6 +240,8 @@ def found_tiers(app: FastAPI) -> dict[Route, str]:
         tier = " and ".join(sorted(tiers))
         if rate_limit_default in calls:
             tier = tier or "default"
+        elif rate_limit_store in calls:
+            tier = f"store, {tier}" if tier else "store"
         else:
             tier = f"{tier} without default" if tier else "none"
         for method in context.methods:
@@ -266,7 +281,7 @@ def test_every_route_has_the_tier_the_table_names(found):
     assert not lines, _failure(lines)
 
 
-def test_every_api_route_carries_the_default_tier(found):
+def test_every_api_route_carries_the_default_or_store_tier(found):
     api = {
         route: tier
         for route, tier in found.items()

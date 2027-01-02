@@ -14,6 +14,7 @@ services:
       # The feedback tier is raised too, so the suites stay re-runnable.
       PYPSA_APP_INFRA_RATELIMIT_DEFAULT: 2000/minute
       PYPSA_APP_INFRA_RATELIMIT_EXPENSIVE: 2000/minute
+      PYPSA_APP_INFRA_RATELIMIT_STORE: 20000/minute
       PYPSA_APP_INFRA_RATELIMIT_FEEDBACK: 2000/minute
       # Off by default, so without this `POST /auth/register` is a flat 403 and
       # the pending-account path cannot be exercised.

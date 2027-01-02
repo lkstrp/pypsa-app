@@ -19,7 +19,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, BinaryIO
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable
     from pathlib import Path
 
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "[::1]"})
@@ -27,30 +27,19 @@ TIMEOUT = 30
 _CHUNK = 1 << 20
 
 
-RETRIES = 3
-# Outlasts other uploads' joins on a completion, and a spent rate limit on a
-# completion, parts request or pointer write.
-COMPLETE_RETRIES = 20
-MAX_RETRY_AFTER = 30.0
+# Longest a store may keep refusing, counted from its first refusal.
+PATIENCE = 600.0
+# The app's rate limit window is a minute.
+MIN_WAIT, MAX_WAIT = 1.0, 60.0
+BACKOFF = (1.0, 2.0, 4.0, 8.0, 16.0)
 
 
 def _retry_after(headers: Any) -> float:
-    """Seconds to wait after a 429: `Retry-After` as an integer, else 1, in [0, 30]."""
+    """Read `Retry-After` in seconds, 0 when the answer names none."""
     try:
-        seconds = float(int(str(headers.get("Retry-After", "")).strip()))
+        return float(int(str(headers.get("Retry-After", "")).strip()))
     except (AttributeError, ValueError):
-        seconds = 1.0
-    return min(max(seconds, 0.0), MAX_RETRY_AFTER)
-
-
-def _body_start(data: Any) -> int | None:
-    """Where a binary-file body starts, None when it cannot be rewound."""
-    if not isinstance(data, io.BufferedIOBase):
-        return None
-    try:
-        return data.tell() if data.seekable() else None
-    except (OSError, ValueError):
-        return None
+        return 0.0
 
 
 class _PartReader(io.BufferedIOBase):
@@ -58,7 +47,10 @@ class _PartReader(io.BufferedIOBase):
 
     def __init__(self, f: BinaryIO, length: int) -> None:
         self._f = f
+        self._length = length
         self._left = length
+        # Set when the disk failed, which urllib reports like a network error.
+        self.error: OSError | None = None
 
     def readable(self) -> bool:
         return True
@@ -66,9 +58,26 @@ class _PartReader(io.BufferedIOBase):
     def read(self, size: int | None = -1) -> bytes:
         if size is None or size < 0 or size > self._left:
             size = self._left
-        data = self._f.read(size)
+        try:
+            data = self._f.read(size)
+        except OSError as e:
+            self.error = e
+            raise
         self._left -= len(data)
         return data
+
+    def seekable(self) -> bool:
+        return self._f.seekable()
+
+    def tell(self) -> int:
+        return self._length - self._left
+
+    def seek(self, pos: int, whence: int = io.SEEK_SET) -> int:
+        if whence != io.SEEK_SET:
+            raise io.UnsupportedOperation
+        self._f.seek(pos - self.tell(), io.SEEK_CUR)
+        self._left = self._length - pos
+        return pos
 
 
 # Cloudflare refuses the default Python-urllib agent (error 1010).
@@ -85,6 +94,45 @@ class Refused(Exception):  # noqa: N818
 
 class BlobMissing(Exception):  # noqa: N818
     """The store holds no blob for the hash (a 404), which is a miss, not an outage."""
+
+
+class Refused429(Exception):  # noqa: N818
+    """The store asks to come back after `retry_after` seconds."""
+
+    def __init__(self, retry_after: float, error: Exception) -> None:
+        super().__init__(retry_after, error)
+        self.retry_after = retry_after
+        self.error = error
+
+
+class Broken(Exception):  # noqa: N818
+    """The connection or the server failed the call."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__(error)
+        self.error = error
+
+
+def patiently[T](call: Callable[[], T]) -> T:
+    """Make `call` until it returns, or the store has had its chance."""
+    backoff = iter(BACKOFF)
+    first_refusal = None
+    while True:
+        try:
+            return call()
+        except Refused429 as e:
+            now = time.monotonic()
+            first_refusal = now if first_refusal is None else first_refusal
+            if now - first_refusal >= PATIENCE:
+                # `from` keeps the request's own exception, which may quote a signed
+                # URL, out of the traceback.
+                raise e.error from e.error.__cause__
+            time.sleep(min(max(e.retry_after, MIN_WAIT), MAX_WAIT))
+        except Broken as e:
+            wait = next(backoff, None)
+            if wait is None:
+                raise e.error from e.error.__cause__
+            time.sleep(wait)
 
 
 @dataclass(frozen=True)
@@ -120,6 +168,22 @@ def _failure(method: str, url: str, e: Exception) -> tuple[str, Exception | None
     return f"{method} {_public(url)}: {e}", e
 
 
+def _status_error(status: int, headers: Any, error: Exception) -> Exception:
+    """Give what to raise for a refused call, by whether it is worth another try."""
+    if status == HTTPStatus.TOO_MANY_REQUESTS:
+        return Refused429(_retry_after(headers), error)
+    if status >= HTTPStatus.INTERNAL_SERVER_ERROR:
+        return Broken(error)
+    return error
+
+
+def _broken(method: str, url: str, e: Exception) -> Broken:
+    msg, cause = _failure(method, url, e)
+    error = Unreachable(msg)
+    error.__cause__ = cause
+    return Broken(error)
+
+
 class _Response:
     def __init__(self, status: int, body: bytes, headers: Any) -> None:
         self.status = status
@@ -149,7 +213,6 @@ class StoreClient:
         headers: dict[str, str] | None = None,
         auth: bool = False,
         expected: tuple[int, ...] = (200,),
-        retries: int = RETRIES,
     ) -> _Response:
         """Send `body` as JSON, or as is when it is bytes or a binary file."""
         headers = {"User-Agent": USER_AGENT, **(headers or {})}
@@ -163,33 +226,31 @@ class StoreClient:
         if auth and self.token:
             headers["Authorization"] = f"Bearer {self.token}"
         request = urllib.request.Request(url, data=data, method=method, headers=headers)  # noqa: S310
-        start = _body_start(data)
-        for attempt in range(retries + 1):
+        stream = data if isinstance(data, io.BufferedIOBase) else None
+        start = stream.tell() if stream else 0
+
+        def send() -> _Response:
+            if stream:
+                stream.seek(start)
             try:
-                with urllib.request.urlopen(request, timeout=TIMEOUT) as resp:  # noqa: S310
-                    status, payload, hdrs = resp.status, resp.read(), resp.headers
-            except urllib.error.HTTPError as e:
-                status, payload, hdrs = e.code, e.read(), e.headers
+                try:
+                    with urllib.request.urlopen(request, timeout=TIMEOUT) as resp:  # noqa: S310
+                        status, payload, hdrs = resp.status, resp.read(), resp.headers
+                except urllib.error.HTTPError as e:
+                    status, payload, hdrs = e.code, e.read(), e.headers
             except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
-                msg, cause = _failure(method, url, e)
-                raise Unreachable(msg) from cause
-            if (
-                status != HTTPStatus.TOO_MANY_REQUESTS
-                or status in expected
-                or attempt == retries
-                or (isinstance(data, io.BufferedIOBase) and start is None)
-            ):
-                break
-            if start is not None and isinstance(data, io.BufferedIOBase):
-                data.seek(start)
-            time.sleep(_retry_after(hdrs))
-        if status == HTTPStatus.UNPROCESSABLE_ENTITY and status not in expected:
-            msg = f"{method} {_public(url)}: refused with status {status}"
-            raise Refused(msg)
-        if status not in expected:
+                if isinstance(data, _PartReader) and data.error is not None:
+                    raise data.error from e
+                raise _broken(method, url, e) from e
+            if status in expected:
+                return _Response(status, payload, hdrs)
+            if status == HTTPStatus.UNPROCESSABLE_ENTITY:
+                msg = f"{method} {_public(url)}: refused with status {status}"
+                raise Refused(msg)
             msg = f"{method} {_public(url)}: unexpected status {status}"
-            raise Unreachable(msg)
-        return _Response(status, payload, hdrs)
+            raise _status_error(status, hdrs, Unreachable(msg))
+
+        return patiently(send)
 
     def lookup(self, name: str) -> list[Entry] | None:
         resp = self._request(
@@ -213,27 +274,43 @@ class StoreClient:
 
         Network failures raise `Unreachable`, local file errors stay `OSError`.
         """
-        with dest.open("wb") as out:
-            for chunk in self._blob_chunks(digest):
-                out.write(chunk)
+        patiently(lambda: self._download(digest, dest))
 
-    def _blob_chunks(self, digest: str) -> Iterator[bytes]:
+    def _download(self, digest: str, dest: Path) -> None:
+        """Ask for the blob once, which signs a fresh link, and write it whole."""
+        url = f"objects/{digest}"
         request = urllib.request.Request(  # noqa: S310
-            f"{self.base}/objects/{digest}", headers={"User-Agent": USER_AGENT}
+            f"{self.base}/{url}", headers={"User-Agent": USER_AGENT}
         )
+        network = (urllib.error.URLError, OSError, http.client.HTTPException)
         try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT) as resp:  # noqa: S310
-                while chunk := resp.read(_CHUNK):
-                    yield chunk
+            resp = urllib.request.urlopen(request, timeout=TIMEOUT)  # noqa: S310
         except urllib.error.HTTPError as e:
             if e.code == HTTPStatus.NOT_FOUND:
-                msg = f"GET objects/{digest}: not found"
+                msg = f"GET {url}: not found"
                 raise BlobMissing(msg) from e
-            msg = f"GET objects/{digest}: unexpected status {e.code}"
-            raise Unreachable(msg) from e
-        except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
-            msg, cause = _failure("GET", f"objects/{digest}", e)
-            raise Unreachable(msg) from cause
+            msg = f"GET {url}: unexpected status {e.code}"
+            error = Unreachable(msg)
+            error.__cause__ = e
+            raise _status_error(e.code, e.headers, error) from e
+        except network as e:
+            raise _broken(request.get_method(), url, e) from e
+        received = 0
+        with resp as body, dest.open("wb") as out:
+            length = body.headers.get("Content-Length")
+            while True:
+                try:
+                    chunk = body.read(_CHUNK)
+                except network as e:
+                    raise _broken(request.get_method(), url, e) from e
+                if not chunk:
+                    break
+                out.write(chunk)
+                received += len(chunk)
+        # `read(n)` returns short without raising when the connection drops.
+        if length is not None and received < int(length):
+            msg = f"GET {url}: got {received} of {length} bytes"
+            raise Broken(Unreachable(msg))
 
     def upload(self, digest: str, size: int, source: Path) -> None:
         resp = self._request(
@@ -254,7 +331,7 @@ class StoreClient:
                 msg = "malformed upload response"
                 raise Unreachable(msg)
             with source.open("rb") as f:
-                self._put(url, digest, size, f)
+                self._put(url, digest, size, _PartReader(f, size))
             self._complete({"hash": digest, "size": size})
             return
         if state != "chunked":
@@ -291,7 +368,6 @@ class StoreClient:
             f"{self.base}/uploads/parts",
             body={"hash": digest, "size": size, "parts": hashes},
             auth=True,
-            retries=COMPLETE_RETRIES,
         ).json()
         urls = urls.get("urls") if isinstance(urls, dict) else None
         if not isinstance(urls, list) or len(urls) != len(parts):
@@ -309,13 +385,7 @@ class StoreClient:
         self._complete({"hash": digest, "size": size, "parts": hashes})
 
     def _complete(self, body: dict[str, Any]) -> None:
-        self._request(
-            "POST",
-            f"{self.base}/uploads/complete",
-            body=body,
-            auth=True,
-            retries=COMPLETE_RETRIES,
-        )
+        self._request("POST", f"{self.base}/uploads/complete", body=body, auth=True)
 
     def _put(
         self,
@@ -350,7 +420,6 @@ class StoreClient:
             },
             auth=True,
             expected=(HTTPStatus.OK, HTTPStatus.CONFLICT),
-            retries=COMPLETE_RETRIES,
         )
         if resp.status == HTTPStatus.CONFLICT:
             return False

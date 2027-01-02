@@ -157,6 +157,28 @@ stays out of argv. A local install sets `PYPSA_APP_APP_UPSTREAM_URL` to the URL 
 into the run, reads need no credential and the run has no token, so it never writes pointers or
 uploads. With neither, the cache is local only.
 
+A cluster run with thousands of files makes thousands of store calls, so the store routes have a
+limit of their own, `PYPSA_APP_INFRA_RATELIMIT_STORE` (default `3000/minute`), and leave the default
+limit of the other routes alone. A call with a run token counts per run and a signed-in user's per
+user. A download sends no token and counts per address, which the runs of one cluster share.
+Publishes, part uploads and pointer writes also count against the
+[expensive limit](configuration.md).
+
+The output cache and the step that fetches and sends a cluster run's project files wait and try
+again instead of failing:
+
+- A refusal (429) waits as long as the answer names, between 1 and 60 seconds, for up to 10 minutes
+  per call.
+- A broken connection, a timeout or a status of 500 or above is tried five more times, after 1, 2,
+  4, 8 and 16 seconds. An app that stays unreachable turns the output cache off for that Snakemake
+  process.
+- A missing blob, wrong content, any other 4xx status and an error of the local disk fail at once.
+
+At the end of a run over ssh, sending the results may take 900 seconds, so the run does not look
+unfinished for long. What is not sent by then stays `delivery: pending`, and a later try has up to
+an hour, of which 55 minutes are for sending. Each try skips the files the store already holds. The
+run's console log counts them as `deliver: sent <done>/<total>`.
+
 ## Execution
 
 A run reads its config from its [run folder](workdirs.md#run-folder), `runs/<run id>/`, so editing

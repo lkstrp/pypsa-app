@@ -273,7 +273,7 @@ def test_a_wrong_selection_is_refused(
 def test_a_failed_upload_does_not_name_its_url(
     db: Session, project: Project, alpha: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def put_part(url: str, *_args: object) -> None:
+    def put_part(url: str, *_args: object, **_kwargs: object) -> None:
         msg = f"PUT {url}: unexpected status 503"
         raise StoreError(msg)
 

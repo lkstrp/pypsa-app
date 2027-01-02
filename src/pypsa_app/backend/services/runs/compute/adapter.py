@@ -315,9 +315,11 @@ class ComputeAdapter:
                 detail=str(exc),
             )
 
-    async def deliver_results(self, job_id: str, workdir: str) -> DeliveryAnswer:
+    async def deliver_results(
+        self, job_id: str, workdir: str, *, late: bool = False
+    ) -> DeliveryAnswer:
         with _map_errors():
-            return await self._mirror.deliver_results(job_id, workdir)
+            return await self._mirror.deliver_results(job_id, workdir, late=late)
 
     @property
     def shares_storage(self) -> bool:

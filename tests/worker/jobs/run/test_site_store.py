@@ -94,6 +94,7 @@ async def test_a_delivered_proposal_settles_the_run_and_its_study(world) -> None
     await _execute(run)
 
     assert [p[0] for p in fake.deliveries] == [str(run.id)]
+    assert fake.late_deliveries == [False]
     site_store = fake.created[0][1].site_store
     assert site_store is not None
     assert site_store.project_id == str(project.id)

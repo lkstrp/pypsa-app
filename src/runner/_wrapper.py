@@ -91,7 +91,7 @@ REASON_PIXI_INSTALL_FAILED = (
 
 REASON_MATERIALISE_FAILED = "materialising the project's current version failed"
 SNAPSHOT_MODULE = "pypsa_app_snapshot"
-# The login node may lack coreutils' `timeout`, delivery then runs unbounded.
+# Delivery limit in seconds, unenforced on a login node without `timeout`.
 PROPOSAL_TIMEOUT = 900
 
 
@@ -149,7 +149,7 @@ def _proposal_body(flags: dict[str, str], ctl: str) -> str:
         f'if [ ! -e "$CTL/{DELIVERED_FILE}" ]; then\n'
         "    LIMIT=()\n"
         "    if command -v timeout >/dev/null 2>&1; then "
-        f"LIMIT=(timeout {PROPOSAL_TIMEOUT}); fi\n"
+        f'LIMIT=(timeout "${{1:-{PROPOSAL_TIMEOUT}}}"); fi\n'
         f'    "${{LIMIT[@]}}" {run} deliver {flags["deliver"]} {log}\n'
         "fi\n"
     )

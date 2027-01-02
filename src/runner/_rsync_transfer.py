@@ -315,7 +315,14 @@ class RsyncTransfer:
             msg = "the project folder kept changing while it was being sent"
         raise FolderSendError(msg)
 
-    async def collect(self, site: Site, job_id: str, workdir: str) -> Fetched:
+    async def collect(
+        self,
+        site: Site,
+        job_id: str,
+        workdir: str,
+        *,
+        late: bool = False,  # noqa: ARG002 matches SiteTransfer
+    ) -> Fetched:
         """Fetch what the run changed into the staging dir, once.
 
         Raises `DeliveryHeld` to be tried again and `DeliveryLost` when nothing is

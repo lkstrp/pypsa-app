@@ -6,7 +6,8 @@ blob uploaded but not yet named by a commit is never swept.
 
 import logging
 import uuid
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 
@@ -38,6 +39,8 @@ logger = logging.getLogger(__name__)
 
 # Rows one run may hold, so announcing digests cannot grow the table without end.
 MAX_PENDING_UPLOADS = 200_000
+# Bucket reads in flight per claim, fewer than the bucket's pooled connections.
+_BUCKET_WORKERS = 16
 
 # Mirrors services.runs.status.TERMINAL_STATUSES, which the store layer sits
 # below and cannot import.
@@ -130,8 +133,7 @@ def claim_digests(
         )
     )
     claimed = set(wanted)
-    for digest in sorted(candidates):
-        chunks = bucket.chunk_list(digest)
+    for chunks in _in_parallel(bucket.chunk_list, sorted(candidates)):
         if chunks is not None:
             claimed.update(part.hash for part in chunks.parts)
     # One ordered statement, the order the collector locks in too.
@@ -145,7 +147,17 @@ def claim_digests(
         db.execute(delete(StoreGcCandidate).where(StoreGcCandidate.digest.in_(locked)))
     headed = wanted if check is None else set(check)
     head = bucket.head if objects else bucket.head_blob
-    return {d: head(d) for d in sorted(headed)}
+    ordered = sorted(headed)
+    return dict(zip(ordered, _in_parallel(head, ordered), strict=True))
+
+
+def _in_parallel[T](call: Callable[[str], T], digests: list[str]) -> list[T]:
+    """``call`` on each digest from a thread pool, the results in the given order.
+
+    ``call`` must not touch the database session.
+    """
+    with ThreadPoolExecutor(max_workers=_BUCKET_WORKERS) as pool:
+        return list(pool.map(call, digests))
 
 
 def clear_pending(

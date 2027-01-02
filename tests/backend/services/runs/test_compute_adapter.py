@@ -512,16 +512,19 @@ async def test_read_workdir_tail_surfaces_a_permission_error(
 
 async def test_deliver_results_asks_the_mirror_and_a_hub_run_has_none() -> None:
     class _Mirror(HubMirror):
-        async def deliver_results(self, job_id: str, workdir: str) -> DeliveryState:
-            return "pending" if (job_id, workdir) == (JOB_ID, WORKDIR) else "none"
+        async def deliver_results(
+            self, job_id: str, workdir: str, *, late: bool = False
+        ) -> DeliveryState:
+            asked = (job_id, workdir, late) == (JOB_ID, WORKDIR, True)
+            return "pending" if asked else "none"
 
     shell = ShellBackend(
         _live_transport(), RunnerConfig(local_runtime="unsafe-process")
     )
     backend = ComputeAdapter(shell, mirror=_Mirror())
     backend._started = True
-    assert await backend.deliver_results(JOB_ID, WORKDIR) == "pending"
-    assert await backend.deliver_results("other", WORKDIR) == "none"
+    assert await backend.deliver_results(JOB_ID, WORKDIR, late=True) == "pending"
+    assert await backend.deliver_results("other", WORKDIR, late=True) == "none"
 
     hub = ComputeAdapter(shell)
     hub._started = True

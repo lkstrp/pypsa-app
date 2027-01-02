@@ -166,10 +166,12 @@ async def test_a_folder_gone_during_the_fetch_holds_and_is_not_lost(world) -> No
     transfer = RsyncTransfer(tier=None, commit=delivery.commit_folder)
 
     class FolderGoes:
-        async def deliver_results(self, job_id: str, workdir: str) -> object:
+        async def deliver_results(
+            self, job_id: str, workdir: str, *, late: bool = False
+        ) -> object:
             wd.rename(moved)
             # With no site, the record of the send is missed before any ssh call.
-            return await transfer.collect(None, job_id, workdir)
+            return await transfer.collect(None, job_id, workdir, late=late)
 
     assert not await delivery.deliver_run(run.id, FolderGoes())
 

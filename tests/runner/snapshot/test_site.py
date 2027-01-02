@@ -5,21 +5,34 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
+import urllib.error
+import urllib.request
 from typing import TYPE_CHECKING
 
 import pytest
 
-from runner.plugin.pypsa_app_snapshot import Producer, StoreError, publish
+from runner.plugin.pypsa_app_snapshot import (
+    Producer,
+    StoreError,
+    _side_by_side,
+    publish,
+)
 from runner.plugin.pypsa_app_snapshot.__main__ import main
 from runner.plugin.pypsa_app_snapshot._site import deliver, materialise_site, propose
 from runner.plugin.pypsa_app_snapshot._walk import tier_object
+from tests.support.fakes.flaky import refusal
+from tests.support.fakes.gate import gate_until_cancelled
 from tests.support.fakes.storeapi import PROJECT, TOKEN
 from tests.support.git import git
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
+    from typing import Any
 
     from runner.plugin.pypsa_app_snapshot import HttpStore
+    from tests.support.fakes.flaky import FakeClock
     from tests.support.fakes.storeapi import FakeStoreApi
 
 
@@ -207,6 +220,159 @@ def test_deliver_uploads_listed_blobs_posts_once_and_renames(
     assert len(uploads) == 1
 
 
+def propose_many(workdir: Path, tier: Path, control: Path, count: int) -> list[str]:
+    """Propose `count` new files and return their digests."""
+    for i in range(count):
+        put(workdir, f"f{i:02}.txt", b"%02d" % i)
+    propose(workdir, tier, control, run_id="r1", project_id=PROJECT)
+    return [sha(b"%02d" % i) for i in range(count)]
+
+
+def on_put(
+    monkeypatch: pytest.MonkeyPatch, send: Callable[..., Any]
+) -> list[urllib.request.Request]:
+    """Route each blob PUT through `send(real, request)` and return the PUTs."""
+    real = urllib.request.urlopen
+    puts: list[urllib.request.Request] = []
+
+    def urlopen(request: urllib.request.Request, **kwargs: Any) -> Any:
+        if request.get_method() != "PUT":
+            return real(request, **kwargs)
+        puts.append(request)
+        return send(lambda r: real(r, **kwargs), request)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    return puts
+
+
+def test_deliver_sends_up_to_eight_files_at_once(
+    workdir: Path,
+    tier: Path,
+    tmp_path: Path,
+    store: HttpStore,
+    api: FakeStoreApi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    digests = propose_many(workdir, tier, tmp_path / "c", 24)
+    lock = threading.Lock()
+    # Breaks unless eight sends are in flight together.
+    together = threading.Barrier(8, timeout=10)
+    flying = [0]
+    seen: list[int] = []
+
+    def send(real: Callable[..., Any], request: urllib.request.Request) -> Any:
+        with lock:
+            flying[0] += 1
+            seen.append(flying[0])
+        together.wait()
+        with lock:
+            flying[0] -= 1
+        return real(request)
+
+    on_put(monkeypatch, send)
+
+    deliver(tmp_path / "c", tier, store)
+
+    assert max(seen) == 8
+    assert set(digests) <= set(api.blobs)
+
+
+def test_a_lasting_failure_stops_the_sending_and_a_second_deliver_sends_the_rest(
+    workdir: Path,
+    tier: Path,
+    tmp_path: Path,
+    store: HttpStore,
+    api: FakeStoreApi,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    control = tmp_path / "c"
+    digests = propose_many(workdir, tier, control, 40)
+    refused = min(digests)
+    broken = [True]
+    cancelled = gate_until_cancelled(monkeypatch, _side_by_side)
+
+    def send(real: Callable[..., Any], request: urllib.request.Request) -> Any:
+        if broken[0] and request.full_url.split("?")[0].endswith(refused):
+            raise refusal(403)
+        cancelled.wait(10)
+        return real(request)
+
+    puts = on_put(monkeypatch, send)
+
+    with pytest.raises(StoreError, match="403"):
+        deliver(control, tier, store)
+
+    assert (control / "proposal.json").exists()
+    assert not api.snapshot_posts
+    assert len(puts) <= 9
+    held = set(api.blobs)
+    broken[0] = False
+    puts.clear()
+
+    deliver(control, tier, store)
+
+    sent = sorted(r.full_url.split("?")[0].rsplit("/", 1)[-1] for r in puts)
+    assert sent == sorted(set(digests) - held)
+    assert not (control / "proposal.json").exists()
+
+
+def test_deliver_tries_a_broken_send_again(
+    workdir: Path,
+    tier: Path,
+    tmp_path: Path,
+    store: HttpStore,
+    api: FakeStoreApi,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: FakeClock,
+) -> None:
+    propose_many(workdir, tier, tmp_path / "c", 1)
+
+    def send(real: Callable[..., Any], request: urllib.request.Request) -> Any:
+        if len(puts) == 1:
+            raise urllib.error.URLError(ConnectionResetError())
+        return real(request)
+
+    puts = on_put(monkeypatch, send)
+
+    deliver(tmp_path / "c", tier, store)
+
+    assert len(puts) == 2
+    assert api.published(sha(b"00"))
+
+
+def test_deliver_logs_how_far_it_is(
+    workdir: Path,
+    tier: Path,
+    tmp_path: Path,
+    store: HttpStore,
+    api: FakeStoreApi,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    propose_many(workdir, tier, tmp_path / "c", 3)
+    # A file the store already holds counts as sent.
+    api.blobs[sha(b"01")] = b"01"
+
+    deliver(tmp_path / "c", tier, store)
+
+    lines = capsys.readouterr().out.splitlines()
+    assert [line for line in lines if "sent" in line] == [
+        f"deliver: sent {done}/3" for done in range(4)
+    ]
+
+
+def test_two_large_files_sent_together_both_arrive(
+    workdir: Path, tier: Path, tmp_path: Path, store: HttpStore, api: FakeStoreApi
+) -> None:
+    large = [b"0123456789abcdefghij", b"abcdefghij0123456789"]
+    for i, data in enumerate(large):
+        put(workdir, f"big{i}.bin", data)
+    propose(workdir, tier, tmp_path / "c", run_id="r1", project_id=PROJECT)
+
+    deliver(tmp_path / "c", tier, store)
+
+    assert [api.blob_bytes(sha(data)) for data in large] == large
+
+
 def test_a_second_deliver_does_nothing(
     workdir: Path, tier: Path, tmp_path: Path, store: HttpStore, api: FakeStoreApi
 ) -> None:
@@ -230,7 +396,12 @@ def test_a_corrupt_proposal_fails_deliver_loudly(
 
 
 def test_a_failing_hub_leaves_the_proposal(
-    workdir: Path, tier: Path, tmp_path: Path, store: HttpStore, api: FakeStoreApi
+    workdir: Path,
+    tier: Path,
+    tmp_path: Path,
+    store: HttpStore,
+    api: FakeStoreApi,
+    clock: FakeClock,
 ) -> None:
     control = run_and_propose(workdir, tier, tmp_path, store)
     api.fail = 500

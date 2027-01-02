@@ -135,6 +135,7 @@ class FakeComputeBackend:
         # What `deliver_results` answers or raises, and the calls it recorded.
         self.delivery_answer: DeliveryState | Exception = "none"
         self.deliveries: list[tuple[str, str]] = []
+        self.late_deliveries: list[bool] = []
         # Every (stream, offset) a tail call was made with, in order, so a
         # test can assert an offset actually carried forward across ticks.
         self.tail_calls: list[tuple[Stream, int]] = []
@@ -248,8 +249,11 @@ class FakeComputeBackend:
     def shares_storage(self) -> bool:
         return self._shares_storage
 
-    async def deliver_results(self, job_id: str, workdir: str) -> DeliveryState:
+    async def deliver_results(
+        self, job_id: str, workdir: str, *, late: bool = False
+    ) -> DeliveryState:
         self.deliveries.append((job_id, workdir))
+        self.late_deliveries.append(late)
         if self.on_delivery is not None:
             self.on_delivery()
         if isinstance(self.delivery_answer, Exception):

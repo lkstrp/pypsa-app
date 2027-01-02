@@ -52,8 +52,16 @@ def private_bucket(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 def put_part_into(bucket: Bucket) -> Callable[..., None]:
     """A `put_part` that writes the part into `bucket` instead of over urllib."""
 
-    def put_part(url: str, path: Path, offset: int, length: int, digest: str) -> None:
-        del url
+    def put_part(
+        url: str,
+        path: Path,
+        offset: int,
+        length: int,
+        digest: str,
+        *,
+        retry: bool = False,
+    ) -> None:
+        del url, retry
         with path.open("rb") as f:
             f.seek(offset)
             bucket.put_bytes(f"objects/{digest}", f.read(length))
