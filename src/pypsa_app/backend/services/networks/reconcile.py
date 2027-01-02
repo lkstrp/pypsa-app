@@ -46,9 +46,11 @@ from pypsa_app.backend.workdir import networks as workdir_networks
 from pypsa_app.backend.workdir import tree as workdir_tree
 from pypsa_app.backend.workdir import uploads as workdir_uploads
 from pypsa_app.backend.workdir.conversion import convert_to_record
-from pypsa_app.backend.workdir.record import (
-    is_network_source,
+from pypsa_app.backend.workdir.manifest import (
     read_stamp,
+)
+from pypsa_app.backend.workdir.source_header import (
+    is_network_source,
 )
 from pypsa_app.backend.workflows.profile import profile_for_project
 

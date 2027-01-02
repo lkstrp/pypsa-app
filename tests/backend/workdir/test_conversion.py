@@ -19,7 +19,7 @@ from pypsa_app.backend.workdir.conversion import (
     conversion_memory_limit,
     convert_to_record,
 )
-from pypsa_app.backend.workdir.record import (
+from pypsa_app.backend.workdir.manifest import (
     RECORD_FORMAT,
     ConversionRequest,
     ConversionStamp,

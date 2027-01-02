@@ -49,9 +49,13 @@ from pypsa_app.backend.services.projects.publish import (
 )
 from pypsa_app.backend.services.runs.live import require_workdir_writable
 from pypsa_app.backend.services.store.tier import durable_tier
+from pypsa_app.backend.workdir.manifest import (
+    MANIFEST_FILE,
+    RECORD_FORMAT,
+    read_stamp,
+)
 from pypsa_app.backend.workdir.networks import exclude_records, record_rel_for
 from pypsa_app.backend.workdir.paths import local_store, project_dir
-from pypsa_app.backend.workdir.record import MANIFEST_FILE, RECORD_FORMAT, read_stamp
 from pypsa_app.backend.workdir.tree import resolve_visible, store_file, tier_blob_digest
 from runner.plugin.pypsa_app_snapshot import StoreError, upload_blob
 

@@ -23,8 +23,10 @@ from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.status import (
     REASON_TIMED_OUT,
 )
+from pypsa_app.backend.workdir.manifest import (
+    read_stamp,
+)
 from pypsa_app.backend.workdir.paths import project_dir
-from pypsa_app.backend.workdir.record import read_stamp
 from pypsa_app.worker.jobs import run as run_job
 from pypsa_app.worker.jobs.run import _launch, _transfers
 from pypsa_app.worker.timing import REAL

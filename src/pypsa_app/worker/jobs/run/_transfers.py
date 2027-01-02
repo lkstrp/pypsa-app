@@ -22,13 +22,15 @@ from pypsa_app.backend.services.store.snapshots import current_commit
 from pypsa_app.backend.services.store.verify_evidence import Evidence, workdir_evidence
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.git import checkout_commit
+from pypsa_app.backend.workdir.manifest import (
+    RECORD_SUFFIX,
+)
 from pypsa_app.backend.workdir.paths import (
     KATALOG_DIR,
     folder_present,
     run_config_path,
     run_record_path,
 )
-from pypsa_app.backend.workdir.record import RECORD_SUFFIX
 from pypsa_app.backend.workdir.tree import write_app_text
 from pypsa_app.worker.jobs.run._outcome import CommitFailedError, GitUnreadableError
 from runner import FolderSend, SiteStore

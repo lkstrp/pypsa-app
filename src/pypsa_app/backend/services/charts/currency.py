@@ -9,7 +9,9 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Final
 
-from pypsa_app.backend.workdir.record import read_stamp
+from pypsa_app.backend.workdir.manifest import (
+    read_stamp,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

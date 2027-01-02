@@ -18,7 +18,7 @@ from pypsa_app.backend.utils.uploads import (
 )
 from pypsa_app.backend.workdir import networks as workdir_networks
 from pypsa_app.backend.workdir import uploads as workdir_uploads
-from pypsa_app.backend.workdir.record import (
+from pypsa_app.backend.workdir.manifest import (
     SUPPORTED_SOURCE_SUFFIXES,
     source_refusal,
 )

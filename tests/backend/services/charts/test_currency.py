@@ -11,7 +11,7 @@ from pypsa_app.backend.schemas.charts import ChartPayload
 from pypsa_app.backend.services.charts.currency import letter_currency, letter_notes
 from pypsa_app.backend.services.charts.registry import SOURCES
 from pypsa_app.backend.workdir.conversion import convert_to_record
-from pypsa_app.backend.workdir.record import (
+from pypsa_app.backend.workdir.manifest import (
     RECORD_FORMAT,
     ConversionStamp,
 )

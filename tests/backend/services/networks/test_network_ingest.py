@@ -37,8 +37,10 @@ from pypsa_app.backend.services.networks.tables import component_page
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.utils.uploads import stream_to_file_with_limit
 from pypsa_app.backend.workdir import uploads as workdir_uploads
+from pypsa_app.backend.workdir.manifest import (
+    read_stamp,
+)
 from pypsa_app.backend.workdir.paths import project_dir
-from pypsa_app.backend.workdir.record import read_stamp
 from pypsa_app.backend.workdir.uploads import (
     finish_staged_upload,
     list_staged_uploads,

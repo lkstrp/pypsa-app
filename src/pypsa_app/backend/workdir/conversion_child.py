@@ -14,13 +14,15 @@ import traceback
 from pathlib import Path
 
 from pypsa_app.backend.errors import UnavailableError, UnprocessableError
-from pypsa_app.backend.workdir.record import (
+from pypsa_app.backend.workdir.manifest import (
     RESULT_FILE,
     TRANSIENT_DETAIL,
     ConversionRequest,
     ConversionResult,
-    load_source_network,
     network_name,
+)
+from pypsa_app.backend.workdir.record import (
+    load_source_network,
     write_network_record,
 )
 from recordstats import set_record_pin_dir

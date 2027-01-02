@@ -35,16 +35,16 @@ from pypsa_app.backend.workdir.folders import (
     resolve_folder,
     same_folder,
 )
+from pypsa_app.backend.workdir.manifest import (
+    SUPPORTED_SOURCE_SUFFIXES,
+    source_refusal,
+)
 from pypsa_app.backend.workdir.paths import (
     exclude_app_dir,
     is_checkout,
     project_dir,
     read_project_identity,
     write_project_identity,
-)
-from pypsa_app.backend.workdir.record import (
-    SUPPORTED_SOURCE_SUFFIXES,
-    source_refusal,
 )
 from pypsa_app.backend.workflows.selection import model_for_repo_url
 

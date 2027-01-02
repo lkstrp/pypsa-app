@@ -17,12 +17,14 @@ from pypsa_app.backend.services.runs.compute import slurm_transport
 from pypsa_app.backend.services.runs.compute.kinds.slurm_ssh import (
     SlurmSshBackendSpec,
 )
+from pypsa_app.backend.workdir.manifest import (
+    read_stamp,
+)
 from pypsa_app.backend.workdir.paths import (
     ensure_app_dir,
     rebuild_marker,
     write_project_identity,
 )
-from pypsa_app.backend.workdir.record import read_stamp
 from runner import DeliveryHeld, DeliveryLost, RsyncTransfer
 from tests.support.delivery import (
     fetched_of,

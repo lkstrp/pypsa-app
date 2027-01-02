@@ -40,8 +40,10 @@ from pypsa_app.backend.services.runs.live import RunInProgressError
 from pypsa_app.backend.services.store.tier import durable_tier
 from pypsa_app.backend.services.study.checks.reference import resolve_reference
 from pypsa_app.backend.settings import settings
+from pypsa_app.backend.workdir.manifest import (
+    RECORD_SUFFIX,
+)
 from pypsa_app.backend.workdir.paths import local_store, project_dir
-from pypsa_app.backend.workdir.record import RECORD_SUFFIX
 from pypsa_app.backend.workdir.tree import resolve_visible
 from runner.plugin.pypsa_app_snapshot import StoreError
 from runner.plugin.pypsa_app_snapshot._site import materialise_site, propose

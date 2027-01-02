@@ -14,9 +14,12 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.errors import NotFoundError, UnprocessableError
+from pypsa_app.backend.workdir.manifest import (
+    RECORD_SUFFIX,
+    SUPPORTED_SOURCE_SUFFIXES,
+)
 from pypsa_app.backend.workdir.networks import delete_network_record
 from pypsa_app.backend.workdir.paths import UPLOADS_DIR, app_dir, project_dir
-from pypsa_app.backend.workdir.record import RECORD_SUFFIX, SUPPORTED_SOURCE_SUFFIXES
 from pypsa_app.backend.workdir.tree import resolve_visible
 
 if TYPE_CHECKING:

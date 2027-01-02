@@ -23,12 +23,12 @@ from pypsa_app.backend.services.projects.publish import request_publish
 from pypsa_app.backend.workdir import networks as workdir_networks
 from pypsa_app.backend.workdir import tree as workdir_tree
 from pypsa_app.backend.workdir import uploads as workdir_uploads
-from pypsa_app.backend.workdir.networks import ScannedRecord
-from pypsa_app.backend.workdir.record import (
+from pypsa_app.backend.workdir.manifest import (
     SUPPORTED_SOURCE_SUFFIXES,
     read_stamp,
     record_version,
 )
+from pypsa_app.backend.workdir.networks import ScannedRecord
 
 if TYPE_CHECKING:
     from pathlib import Path

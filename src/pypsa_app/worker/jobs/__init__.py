@@ -36,7 +36,8 @@ class Kind:
     """The capacity whose cap it counts under."""
     child: str | None = None
     """The module under ``worker.jobs`` whose ``entry`` is the subprocess entry of a
-    child kind. A name, not an import, so a child loads only its own job's stack."""
+    child kind. A name, not an import, so a child does not load the other kinds'
+    entries through this table. No child loads PyPSA."""
     inloop: str | None = None
     """The module under ``worker.jobs`` whose ``entry`` is the runner factory of an
     in-loop kind."""

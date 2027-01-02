@@ -8,75 +8,32 @@ succeed), with user-facing messages that name no app-chosen path.
 from __future__ import annotations
 
 import contextlib
-import json
-import logging
 import re
 import tempfile
-from pathlib import Path, PurePosixPath
-from typing import Any, Literal
+from pathlib import Path
+from typing import Any
 
 import duckdb
-import h5py
-import netCDF4
 import pandas as pd
 import pypsa
 from datarecord import Workspace
 from datarecord.tools.base import UnsupportedRecordError
 from datarecord.tools.pypsa import PyPSA
-from pydantic import BaseModel, ValidationError
 
 from pypsa_app.backend.errors import UnavailableError, UnprocessableError
 from pypsa_app.backend.utils.hdf5 import HDF5_LOCK, require_self_contained
-from pypsa_app.backend.utils.text import cut
+from pypsa_app.backend.workdir.manifest import (
+    STAMP_KEY,
+    SUPPORTED_SOURCE_SUFFIXES,
+    TRANSIENT_DETAIL,
+    ConversionStamp,
+    source_refusal,
+)
 from pypsa_app.backend.workdir.verified import private_copy
-
-logger = logging.getLogger(__name__)
-
-
-# Ingest formats accepted anywhere in the app, in the rank order of sources sharing a
-# record path.
-SUPPORTED_SOURCE_SUFFIXES: tuple[str, ...] = (".nc",)
-
-# Formats PyPSA writes that are not read, as a refusal names them.
-REFUSED_SOURCE_FORMATS = {".h5": "HDF5", ".xlsx": "Excel"}
-
-# A record sits next to its source with the source's suffix swapped for this one.
-RECORD_SUFFIX = ".record"
-
-MANIFEST_FILE = "manifest.json"
-_STAMP_KEY = "pypsa_app"
-
-TRANSIENT_DETAIL = "the record could not be written"
 
 # Limits of the DuckDB connection that writes a record.
 WRITE_MEMORY = "1GB"
 WRITE_THREADS = 2
-
-
-def source_refusal(name: str) -> str:
-    """Return the client-facing refusal of file `name`, whose suffix is not accepted.
-
-    Only the base name of `name` is used.
-    """
-    path = PurePosixPath(PurePosixPath(name).name)
-    suffix = path.suffix.lower()
-    accepted = ", ".join(SUPPORTED_SOURCE_SUFFIXES)
-    kind = REFUSED_SOURCE_FORMATS.get(suffix)
-    if kind is None:
-        return f"Only {accepted} files are accepted"
-    source = path.with_suffix(suffix).name
-    # PyPSA picks its reader by the suffix, and only in lower case.
-    convert = "Convert it with: "
-    if path.name != source:
-        convert = f"Rename the file to {source}, then convert it with: "
-    read, write = (
-        json.dumps(n, ensure_ascii=False)
-        for n in (source, path.with_suffix(".nc").name)
-    )
-    return (
-        f"{kind} networks are not read, only {accepted} networks are accepted. "
-        f"{convert}pypsa.Network({read}).export_to_netcdf({write})"
-    )
 
 
 def load_source_network(
@@ -193,7 +150,7 @@ def write_network_record(
         ):
             record = PyPSA.to_datarecord(n, ws.con)
             meta: dict[str, Any] | None = (
-                {_STAMP_KEY: stamp.model_dump()} if stamp else None
+                {STAMP_KEY: stamp.model_dump()} if stamp else None
             )
             ws.write(record, uri=str(dest), meta=meta)
     except FileExistsError:
@@ -211,127 +168,3 @@ def write_network_record(
     except Exception as exc:
         msg = "the network could not be converted into a record"
         raise UnprocessableError(msg) from exc
-
-
-# Bumped when the record a conversion writes changes shape, so older records convert
-# again.
-RECORD_FORMAT: int = 3
-
-PYPSA_DEFAULT_NAME = "Unnamed Network"
-"""The name PyPSA gives a network that was never named."""
-
-NETWORK_NAME_MAX = 255
-
-
-def network_name(name: str) -> str:
-    """`name` cut to `NETWORK_NAME_MAX`, `""` for PyPSA's unnamed placeholder."""
-    return "" if name == PYPSA_DEFAULT_NAME else cut(name, NETWORK_NAME_MAX)
-
-
-class ConversionStamp(BaseModel):
-    """What a conversion knows about its record, kept in the record's manifest."""
-
-    format: int
-    name: str
-    origin: Literal["converted", "upload"]
-    source_path: str | None = None
-    source_size: int | None = None
-    source_mtime_ns: int | None = None
-    source_sha256: str | None = None
-    run_id: str | None = None
-    currency: str | None = None
-
-
-class ConversionRequest(BaseModel):
-    """What a conversion child is told, as one JSON line on its stdin."""
-
-    source: Path
-    display_name: str
-    staged: Path
-    scratch: Path
-    # The child sets the name, which only the loaded network knows.
-    stamp: ConversionStamp
-
-
-# Where in its scratch directory a conversion child leaves its `ConversionResult`.
-RESULT_FILE = "result.json"
-
-
-class ConversionResult(BaseModel):
-    """How a conversion child ended."""
-
-    status: Literal["ok", "refused", "unavailable"]
-    detail: str = ""
-
-
-def _read_manifest(record_dir: Path) -> dict[str, Any] | None:
-    """Return the raw manifest JSON, `None` when absent or unreadable."""
-    try:
-        data = json.loads((record_dir / MANIFEST_FILE).read_text())
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
-
-
-def _is_a3_manifest(manifest: dict[str, Any]) -> bool:
-    schema = manifest.get("schema")
-    meta = schema.get("meta") if isinstance(schema, dict) else None
-    return isinstance(meta, dict) and meta.get("format") == "pypsa-parquet"
-
-
-def is_record_dir(path: Path) -> bool:
-    """Whether `path` is a PyPSA datarecord directory, by its manifest alone."""
-    manifest = _read_manifest(path)
-    return manifest is not None and _is_a3_manifest(manifest)
-
-
-def read_stamp(record_dir: Path) -> ConversionStamp | None:
-    """Return the record's `ConversionStamp`, `None` when absent.
-
-    A present stamp failing validation reads as a bare `format=0` converted
-    stamp, so the scan reconverts or sweeps it instead of treating it as a
-    workflow record.
-    """
-    manifest = _read_manifest(record_dir)
-    if manifest is None:
-        return None
-    meta = manifest.get("meta")
-    raw = meta.get(_STAMP_KEY) if isinstance(meta, dict) else None
-    if raw is None:
-        return None
-    try:
-        return ConversionStamp.model_validate(raw)
-    except ValidationError:
-        return ConversionStamp(format=0, name="", origin="converted")
-
-
-def record_version(record_dir: Path) -> str:
-    """Return an opaque token that changes whenever the record is rewritten."""
-    # A linked manifest points at a store file, all of which carry one mtime.
-    return str((record_dir / MANIFEST_FILE).lstat().st_mtime_ns)
-
-
-def _has_network_attribute(path: Path) -> bool:
-    with HDF5_LOCK:
-        if h5py.is_hdf5(path):
-            with h5py.File(path, "r") as f:
-                return any(name.startswith("network_") for name in f.attrs)
-        with netCDF4.Dataset(path) as ds:
-            return any(name.startswith("network_") for name in ds.ncattrs())
-
-
-def is_network_source(path: Path, name: str = "") -> bool:
-    """Return whether `path` looks like a PyPSA network, from its header alone.
-
-    Never raises, and opens no other file that `path` names. A network that does name
-    one is still a source, as its conversion then says why it is refused. `name` gives
-    the suffix of a content store file, which has none.
-    """
-    suffix = (path.suffix or Path(name).suffix).lower()
-    if suffix not in SUPPORTED_SOURCE_SUFFIXES:
-        return False
-    try:
-        return _has_network_attribute(path)
-    except Exception:
-        logger.debug("header of %s is not readable", path.name, exc_info=True)
-        return False

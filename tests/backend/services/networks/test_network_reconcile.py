@@ -42,9 +42,11 @@ from pypsa_app.backend.services.networks.reconcile import (
 )
 from pypsa_app.backend.services.networks.scan import scan
 from pypsa_app.backend.services.networks.verdicts import read_verdicts, set_verdict
+from pypsa_app.backend.workdir.manifest import (
+    read_stamp,
+)
 from pypsa_app.backend.workdir.networks import conversion_staging_root
 from pypsa_app.backend.workdir.paths import project_dir, store_dir
-from pypsa_app.backend.workdir.record import read_stamp
 from pypsa_app.backend.workdir.uploads import (
     list_staged_uploads,
     partial_upload_path,

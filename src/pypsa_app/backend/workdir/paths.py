@@ -22,7 +22,7 @@ from pypsa_app.backend.errors import (
 )
 from pypsa_app.backend.process.command import GIT_TIMEOUT
 from pypsa_app.backend.settings import settings
-from pypsa_app.backend.workdir.record import (
+from pypsa_app.backend.workdir.manifest import (
     RECORD_SUFFIX,
 )
 from runner import APP_DIR

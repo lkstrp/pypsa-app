@@ -27,12 +27,14 @@ from pypsa_app.backend.models import NetworkSourceVerdict, Project, Run, User
 from pypsa_app.backend.services.charts.profile import record_profile
 from pypsa_app.backend.services.networks.verdicts import set_verdict
 from pypsa_app.backend.workdir import uploads as workdir_uploads
-from pypsa_app.backend.workdir.paths import project_dir
-from pypsa_app.backend.workdir.record import (
+from pypsa_app.backend.workdir.manifest import (
     RECORD_FORMAT,
     ConversionStamp,
     network_name,
     read_stamp,
+)
+from pypsa_app.backend.workdir.paths import project_dir
+from pypsa_app.backend.workdir.record import (
     write_network_record,
 )
 from pypsa_app.backend.workdir.uploads import (

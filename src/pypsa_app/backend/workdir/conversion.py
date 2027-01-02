@@ -21,7 +21,7 @@ from pypsa_app.backend.errors import UnavailableError, UnprocessableError
 from pypsa_app.backend.process.command import physical_memory, run_watched
 from pypsa_app.backend.settings.layers import current
 from pypsa_app.backend.utils.text import cut
-from pypsa_app.backend.workdir.record import (
+from pypsa_app.backend.workdir.manifest import (
     RECORD_FORMAT,
     RESULT_FILE,
     TRANSIENT_DETAIL,

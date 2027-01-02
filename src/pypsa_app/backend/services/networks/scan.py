@@ -17,7 +17,10 @@ from pypsa_app.backend.services.networks.verdicts import db_clock, read_verdicts
 from pypsa_app.backend.services.runs.live import live_run
 from pypsa_app.backend.workdir import networks as workdir_networks
 from pypsa_app.backend.workdir import uploads as workdir_uploads
-from pypsa_app.backend.workdir.record import RECORD_FORMAT, network_name
+from pypsa_app.backend.workdir.manifest import (
+    RECORD_FORMAT,
+    network_name,
+)
 from pypsa_app.backend.workflows.profile import (
     profile_for_project,
     result_pattern,
@@ -30,12 +33,12 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import NetworkSourceVerdict, Project
+    from pypsa_app.backend.workdir.manifest import ConversionStamp
     from pypsa_app.backend.workdir.networks import (
         NetworkScan,
         ScannedRecord,
         ScannedSource,
     )
-    from pypsa_app.backend.workdir.record import ConversionStamp
     from pypsa_app.backend.workdir.uploads import StagedUpload
 
 # A record younger than this is never swept, an upload publishes it before its source.

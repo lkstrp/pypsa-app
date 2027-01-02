@@ -584,7 +584,7 @@ def _choose_page(
     from pypsa_app.backend.errors import DomainError  # noqa: PLC0415
     from pypsa_app.backend.services.projects import local  # noqa: PLC0415
     from pypsa_app.backend.workdir.folders import is_folder  # noqa: PLC0415
-    from pypsa_app.backend.workdir.record import (  # noqa: PLC0415
+    from pypsa_app.backend.workdir.manifest import (  # noqa: PLC0415
         REFUSED_SOURCE_FORMATS,
         SUPPORTED_SOURCE_SUFFIXES,
         source_refusal,

@@ -15,9 +15,11 @@ import pytest
 from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.services.charts.registry import render_definition
-from pypsa_app.backend.workdir.record import (
+from pypsa_app.backend.workdir.manifest import (
     RECORD_FORMAT,
     ConversionStamp,
+)
+from pypsa_app.backend.workdir.record import (
     write_network_record,
 )
 from recordstats import StatisticsFrame, StatisticsQuery

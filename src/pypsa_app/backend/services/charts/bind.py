@@ -21,7 +21,9 @@ from pypsa_app.backend.services.networks.records import optional_network
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.projects.workdir import workdir_file
 from pypsa_app.backend.services.store.digest import content_digest, file_stamp
-from pypsa_app.backend.workdir.record import record_version
+from pypsa_app.backend.workdir.manifest import (
+    record_version,
+)
 from pypsa_app.backend.workdir.tree import resolve_workdir_file
 from runner.contentstore import is_digest
 

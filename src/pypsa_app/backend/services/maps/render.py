@@ -23,7 +23,9 @@ from pypsa_app.backend.services.charts.render import render_chart_bound
 from pypsa_app.backend.services.maps.layers import definition_of
 from pypsa_app.backend.services.networks.scan import ready_networks
 from pypsa_app.backend.services.projects.files import MissingFileError
-from pypsa_app.backend.workdir.record import RECORD_SUFFIX
+from pypsa_app.backend.workdir.manifest import (
+    RECORD_SUFFIX,
+)
 from pypsa_app.backend.workdir.tree import walk_visible
 
 if TYPE_CHECKING:

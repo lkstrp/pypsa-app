@@ -11,20 +11,20 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.errors import ForbiddenError, NotFoundError
-from pypsa_app.backend.workdir.paths import (
-    UPLOADS_DIR,
-    app_dir,
-    exclude_app_dir,
-    is_checkout,
-    project_dir,
-)
-from pypsa_app.backend.workdir.record import (
+from pypsa_app.backend.workdir.manifest import (
     RECORD_SUFFIX,
     SUPPORTED_SOURCE_SUFFIXES,
     ConversionStamp,
     is_record_dir,
     read_stamp,
     record_version,
+)
+from pypsa_app.backend.workdir.paths import (
+    UPLOADS_DIR,
+    app_dir,
+    exclude_app_dir,
+    is_checkout,
+    project_dir,
 )
 from pypsa_app.backend.workdir.tree import (
     dangling_tier_link,

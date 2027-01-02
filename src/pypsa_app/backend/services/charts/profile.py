@@ -11,7 +11,9 @@ from pypsa_app.backend.schemas.catalogue import (
     RecordProfile,
 )
 from pypsa_app.backend.services.charts.recipes import NetworkSubject, outcomes
-from pypsa_app.backend.workdir.record import record_version
+from pypsa_app.backend.workdir.manifest import (
+    record_version,
+)
 from recordstats import atmosphere_carrier, open_record
 
 if TYPE_CHECKING:

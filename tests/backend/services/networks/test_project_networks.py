@@ -35,12 +35,12 @@ from pypsa_app.backend.services.networks.verdicts import (
     set_verdict,
 )
 from pypsa_app.backend.workdir.conversion import convert_to_record
-from pypsa_app.backend.workdir.networks import discard_orphan_record, scan_networks
-from pypsa_app.backend.workdir.paths import project_dir
-from pypsa_app.backend.workdir.record import (
+from pypsa_app.backend.workdir.manifest import (
     RECORD_FORMAT,
     read_stamp,
 )
+from pypsa_app.backend.workdir.networks import discard_orphan_record, scan_networks
+from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.backend.workdir.uploads import place_upload_source, publish_upload_source
 from tests.support.conversion_children import stub_child
 from tests.support.git import mark_checkout

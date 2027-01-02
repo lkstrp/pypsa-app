@@ -22,8 +22,10 @@ from pypsa_app.backend.services.charts.bind import (
     materialize_now,
 )
 from pypsa_app.backend.services.charts.definition import parse_definition
+from pypsa_app.backend.workdir.manifest import (
+    record_version,
+)
 from pypsa_app.backend.workdir.paths import content_store, project_dir
-from pypsa_app.backend.workdir.record import record_version
 from tests.support.memo_cache import MemoCache, installed_memo_cache
 from tests.support.networks import tiny
 from tests.support.record_copies import add_record_copy

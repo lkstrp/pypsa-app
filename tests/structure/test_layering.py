@@ -474,9 +474,9 @@ def test_catalogue_is_pure_over_the_profile(tmp_path: Path) -> None:
     planted = tmp_path / "catalogue.py"
     planted.write_text(
         "from recordstats import open_record\n"
-        "from pypsa_app.backend.workdir.record import record_version\n"
+        "from pypsa_app.backend.workdir.manifest import record_version\n"
     )
     assert _catalogue_offenders(planted) == {
         "recordstats",
-        "pypsa_app.backend.workdir.record",
+        "pypsa_app.backend.workdir.manifest",
     }

@@ -15,7 +15,12 @@ import pypsa
 import pytest
 
 from pypsa_app.backend.errors import UnprocessableError
-from pypsa_app.backend.workdir.record import is_network_source, load_source_network
+from pypsa_app.backend.workdir.record import (
+    load_source_network,
+)
+from pypsa_app.backend.workdir.source_header import (
+    is_network_source,
+)
 from tests.support.linked_files import (
     REFERENCES,
     add_reference,
