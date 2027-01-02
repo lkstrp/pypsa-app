@@ -12,7 +12,7 @@ from sqlalchemy import Row, Select, func, select, update
 from sqlalchemy.orm import InstrumentedAttribute, Session
 from sqlalchemy.sql.expression import ColumnElement
 
-from pypsa_app.backend.bucket.client import Bucket, BucketUnavailableError
+from pypsa_app.backend.bucket.types import BucketUnavailableError
 from pypsa_app.backend.database import str_position
 from pypsa_app.backend.errors import (
     ForbiddenError,
@@ -158,11 +158,8 @@ def _check_blobs(
         check = {f.hash for f in files if site_held.get(f.hash) != f.size}
         if bundle_hash is not None:
             check.add(bundle_hash)
-        if isinstance(tier, Bucket):
-            # Claims the blobs from the collector in the committing transaction.
-            stored = claim_digests(db, tier, named, check=check)
-        else:
-            stored = {d: tier.head_blob(d) for d in sorted(check)}
+        # Claims the blobs from the collector in the committing transaction.
+        stored = claim_digests(db, tier, named, check=check)
         bad = [
             f.path for f in files if stored.get(f.hash, site_held.get(f.hash)) != f.size
         ]

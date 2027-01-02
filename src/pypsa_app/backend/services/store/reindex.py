@@ -12,12 +12,12 @@ and refuses to start while it is taken.
 import re
 import uuid
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.bucket.client import Bucket
 from pypsa_app.backend.database import SweepLock, new_session, try_advisory_xact_lock
 from pypsa_app.backend.errors import ConflictError, UnprocessableError
 from pypsa_app.backend.models import (
@@ -34,6 +34,9 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.services.store import index, snapshots
 from runner import checkpoint
+
+if TYPE_CHECKING:
+    from pypsa_app.backend.bucket.client import Bucket
 
 _POINTERS = "index/pointers/"
 _SNAPSHOT_KEY = re.compile(
@@ -59,7 +62,7 @@ def _known_runs(db: Session, run_ids: set[uuid.UUID]) -> set[uuid.UUID]:
     return set(db.scalars(select(Run.id).where(Run.id.in_(run_ids))))
 
 
-def _parts_present(bucket: Bucket, digests: set[str | None]) -> bool:
+def _parts_present(bucket: "Bucket", digests: set[str | None]) -> bool:
     """Whether every chunked blob among these has each part at its recorded size.
 
     A blob stored as a single object, or not at all, passes: the size check
@@ -76,7 +79,7 @@ def _parts_present(bucket: Bucket, digests: set[str | None]) -> bool:
     return True
 
 
-def _restore_pointers(db: Session, bucket: Bucket, report: ReindexReport) -> None:
+def _restore_pointers(db: Session, bucket: "Bucket", report: ReindexReport) -> None:
     for obj in bucket.list_objects(_POINTERS):
         tier, _, rest = obj.key.removeprefix(_POINTERS).partition("/")
         data = bucket.get_bytes(obj.key)
@@ -177,7 +180,7 @@ def _insert_snapshot(
 
 def _restore_one(
     db: Session,
-    bucket: Bucket,
+    bucket: "Bucket",
     key: str,
     doc: index.SnapshotDoc,
     cause: SnapshotCause,
@@ -215,7 +218,7 @@ def _restore_one(
     report.snapshots += 1
 
 
-def _restore_snapshots(db: Session, bucket: Bucket, report: ReindexReport) -> None:
+def _restore_snapshots(db: Session, bucket: "Bucket", report: ReindexReport) -> None:
     project_ids = set(db.scalars(select(Project.id)))
     touched: set[uuid.UUID] = set()
     for obj in bucket.list_objects("projects/"):
@@ -261,7 +264,7 @@ def _restore_snapshots(db: Session, bucket: Bucket, report: ReindexReport) -> No
         db.commit()
 
 
-def reindex(db: Session, bucket: Bucket) -> ReindexReport:
+def reindex(db: Session, bucket: "Bucket") -> ReindexReport:
     """Rebuild pointers and snapshots from ``bucket``.
 
     Point each project at its newest version, never lowering one.

@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.bucket import Bucket
+    from pypsa_app.backend.bucket.client import Bucket
 
 EXITED = JobStatusResponse(job_id="x", state="exited", exit_code=0)
 

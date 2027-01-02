@@ -4,13 +4,14 @@ import uuid
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 from posixpath import normpath
+from typing import TYPE_CHECKING
 
 from sqlalchemy import ColumnElement, Row, and_, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.bucket import require_bucket
-from pypsa_app.backend.bucket.client import Bucket, BucketUnavailableError, ChunkList
+from pypsa_app.backend.bucket.types import BucketUnavailableError, ChunkList
 from pypsa_app.backend.errors import (
     ConflictError,
     NotFoundError,
@@ -28,6 +29,9 @@ from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.schemas.store import PointerResponse, PointerWritten, StoreFile
 from pypsa_app.backend.services.store import index
 from pypsa_app.backend.services.store.pending import claim_digests, clear_pending
+
+if TYPE_CHECKING:
+    from pypsa_app.backend.bucket.client import Bucket
 
 MAX_NAME = 255
 _TOUCH_EVERY = timedelta(hours=1)
@@ -182,7 +186,7 @@ def write_pointer(
 
 
 def _write_index(
-    bucket: Bucket,
+    bucket: "Bucket",
     name: str,
     files: list[StoreFile],
     run_id: uuid.UUID,

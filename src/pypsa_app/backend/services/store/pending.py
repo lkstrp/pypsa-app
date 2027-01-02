@@ -14,7 +14,7 @@ from sqlalchemy import ColumnElement, and_, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.bucket.client import BUCKET_ERRORS, Bucket
+from pypsa_app.backend.bucket.types import BucketUnavailableError
 from pypsa_app.backend.database import (
     STORE_PENDING_NAMESPACE,
     OwnerLock,
@@ -34,6 +34,8 @@ from pypsa_app.backend.settings import settings
 if TYPE_CHECKING:
     from sqlalchemy.engine import CursorResult
 
+    from pypsa_app.backend.bucket.client import Bucket
+
 logger = logging.getLogger(__name__)
 
 # Rows one run may hold, so announcing digests cannot grow the table without end.
@@ -48,7 +50,7 @@ _TERMINAL = frozenset(
 
 def record_pending(
     db: Session,
-    bucket: Bucket,
+    bucket: "Bucket",
     digests: Iterable[str],
     run_id: uuid.UUID,
     *,
@@ -105,7 +107,7 @@ def _check_room(db: Session, run_id: uuid.UUID, new: int) -> None:
 
 def claim_digests(
     db: Session,
-    bucket: Bucket,
+    bucket: BlobTier,
     digests: Iterable[str | None],
     *,
     check: Iterable[str] | None = None,
@@ -185,8 +187,6 @@ def _parts_of(
 ) -> set[str]:
     """Part digests of the chunked blobs among these, none when the bucket fails."""
     parts: set[str] = set()
-    if not isinstance(tier, Bucket):
-        return parts
     try:
         for digest, size in sizes.items():
             # A blob of at most one part has no chunk list, so spare the bucket call.
@@ -195,7 +195,7 @@ def _parts_of(
             chunks = tier.chunk_list(digest)
             if chunks is not None:
                 parts.update(part.hash for part in chunks.parts)
-    except BUCKET_ERRORS:
+    except BucketUnavailableError:
         # The commit is sound without this, and the rows expire with the run.
         logger.warning(
             "Could not read the parts of an upload of run %s", run_id, exc_info=True

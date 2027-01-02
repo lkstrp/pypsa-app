@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from sqlalchemy import event, select
 
-from pypsa_app.backend.bucket import client as bucket_client
+from pypsa_app.backend.bucket import holder as bucket_holder
+from pypsa_app.backend.bucket.types import BucketUnavailableError
 from pypsa_app.backend.database import (
     STORE_JOIN_NAMESPACE,
     OwnerLock,
@@ -167,7 +168,7 @@ def test_reset_drops_the_rows_and_the_file(
 
 def test_without_a_bucket_nothing_is_cut(db: Session, run: Run) -> None:
     # The postgres leg runs in server mode, which installs a store bucket.
-    bucket_client.install(None)
+    bucket_holder.install(None)
     console.append(run.id, FIRST)
 
     assert console.flush_segment(run.id) == 0
@@ -222,10 +223,10 @@ def test_a_failed_segment_fetch_raises_instead_of_ending_the_read(
     console.local_path(run.id).unlink()
     second = hashlib.sha256(SECOND.encode()).hexdigest()
     evict_local([second])
-    bucket_client.install(FailingBucket(bucket, "head_blob", digests=[second]))
+    bucket_holder.install(FailingBucket(bucket, "head_blob", digests=[second]))
 
     # A bucket outage on the second segment is not the end of the log.
-    with pytest.raises(OSError, match="bucket down"):
+    with pytest.raises(BucketUnavailableError, match="bucket down"):
         console.read(run.id, 0, 10_000)
 
 

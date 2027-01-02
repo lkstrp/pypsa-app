@@ -172,6 +172,38 @@ jobs:
         uv sync --extra dev --extra server --extra policy --no-install-project
         uv pip install --no-deps dist/*.whl
 
+    # What a user installs: the wheel without extras, at the locked versions.
+    - name: Start local mode from the wheel without extras
+      if: matrix.shard == 1
+      run: |
+        bare="$RUNNER_TEMP/bare"
+        uv export --locked --no-dev --no-emit-project --no-hashes -o "$RUNNER_TEMP/constraints.txt" > /dev/null
+        uv venv --python 3.13 "$bare"
+        uv pip install --python "$bare/bin/python" -c "$RUNNER_TEMP/constraints.txt" dist/*.whl
+        "$bare/bin/python" -I -c '
+        import sys
+        from importlib.util import find_spec
+
+        found = [name for name in ("boto3", "microsandbox") if find_spec(name)]
+        sys.exit(f"installed without extras: {found}" if found else 0)
+        '
+        mkdir "$RUNNER_TEMP/project"
+        cd "$RUNNER_TEMP"
+        "$bare/bin/pypsa-app" --yes --no-browser --port 18431 \
+          --data-dir "$RUNNER_TEMP/data" project > app.log 2>&1 &
+        app=$!
+        trap 'kill "$app" 2>/dev/null || true; wait "$app" || true' EXIT
+        deadline=$((SECONDS + 60))
+        while ((SECONDS < deadline)) && kill -0 "$app" 2>/dev/null; do
+          if curl -fs --max-time 5 -H 'Accept: application/json' http://127.0.0.1:18431/health |
+            grep '^{"status":"healthy"'; then
+            exit 0
+          fi
+          sleep 1
+        done
+        cat app.log
+        exit 1
+
     # -n 4 matches the runner's 4 CPUs, -n auto would count every host core.
     - name: Run pytest
       run: make test PYTEST_ARGS="-n 4 -v --durations=25 --cov --cov-report=xml --junitxml=junit.xml -o junit_family=legacy"

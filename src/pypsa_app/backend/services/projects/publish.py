@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, Literal, get_args
 from sqlalchemy import and_, or_, select, text, true, update
 
 from pypsa_app.backend.bucket import bucket
-from pypsa_app.backend.bucket.client import BUCKET_ERRORS
+from pypsa_app.backend.bucket.types import BucketUnavailableError
 from pypsa_app.backend.database import get_engine, new_session
 from pypsa_app.backend.errors import (
     BlobGoneError,
@@ -296,7 +296,7 @@ def fetch_into_tier(
             return katalog_blobs.fetch(digest)
         msg = f"Blob {digest} is not in the store"
         raise NotFoundError(msg) from e
-    except BUCKET_ERRORS as e:
+    except BucketUnavailableError as e:
         msg = f"The store did not deliver the blob {digest}"
         raise UnavailableError(msg) from e
     return tier_object(tier, digest)

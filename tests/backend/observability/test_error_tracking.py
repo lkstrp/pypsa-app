@@ -2,6 +2,7 @@
 
 import builtins
 import json
+import sys
 import uuid
 from collections.abc import Iterator
 
@@ -14,6 +15,7 @@ from sentry_sdk.transport import Transport
 
 from pypsa_app.backend.api.error_handlers import install_exception_handlers
 from pypsa_app.backend.errors import UnprocessableError
+from pypsa_app.backend.extras import MissingServerPackageError
 from pypsa_app.backend.observability.correlation import (
     REQUEST_ID_HEADER,
     RequestIdMiddleware,
@@ -56,6 +58,21 @@ def test_returns_false_and_never_imports_the_sdk_when_dsn_unset(
     monkeypatch.setattr(builtins, "__import__", guard)
 
     assert init_error_tracking(Settings()) is False
+
+
+def test_a_dsn_without_the_sdk_names_the_setting_the_package_and_the_extra(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "sentry_sdk", None)
+    settings = server_settings(infra={"sentry_dsn": "https://key@example.com/1"})
+
+    with pytest.raises(MissingServerPackageError) as refused:
+        init_error_tracking(settings)
+
+    message = str(refused.value)
+    assert "PYPSA_APP_INFRA_SENTRY_DSN" in message
+    assert "sentry-sdk" in message
+    assert "uv sync --extra server" in message
 
 
 def test_a_dsn_initialises_the_sdk_with_environment_release_and_pii_off(

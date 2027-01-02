@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
 from pypsa_app.backend.bucket import bucket
-from pypsa_app.backend.bucket.client import BucketUnavailableError
+from pypsa_app.backend.bucket.types import BucketUnavailableError
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import (
     BlobGoneError,

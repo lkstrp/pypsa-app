@@ -12,11 +12,16 @@ import signal
 import sys
 
 from pypsa_app.backend.database import get_engine, new_session
+from pypsa_app.backend.extras import (
+    MissingServerPackageError,
+    require_server_packages,
+)
 from pypsa_app.backend.infrastructure import check_server_infrastructure
 from pypsa_app.backend.jobs import liveness, nudge
 from pypsa_app.backend.jobs.nudge import build_job_nudge
 from pypsa_app.backend.migrations import verify_schema
 from pypsa_app.backend.observability.bootstrap import bootstrap
+from pypsa_app.backend.observability.logging import configure_logging
 from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.assistant.session_log import build_session_log
 from pypsa_app.backend.services.projects.publish import materialise_all
@@ -112,6 +117,13 @@ async def serve() -> None:
 
 
 def main() -> int:
+    # Before `bootstrap`, which needs sentry-sdk when a DSN is set.
+    configure_logging(settings.resolved_log_format)
+    try:
+        require_server_packages(settings)
+    except MissingServerPackageError as exc:
+        logger.error("%s", exc)  # noqa: TRY400 the message says it all, no traceback
+        return 2
     bootstrap(settings)
     if field_source("infra.database_url") != "env":
         logger.error(

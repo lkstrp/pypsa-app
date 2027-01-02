@@ -20,7 +20,7 @@ from pypsa_app.backend.api.routes.project_networks import router as networks_rou
 from pypsa_app.backend.api.routes.projects import router as projects_router
 from pypsa_app.backend.api.routes.runs import router as runs_router
 from pypsa_app.backend.api.routes.store import router as store_router
-from pypsa_app.backend.bucket import client as bucket_client
+from pypsa_app.backend.bucket import holder as bucket_holder
 from pypsa_app.backend.bucket.client import Bucket
 from pypsa_app.backend.models import AgentSession, RunStatus, StorePointer, StoreTier
 from pypsa_app.backend.services.runs import console
@@ -53,7 +53,7 @@ def routers() -> tuple[tuple[APIRouter, str], ...]:
 @pytest.fixture
 def bucket(app: FastAPI) -> Iterator[Bucket]:
     with s3.store_bucket() as store:
-        bucket_client.install(store)
+        bucket_holder.install(store)
         yield store
 
 

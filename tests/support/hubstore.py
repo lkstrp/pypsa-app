@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 from sqlalchemy import select
 
-from pypsa_app.backend.bucket import client as bucket_client
+from pypsa_app.backend.bucket import holder as bucket_holder
 from pypsa_app.backend.errors import NotFoundError
 from pypsa_app.backend.models import StorePendingUpload
 from pypsa_app.backend.services.store.snapshots import read_snapshot
@@ -31,7 +31,7 @@ def hub_bucket(monkeypatch: pytest.MonkeyPatch) -> Iterator[Bucket]:
     mode, which is where a hub with a bucket runs."""
     settings_override(mode="server")
     with s3.store_bucket() as client:
-        bucket_client.install(client)
+        bucket_holder.install(client)
         if not s3.is_real():
             # Presigned URLs are PUT over urllib, which moto does not intercept.
             monkeypatch.setattr(

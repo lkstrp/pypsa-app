@@ -12,8 +12,8 @@ from click.testing import CliRunner
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 
-from pypsa_app.backend.bucket import client as bucket_client
-from pypsa_app.backend.bucket.client import ChunkList, Part
+from pypsa_app.backend.bucket import holder as bucket_holder
+from pypsa_app.backend.bucket.types import ChunkList, Part
 from pypsa_app.backend.database import SweepLock, new_session, try_advisory_xact_lock
 from pypsa_app.backend.errors import ConflictError
 from pypsa_app.backend.models import (
@@ -82,7 +82,7 @@ def _pointer_bytes(files: list[dict]) -> bytes:
 def bkt() -> Iterator[Bucket]:
     settings_override(mode="server")
     with s3.store_bucket() as b:
-        bucket_client.install(b)
+        bucket_holder.install(b)
         yield b
 
 

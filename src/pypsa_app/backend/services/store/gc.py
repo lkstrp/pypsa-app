@@ -20,7 +20,7 @@ from sqlalchemy import Select, delete, func, select
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.bucket import bucket
-from pypsa_app.backend.bucket.client import Bucket, BucketUnavailableError
+from pypsa_app.backend.bucket.types import BucketUnavailableError
 from pypsa_app.backend.models import (
     Project,
     Run,
@@ -47,6 +47,8 @@ from runner.contentstore import is_digest
 
 if TYPE_CHECKING:
     import uuid
+
+    from pypsa_app.backend.bucket.client import Bucket
 
 logger = logging.getLogger(__name__)
 
@@ -249,7 +251,7 @@ def _cited_inputs(column: Any) -> Select:
 
 
 def _mark(
-    db: Session, bucket: Bucket, now: datetime, present: set[str], chunked: set[str]
+    db: Session, bucket: "Bucket", now: datetime, present: set[str], chunked: set[str]
 ) -> set[str]:
     """Every digest something retained names, with the parts of marked chunk lists.
 
@@ -272,7 +274,7 @@ def _mark(
     return marked
 
 
-def collect(db: Session, bucket: Bucket, now: datetime) -> CollectResult:
+def collect(db: Session, bucket: "Bucket", now: datetime) -> CollectResult:
     """Delete bucket blobs nothing names, after the grace.
 
     A digest found unreachable gets a candidate row, its grace running from that
@@ -344,7 +346,7 @@ def _named(db: Session, digest: str, now: datetime) -> bool:
 class _ChunkedParts:
     """How many chunk lists in the bucket name each part, counted once per pass."""
 
-    def __init__(self, bucket: Bucket) -> None:
+    def __init__(self, bucket: "Bucket") -> None:
         self._parts: dict[str, frozenset[str]] = {}
         self._refs: Counter[str] = Counter()
         for o in bucket.list_objects(_CHUNKS):
@@ -381,7 +383,7 @@ def _lock_candidates(db: Session, digests: Iterable[str]) -> set[str]:
 
 def _delete_due(
     db: Session,
-    bucket: Bucket,
+    bucket: "Bucket",
     now: datetime,
     due: set[str],
     chunk_lists: dict[str, datetime],

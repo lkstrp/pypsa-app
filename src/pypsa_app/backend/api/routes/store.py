@@ -18,7 +18,7 @@ from pypsa_app.backend.api.deps import (
 )
 from pypsa_app.backend.api.ratelimit import enforce_expensive
 from pypsa_app.backend.bucket import require_bucket
-from pypsa_app.backend.bucket.client import ChunkList
+from pypsa_app.backend.bucket.types import ChunkList
 from pypsa_app.backend.errors import ForbiddenError
 from pypsa_app.backend.schemas.store import (
     MAX_VERSION,

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from pypsa_app.backend.bucket.types import BucketUnavailableError
 from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.workdir.paths import local_store
 
@@ -99,9 +100,9 @@ def test_a_blob_lost_mid_stream_raises(
 
     def down(digest: str) -> int | None:
         msg = "bucket down"
-        raise OSError(msg)
+        raise BucketUnavailableError(msg)
 
     monkeypatch.setattr(bucket, "head_blob", down)
 
-    with pytest.raises(OSError, match="bucket down"):
+    with pytest.raises(BucketUnavailableError, match="bucket down"):
         reader.read(7, 7)

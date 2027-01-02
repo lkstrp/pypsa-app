@@ -1,4 +1,4 @@
-"""Liveness checks for processes a test killed, and real local apps to run.
+"""Liveness checks for killed processes, fresh interpreters and real local apps.
 
 Zombies count as dead.
 
@@ -64,6 +64,27 @@ def group_alive(pgid: int) -> bool:
         if fields is not None and fields[0] != "Z" and int(fields[2]) == pgid:
             return True
     return False
+
+
+def run_without(
+    modules: tuple[str, ...], code: str, tmp_path: Path, env: dict[str, str]
+) -> subprocess.CompletedProcess[str]:
+    """Run `code` in a fresh process in which `modules` cannot be imported."""
+    inherited = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("PYPSA_APP_", "KATALOG_"))
+    }
+    block = f"import sys\nsys.modules.update(dict.fromkeys({modules!r}))\n"
+    return subprocess.run(
+        [sys.executable, "-c", block + code],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+        cwd=tmp_path,
+        env=inherited | {"PYPSA_APP_APP_DATA_DIR": str(tmp_path / "data")} | env,
+    )
 
 
 def app_port() -> int:

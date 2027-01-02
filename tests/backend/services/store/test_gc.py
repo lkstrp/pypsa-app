@@ -12,13 +12,8 @@ from typing import TYPE_CHECKING
 import pytest
 from sqlalchemy import delete, event, select
 
-from pypsa_app.backend.bucket import client as bucket_client
-from pypsa_app.backend.bucket.client import (
-    Bucket,
-    BucketUnavailableError,
-    ChunkList,
-    Part,
-)
+from pypsa_app.backend.bucket import holder as bucket_holder
+from pypsa_app.backend.bucket.types import BucketUnavailableError, ChunkList, Part
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import (
     Project,
@@ -65,6 +60,8 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
+    from pypsa_app.backend.bucket.client import Bucket
+
 GRACE = 3600
 LATER = timedelta(seconds=2 * GRACE)
 
@@ -72,7 +69,7 @@ LATER = timedelta(seconds=2 * GRACE)
 @pytest.fixture
 def bkt() -> Iterator[Bucket]:
     with s3.store_bucket() as b:
-        bucket_client.install(b)
+        bucket_holder.install(b)
         yield b
 
 

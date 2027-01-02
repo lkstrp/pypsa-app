@@ -13,7 +13,7 @@ from pypsa_app.backend import bucket as bucket_pkg
 from pypsa_app.backend.api.routes.project_files import router
 from pypsa_app.backend.api.routes.projects import router as projects_router
 from pypsa_app.backend.api.routes.runs import router as runs_router
-from pypsa_app.backend.bucket.client import BucketUnavailableError
+from pypsa_app.backend.bucket.types import BucketUnavailableError
 from pypsa_app.backend.models import (
     RunDelivery,
     RunStatus,
@@ -482,7 +482,7 @@ def test_a_run_without_a_kept_version_does_not_differ(local, case: str) -> None:
         path = "else.csv" if case == "other-path" else "out.csv"
         add_snapshot(db, project, {path: b"kept"}, version=1, run=run)
     if case == "blob-gone":
-        bucket_pkg.client.install(None)  # the hub tier is then the only copy
+        bucket_pkg.holder.install(None)  # the hub tier is then the only copy
         digest = hashlib.sha256(b"kept").hexdigest()
         local_store().root.joinpath("objects", digest[:2], digest).unlink()
 

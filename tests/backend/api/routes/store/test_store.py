@@ -26,12 +26,9 @@ from pypsa_app.backend import settings as settings_module
 from pypsa_app.backend.api.ratelimit import build_rate_limiter
 from pypsa_app.backend.api.routes.project_files import router as project_files_router
 from pypsa_app.backend.api.routes.store import router as store_router
-from pypsa_app.backend.bucket import client as bucket_client
-from pypsa_app.backend.bucket.client import (
-    Bucket,
-    BucketUnavailableError,
-    ChunkList,
-)
+from pypsa_app.backend.bucket import holder as bucket_holder
+from pypsa_app.backend.bucket.client import Bucket
+from pypsa_app.backend.bucket.types import BucketUnavailableError, ChunkList
 from pypsa_app.backend.database import (
     STORE_JOIN_NAMESPACE,
     STORE_PENDING_NAMESPACE,
@@ -648,7 +645,7 @@ def test_a_pointer_over_the_file_limit_is_refused_before_the_bucket(
     client: TestClient, bkt: Bucket, auth: dict[str, str]
 ) -> None:
     counting = _CountingBucket(bkt)
-    bucket_client.install(counting)
+    bucket_holder.install(counting)
     files = [_file("a" * 64, 1, f"f{i}") for i in range(MAX_SNAPSHOT_FILES + 1)]
 
     r = client.put("/store/pointers/t", json={"files": files}, headers=auth)
@@ -1032,7 +1029,7 @@ def test_a_blob_over_the_limit_is_refused_before_the_bucket(
     extra: dict[str, list[str]],
 ) -> None:
     counting = _CountingBucket(bkt)
-    bucket_client.install(counting)
+    bucket_holder.install(counting)
     # The repeated part claims the size its 10,000 parts would add up to.
     size = max(LIMIT + 1, len(extra.get("parts", [])) * PART)
 
@@ -1246,7 +1243,7 @@ def test_a_chunked_completion_waits_for_the_projects_other_join(
     counting = _CountingBucket(bkt)
 
     with _joining(run.project_id) as holder:
-        bucket_client.install(counting)
+        bucket_holder.install(counting)
         refused = client.post("/store/uploads/complete", json=body, headers=headers)
         calls = list(counting.calls)
         holder.commit()

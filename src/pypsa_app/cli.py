@@ -276,10 +276,24 @@ def serve(  # noqa: PLR0913, PLR0917 one parameter per click option
     if target is not None:
         msg = "TARGET is local-mode only; a server registers through its API"
         raise click.UsageError(msg)
+    _require_server_packages(app_settings)
 
     url = f"http://{host}:{port}/"
     _echo_addresses(url, url, app_settings)
     _run_uvicorn(APP_FACTORY, **_uvicorn_options(host, port, reload=reload))
+
+
+def _require_server_packages(config: "Settings") -> None:
+    """Stop a server that lacks a package, before it builds a database engine."""
+    from pypsa_app.backend.extras import (  # noqa: PLC0415
+        MissingServerPackageError,
+        require_server_packages,
+    )
+
+    try:
+        require_server_packages(config)
+    except MissingServerPackageError as exc:
+        raise click.ClickException(str(exc)) from exc
 
 
 def _start_local(  # noqa: PLR0913 the options of one start
@@ -675,6 +689,8 @@ def _prepare_db(*, repair: bool = False) -> None:
         settings,
     )
 
+    if settings.serves_publicly:
+        _require_server_packages(settings)
     bootstrap(settings)
     prepare_database()
     with new_session() as db:
@@ -853,7 +869,7 @@ def publish_all() -> None:
             result = publish.publish_project(project_id, cause="backfill")
         except Exception as exc:  # noqa: BLE001 one project's failure must not stop the rest
             failed += 1
-            click.echo(f"{project_id}: failed: {exc}")
+            click.echo(f"{project_id}: failed: {_with_cause(exc)}")
             continue
         if result.written:
             click.echo(f"{project_id}: published version {result.version}")
@@ -916,14 +932,25 @@ def katalog() -> None:
     """
 
 
+def _with_cause(exc: Exception) -> str:
+    """Return the error's text, followed by that of its cause."""
+    return str(exc) if exc.__cause__ is None else f"{exc} ({exc.__cause__})"
+
+
 def _change_katalog(
     change: "Callable[[Bucket], Plan]",
     dry_run: bool,  # noqa: FBT001 passed through from a click flag
 ) -> None:
     """Run `change` against the Katalog bucket and print its plan."""
-    from pypsa_app.backend.bucket.client import BUCKET_ERRORS, Bucket  # noqa: PLC0415
+    from pypsa_app.backend.bucket.types import BucketUnavailableError  # noqa: PLC0415
     from pypsa_app.backend.errors import DomainError  # noqa: PLC0415
+    from pypsa_app.backend.extras import MissingServerPackageError  # noqa: PLC0415
     from pypsa_app.backend.services.katalog import publish  # noqa: PLC0415
+
+    try:
+        from pypsa_app.backend.bucket.client import Bucket  # noqa: PLC0415
+    except MissingServerPackageError as exc:
+        raise click.ClickException(str(exc)) from exc
 
     missing = [name for name in _KATALOG_ENV if not os.environ.get(name)]
     if missing:
@@ -948,8 +975,8 @@ def _change_katalog(
         plan = change(bucket)
     except DomainError as exc:
         raise click.ClickException(exc.detail) from exc
-    except BUCKET_ERRORS as exc:
-        msg = f"the bucket failed: {exc}"
+    except BucketUnavailableError as exc:
+        msg = f"the bucket failed: {_with_cause(exc)}"
         raise click.ClickException(msg) from exc
     for upload in plan.uploads:
         click.echo(f"upload {publish.OBJECTS}{upload.sha256} ({upload.size} bytes)")

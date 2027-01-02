@@ -28,6 +28,8 @@ dependencies = [
     "python-dotenv>=1.2,<2",
     "sqlalchemy>=2.0.51,<3",
     # The turn log's Redis stream (services/assistant/session_log.py imports it in every mode).
+    # Core, as an extra would save only about 0.15 s of loading and each use has a
+    # form without Redis.
     "redis>=6.4,<9",
     # Importing the plugin package for its event schema loads its handler.
     "snakemake-interface-logger-plugins>=2.1,<3",
@@ -68,6 +70,8 @@ dependencies = [
     "alembic>=1.18,<2",
     "jinja2>=3.1,<4",
     "platformdirs>=4.10.0,<5",
+    # Rate limits, core as an extra would save only about 0.15 s of loading and each
+    # use has a form without Redis.
     "limits>=5.8,<6",
     "argon2-cffi>=25.1,<26",
     # The study layer parses and dumps config YAML in backend core.
@@ -79,20 +83,20 @@ dependencies = [
     # OTLP/HTTP protobuf exporter are declared here.
     "opentelemetry-sdk>=1.44,<2",
     "opentelemetry-exporter-otlp-proto-http>=1.44,<2",
-    # Pinned exactly: the `kvm` CI job gates every bump of this pin.
-    "microsandbox==0.8.7",
     "tldextract>=5.3,<6",
     # Reads a child's resident memory alike on Linux and macOS.
     "psutil>=7.2,<8",
 ]
 
 [project.optional-dependencies]
-# Server mode backend: PostgreSQL and Sentry.
+# Server mode backend: PostgreSQL, Sentry, the bucket's client and the microVMs.
 server = [
     "psycopg2-binary>=2.9,<3",
     "sentry-sdk[fastapi]>=2.30,<3",
     # The shared content store's S3 client, confined to pypsa_app.backend.bucket.
     "boto3>=1.35,<2",
+    # Pinned exactly: the `kvm` CI job gates every bump of this pin.
+    "microsandbox==0.8.7",
 ]
 
 # The policy registry tables, a git dependency (not on PyPI yet). `exclude-newer`

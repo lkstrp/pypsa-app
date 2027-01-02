@@ -10,7 +10,7 @@ from moto import mock_aws
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.api.routes.store import router as store_router
-from pypsa_app.backend.bucket import client as bucket_client
+from pypsa_app.backend.bucket import holder as bucket_holder
 from pypsa_app.backend.bucket.client import Bucket
 from tests.backend.api.routes.store.helpers import NAME
 
@@ -37,7 +37,7 @@ def bkt() -> Iterator[Bucket]:
             region="us-east-1",
             presign_seconds=600,
         )
-        bucket_client.install(b)
+        bucket_holder.install(b)
         yield b
 
 

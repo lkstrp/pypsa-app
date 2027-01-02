@@ -854,11 +854,11 @@ def test_a_bucket_error_on_a_current_zip_is_a_503(
     if local_obj.exists():
         local_obj.unlink()
 
-    def unavailable(_digest: str) -> int | None:
+    def unavailable(**_: object) -> None:
         err = {"Error": {"Code": "503", "Message": "Slow Down"}}
         raise ClientError(err, "HeadObject")
 
-    monkeypatch.setattr(store.bucket, "head_blob", unavailable)
+    monkeypatch.setattr(store.bucket._client, "head_object", unavailable)
 
     out = one(app, project, path="results", **{"as": "zip"})
 

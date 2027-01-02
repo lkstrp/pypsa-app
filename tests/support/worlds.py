@@ -253,7 +253,7 @@ def db_engine(
             else settings_overrides
         )
         engine = install_engine(request.param, tmp_path, overrides, url)
-        bucket_module.client.install(bucket)
+        bucket_module.holder.install(bucket)
         yield engine
 
 

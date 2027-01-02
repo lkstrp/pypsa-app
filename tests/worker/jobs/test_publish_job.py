@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 import pytest
 import sqlalchemy as sa
 
-from pypsa_app.backend.bucket.client import BucketUnavailableError
+from pypsa_app.backend.bucket.types import BucketUnavailableError
 from pypsa_app.backend.database import db_now, new_session
 from pypsa_app.backend.errors import DeliveryPendingError, NotFoundError
 from pypsa_app.backend.jobs.liveness import current_instance_id
@@ -48,7 +48,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.bucket import Bucket
+    from pypsa_app.backend.bucket.client import Bucket
     from pypsa_app.backend.models import Project
 
 

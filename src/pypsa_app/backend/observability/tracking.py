@@ -8,6 +8,7 @@ pays the import.
 from typing import TYPE_CHECKING, Any
 
 from pypsa_app.backend.__version__ import __version__
+from pypsa_app.backend.extras import missing_package
 from pypsa_app.backend.observability.correlation import request_id_var
 from pypsa_app.backend.settings import Settings, env_var
 
@@ -30,11 +31,8 @@ def init_error_tracking(config: Settings) -> bool:
     try:
         import sentry_sdk  # noqa: PLC0415 (only imported when a DSN is configured)
     except ImportError as exc:
-        msg = (
-            f"{env_var('infra.sentry_dsn')} is set but sentry-sdk is not installed; "
-            "install the server extra"
-        )
-        raise RuntimeError(msg) from exc
+        purpose = f"Error reporting, on with {env_var('infra.sentry_dsn')},"
+        raise missing_package(purpose, "sentry-sdk") from exc
 
     sentry_sdk.init(
         dsn=config.infra.sentry_dsn,

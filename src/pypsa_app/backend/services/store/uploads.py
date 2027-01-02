@@ -7,11 +7,12 @@ once the joined parts hash to the blob's sha256.
 
 import hashlib
 import uuid
+from typing import TYPE_CHECKING
 
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.bucket import require_bucket
-from pypsa_app.backend.bucket.client import Bucket, ChunkList, Part
+from pypsa_app.backend.bucket.types import ChunkList, Part
 from pypsa_app.backend.database import (
     STORE_JOIN_NAMESPACE,
     OwnerLock,
@@ -31,6 +32,9 @@ from pypsa_app.backend.services.store.pending import record_pending
 from pypsa_app.backend.services.store.pointers import is_published
 from pypsa_app.backend.settings import settings
 
+if TYPE_CHECKING:
+    from pypsa_app.backend.bucket.client import Bucket
+
 _PUBLISHED = "a public pointer names this object at another size"
 _JOINING = "an upload of this project is being completed, try again"
 # The longest pause both plugin clients honour.
@@ -48,7 +52,7 @@ def _part_count(size: int, part_size: int) -> int:
     return -(-size // part_size)
 
 
-def _joined_digest(bucket: Bucket, parts: list[Part]) -> str:
+def _joined_digest(bucket: "Bucket", parts: list[Part]) -> str:
     sha = hashlib.sha256()
     for part in parts:
         try:

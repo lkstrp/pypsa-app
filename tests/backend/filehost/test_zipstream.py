@@ -64,7 +64,7 @@ def cache() -> FakeCache:
 def store(tmp_path: Path) -> DirectoryStore:
     """The hub tier under a fresh store dir, with no bucket configured."""
     settings_module.install_overrides(store={"local_dir": str(tmp_path / "store")})
-    bucket_pkg.client.install(None)
+    bucket_pkg.holder.install(None)
     return local_store()
 
 

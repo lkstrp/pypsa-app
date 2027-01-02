@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from pypsa_app.backend.bucket import client as bucket_client
+from pypsa_app.backend.bucket import holder as bucket_holder
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import Project, Run, RunStatus
 from pypsa_app.backend.services.runs import console
@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.bucket import Bucket
+    from pypsa_app.backend.bucket.client import Bucket
 
 RUNNING = JobStatusResponse(job_id="x", state="running")
 EXITED = JobStatusResponse(job_id="x", state="exited", exit_code=0)
@@ -122,7 +122,7 @@ async def test_the_monitor_cuts_a_segment_by_size(world) -> None:
 async def test_a_raising_cut_leaves_the_run_completing(world) -> None:
     db, project, bkt = world
     down = FailingBucket(bkt, "presign_put")
-    bucket_client.install(down)
+    bucket_holder.install(down)
     install_fake_backend(
         FakeComputeBackend(
             [RUNNING] * 5 + [EXITED],
@@ -175,7 +175,7 @@ async def test_a_failed_cut_waits_for_new_output_before_the_size_trigger(
         mode="server", runs={"log_segment_seconds": 3600, "log_segment_bytes": 4096}
     )
     down = FailingBucket(bkt, "presign_put")
-    bucket_client.install(down)
+    bucket_holder.install(down)
     install_fake_backend(
         _AfterFailedCut(
             [RUNNING] * 5 + [EXITED],
@@ -210,7 +210,7 @@ async def test_the_cut_runs_after_the_tick_commits_the_status(world) -> None:
     db, project, bkt = world
     settings_override(mode="server", runs={"log_segment_seconds": 5})
     recording = _RecordingBucket(bkt)
-    bucket_client.install(recording)
+    bucket_holder.install(recording)
     statuses = [
         JobStatusResponse(job_id="x", state="running", git_sha=f"sha{i}")
         for i in range(3)
@@ -265,7 +265,7 @@ async def test_a_hanging_cut_does_not_hold_up_the_status_polls(world) -> None:
     )
     install_fake_backend(backend)
     stalling = _StallingBucket(bkt, backend, polls=len(statuses))
-    bucket_client.install(stalling)
+    bucket_holder.install(stalling)
     run = _queued_run(db, project, _backend(db))
 
     await _execute(run, _timing())
@@ -350,7 +350,7 @@ async def test_a_hung_bucket_does_not_hold_up_the_terminal(world) -> None:
         )
     )
     hung = _HungBucket(bkt)
-    bucket_client.install(hung)
+    bucket_holder.install(hung)
     run = _queued_run(db, project, _backend(db))
 
     try:

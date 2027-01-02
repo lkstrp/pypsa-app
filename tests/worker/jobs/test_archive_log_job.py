@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.bucket import Bucket
+    from pypsa_app.backend.bucket.client import Bucket
 
 
 @pytest.fixture

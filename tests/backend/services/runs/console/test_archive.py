@@ -10,7 +10,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from pypsa_app.backend.bucket import client as bucket_client
+from pypsa_app.backend.bucket import holder as bucket_holder
+from pypsa_app.backend.bucket.types import BucketUnavailableError
 from pypsa_app.backend.database import (
     STORE_JOIN_NAMESPACE,
     OwnerLock,
@@ -206,7 +207,7 @@ async def test_without_a_bucket_the_log_stays_local(
     db: Session, make_run: Callable[..., Run]
 ) -> None:
     # The postgres leg runs in server mode, which installs a store bucket.
-    bucket_client.install(None)
+    bucket_holder.install(None)
     run = make_run()
 
     await console.archive(run.id, FakeTail(TEXT), window=WINDOW)
@@ -372,10 +373,10 @@ async def test_a_failed_segment_fetch_propagates_and_keeps_the_segments(
 ) -> None:
     run = make_run(state=RunLogState.LIVE)
     evict_local(segmented(run, TEXT[:40], TEXT[40:100]))
-    bucket_client.install(FailingBucket(bucket, "head_blob", message="timeout"))
+    bucket_holder.install(FailingBucket(bucket, "head_blob", message="timeout"))
 
     gone = FakeTail(raises=NotFoundError("gone"))
-    with pytest.raises(OSError, match="timeout"):
+    with pytest.raises(BucketUnavailableError, match="timeout"):
         await console.archive(run.id, gone, window=WINDOW)
 
     assert _reload(db, run).log_state is RunLogState.ARCHIVING
@@ -391,7 +392,7 @@ async def test_a_local_log_covering_the_segments_fetches_no_segment_blob(
     run = make_run(state=RunLogState.LIVE)
     digests = segmented(run, TEXT[:40], TEXT[40:100], unlink=False)
     evict_local(digests)
-    bucket_client.install(
+    bucket_holder.install(
         FailingBucket(bucket, "head_blob", digests=digests, message="timeout")
     )
 
@@ -578,7 +579,7 @@ async def test_a_rebuild_that_dies_before_its_cursor_keeps_it_on_retry(
 async def test_a_regrown_log_without_segments_or_backend_is_kept(
     db: Session, make_run: Callable[..., Run]
 ) -> None:
-    bucket_client.install(None)
+    bucket_holder.install(None)
     run = make_run(state=RunLogState.LIVE)
     console.append(run.id, "first\n", offset=0, cursor=6)
     console.local_path(run.id).unlink()

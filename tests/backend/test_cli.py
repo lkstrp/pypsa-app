@@ -1412,7 +1412,7 @@ def test_katalog_reports_a_bucket_that_refuses(
 ):
     monkeypatch.setenv("KATALOG_S3_BUCKET", "nowhere")
 
-    assert "bucket" in _katalog("clean", exit_code=1)
+    assert "NoSuchBucket" in _katalog("clean", exit_code=1)
 
 
 def test_katalog_reports_invalid_bucket_settings(
@@ -1429,3 +1429,12 @@ def test_katalog_files_prints_the_entry_block(tmp_path: Path):
     output = _katalog("files", tmp_path / "alpha")
 
     assert "path: networks/solved_2030.nc" in output
+
+
+def test_local_serve_asks_for_no_server_package(
+    cli, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(sys.modules, "psycopg2", None)
+    monkeypatch.setitem(sys.modules, "boto3", None)
+
+    assert cli("--no-browser").uvicorn.called

@@ -3,7 +3,8 @@
 import hashlib
 from typing import Any
 
-from pypsa_app.backend.bucket.client import Bucket, ChunkList, Part
+from pypsa_app.backend.bucket.client import Bucket
+from pypsa_app.backend.bucket.types import BucketUnavailableError, ChunkList, Part
 from pypsa_app.backend.workdir.paths import local_store
 
 
@@ -35,7 +36,7 @@ class WrappedBucket:
 
 
 class FailingBucket(WrappedBucket):
-    """``real`` with ``method`` raising ``OSError(message)``, as a bucket outage does.
+    """``real`` with ``method`` failing as in a bucket outage, ``message`` as its text.
 
     Only the calls for ``digests`` fail when given, else every one. ``refused``
     counts the failed calls.
@@ -64,7 +65,7 @@ class FailingBucket(WrappedBucket):
             if self._digests is not None and digest not in self._digests:
                 return real(digest, *a, **k)
             self.refused += 1
-            raise OSError(self._message)
+            raise BucketUnavailableError(self._message)
 
         return fail
 

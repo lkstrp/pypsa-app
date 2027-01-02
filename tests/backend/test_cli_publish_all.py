@@ -7,10 +7,12 @@ import shutil
 import pytest
 from click.testing import CliRunner
 
+from pypsa_app.backend.bucket import require_bucket
 from pypsa_app.backend.models import Project
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.cli import main
+from tests.support import s3
 from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
 from tests.support.workdir import materialize, put_file
@@ -75,3 +77,14 @@ def test_a_failure_is_printed_and_exits_non_zero(
 
     assert result.exit_code != 0
     assert f"{project.id}: failed: bucket down" in result.output
+
+
+def test_a_failed_project_says_why_the_bucket_failed(world) -> None:
+    _db, project = world
+    s3.drop_bucket(require_bucket())
+
+    result = _publish_all()
+
+    assert result.exit_code == 1
+    assert f"{project.id}: failed: " in result.output
+    assert "NoSuchBucket" in result.output

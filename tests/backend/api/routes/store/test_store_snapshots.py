@@ -16,7 +16,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.bucket import require_bucket
-from pypsa_app.backend.bucket.client import Bucket, BucketUnavailableError
+from pypsa_app.backend.bucket.client import Bucket
+from pypsa_app.backend.bucket.types import BucketUnavailableError
 from pypsa_app.backend.models import (
     Project,
     ProjectRole,

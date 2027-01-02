@@ -6,19 +6,30 @@ Blobs sit flat at ``objects/<digest>``. SigV4, path-style addressing.
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
-from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-import boto3
-from boto3.exceptions import S3UploadFailedError
-from boto3.s3.transfer import TransferConfig
-from botocore.client import Config
-from botocore.exceptions import BotoCoreError, ClientError
+from pypsa_app.backend.bucket.types import (
+    BucketUnavailableError,
+    ChunkList,
+    ListedObject,
+    Part,
+)
+from pypsa_app.backend.extras import missing_package
+
+try:
+    import boto3
+    from boto3.exceptions import Boto3Error
+    from boto3.s3.transfer import TransferConfig
+    from botocore.client import Config
+    from botocore.exceptions import BotoCoreError, ClientError
+except ImportError as exc:
+    purpose = "The S3 bucket"
+    raise missing_package(purpose, "boto3") from exc
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-    from datetime import datetime
+    from collections.abc import Generator, Iterator
     from pathlib import Path
 
     from pypsa_app.backend.settings import Settings
@@ -47,36 +58,16 @@ def _checksum(digest: str) -> str:
     return base64.b64encode(bytes.fromhex(digest)).decode()
 
 
-class BucketUnavailableError(Exception):
-    """The bucket could not be reached or refused a write."""
+@contextlib.contextmanager
+def _translated(failure: str) -> Generator[None]:
+    """Raise what S3 raises in the block as BucketUnavailableError(`failure`).
 
-
-# Everything a bucket call raises, as reads pass botocore's own errors through.
-BUCKET_ERRORS = (BucketUnavailableError, BotoCoreError, ClientError)
-
-
-@dataclass(frozen=True)
-class ListedObject:
-    """One bucket listing entry, ``last_modified`` timezone-aware."""
-
-    key: str
-    size: int
-    last_modified: datetime
-
-
-@dataclass(frozen=True)
-class Part:
-    hash: str
-    size: int
-
-
-@dataclass(frozen=True)
-class ChunkList:
-    """The parts of a blob stored above the part size, in order."""
-
-    size: int
-    part_size: int
-    parts: tuple[Part, ...]
+    Catch a missing object inside the block, before it is translated.
+    """
+    try:
+        yield
+    except (ClientError, BotoCoreError, Boto3Error) as exc:
+        raise BucketUnavailableError(failure) from exc
 
 
 class Bucket:
@@ -121,12 +112,13 @@ class Bucket:
         )
 
     def _head_key(self, key: str) -> int | None:
-        try:
-            resp = self._client.head_object(Bucket=self.name, Key=key)
-        except ClientError as exc:
-            if _is_missing(exc):
-                return None
-            raise
+        with _translated(f"the bucket could not head {key}"):
+            try:
+                resp = self._client.head_object(Bucket=self.name, Key=key)
+            except ClientError as exc:
+                if _is_missing(exc):
+                    return None
+                raise
         return int(resp["ContentLength"])
 
     def head(self, digest: str) -> int | None:
@@ -145,18 +137,15 @@ class Bucket:
         self, key: str, data: bytes, *, cache_control: str | None = None
     ) -> None:
         extra = {} if cache_control is None else {"CacheControl": cache_control}
-        try:
+        with _translated(f"the bucket refused a write to {key}"):
             self._client.put_object(Bucket=self.name, Key=key, Body=data, **extra)
-        except (ClientError, BotoCoreError) as exc:
-            msg = f"the bucket refused a write to {key}"
-            raise BucketUnavailableError(msg) from exc
 
     def upload_file(self, key: str, path: Path, sha256: str) -> None:
         """Store the file at `key` with its SHA-256 as the checksum.
 
         Above `_SINGLE_PUT_LIMIT` the upload is multipart, checksummed by part.
         """
-        try:
+        with _translated(f"the bucket refused a write to {key}"):
             if path.stat().st_size > _SINGLE_PUT_LIMIT:
                 self._client.upload_file(
                     str(path),
@@ -174,39 +163,38 @@ class Bucket:
                     ChecksumAlgorithm="SHA256",
                     ChecksumSHA256=_checksum(sha256),
                 )
-        except (ClientError, BotoCoreError, S3UploadFailedError) as exc:
-            msg = f"the bucket refused a write to {key}"
-            raise BucketUnavailableError(msg) from exc
 
     def get_bytes(self, key: str) -> bytes | None:
-        try:
-            resp = self._client.get_object(Bucket=self.name, Key=key)
-        except ClientError as exc:
-            if _is_missing(exc):
-                return None
-            raise
-        body = resp["Body"]
-        try:
-            return bytes(body.read())
-        finally:
-            body.close()
+        with _translated(f"the bucket could not read {key}"):
+            try:
+                resp = self._client.get_object(Bucket=self.name, Key=key)
+            except ClientError as exc:
+                if _is_missing(exc):
+                    return None
+                raise
+            body = resp["Body"]
+            try:
+                return bytes(body.read())
+            finally:
+                body.close()
 
     def list_objects(self, prefix: str) -> list[ListedObject]:
         """Every object under ``prefix`` with its size and last-modified time."""
         found: list[ListedObject] = []
-        pages = self._client.get_paginator("list_objects_v2").paginate(
-            Bucket=self.name, Prefix=prefix
-        )
-        for page in pages:
-            found.extend(
-                ListedObject(obj["Key"], int(obj["Size"]), obj["LastModified"])
-                for obj in page.get("Contents", [])
+        with _translated(f"the bucket could not list {prefix}"):
+            pages = self._client.get_paginator("list_objects_v2").paginate(
+                Bucket=self.name, Prefix=prefix
             )
+            for page in pages:
+                found.extend(
+                    ListedObject(obj["Key"], int(obj["Size"]), obj["LastModified"])
+                    for obj in page.get("Contents", [])
+                )
         return found
 
     def delete_keys(self, keys: list[str]) -> None:
         """Delete the objects at ``keys``, missing ones included."""
-        try:
+        with _translated("the bucket refused a delete"):
             for start in range(0, len(keys), _DELETE_BATCH):
                 batch = keys[start : start + _DELETE_BATCH]
                 resp = self._client.delete_objects(
@@ -220,9 +208,6 @@ class Bucket:
                 if errors:
                     msg = f"the bucket refused to delete {errors[0]['Key']}"
                     raise BucketUnavailableError(msg)
-        except (ClientError, BotoCoreError) as exc:
-            msg = "the bucket refused a delete"
-            raise BucketUnavailableError(msg) from exc
 
     def chunk_list(self, digest: str) -> ChunkList | None:
         raw = self.get_bytes(_chunks_key(digest))
@@ -260,26 +245,28 @@ class Bucket:
         yield from self._iter_object(_key(part.hash))
 
     def _iter_object(self, key: str) -> Iterator[bytes]:
-        try:
-            body = self._client.get_object(Bucket=self.name, Key=key)["Body"]
-        except ClientError as exc:
-            if _is_missing(exc):
-                msg = f"{key} is not in the bucket"
-                raise FileNotFoundError(msg) from exc
-            raise
-        try:
-            yield from body.iter_chunks(_READ_CHUNK)
-        finally:
-            body.close()
+        with _translated(f"the bucket could not read {key}"):
+            try:
+                body = self._client.get_object(Bucket=self.name, Key=key)["Body"]
+            except ClientError as exc:
+                if _is_missing(exc):
+                    msg = f"{key} is not in the bucket"
+                    raise FileNotFoundError(msg) from exc
+                raise
+            try:
+                yield from body.iter_chunks(_READ_CHUNK)
+            finally:
+                body.close()
 
     def _presign(self, op: str, digest: str, **params: object) -> str:
-        return str(
-            self._client.generate_presigned_url(
-                op,
-                Params={"Bucket": self.name, "Key": _key(digest), **params},
-                ExpiresIn=self._presign_seconds,
+        with _translated(f"the bucket could not sign a URL for {_key(digest)}"):
+            return str(
+                self._client.generate_presigned_url(
+                    op,
+                    Params={"Bucket": self.name, "Key": _key(digest), **params},
+                    ExpiresIn=self._presign_seconds,
+                )
             )
-        )
 
     def presign_get(self, digest: str) -> str:
         """Return a GET URL whose response a browser saves instead of rendering."""
@@ -301,13 +288,14 @@ class Bucket:
     def download(self, digest: str, dest: Path) -> None:
         """Write the blob to `dest`, reassembling a chunked one."""
         if self.head(digest) is not None:
-            try:
-                self._client.download_file(self.name, _key(digest), str(dest))
-            except ClientError as exc:
-                if _is_missing(exc):
-                    msg = f"blob {digest} is not in the bucket"
-                    raise FileNotFoundError(msg) from exc
-                raise
+            with _translated(f"the bucket could not read {_key(digest)}"):
+                try:
+                    self._client.download_file(self.name, _key(digest), str(dest))
+                except ClientError as exc:
+                    if _is_missing(exc):
+                        msg = f"blob {digest} is not in the bucket"
+                        raise FileNotFoundError(msg) from exc
+                    raise
             return
         with dest.open("wb") as out:
             for piece in self.iter_blob(digest):

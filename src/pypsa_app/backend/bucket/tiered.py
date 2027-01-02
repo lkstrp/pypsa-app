@@ -13,9 +13,6 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
 
-from botocore.exceptions import BotoCoreError, ClientError
-
-from pypsa_app.backend.bucket.client import BucketUnavailableError
 from pypsa_app.backend.errors import BlobCorruptError, UnavailableError
 from runner.contentstore import Busy, DirectoryStore, Fill
 from runner.plugin.pypsa_app_snapshot import OLD_MTIME_NS
@@ -45,11 +42,7 @@ class TieredStore:
         """Raise BucketUnavailableError when the bucket cannot answer."""
         if self.local.has(digest):
             return True
-        try:
-            return self.bucket.head_blob(digest) is not None
-        except (ClientError, BotoCoreError) as exc:
-            msg = f"the bucket could not head {digest}"
-            raise BucketUnavailableError(msg) from exc
+        return self.bucket.head_blob(digest) is not None
 
     def holds(self, digest: str) -> bool:
         return self.local.has(digest)
