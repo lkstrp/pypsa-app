@@ -1,6 +1,7 @@
 """Exec tools run and edit inside the session's project directory."""
 
 import asyncio
+import logging
 import re
 import shutil
 import threading
@@ -25,13 +26,16 @@ from pypsa_app.backend.models import (
     Project,
     ProjectRole,
     RunStatus,
+    UserRole,
 )
+from pypsa_app.backend.services.access.audit import AUDIT_LOGGER
 from pypsa_app.backend.services.assistant import files as agent_files
 from pypsa_app.backend.services.assistant import turn_actions
 from pypsa_app.backend.services.assistant.turn_types import (
     ProjectDirInfo,
 )
 from pypsa_app.backend.services.metering.entries import UsageContext, usage_context
+from pypsa_app.backend.services.projects import members
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.runs.compute.local import build_local_exec
 from pypsa_app.backend.workdir import tree
@@ -71,7 +75,7 @@ from tests.support.knowledge import (
 from tests.support.pixi import write_fake_pixi
 from tests.support.settings import settings_override
 from tests.support.template import downloads_fail, source_state
-from tests.support.users import add_member, add_user
+from tests.support.users import add_member, add_user, editor_access
 from tests.support.workdir import add_live_run, put_file
 
 LAZY = b"b" * 500
@@ -486,6 +490,74 @@ async def test_a_viewer_cannot_write(
     assert not (_project_path(deps) / "a.txt").exists()
 
 
+@pytest.mark.parametrize("loss", ["demoted", "removed"])
+@pytest.mark.parametrize("tool", ["run_python", "run_shell", "dry_run"])
+async def test_an_exec_tool_refuses_a_member_who_lost_the_editor_role_mid_turn(
+    engine_db,
+    project: ProjectDirInfo,
+    project_row: Project,
+    tool: str,
+    loss: str,
+) -> None:
+    project_row.instance_visible = True
+    member = add_user(engine_db)
+    add_member(engine_db, project_row, member, ProjectRole.EDITOR)
+    rec, envs = RecordingExecutor(), FakeEnvs()
+    deps = deps_for(
+        engine_db,
+        user=member,
+        project_row=project_row,
+        exec=local_exec(executor=rec, envs=envs),
+        # A filled source skips `prepare_source`, which has its own editor gate.
+        project=replace(project, source_state="filled"),
+    )
+    ctx = run_context(deps)
+    act = {
+        "run_python": lambda: exec_tools.run_python(ctx, "print(1)"),
+        "run_shell": lambda: exec_tools.run_shell(ctx, "ls"),
+        "dry_run": lambda: exec_tools.dry_run(ctx, configfile="config.yaml"),
+    }[tool]
+    assert "error" not in await act()
+    before = (len(rec.calls), len(envs.workdirs))
+
+    owner = editor_access(project_row, role=ProjectRole.OWNER)
+    if loss == "demoted":
+        members.change_role(
+            engine_db, owner, user_id=member.id, role=ProjectRole.VIEWER
+        )
+    else:
+        members.remove_member(engine_db, owner, user_id=member.id)
+
+    assert await act() == {"error": "You need the editor role on this project."}
+    assert (len(rec.calls), len(envs.workdirs)) == before
+
+
+async def test_an_admin_non_members_command_is_audited_as_a_write(
+    engine_db,
+    project: ProjectDirInfo,
+    project_row: Project,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # A read of a project open to everyone would leave no audit line.
+    settings_override(mode="server", auth={"sharing_instance_visible_enabled": True})
+    project_row.instance_visible = True
+    engine_db.commit()
+    admin = add_user(engine_db, role=UserRole.ADMIN)
+    deps = deps_for(
+        engine_db,
+        user=admin,
+        project_row=project_row,
+        exec=local_exec(executor=RecordingExecutor()),
+        project=project,
+    )
+
+    with caplog.at_level(logging.INFO, logger=AUDIT_LOGGER):
+        await exec_tools.run_shell(run_context(deps), "ls")
+
+    (line,) = [r for r in caplog.records if r.name == AUDIT_LOGGER]
+    assert (line.getMessage(), line.action) == ("admin.override", "exec")
+
+
 @pytest.mark.parametrize("live", [False, True], ids=["idle", "live-run"])
 async def test_run_shell_passes_a_read_only_workdir_only_while_a_run_is_live(
     deps: TurnDeps,
@@ -542,7 +614,7 @@ async def test_run_shell_reports_a_live_run_lookup_failure_as_an_error(
     stub_service(
         monkeypatch,
         turn_actions,
-        "session_live_run",
+        "exec_live_run",
         raises=UnavailableError("boom"),
     )
 

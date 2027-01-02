@@ -24,6 +24,8 @@ if TYPE_CHECKING:
     import uuid
     from collections.abc import AsyncIterator
 
+    from pypsa_app.backend.services.access.stream_gate import StreamGate
+
 # How long a poll waits before re-reading a run whose log has nothing new yet.
 LOG_POLL_INTERVAL = 0.5
 
@@ -99,6 +101,10 @@ class LineTagger:
         return [*released, line]
 
 
+class _AccessEndedError(Exception):
+    """The gate refused, so the stream stops where it is."""
+
+
 def sse_frame(message: str) -> bytes:
     """Frame one log message as a single SSE event.
 
@@ -121,32 +127,41 @@ def _row_terminal(run_id: uuid.UUID) -> bool:
         return run is None or run.status in TERMINAL_STATUSES
 
 
-async def _tail_chunks(run_id: uuid.UUID) -> AsyncIterator[bytes]:
+async def _tail_chunks(run_id: uuid.UUID, gate: StreamGate) -> AsyncIterator[bytes]:
     """Yield the console log's bytes as they land, by offset.
 
     Keeps reading (and yielding) while a chunk comes back non-empty. On an
     empty read, checks the row: terminal drains every remaining chunk (to
     catch a backlog, however large, that landed in the gap between the
     empty read and the status check) before stopping for good; not yet
-    terminal sleeps for ``LOG_POLL_INTERVAL`` and tries again.
+    terminal sleeps for ``LOG_POLL_INTERVAL`` and tries again. Raises
+    ``_AccessEndedError`` once ``gate`` refuses.
     """
     reader = _reads.Reader(run_id)
     offset = 0
-    while True:
+
+    async def _read() -> bytes:
         chunk = await asyncio.to_thread(reader.read, offset, _CHUNK_SIZE)
+        # Asked after the read, so nothing read past a refusal goes out.
+        if not await gate.allows():
+            raise _AccessEndedError
+        return chunk
+
+    while True:
+        chunk = await _read()
         if chunk:
             offset += len(chunk)
             yield chunk
             continue
         if await asyncio.to_thread(_row_terminal, run_id):
-            while chunk := await asyncio.to_thread(reader.read, offset, _CHUNK_SIZE):
+            while chunk := await _read():
                 offset += len(chunk)
                 yield chunk
             return
         await asyncio.sleep(LOG_POLL_INTERVAL)
 
 
-async def console_sse(run_id: uuid.UUID) -> AsyncIterator[bytes]:
+async def console_sse(run_id: uuid.UUID, gate: StreamGate) -> AsyncIterator[bytes]:
     """Return the SSE-framed console stream.
 
     It has one frame per whole line, ``event: done`` once the run has settled and the
@@ -156,9 +171,15 @@ async def console_sse(run_id: uuid.UUID) -> AsyncIterator[bytes]:
     line is buffered and carried into the next chunk rather than framed
     early; whatever is left unterminated once the stream itself ends is
     flushed as one final frame.
+
+    A refusal by ``gate`` sends no ``event: done``, as the client reads that as a
+    finished run.
     """
-    async for line in _tagged_lines(_tail_chunks(run_id)):
-        yield sse_frame(line.model_dump_json())
+    try:
+        async for line in _tagged_lines(_tail_chunks(run_id, gate)):
+            yield sse_frame(line.model_dump_json())
+    except _AccessEndedError:
+        return
     yield b"event: done\ndata: \n\n"
 
 
@@ -215,13 +236,14 @@ def lines(
     return out
 
 
-async def console_text(run_id: uuid.UUID) -> AsyncIterator[bytes]:
+async def console_text(run_id: uuid.UUID, gate: StreamGate) -> AsyncIterator[bytes]:
     """Plain-text console stream, raw bytes as they land, no framing.
 
-    Ends when the run's row is terminal and the log has been drained, same
-    settling rule as ``console_sse``.
+    Ends once the run's row is terminal and the log is drained. A refusal by ``gate``
+    raises, which aborts the response: plain text has no end marker, so a clean end
+    would pass a cut log off as a whole one.
     """
-    async for chunk in _tail_chunks(run_id):
+    async for chunk in _tail_chunks(run_id, gate):
         yield chunk
 
 

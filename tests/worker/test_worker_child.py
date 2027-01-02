@@ -28,6 +28,7 @@ from pypsa_app.backend.models import (
     RunStatus,
     RuntimeSetting,
     StudyRun,
+    UserRole,
 )
 from pypsa_app.backend.services.runs.compute.adapter import ComputeAdapter
 from pypsa_app.backend.services.runs.compute.resolve import (
@@ -71,6 +72,7 @@ def _run(
     db.add_all([project, backend])
     db.flush()
     mark_checkout(project_dir(project))
+    fields.setdefault("user_id", add_user(db, role=UserRole.ADMIN).id)
     run = Run(
         id=uuid.uuid4(),
         project_id=project.id,

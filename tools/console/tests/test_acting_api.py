@@ -273,6 +273,23 @@ async def test_compose_yields_error_frame_then_end_on_mid_stream_failure(
     assert frames[-1] == ("end", {})
 
 
+async def test_compose_yields_error_frame_when_the_stream_ends_before_the_turn(
+    console_app: tuple[FastAPI, httpx.AsyncClient, FakeApp],
+) -> None:
+    app, http_client, fake = console_app
+    session_id = await _session_id(app)
+    fake.script(session_id, [FakeTurn(text="hello")])
+    fake.end_mid_stream(session_id)
+
+    async with http_client.stream(
+        "POST", f"/api/sessions/{session_id}/compose", json={"content": "hi"}
+    ) as response:
+        frames = [frame async for frame in iter_sse(response)]
+
+    assert [event for event, _data in frames] == ["message", "message", "error", "end"]
+    assert frames[2][1]["detail"]
+
+
 # ── POST /api/sessions/{id}/sim-reply ─────────────────────────────────────────
 
 

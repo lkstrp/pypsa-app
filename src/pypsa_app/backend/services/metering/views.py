@@ -25,6 +25,7 @@ from pypsa_app.backend.schemas.usage import (
     ProjectUsage,
     ResourceUsage,
 )
+from pypsa_app.backend.services.access.policy import readable_projects_clause
 from pypsa_app.backend.services.metering import prices
 from pypsa_app.backend.services.metering.ledger import balance
 from pypsa_app.backend.services.metering.queries import (
@@ -108,25 +109,38 @@ def _meters(db: Session, user_id: uuid.UUID, month: date) -> list[MeterUsage]:
     return meters
 
 
-def _projects(db: Session, user_id: uuid.UUID, month: date) -> list[ProjectUsage]:
-    rows = month_usage(db, month, LedgerEntry.project_id, user_id=user_id)
+def _projects(db: Session, user: User, month: date) -> list[ProjectUsage]:
+    rows = month_usage(db, month, LedgerEntry.project_id, user_id=user.id)
     ids = {r.project_id for r in rows if r.project_id is not None}
+    readable = readable_projects_clause(
+        user,
+        instance_visible_enabled=current().auth.sharing_instance_visible_enabled,
+    )
     names = (
         dict(
-            db.execute(select(Project.id, Project.name).where(Project.id.in_(ids)))
+            db.execute(
+                select(Project.id, Project.name).where(Project.id.in_(ids), readable)
+            )
             .tuples()
             .all()
         )
         if ids
         else {}
     )
+    # Deleted and unreadable projects share one unnamed row.
+    amounts: dict[uuid.UUID | None, int] = {}
+    for r in rows:
+        key = r.project_id if r.project_id in names else None
+        amounts[key] = amounts.get(key, 0) + r.spend
     return [
         ProjectUsage(
-            project_id=r.project_id if r.project_id in names else None,
-            project_name=names.get(r.project_id) if r.project_id else None,
-            amount=r.spend,
+            project_id=project_id,
+            project_name=names.get(project_id) if project_id else None,
+            amount=amount,
         )
-        for r in sorted(rows, key=lambda r: r.spend, reverse=True)
+        for project_id, amount in sorted(
+            amounts.items(), key=lambda item: item[1], reverse=True
+        )
     ]
 
 
@@ -148,7 +162,7 @@ def me_usage(db: Session, user: User, month: date) -> MeUsageResponse:
         priced=prices.any_priced(),
         total=sum(m.amount for m in meters),
         meters=meters,
-        projects=_projects(db, user.id, month),
+        projects=_projects(db, user, month),
         daily=_daily(db, month, user.id),
         first_month=None if first is None else _label(first),
     )

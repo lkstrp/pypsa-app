@@ -26,6 +26,7 @@ from pypsa_app.backend.services.access.policy import (
     effective_role,
     is_admin,
     membership_role,
+    readable_projects_clause,
     require,
     resolved_role,
     satisfies,
@@ -318,6 +319,39 @@ def test_visible_projects_clause_admin_still_sees_memberships_and_instance_visib
     )
 
     assert visible_ids == {visible.id, mine.id}
+
+
+@pytest.mark.parametrize("instance_visible_enabled", [True, False], ids=["on", "off"])
+def test_readable_projects_clause_agrees_with_effective_role_for_everyone(
+    db: Session, *, instance_visible_enabled: bool
+) -> None:
+    owner = add_user(db)
+    viewer = add_user(db)
+    stranger = add_user(db)
+    admin = add_user(db, role=UserRole.ADMIN)
+
+    mine = add_project(db, owner, name="mine")
+    add_member(db, mine, viewer, ProjectRole.VIEWER)
+    projects = (
+        mine,
+        add_project(db, owner, instance_visible=True, name="open"),
+        add_project(db, owner, name="private"),
+    )
+
+    for caller in (owner, viewer, stranger, admin):
+        clause = readable_projects_clause(
+            caller, instance_visible_enabled=instance_visible_enabled
+        )
+        readable = set(db.scalars(select(Project.id).where(clause)))
+        for candidate in projects:
+            db.refresh(candidate)
+            access = effective_role(
+                caller, candidate, instance_visible_enabled=instance_visible_enabled
+            )
+            assert (candidate.id in readable) is (access.role is not None), (
+                caller.username,
+                candidate.name,
+            )
 
 
 def test_resolved_role_returns_the_role() -> None:

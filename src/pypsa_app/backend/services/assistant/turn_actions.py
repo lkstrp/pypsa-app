@@ -162,7 +162,7 @@ def session_run_view(
 
     Never calls the backend. A run on another project is a 404, as a missing one is.
     """
-    run = get_project_run(db, access.project, run_id, ancestors=True)
+    run = get_project_run(db, access, run_id, ancestors=True)
     return build_run_view(run, session_id=session.id, log_lines=log_lines, job=job)
 
 
@@ -176,7 +176,7 @@ async def cancel_session_run_action(
     job.
     """
     require(access, ProjectRole.EDITOR)
-    run = get_project_run(db, access.project, run_id)
+    run = get_project_run(db, access, run_id)
     outcome = control.cancel_session_run(db, access, run, session.id)
     if outcome is not None:
         message = (
@@ -259,8 +259,11 @@ def arm_session_monitor(
     return to_response(monitor, monitor_run_status(db, monitor))
 
 
-def session_live_run(db: Session, session: AgentSession) -> AgentLiveRunResponse:
-    """Return the run blocking workdir writes on the session's project, if any."""
+def exec_live_run(
+    db: Session, access: Access, session: AgentSession
+) -> AgentLiveRunResponse:
+    """Return the run blocking workdir writes, for a caller allowed to execute."""
+    require(access, ProjectRole.EDITOR)
     run = live_run(db, session.project)
     if run is None:
         return AgentLiveRunResponse(

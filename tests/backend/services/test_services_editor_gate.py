@@ -68,6 +68,7 @@ from pypsa_app.backend.services.assistant import files as agent_files
 from pypsa_app.backend.services.assistant import fork as agent_fork
 from pypsa_app.backend.services.assistant.backends import add_backend
 from pypsa_app.backend.services.assistant.graph import chat_graph
+from pypsa_app.backend.services.assistant.run_view import get_project_run
 from pypsa_app.backend.services.assistant.session import create_session
 from pypsa_app.backend.services.boards import service as boards_service
 from pypsa_app.backend.services.boards.address import (
@@ -447,6 +448,10 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
         ),
         EDITOR,
     ),
+    "turn_actions.exec_live_run": (
+        lambda s, a: turn_actions.exec_live_run(s.db, a, s.session),
+        EDITOR,
+    ),
     "turn_actions.arm_session_monitor": (
         lambda s, a: turn_actions.arm_session_monitor(
             s.db, a, s.session, subject_id=_id(), timeout=None
@@ -545,6 +550,7 @@ READS: dict[str, Call] = {
         run := s.stored_run(), a, run_cost(s.db, run.id)
     ),
     "records.network_detail": lambda s, a: records.network_detail(s.db, a, "n.record"),
+    "run_view.get_project_run": lambda s, a: get_project_run(s.db, a, _id()),
     "turn_actions.session_run_view": lambda s, a: turn_actions.session_run_view(
         s.db, a, s.session, _id(), log_lines=1
     ),

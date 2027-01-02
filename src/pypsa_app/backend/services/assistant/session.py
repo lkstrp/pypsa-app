@@ -36,7 +36,10 @@ from pypsa_app.backend.schemas.agent import (
     AgentSessionAdminResponse,
     AgentSessionListResponse,
 )
-from pypsa_app.backend.services.access.policy import require
+from pypsa_app.backend.services.access.policy import (
+    readable_projects_clause,
+    require,
+)
 from pypsa_app.backend.services.access.resolve import resolve_access
 from pypsa_app.backend.services.assistant.graph import (
     chat_graph,
@@ -46,6 +49,7 @@ from pypsa_app.backend.services.assistant.node_models import summaries
 from pypsa_app.backend.services.assistant.status import settle_message
 from pypsa_app.backend.services.documents import service as documents
 from pypsa_app.backend.services.llm import allowed_models
+from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import create_session_dir
 
 if TYPE_CHECKING:
@@ -188,9 +192,15 @@ def get_session_for_admin(db: Session, session_id: uuid.UUID) -> AgentSession:
 def list_own_sessions(
     db: Session, user: User, filter_q: str | None
 ) -> list[AgentSession]:
-    """Return the caller's own sessions, newest activity first, optionally filtered."""
+    """Return the caller's own sessions on readable projects, newest activity first."""
+    readable = readable_projects_clause(
+        user,
+        instance_visible_enabled=settings.auth.sharing_instance_visible_enabled,
+    )
     query = apply_filter_to_query(
-        select(AgentSession).where(AgentSession.user_id == user.id),
+        select(AgentSession).where(
+            AgentSession.user_id == user.id, AgentSession.project.has(readable)
+        ),
         filter_q,
         {
             "project": FieldSpec(AgentSession.project_id, each(project_coercer)),

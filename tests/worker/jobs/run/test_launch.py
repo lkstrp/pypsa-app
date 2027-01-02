@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 import pytest
 import sqlalchemy as sa
 
+from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import (
     ConflictError,
     NotFoundError,
@@ -23,11 +24,17 @@ from pypsa_app.backend.errors import (
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     Project,
+    ProjectMember,
+    ProjectRole,
     Run,
     RunJobStatus,
     RunStatus,
     RunTransfer,
     StorePublishRequest,
+    User,
+    UserRole,
+    UserStatus,
+    backend_allowlist,
 )
 from pypsa_app.backend.schemas.store import SnapshotPublish
 from pypsa_app.backend.services.projects.history import commit_pending
@@ -42,6 +49,7 @@ from pypsa_app.backend.services.runs.dispatch import (
 from pypsa_app.backend.services.runs.queries import run_response
 from pypsa_app.backend.services.runs.record import job_rows
 from pypsa_app.backend.services.runs.status import (
+    REASON_ACCESS_LOST,
     REASON_COMMIT_FAILED,
     REASON_GIT_UNREADABLE,
     REASON_JOB_UNKNOWN,
@@ -82,9 +90,11 @@ from tests.support.git import block_app_ref, git
 from tests.support.jobs import assert_one_archive_log
 from tests.support.settings import settings_override
 from tests.support.timing import FakeClock, fast_timing
-from tests.support.users import add_user, editor_access
+from tests.support.users import add_member, add_user, editor_access
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from sqlalchemy.orm import Session
 
 
@@ -699,7 +709,7 @@ async def test_a_run_launches_the_config_of_its_folder_not_the_edited_pick(
     _filled_checkout(db, project)
     wd = project_dir(project)
     (wd / "mine.yaml").write_text("a: 1\n")
-    user = add_user(db)
+    user = add_user(db, role=UserRole.ADMIN)
     run = await dispatch_run(
         db,
         access=editor_access(project, user),
@@ -727,7 +737,7 @@ def test_a_run_config_changed_while_queued_is_put_back_before_launch(
     run = asyncio.run(
         dispatch_run(
             db,
-            access=editor_access(project, add_user(db)),
+            access=editor_access(project, add_user(db, role=UserRole.ADMIN)),
             backend=_backend(db),
             params=RunCreateParams(workflow="w", configfile="mine.yaml"),
         )
@@ -762,7 +772,7 @@ async def test_a_run_record_changed_before_launch_is_put_back(
     (wd / "d\u00e4ta.csv").write_text("x")
     run = await dispatch_run(
         db,
-        access=editor_access(project, add_user(db)),
+        access=editor_access(project, add_user(db, role=UserRole.ADMIN)),
         backend=_backend(db),
         params=RunCreateParams(workflow="w", configfile="mine.yaml"),
     )
@@ -1294,3 +1304,137 @@ async def test_drain_of_a_running_console_stops_after_its_chunk_budget() -> None
     _, offset, _ = await _drain_console(output, running=True)
 
     assert offset == console.TAIL_LIMIT * _monitor._LIVE_DRAIN_CHUNKS
+
+
+# --- the submitter's access is checked again ---------------------------------
+
+
+def _editor_on_restricted_backend(db: Session, world: RunWorld) -> User:
+    """A member who may launch only by their membership and allowlist rows."""
+    project, backend_row = world
+    user = add_user(db)
+    add_member(db, project, user, ProjectRole.EDITOR)
+    backend_row.restricted = True
+    db.execute(
+        backend_allowlist.insert().values(backend_id=backend_row.id, user_id=user.id)
+    )
+    db.commit()
+    return user
+
+
+def _remove(db: Session, user: User) -> None:
+    db.execute(sa.delete(ProjectMember).where(ProjectMember.user_id == user.id))
+
+
+def _demote(db: Session, user: User) -> None:
+    db.execute(
+        sa.update(ProjectMember)
+        .where(ProjectMember.user_id == user.id)
+        .values(role=ProjectRole.VIEWER)
+    )
+
+
+def _disable(db: Session, user: User) -> None:
+    db.execute(
+        sa.update(User).where(User.id == user.id).values(status=UserStatus.DISABLED)
+    )
+
+
+def _unlist(db: Session, user: User) -> None:
+    db.execute(backend_allowlist.delete().where(backend_allowlist.c.user_id == user.id))
+
+
+def _delete(db: Session, user: User) -> None:
+    db.execute(sa.delete(User).where(User.id == user.id))
+
+
+@pytest.mark.parametrize("lose", [_remove, _demote, _disable, _unlist, _delete])
+async def test_a_run_whose_user_lost_access_is_cancelled_before_launch(
+    db: Session, run_world: RunWorld, lose: Callable[[Session, User], None]
+) -> None:
+    _enable_tokens("app.example")
+    user = _editor_on_restricted_backend(db, run_world)
+    run = _queued_run(db, *run_world, user_id=user.id)
+    lose(db, user)
+    db.commit()
+    fake = _one_shot_fake()
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    assert fake.created == []
+    db.expire_all()
+    row = db.get(Run, run.id)
+    assert row.status is RunStatus.CANCELLED
+    assert row.status_reason == REASON_ACCESS_LOST
+    assert row.store_token_hash is None
+
+
+@pytest.mark.parametrize("role", [UserRole.MEMBER, UserRole.ADMIN])
+async def test_an_editor_and_an_admin_without_membership_still_launch(
+    db: Session, run_world: RunWorld, role: UserRole
+) -> None:
+    user = (
+        add_user(db, role=role)
+        if role is UserRole.ADMIN
+        else _editor_on_restricted_backend(db, run_world)
+    )
+    run = _queued_run(db, *run_world, user_id=user.id)
+    fake = _one_shot_fake()
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    assert len(fake.created) == 1
+    db.expire_all()
+    assert db.get(Run, run.id).status is RunStatus.COMPLETED
+
+
+async def test_a_second_attempt_stops_the_job_of_the_first_when_access_is_lost(
+    db: Session, run_world: RunWorld
+) -> None:
+    user = _editor_on_restricted_backend(db, run_world)
+    run = _queued_run(db, *run_world, user_id=user.id)
+    queue.open_job(db, "run", run.id).attempts = 2
+    _remove(db, user)
+    db.commit()
+    fake = _one_shot_fake()
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    assert fake.created == []
+    assert fake.cancelled == [str(run.id)]
+    db.expire_all()
+    assert db.get(Run, run.id).status_reason == REASON_ACCESS_LOST
+
+
+async def test_access_lost_after_an_unavailable_create_cancels_and_stops_the_job(
+    db: Session, run_world: RunWorld
+) -> None:
+    user = _editor_on_restricted_backend(db, run_world)
+    run = _queued_run(db, *run_world, user_id=user.id)
+
+    class _LosesReply(FakeComputeBackend):
+        async def create(self, job_id, spec):
+            with new_session() as other:
+                _remove(other, user)
+                other.commit()
+            return await super().create(job_id, spec)
+
+    fake = _LosesReply(
+        [
+            UnavailableError("reply lost"),
+            JobStatusResponse(job_id="x", state="exited", exit_code=0),
+        ]
+    )
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    assert len(fake.created) == 1
+    assert fake.cancelled == [str(run.id)]
+    db.expire_all()
+    row = db.get(Run, run.id)
+    assert row.status is RunStatus.CANCELLED
+    assert row.status_reason == REASON_ACCESS_LOST

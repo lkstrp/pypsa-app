@@ -75,10 +75,10 @@ def open_sign_in(db: Session, user_id: UUID, checked_hash: str) -> str | None:
     return secret
 
 
-def find_user(db: Session, secret: str) -> User | None:
+def find_user(db: Session, secret: str, *, touch: bool = True) -> User | None:
     """Return the user the secret signs in, or None once the sign-in has ended.
 
-    Past half of ``auth.session_ttl`` this also stamps the use.
+    Past half of ``auth.session_ttl`` this also stamps the use, unless ``touch`` is off.
     """
     secret_hash = _digest(secret)
     row = db.execute(
@@ -93,7 +93,7 @@ def find_user(db: Session, secret: str) -> User | None:
     if row is None:
         return None
     user, stamp_due = row
-    if stamp_due:
+    if stamp_due and touch:
         _touch(secret_hash, user.id)
     return user
 

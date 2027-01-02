@@ -18,6 +18,7 @@ from pypsa_app.backend.models import (
     Project,
     Run,
     RunStatus,
+    UserRole,
     utcnow,
 )
 from pypsa_app.backend.services.runs import control
@@ -30,7 +31,7 @@ from tests.support.fakes.compute import (
 from tests.support.git import mark_checkout
 from tests.support.hubstore import hub_bucket
 from tests.support.timing import fast_timing
-from tests.support.users import editor_access
+from tests.support.users import add_user, editor_access
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -83,6 +84,9 @@ def _backend(db: Session) -> ComputeBackendRow:
 def _queued_run(
     db: Session, project: Project, backend: ComputeBackendRow, **kwargs: object
 ) -> Run:
+    """A QUEUED run with its job, submitted by an admin unless ``user_id`` says."""
+    if "user_id" not in kwargs:
+        kwargs["user_id"] = add_user(db, role=UserRole.ADMIN).id
     run = Run(
         id=uuid.uuid4(),
         project_id=project.id,

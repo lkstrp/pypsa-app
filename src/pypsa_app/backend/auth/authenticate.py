@@ -67,9 +67,11 @@ def ensure_system_user(db: Session) -> User:
     return system_user
 
 
-def resolve_current_user(db: Session, secret: str | None) -> User | None:
+def resolve_current_user(
+    db: Session, secret: str | None, *, touch: bool = True
+) -> User | None:
     """Return the signed-in user, or None when there is no valid identity."""
     disabled_user = get_auth_disabled_user()
     if disabled_user is not None:
         return disabled_user
-    return find_user(db, secret) if secret else None
+    return find_user(db, secret, touch=touch) if secret else None

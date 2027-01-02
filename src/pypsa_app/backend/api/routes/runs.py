@@ -15,6 +15,7 @@ from pypsa_app.backend.api.deps import (
     release_db,
     require_run,
     resolve_body_project,
+    stream_gate,
 )
 from pypsa_app.backend.api.streaming import NOSNIFF
 from pypsa_app.backend.models import Run, User
@@ -196,6 +197,7 @@ def get_run_config_deviations(
     },
 )
 async def stream_run_logs(
+    request: Request,
     auth: Annotated[Authorized[Run], Depends(require_run)],
     db: Annotated[Session, Depends(get_db)],
     output_format: Annotated[
@@ -217,6 +219,7 @@ async def stream_run_logs(
     run_id = auth.model.id
     log_state = auth.model.log_state
     headers = {**NOSNIFF, "X-Log-State": log_state.value if log_state else ""}
+    gate = stream_gate(request, auth.user.id, auth.model.project_id)
     await run_in_threadpool(release_db, db)
     if output_format == "json":
         return Response(
@@ -226,10 +229,10 @@ async def stream_run_logs(
         )
     if output_format == "text":
         return StreamingResponse(
-            console_text(run_id), media_type="text/plain", headers=headers
+            console_text(run_id, gate), media_type="text/plain", headers=headers
         )
     return StreamingResponse(
-        console_sse(run_id), media_type="text/event-stream", headers=headers
+        console_sse(run_id, gate), media_type="text/event-stream", headers=headers
     )
 
 

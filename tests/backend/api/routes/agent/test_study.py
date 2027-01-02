@@ -3,13 +3,16 @@
 import uuid
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.models import AgentSession, Study
+from pypsa_app.backend.models import AgentSession, ProjectRole, Study
 from pypsa_app.backend.schemas.study import BundleReview, ReviewFinding
 from pypsa_app.backend.services.study.review import bundle_hash
-from tests.backend.api.routes.agent.helpers import AGENT_PREFIX
+from tests.backend.api.routes.agent.helpers import AGENT_PREFIX, _create_session
+from tests.support.access_loss import remove_from_project
+from tests.support.users import add_member, add_project, add_user, authenticate_as
 
 BUNDLE = {"changes": [{"key": "a"}]}
 
@@ -75,3 +78,21 @@ def test_no_open_study_is_null(agent_client: TestClient, session_id: str) -> Non
 
     assert r.status_code == 200
     assert r.json() == {"study": None}
+
+
+def test_a_removed_member_is_404_on_their_session_s_study(
+    app: FastAPI, db: Session
+) -> None:
+    project = add_project(db, add_user(db))
+    user = add_user(db)
+    add_member(db, project, user, ProjectRole.EDITOR)
+    authenticate_as(app, user)
+    client = TestClient(app)
+    session_id = _create_session(client, str(project.id))
+    _study(db, session_id, bundle=BUNDLE)
+    remove_from_project(db, project, user)
+
+    r = _get(client, session_id)
+
+    assert r.status_code == 404
+    assert r.json()["detail"] == "Session not found"

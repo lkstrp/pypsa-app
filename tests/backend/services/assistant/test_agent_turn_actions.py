@@ -80,11 +80,11 @@ def _monitors(db: Session, turn: _Turn) -> list[AgentMonitor]:
     return list(db.query(AgentMonitor).filter_by(session_id=turn.session.id))
 
 
-# session_live_run
+# exec_live_run
 
 
 def test_live_run_is_empty_when_idle(engine_db: Session, turn: _Turn) -> None:
-    live = turn_actions.session_live_run(engine_db, turn.session)
+    live = turn_actions.exec_live_run(engine_db, turn.access, turn.session)
 
     assert live.model_dump() == {
         "run_id": None,
@@ -103,7 +103,7 @@ def test_live_run_reports_the_sessions_own_dispatch_as_cancellable(
     run.agent_session_id = turn.session.id
     engine_db.commit()
 
-    live = turn_actions.session_live_run(engine_db, turn.session)
+    live = turn_actions.exec_live_run(engine_db, turn.access, turn.session)
 
     assert live.run_id == run.id
     assert live.status == "RUNNING"
@@ -115,7 +115,7 @@ def test_live_run_reports_a_foreign_run_as_not_cancellable(
 ) -> None:
     run = add_run(engine_db, project=turn.project, status=RunStatus.QUEUED)
 
-    live = turn_actions.session_live_run(engine_db, turn.session)
+    live = turn_actions.exec_live_run(engine_db, turn.access, turn.session)
 
     assert live.run_id == run.id
     assert live.cancellable is False

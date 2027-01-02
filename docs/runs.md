@@ -216,6 +216,10 @@ live job: a second run on the same project waits QUEUED.
 
 A queued run has no time limit: it waits until a worker takes it or it is cancelled.
 
+The worker checks the run's user again before it launches. The run ends CANCELLED when that user
+was deleted or disabled, is no longer an editor of the project, or may no longer use the backend.
+A run that is already RUNNING goes on.
+
 Compute backends themselves (`compose/backends.yaml`, `slurm-ssh`) are covered in
 [backends.md](backends.md), and the terms they use (store, site tier, snapshot, proposal) in the
 [glossary](glossary.md).

@@ -51,6 +51,7 @@ from pypsa_app.worker.jobs.run._finalize import _epilogue
 from pypsa_app.worker.jobs.run._launch import (
     _load_spec,
     _mint_store_token,
+    _refuse_lost_access,
     _stop_requested,
     launch,
     prepare,
@@ -119,6 +120,8 @@ async def _supervise(
             if (stop := _stop_requested(spec.run_id)) is not None:
                 raise stop  # noqa: TRY301 caught just below, mapped by `_outcome_for`
             phase = _Phase.LAUNCH
+            # After the phase change, as a maybe-live error in PREPARE settles nothing.
+            _refuse_lost_access(spec.run_id, maybe_live=False)
             spec = dataclasses.replace(
                 spec, store_token=await _mint_store_token(spec, backend)
             )

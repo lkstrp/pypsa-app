@@ -236,7 +236,7 @@ class World:
     def serve(
         self, monkeypatch: pytest.MonkeyPatch, view: AgentRunStatusResponse
     ) -> Any:
-        stub_service(monkeypatch, turn_actions, "session_live_run", returns=IDLE)
+        stub_service(monkeypatch, turn_actions, "exec_live_run", returns=IDLE)
         stub_service(monkeypatch, boards, "board", returns=EMPTY_BOARD)
         stub_service(
             monkeypatch,

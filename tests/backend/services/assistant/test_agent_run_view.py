@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import uuid
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
@@ -19,7 +20,9 @@ from pypsa_app.backend.models import (
     RunJob,
     RunJobStatus,
     RunStatus,
+    UserRole,
 )
+from pypsa_app.backend.services.access.audit import AUDIT_LOGGER
 from pypsa_app.backend.services.assistant.run_view import (
     MAX_NOT_APPLIED,
     build_run_view,
@@ -34,7 +37,12 @@ from pypsa_app.backend.services.runs.failures import STATUS_TRACEBACK_MAX_CHARS
 from tests.support.agent_monitors import add_run, add_session
 from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
-from tests.support.users import add_project, add_user, editor_access
+from tests.support.users import (
+    add_member,
+    add_project,
+    add_user,
+    editor_access,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -42,7 +50,8 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.models import AgentSession
+    from pypsa_app.backend.models import AgentSession, User
+    from pypsa_app.backend.services.access.policy import Access
 
 
 def _setup(db: Session) -> tuple[AgentSession, Project]:
@@ -380,6 +389,89 @@ def test_a_branch_reads_a_parent_run_and_cannot_cancel_it(engine_db: Session) ->
         asyncio.run(cancel_session_run_action(engine_db, access, child, run.id))
 
 
+def _fork(db: Session, parent: Project, user: User) -> tuple[Access, AgentSession]:
+    """A project ``user`` owns, forked from ``parent``, and their session on it."""
+    fork = add_project(db, user, name="fork")
+    fork.forked_from_id = parent.id
+    db.commit()
+    return editor_access(fork, user), add_session(db, user, fork)
+
+
+def test_a_fork_stops_reading_parent_runs_once_removed_from_the_parent(
+    engine_db: Session,
+) -> None:
+    parent_session, parent = _setup(engine_db)
+    run = _run(engine_db, parent_session, parent)
+    user = add_user(engine_db)
+    membership = add_member(engine_db, parent, user)
+    access, session = _fork(engine_db, parent, user)
+    viewed = session_run_view(engine_db, access, session, run.id, log_lines=0)
+    assert viewed.run_id == run.id
+
+    engine_db.delete(membership)
+    engine_db.commit()
+
+    with pytest.raises(NotFoundError, match="Run not found"):
+        session_run_view(engine_db, access, session, run.id, log_lines=0)
+
+
+def test_a_fork_member_who_never_was_on_the_parent_does_not_read_its_runs(
+    engine_db: Session,
+) -> None:
+    parent_session, parent = _setup(engine_db)
+    run = _run(engine_db, parent_session, parent)
+    access, session = _fork(engine_db, parent, add_user(engine_db))
+
+    with pytest.raises(NotFoundError, match="Run not found"):
+        session_run_view(engine_db, access, session, run.id, log_lines=0)
+
+
+def test_a_fork_reads_the_runs_of_an_instance_visible_parent(
+    engine_db: Session,
+) -> None:
+    settings_override(mode="server", auth={"sharing_instance_visible_enabled": True})
+    owner = add_user(engine_db)
+    parent = add_project(engine_db, owner, instance_visible=True)
+    run = add_run(engine_db, project=parent)
+    access, session = _fork(engine_db, parent, add_user(engine_db))
+
+    viewed = session_run_view(engine_db, access, session, run.id, log_lines=0)
+
+    assert viewed.run_id == run.id
+
+
+def test_a_grandparent_run_needs_a_role_on_the_grandparent_only(
+    engine_db: Session,
+) -> None:
+    parent_session, grandparent = _setup(engine_db)
+    run = _run(engine_db, parent_session, grandparent)
+    middle = add_project(engine_db, add_user(engine_db), name="middle")
+    middle.forked_from_id = grandparent.id
+    engine_db.commit()
+    user = add_user(engine_db)
+    add_member(engine_db, grandparent, user)
+    access, session = _fork(engine_db, middle, user)
+
+    viewed = session_run_view(engine_db, access, session, run.id, log_lines=0)
+
+    assert viewed.run_id == run.id
+
+
+def test_an_admin_read_of_a_parent_run_is_audited(
+    engine_db: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    parent_session, parent = _setup(engine_db)
+    run = _run(engine_db, parent_session, parent)
+    admin = add_user(engine_db, role=UserRole.ADMIN)
+    access, session = _fork(engine_db, parent, admin)
+
+    with caplog.at_level(logging.INFO, logger=AUDIT_LOGGER):
+        session_run_view(engine_db, access, session, run.id, log_lines=0)
+
+    (record,) = [r for r in caplog.records if r.name == AUDIT_LOGGER]
+    assert (record.getMessage(), record.action) == ("admin.override", "get_run_status")
+
+
 def test_the_ancestor_walk_stops_on_a_cycle(engine_db: Session) -> None:
     session, project = _setup(engine_db)
     other = Project(name="other", forked_from_id=project.id)
@@ -393,4 +485,9 @@ def test_the_ancestor_walk_stops_on_a_cycle(engine_db: Session) -> None:
     run = _run(engine_db, session, stray)
 
     with pytest.raises(NotFoundError):
-        get_project_run(engine_db, project, run.id, ancestors=True)
+        get_project_run(
+            engine_db,
+            editor_access(project, session.owner),
+            run.id,
+            ancestors=True,
+        )

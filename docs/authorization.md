@@ -144,9 +144,23 @@ No account gets a project for free: creating a user (setup, self-registration,
 admin-created users, the local-mode system user) leaves it with
 zero projects, same as any other action that doesn't itself create one.
 
+## Assistant sessions
+
+A session is private to its creator, and reading it also takes a role on its project. Any role is enough. Without one, opening, streaming and renaming the session answer 404 and the session list omits it. Deleting it and cancelling its turn take no role, so a removed member can still clean up.
+
+## Open streams
+
+The run log stream and the session event stream outlive the request that authorized them, so
+each checks again once a minute. The sign-in it was opened with must still be valid, belong to
+the same user and hold a role on the project. Logout, a password reset, disabling the user,
+removing them and deleting the project all end the stream, as does a check that fails. The check
+does not count as use of the sign-in. A log stream ends without `event: done`. The browser
+reconnects by itself and gets the ordinary refusal. A `?format=text` response is aborted, so the
+client sees a failed download and has to start again.
+
 ## The assistant's Access
 
-The assistant holds no credential of its own. The user's role on the session's project is re-checked on every tool call, so a role revoked mid-turn takes effect on the next call. The sandbox boundary is in [threat-model.md](threat-model.md).
+The assistant holds no credential of its own. The user's role on the session's project is re-checked on every tool call, so a role revoked mid-turn takes effect on the next call. On a fork, reading a run of a project it was forked from also needs a role on the project that holds the run. Without one the run reads as not found. The sandbox boundary is in [threat-model.md](threat-model.md).
 
 ## Deleting a user
 
@@ -283,7 +297,8 @@ querying backends directly:
   become a member, so an unrestricted backend other than `local` still admits only
   admins and listed users. `local` can stay open because open sign-up is
   refused unless its runtime is `microvm` or `disabled`. A change to the sign-up
-  settings applies to the next launch; runs already queued or running go on.
+  settings applies to the next launch, which checks a queued run again
+  ([runs.md](runs.md#capacity)); only runs already running go on.
 - Picking a backend (a `backend_id` on the human route, a name on the assistant's
   backend and run tools) that the caller's list doesn't contain 403s
   with `"You don't have access to the requested backend"`, whether that's because the

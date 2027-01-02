@@ -2,7 +2,7 @@
 
 import asyncio
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -73,9 +73,17 @@ from tests.backend.api.routes.agent.helpers import (
     _create_session,
     _session_row,
 )
+from tests.support.access_loss import (
+    LOSSES,
+    lose_access,
+    remove_from_project,
+    signed_in_member,
+)
 from tests.support.agent import instructions_text, networks_payload
 from tests.support.agent_llm import seed_agent_models
+from tests.support.agent_monitors import add_session
 from tests.support.documents import add_report, compare_body
+from tests.support.gate_clock import GateClock, within
 from tests.support.graph_docs import store_study_document
 from tests.support.knowledge import FIXTURE_TREE
 from tests.support.ratelimit import limit_expensive_to_one
@@ -85,6 +93,7 @@ from tests.support.streaming_asgi import StreamingASGITransport
 from tests.support.study import settle_all, study_for
 from tests.support.users import (
     add_member,
+    add_project,
     add_user,
     anonymous,
     authenticate_as,
@@ -343,6 +352,50 @@ async def test_stream_delivers_a_frame_published_after_connect(
             raise AssertionError("stream ended without a frame")
 
         assert await asyncio.wait_for(_first_id(), 5) == f"id: {frame_id}"
+
+
+@pytest.mark.parametrize("how", LOSSES)
+async def test_the_session_stream_ends_when_access_is_gone(
+    app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    clock = GateClock(monkeypatch)
+    app.dependency_overrides.pop(get_current_user_optional)
+    member = signed_in_member(db)
+    session = add_session(db, member.user, member.project)
+    url = f"{AGENT_PREFIX}/sessions/{session.id}/stream"
+
+    async def _publish(delta: str) -> None:
+        frame = TextDeltaFrame(message_id=uuid.uuid4(), delta=delta)
+        await publish(app.state.session_log, session.id, [frame])
+
+    async with (
+        httpx.AsyncClient(
+            transport=StreamingASGITransport(app),
+            base_url="http://t",
+            cookies=member.cookies,
+        ) as client,
+        client.stream("GET", url) as response,
+    ):
+        assert response.status_code == 200
+        lines = response.aiter_lines()
+        await _publish("before")
+
+        async def _until_before() -> None:
+            async for line in lines:
+                if "before" in line:
+                    return
+            raise AssertionError("stream ended without a frame")
+
+        async def _rest() -> list[str]:
+            return [line async for line in lines]
+
+        await within(_until_before())
+        lose_access(how, member.project.id, member.user.id, member.secret)
+        clock.pass_recheck()
+        await _publish("after")
+        rest = await within(_rest())
+
+    assert not any("after" in line for line in rest)
 
 
 def test_event_role_message_serializes(
@@ -2051,3 +2104,100 @@ def test_a_fork_counts_against_the_expensive_tier(
 
     assert _fork(agent_client, session_id, reply_id).status_code == 201
     assert _fork(agent_client, session_id, reply_id).status_code == 429
+
+
+def _member_with_session(
+    app: FastAPI, db: Session, *, instance_visible: bool = False
+) -> tuple[TestClient, User, Project, str]:
+    """A client for a non-admin editor with a session in someone else's project."""
+    project = add_project(db, add_user(db), instance_visible=instance_visible)
+    user = add_user(db)
+    add_member(db, project, user, ProjectRole.EDITOR)
+    authenticate_as(app, user)
+    client = TestClient(app)
+    return client, user, project, _create_session(client, str(project.id))
+
+
+@pytest.mark.parametrize(
+    ("method", "suffix", "body"),
+    [
+        ("GET", "", None),
+        ("GET", "/stream", None),
+        ("PATCH", "", {"name": "renamed"}),
+    ],
+    ids=["get", "stream", "patch"],
+)
+def test_a_removed_member_is_404_on_their_own_session(
+    app: FastAPI, db: Session, method: str, suffix: str, body: dict | None
+) -> None:
+    client, user, project, session_id = _member_with_session(app, db)
+    remove_from_project(db, project, user)
+
+    r = client.request(
+        method, f"{AGENT_PREFIX}/sessions/{session_id}{suffix}", json=body
+    )
+
+    assert r.status_code == 404
+    assert r.json()["detail"] == "Session not found"
+    assert db.get(AgentSession, uuid.UUID(session_id)).name == "chat"
+
+
+def test_a_removed_member_no_longer_lists_the_session(
+    app: FastAPI, db: Session
+) -> None:
+    client, user, project, _ = _member_with_session(app, db)
+    remove_from_project(db, project, user)
+
+    assert client.get(f"{AGENT_PREFIX}/sessions/").json() == []
+
+
+def test_a_removed_member_can_still_stop_and_delete_their_session(
+    app: FastAPI, db: Session
+) -> None:
+    client, user, project, session_id = _member_with_session(app, db)
+    remove_from_project(db, project, user)
+
+    assert (
+        client.post(f"{AGENT_PREFIX}/sessions/{session_id}/cancel").status_code == 200
+    )
+    assert client.delete(f"{AGENT_PREFIX}/sessions/{session_id}").status_code == 204
+    assert db.get(AgentSession, uuid.UUID(session_id)) is None
+
+
+def _demote(db: Session, project: Project, user: User) -> None:
+    db.get(ProjectMember, (project.id, user.id)).role = ProjectRole.VIEWER
+    db.commit()
+
+
+@pytest.mark.parametrize(
+    ("instance_visible", "lose"),
+    [(False, _demote), (True, remove_from_project)],
+    ids=["demoted-to-viewer", "removed-from-instance-visible"],
+)
+def test_any_role_keeps_the_own_session_readable(
+    app: FastAPI,
+    db: Session,
+    *,
+    instance_visible: bool,
+    lose: Callable[[Session, Project, User], None],
+) -> None:
+    client, user, project, session_id = _member_with_session(
+        app, db, instance_visible=instance_visible
+    )
+    lose(db, project, user)
+
+    assert client.get(f"{AGENT_PREFIX}/sessions/{session_id}").status_code == 200
+    listed = client.get(f"{AGENT_PREFIX}/sessions/").json()
+    assert [s["id"] for s in listed] == [session_id]
+
+
+def test_an_admin_without_a_membership_row_lists_and_opens_their_session(
+    agent_client, db: Session
+) -> None:
+    project = add_project(db, add_user(db))
+    session_id = _create_session(agent_client, str(project.id))
+
+    listed = agent_client.get(f"{AGENT_PREFIX}/sessions/").json()
+
+    assert [s["id"] for s in listed] == [session_id]
+    assert agent_client.get(f"{AGENT_PREFIX}/sessions/{session_id}").status_code == 200

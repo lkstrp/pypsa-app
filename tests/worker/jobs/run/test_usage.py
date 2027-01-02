@@ -24,6 +24,7 @@ from pypsa_app.backend.models import (
     Run,
     RunStatus,
     RuntimeSetting,
+    UserRole,
 )
 from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.metering.compute import record_run_samples
@@ -92,7 +93,7 @@ def _run(db: Session, *, backend_type: str = "slurm-ssh") -> Run:
     _make_checkout_dir(project)
     backend = _backend(db)
     backend.type = backend_type
-    user = add_user(db)
+    user = add_user(db, role=UserRole.ADMIN)
     run = _queued_run(db, project, backend, user_id=user.id)
     db.commit()
     return run

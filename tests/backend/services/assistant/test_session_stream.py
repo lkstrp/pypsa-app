@@ -13,6 +13,7 @@ from pypsa_app.backend.models import AgentMessage, MessageStatus
 from pypsa_app.backend.schemas.session_events import (
     TextDeltaFrame,
 )
+from pypsa_app.backend.services.access import stream_gate
 from pypsa_app.backend.services.assistant import session_stream
 from pypsa_app.backend.services.assistant.session_log import (
     ZERO_ID,
@@ -21,6 +22,7 @@ from pypsa_app.backend.services.assistant.session_log import (
 )
 from pypsa_app.backend.services.assistant.session_stream import session_sse
 from tests.support.agent_monitors import add_session
+from tests.support.gate_clock import GateClock, open_gate, within
 from tests.support.users import add_project, add_user
 
 if TYPE_CHECKING:
@@ -80,7 +82,7 @@ async def test_the_session_stream_starts_after_the_head_and_replays_nothing_earl
     await publish(log, row.session_id, [_delta(row.id, "old")])
     cursor = await log.head(row.session_id)
     task = asyncio.create_task(
-        _drain(session_sse(log, row.session_id, cursor), limit=1)
+        _drain(session_sse(log, row.session_id, cursor, open_gate()), limit=1)
     )
 
     [new_id] = await publish(log, row.session_id, [_delta(row.id, "new")])
@@ -97,7 +99,7 @@ async def test_the_session_stream_follows_appends_with_ids_in_order(
     row = _row(engine_db)
     cursor = await log.head(row.session_id)
     task = asyncio.create_task(
-        _drain(session_sse(log, row.session_id, cursor), limit=3)
+        _drain(session_sse(log, row.session_id, cursor, open_gate()), limit=3)
     )
 
     ids = await publish(log, row.session_id, [_delta(row.id, "a"), _delta(row.id, "b")])
@@ -109,7 +111,23 @@ async def test_the_session_stream_follows_appends_with_ids_in_order(
 
 async def test_an_idle_session_stream_yields_keepalives() -> None:
     frames = await _drain(
-        session_sse(MemorySessionLog(), uuid.uuid4(), ZERO_ID), limit=2
+        session_sse(MemorySessionLog(), uuid.uuid4(), ZERO_ID, open_gate()), limit=2
     )
 
     assert frames == [KEEPALIVE, KEEPALIVE]
+
+
+async def test_a_refused_session_stream_ends_without_a_frame_or_keepalive(
+    engine_db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = GateClock(monkeypatch)
+    log = MemorySessionLog()
+    row = _row(engine_db)
+    cursor = await log.head(row.session_id)
+    await publish(log, row.session_id, [_delta(row.id, "secret")])
+    gate = stream_gate.StreamGate(lambda: False)
+    clock.pass_recheck()
+
+    for after in (cursor, await log.head(row.session_id)):
+        stream = session_sse(log, row.session_id, after, gate)
+        assert await within(_drain(stream)) == []

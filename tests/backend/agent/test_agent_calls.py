@@ -16,7 +16,7 @@ from pypsa_app.backend.errors import DomainError, ErrorCode, UnavailableError
 from pypsa_app.backend.models import ProjectRole, User, UserRole, UserStatus
 from pypsa_app.backend.schemas.project import WorkflowStatusResponse
 from pypsa_app.backend.services.access.audit import AUDIT_LOGGER
-from pypsa_app.backend.services.assistant import turn_actions
+from pypsa_app.backend.services.assistant import document_actions, turn_actions
 from pypsa_app.backend.services.assistant.turn_types import ProjectDirInfo
 from recordstats import ComponentNotFoundError
 from tests.support.agent import deps_for
@@ -188,15 +188,13 @@ async def test_a_viewers_write_is_refused_while_a_read_succeeds(
     session = add_session(engine_db, viewer, project)
     deps = deps_for(engine_db, user=viewer, project_row=project, session=session)
 
-    live = await calls.call(
+    listed = await calls.call(
         deps,
-        lambda db, _access: turn_actions.session_live_run(
-            db, calls.session_of(db, deps)
-        ),
-        action="live_run",
+        lambda db, access: document_actions.list_documents_action(db, access, "report"),
+        action="list_documents",
         write=False,
     )
-    assert live.run_id is None
+    assert listed is not None
     with pytest.raises(CallRefusal) as refused:
         await calls.call(
             deps,

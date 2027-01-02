@@ -8,6 +8,7 @@ if TYPE_CHECKING:
     import uuid
     from collections.abc import AsyncIterator
 
+    from pypsa_app.backend.services.access.stream_gate import StreamGate
     from pypsa_app.backend.services.assistant.session_log import LogFrame, SessionLog
 
 SSE_WAIT = 15.0
@@ -22,22 +23,24 @@ def sse(frame: LogFrame) -> str:
 
 
 async def open_session_stream(
-    log: SessionLog, session_id: uuid.UUID
+    log: SessionLog, session_id: uuid.UUID, gate: StreamGate
 ) -> AsyncIterator[str]:
     """Return the session stream from the log head as of now.
 
     The cursor is fixed when this is awaited, so await it before the headers go out.
     """
     cursor = await log.head(session_id)
-    return session_sse(log, session_id, cursor)
+    return session_sse(log, session_id, cursor, gate)
 
 
 async def session_sse(
-    log: SessionLog, session_id: uuid.UUID, cursor: str
+    log: SessionLog, session_id: uuid.UUID, cursor: str, gate: StreamGate
 ) -> AsyncIterator[str]:
-    """Yield every frame appended after ``cursor``, forever."""
+    """Yield every frame appended after ``cursor`` until ``gate`` refuses."""
     while True:
         frames = await log.wait_after(session_id, cursor, SSE_WAIT)
+        if not await gate.allows():
+            return
         if not frames:
             yield KEEPALIVE
             continue

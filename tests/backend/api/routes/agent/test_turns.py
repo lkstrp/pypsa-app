@@ -5,10 +5,11 @@ import uuid
 
 import httpx
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
+from pypsa_app.backend.api.deps.access import Authorized
 from pypsa_app.backend.api.routes.agent.sessions import stream_session
 from pypsa_app.backend.database import get_engine, new_session
 from pypsa_app.backend.models import (
@@ -211,7 +212,10 @@ async def test_stream_session_fixes_its_cursor_before_the_body_iterates(
     log = MemorySessionLog()
     await publish(log, session.id, [TextDeltaFrame(message_id=uuid.uuid4(), delta="a")])
 
-    response = await stream_session(session.id, db, user, log)
+    request = Request({"type": "http", "headers": []})
+    auth = Authorized(model=session, user=user, access=None)
+
+    response = await stream_session(request, session.id, db, auth, log)
     [late] = await publish(
         log, session.id, [TextDeltaFrame(message_id=uuid.uuid4(), delta="b")]
     )

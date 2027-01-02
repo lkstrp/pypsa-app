@@ -77,11 +77,11 @@ async def _live_run(deps: TurnDeps) -> str | None:
     """
     live = await calls.call(
         deps,
-        lambda db, _access: turn_actions.session_live_run(
-            db, calls.session_of(db, deps)
+        lambda db, access: turn_actions.exec_live_run(
+            db, access, calls.session_of(db, deps)
         ),
-        action="live_run",
-        write=False,
+        action="exec",
+        write=True,
     )
     return None if live.run_id is None else str(live.run_id)
 
@@ -164,6 +164,10 @@ async def dry_run_impl(
     except SnakemakeArgsError as e:
         return {"error": str(e)}
     surface, root = await _require_project_dir(deps)
+    # Refuses before `ensure_env` does any work.
+    live = await _live_run_or_error(deps)
+    if isinstance(live, dict):
+        return live
     if deps.project.source_state != "filled":
         try:
             await calls.call(deps, prepare_source, action="prepare_source")

@@ -16,12 +16,14 @@ from pypsa_app.backend.models import (
     LedgerKind,
     Meter,
     Project,
+    ProjectRole,
     User,
     Wallet,
     utcnow,
 )
+from tests.support.access_loss import remove_from_project
 from tests.support.settings import settings_override
-from tests.support.users import add_user, authenticate_as
+from tests.support.users import add_member, add_project, add_user, authenticate_as
 
 
 @pytest.fixture
@@ -112,9 +114,7 @@ def test_usage_for_a_member(app: FastAPI, db: Session) -> None:
         mode="server", billing={"llm_prices": {"model-a": {"input": 1, "output": 1}}}
     )
     user = add_user(db)
-    project = Project(name="Grid")
-    db.add(project)
-    db.commit()
+    project = add_project(db, user, name="Grid")
     _row(db, user, -300, datetime(2026, 3, 5, 10), project=project)
     _row(db, user, -200, datetime(2026, 3, 6, 10), resource="model-b", project=project)
     _row(db, user, -50, datetime(2026, 3, 6, 11), meter=Meter.EXEC, resource="local")
@@ -186,6 +186,33 @@ def test_usage_of_a_deleted_project_stays_in_the_totals(
     assert [d["amount"] for d in body["daily"]] == [300]
     assert project_id not in {p["project_id"] for p in body["projects"]}
     assert "Gone" not in {p["project_name"] for p in body["projects"]}
+
+
+def test_usage_hides_projects_the_user_can_no_longer_read(
+    app: FastAPI, db: Session
+) -> None:
+    settings_override(mode="server")
+    user = add_user(db)
+    owner = add_user(db)
+    kept = add_project(db, user, name="Kept")
+    lost = [add_project(db, owner, name=name) for name in ("Lost", "Also lost")]
+    for project in lost:
+        add_member(db, project, user, ProjectRole.EDITOR)
+    _row(db, user, -100, datetime(2026, 3, 5, 10), project=kept)
+    _row(db, user, -300, datetime(2026, 3, 5, 10), project=lost[0])
+    _row(db, user, -200, datetime(2026, 3, 6, 10), project=lost[1])
+    _row(db, user, -50, datetime(2026, 3, 6, 11))
+    for project in lost:
+        remove_from_project(db, project, user)
+    authenticate_as(app, user)
+
+    body = TestClient(app).get("/me/usage?month=2026-03").json()
+
+    assert body["total"] == 650
+    assert body["projects"] == [
+        {"project_id": None, "project_name": None, "amount": 550},
+        {"project_id": str(kept.id), "project_name": "Kept", "amount": 100},
+    ]
 
 
 def test_usage_of_a_future_month_is_empty(app: FastAPI, db: Session) -> None:

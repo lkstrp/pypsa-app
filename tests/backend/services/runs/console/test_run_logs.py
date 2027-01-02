@@ -11,18 +11,21 @@ import asyncio
 import json
 from typing import TYPE_CHECKING
 
+import pytest
+
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import Run, RunLogState, RunStatus
 from pypsa_app.backend.schemas.run import ConsoleLine
+from pypsa_app.backend.services.access import stream_gate
 from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.console import _stream
+from tests.support.gate_clock import GateClock, open_gate, within
 from tests.support.log_polls import LogPolls
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import Callable
+    from collections.abc import AsyncIterator, Callable
 
-    import pytest
     from sqlalchemy.orm import Session
 
 
@@ -31,6 +34,13 @@ def _flip_terminal(run_id: uuid.UUID, status: RunStatus) -> None:
         row = db.get(Run, run_id)
         row.status = status
         db.commit()
+
+
+async def _collect(stream: AsyncIterator[bytes]) -> list[bytes]:
+    async def _all() -> list[bytes]:
+        return [chunk async for chunk in stream]
+
+    return await within(_all(), 10)
 
 
 def test_sse_frame_formats_one_data_line_per_message() -> None:
@@ -43,7 +53,7 @@ async def test_console_sse_flushes_a_trailing_partial_line_at_the_end(
     run = make_run(status=RunStatus.COMPLETED)
     console.append(run.id, "line one\nno newline here")
 
-    frames = [frame async for frame in console.console_sse(run.id)]
+    frames = [frame async for frame in console.console_sse(run.id, open_gate())]
 
     assert frames == [
         console.sse_frame(
@@ -73,7 +83,7 @@ async def test_console_sse_delivers_a_line_written_after_the_first_empty_read(
         await asyncio.to_thread(_flip_terminal, run.id, RunStatus.COMPLETED)
 
     task = asyncio.create_task(_mutate())
-    frames = [frame async for frame in console.console_sse(run.id)]
+    frames = [frame async for frame in console.console_sse(run.id, open_gate())]
     await task
 
     assert frames == [
@@ -109,7 +119,7 @@ async def test_console_text_drains_a_multi_chunk_backlog_found_at_the_terminal_c
 
     LogPolls(monkeypatch, before=_late_backlog)
 
-    chunks = [chunk async for chunk in console.console_text(run.id)]
+    chunks = [chunk async for chunk in console.console_text(run.id, open_gate())]
 
     assert b"".join(chunks) == backlog
 
@@ -129,7 +139,7 @@ async def test_console_text_streams_bytes_incrementally_and_stops_on_terminal(
         await asyncio.to_thread(_flip_terminal, run.id, RunStatus.COMPLETED)
 
     task = asyncio.create_task(_mutate())
-    chunks = [chunk async for chunk in console.console_text(run.id)]
+    chunks = [chunk async for chunk in console.console_text(run.id, open_gate())]
     await task
 
     assert b"".join(chunks) == b"first\nsecond\n"
@@ -222,7 +232,7 @@ async def test_console_sse_frames_parse_to_the_same_objects(
     run = make_run(status=RunStatus.COMPLETED)
     console.append(run.id, CONSOLE)
 
-    frames = [frame async for frame in console.console_sse(run.id)]
+    frames = [frame async for frame in console.console_sse(run.id, open_gate())]
 
     assert frames[-1] == b"event: done\ndata: \n\n"
     parsed = [
@@ -265,3 +275,122 @@ def test_an_append_after_the_monitors_time_is_dropped(
         assert console.append(run.id, "late\n") == 0, state
 
         assert console.state(run.id) is state
+
+
+# --- access gate ---------------------------------------------------------
+
+
+async def test_console_sse_ends_without_done_when_the_gate_refuses(
+    db: Session, monkeypatch: pytest.MonkeyPatch, make_run: Callable[..., Run]
+) -> None:
+    clock = GateClock(monkeypatch)
+    run = make_run(status=RunStatus.COMPLETED)
+    console.append(run.id, "rule held:\n    input: x\n")
+
+    gate = stream_gate.StreamGate(lambda: False)
+    clock.pass_recheck()
+
+    assert await _collect(console.console_sse(run.id, gate)) == []
+
+
+async def test_an_idle_tail_ends_when_the_gate_refuses(
+    db: Session, monkeypatch: pytest.MonkeyPatch, make_run: Callable[..., Run]
+) -> None:
+    clock = GateClock(monkeypatch)
+    polls = LogPolls(monkeypatch)
+    run = make_run(status=RunStatus.RUNNING)
+
+    gate = stream_gate.StreamGate(lambda: False)
+    task = asyncio.create_task(_collect(console.console_sse(run.id, gate)))
+    await polls.until()
+    clock.pass_recheck()
+
+    assert await task == []
+
+
+async def test_the_final_drain_is_gated_too(
+    db: Session, monkeypatch: pytest.MonkeyPatch, make_run: Callable[..., Run]
+) -> None:
+    clock = GateClock(monkeypatch)
+    run = make_run(status=RunStatus.RUNNING)
+    allowed = [True]
+
+    def _late_line(run_id: uuid.UUID) -> None:
+        allowed[0] = False
+        clock.pass_recheck()
+        console.append(run_id, "late\n")
+        _flip_terminal(run_id, RunStatus.COMPLETED)
+
+    LogPolls(monkeypatch, before=_late_line)
+    gate = stream_gate.StreamGate(lambda: allowed[0])
+
+    assert await _collect(console.console_sse(run.id, gate)) == []
+
+
+async def test_a_stream_with_intact_access_outlives_several_checks(
+    db: Session, monkeypatch: pytest.MonkeyPatch, make_run: Callable[..., Run]
+) -> None:
+    clock = GateClock(monkeypatch)
+    LogPolls(monkeypatch, before=lambda _: clock.pass_recheck())
+    run = make_run(status=RunStatus.RUNNING)
+    checks = []
+
+    def _check() -> bool:
+        checks.append(None)
+        if len(checks) == 3:
+            console.append(run.id, "after three checks\n")
+            _flip_terminal(run.id, RunStatus.COMPLETED)
+        return True
+
+    chunks = await _collect(
+        console.console_text(run.id, stream_gate.StreamGate(_check))
+    )
+
+    assert chunks == [b"after three checks\n"]
+
+
+async def test_the_gate_checks_once_per_interval_not_once_per_chunk(
+    db: Session, monkeypatch: pytest.MonkeyPatch, make_run: Callable[..., Run]
+) -> None:
+    clock = GateClock(monkeypatch)
+    run = make_run(status=RunStatus.COMPLETED)
+    console.append(run.id, "x" * (4 * _stream._CHUNK_SIZE + 1))
+    checks = []
+    gate = stream_gate.StreamGate(lambda: not checks.append(None))
+    clock.pass_recheck()
+
+    chunks = await _collect(console.console_text(run.id, gate))
+
+    assert len(chunks) == 5
+    assert len(checks) == 1
+
+
+async def test_a_raising_check_aborts_the_text_stream_and_stays_refused(
+    db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    make_run: Callable[..., Run],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    clock = GateClock(monkeypatch)
+    run = make_run(status=RunStatus.COMPLETED)
+    console.append(run.id, "secret\n")
+    calls = []
+
+    def _check() -> bool:
+        calls.append(None)
+        if len(calls) == 1:
+            msg = "database gone"
+            raise RuntimeError(msg)
+        return True
+
+    gate = stream_gate.StreamGate(_check)
+    clock.pass_recheck()
+
+    with pytest.raises(_stream._AccessEndedError):
+        await _collect(console.console_text(run.id, gate))
+    clock.pass_recheck()
+    assert await gate.allows() is False
+    assert len(calls) == 1
+    (record,) = [r for r in caplog.records if r.name == stream_gate.__name__]
+    assert record.levelname == "WARNING"
+    assert record.exc_info

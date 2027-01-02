@@ -30,6 +30,7 @@ from pypsa_app.backend.api.deps.run_token import (
     require_run_token_or_session,
     require_store_upload,
 )
+from pypsa_app.backend.api.deps.streams import stream_gate
 
 __all__ = [
     "Authorized",
@@ -54,4 +55,5 @@ __all__ = [
     "require_run_token_or_session",
     "require_store_upload",
     "resolve_body_project",
+    "stream_gate",
 ]

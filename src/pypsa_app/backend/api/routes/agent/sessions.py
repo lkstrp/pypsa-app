@@ -20,6 +20,7 @@ from pypsa_app.backend.api.deps import (
     release_db,
     require_editable_session,
     resolve_body_project,
+    stream_gate,
 )
 from pypsa_app.backend.api.ratelimit import rate_limit_expensive
 from pypsa_app.backend.api.sse import EventStreamResponse
@@ -94,24 +95,22 @@ def list_sessions(
 
 @router.get("/sessions/{session_id}")
 async def get_session(
-    session_id: uuid.UUID,
+    session_id: uuid.UUID,  # noqa: ARG001 path param the session dependency resolves
     db: Annotated[Session, Depends(get_db)],
-    user: Annotated[User, Depends(get_active_user)],
+    auth: Annotated[Authorized[AgentSession], Depends(require_editable_session)],
     log: Annotated[SessionLog, Depends(get_session_log)],
 ) -> AgentSessionView:
-    session = await run_in_threadpool(get_own_session, db, user, session_id)
-    return await session_view(log, db, session)
+    return await session_view(log, db, auth.model)
 
 
 @router.get("/sessions/{session_id}/study")
 def get_session_study(
-    session_id: uuid.UUID,
+    session_id: uuid.UUID,  # noqa: ARG001 path param the session dependency resolves
     db: Annotated[Session, Depends(get_db)],
-    user: Annotated[User, Depends(get_active_user)],
+    auth: Annotated[Authorized[AgentSession], Depends(require_editable_session)],
 ) -> SessionStudyResponse:
     """Return the session's open study with its stored bundle review, or null."""
-    session = get_own_session(db, user, session_id)
-    return session_study(db, session)
+    return session_study(db, auth.model)
 
 
 @router.post("/sessions/", status_code=201)
@@ -138,11 +137,10 @@ async def update_session(
     session_id: uuid.UUID,
     body: AgentSessionUpdate,
     db: Annotated[Session, Depends(get_db)],
-    user: Annotated[User, Depends(get_active_user)],
+    auth: Annotated[Authorized[AgentSession], Depends(require_editable_session)],
     log: Annotated[SessionLog, Depends(get_session_log)],
 ) -> AgentSessionView:
-    session = await run_in_threadpool(get_own_session, db, user, session_id)
-    session = await run_in_threadpool(update_session_row, db, session, body)
+    session = await run_in_threadpool(update_session_row, db, auth.model, body)
     await announce_session(log, session_id)
     return await session_view(log, db, session)
 
@@ -263,18 +261,19 @@ async def put_active_version(
     responses={200: {"model": WireFrame}},
 )
 async def stream_session(
+    request: Request,
     session_id: uuid.UUID,
     db: Annotated[Session, Depends(get_db)],
-    user: Annotated[User, Depends(get_active_user)],
+    auth: Annotated[Authorized[AgentSession], Depends(require_editable_session)],
     log: Annotated[SessionLog, Depends(get_session_log)],
 ) -> EventStreamResponse:
     """SSE for the whole session, every frame after the log head at connect.
 
     Open this stream before reading the view, then drop frames up to its ``seq``.
     """
-    await run_in_threadpool(get_own_session, db, user, session_id)
+    gate = stream_gate(request, auth.user.id, auth.model.project_id)
     await run_in_threadpool(release_db, db)
-    return EventStreamResponse(await open_session_stream(log, session_id))
+    return EventStreamResponse(await open_session_stream(log, session_id, gate))
 
 
 @router.post("/sessions/{session_id}/cancel")

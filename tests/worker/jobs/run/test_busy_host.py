@@ -8,8 +8,11 @@ from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import (
     Run,
     RunStatus,
+    User,
+    UserStatus,
 )
 from pypsa_app.backend.services.runs.compute import BackendBusyError
+from pypsa_app.backend.services.runs.status import REASON_ACCESS_LOST
 from pypsa_app.worker.jobs.run import execute_run
 from runner._models import JobStatusResponse
 from tests.support.fakes.compute import (
@@ -78,3 +81,36 @@ async def test_launch_busy_poll_aborts_when_the_row_settles(
     assert len(fake.created) == 1
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.CANCELLED
+
+
+async def test_access_lost_during_the_busy_poll_cancels_before_the_next_create(
+    db: Session, run_world: RunWorld
+) -> None:
+    project, backend_row = run_world
+    run = _queued_run(db, project, backend_row)
+
+    class _DisablingBusyBackend(FakeComputeBackend):
+        async def create(self, job_id, spec):
+            with new_session() as session:
+                user = session.get(User, session.get(Run, run.id).user_id)
+                user.status = UserStatus.DISABLED
+                session.commit()
+            return await super().create(job_id, spec)
+
+    # A free slot on the second poll, so a missing check launches and ends the run.
+    fake = _DisablingBusyBackend(
+        [
+            BackendBusyError("the exec host has no free slot"),
+            JobStatusResponse(job_id="x", state="exited", exit_code=0),
+        ]
+    )
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    assert len(fake.created) == 1
+    assert fake.cancelled == []
+    db.expire_all()
+    row = db.get(Run, run.id)
+    assert row.status is RunStatus.CANCELLED
+    assert row.status_reason == REASON_ACCESS_LOST

@@ -205,7 +205,7 @@ def _message_row(
 
 
 class _FrameStream(httpx.AsyncByteStream):
-    """An open session stream: yields frames as the fake logs them, forever."""
+    """An open session stream: yields frames as the fake logs them."""
 
     def __init__(self, fake: FakeApp, session_id: UUID, cursor: int) -> None:
         self._fake = fake
@@ -221,6 +221,8 @@ class _FrameStream(httpx.AsyncByteStream):
                 continue
             if sent and self._session_id in self._fake._fail_stream:
                 raise httpx.ReadError("FakeApp: stream dropped")
+            if sent and self._session_id in self._fake._end_stream:
+                return
             frame = log[self._cursor]
             self._cursor += 1
             sent += 1
@@ -322,6 +324,7 @@ class FakeApp:
         # Frames of other messages slipped in around the next turn's own.
         self._noise: dict[UUID, tuple[list[dict[str, Any]], list[dict[str, Any]]]] = {}
         self._fail_stream: set[UUID] = set()
+        self._end_stream: set[UUID] = set()
         self.runs: dict[UUID, str] = {}
         # The runs of these that belong to a study.
         self.study_runs: set[UUID] = set()
@@ -384,6 +387,10 @@ class FakeApp:
     def fail_mid_stream(self, session_id: UUID) -> None:
         """Make the session stream drop its connection after its first frame."""
         self._fail_stream.add(session_id)
+
+    def end_mid_stream(self, session_id: UUID) -> None:
+        """Make the session stream close cleanly after its first frame."""
+        self._end_stream.add(session_id)
 
     def frame_noise(
         self,

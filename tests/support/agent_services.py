@@ -96,4 +96,4 @@ def stub_live_run(monkeypatch: pytest.MonkeyPatch, *, cancellable: bool | None):
             cancellable=cancellable,
         )
     )
-    return stub_service(monkeypatch, turn_actions, "session_live_run", returns=response)
+    return stub_service(monkeypatch, turn_actions, "exec_live_run", returns=response)

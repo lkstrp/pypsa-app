@@ -50,6 +50,9 @@ REASON_COMMIT_FAILED = "The project's changes could not be committed, try again 
 REASON_NONZERO_EXIT = "snakemake exited with code {code}"
 REASON_PROCESS_DIED = "The snakemake process ended without reporting an exit code"
 REASON_JOB_UNKNOWN = "The execution backend no longer knows the job"
+REASON_ACCESS_LOST = (
+    "The user who started the run no longer has access to the project or the backend"
+)
 REASON_ADOPTION_FAILED = "Monitoring could not be resumed after the run was re-adopted"
 REASON_BACKEND_UNREACHABLE = "The execution backend stopped answering status polls"
 REASON_SUBMIT_FAILED = "Submitting the job to the execution backend failed"
@@ -155,6 +158,7 @@ def apply_backend_status(db: Session, run: Run, status: JobStatusResponse) -> No
 
 
 __all__ = [
+    "REASON_ACCESS_LOST",
     "REASON_ADOPTION_FAILED",
     "REASON_BACKEND_UNREACHABLE",
     "REASON_BUDGET",

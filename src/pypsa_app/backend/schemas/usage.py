@@ -36,7 +36,7 @@ class MeterUsage(BaseModel):
 
 
 class ProjectUsage(BaseModel):
-    # None for usage whose project is gone.
+    # None for usage whose project is gone or no longer readable by the user.
     project_id: uuid.UUID | None
     project_name: str | None
     amount: int

@@ -68,7 +68,7 @@ def _job(db: Session, project: Project) -> Job:
 
 
 def _run_ends(db: Session, project: Project) -> Run:
-    run = _queued_run(db, project, _backend(db))
+    run = _queued_run(db, project, _backend(db), user_id=_user(db).id)
     install_fake_backend(
         FakeComputeBackend([JobStatusResponse(job_id="x", state="exited", exit_code=0)])
     )
@@ -192,7 +192,7 @@ async def test_an_unreachable_bucket_keeps_the_run_and_blocks_the_next_until_it_
 def test_the_insert_refuses_an_unpublished_run_under_the_project_lock(world) -> None:
     db, project, _bkt = world
     backend = _backend(db)
-    earlier = _queued_run(db, project, backend)
+    earlier = _queued_run(db, project, backend, user_id=_user(db).id)
     earlier.delivery = RunDelivery.PENDING
     db.commit()
 

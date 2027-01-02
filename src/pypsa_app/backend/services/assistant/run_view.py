@@ -9,6 +9,11 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend.errors import NotFoundError
 from pypsa_app.backend.models import Project, Run, RunJobStatus
+from pypsa_app.backend.services.access.policy import Access
+from pypsa_app.backend.services.access.resolve import (
+    load_project_for_access,
+    resolve_access,
+)
 from pypsa_app.backend.services.assistant.results import (
     AgentRunJob,
     AgentRunStatusResponse,
@@ -26,41 +31,47 @@ MAX_ANCESTOR_STEPS = 32
 
 
 def get_project_run(
-    db: Session, project: Project, run_id: uuid.UUID, *, ancestors: bool = False
+    db: Session, access: Access, run_id: uuid.UUID, *, ancestors: bool = False
 ) -> Run:
     """Return the run, or a 404 when it is missing or on another project.
 
-    With ``ancestors`` a run of any project the given one was forked from counts
-    too, so a branch reads the runs it references.
+    With ``ancestors``, a run of a project this one was forked from counts too, given
+    a role on that project.
     """
     run = db.get(Run, run_id)
-    if run is not None and _on_project_or_ancestor(
-        db, project, run, ancestors=ancestors
-    ):
-        return run
+    if run is not None:
+        if run.project_id == access.project.id:
+            return run
+        ancestor = _ancestor_of(db, access.project, run) if ancestors else None
+        if ancestor is not None:
+            resolve_access(
+                access.user,
+                ancestor,
+                not_found="Run not found",
+                action="get_run_status",
+                write=False,
+            )
+            return run
     msg = "Run not found"
     raise NotFoundError(msg)
 
 
-def _on_project_or_ancestor(
-    db: Session, project: Project, run: Run, *, ancestors: bool
-) -> bool:
-    if run.project_id == project.id:
-        return True
+def _ancestor_of(db: Session, project: Project, run: Run) -> Project | None:
+    """Return the project holding ``run`` if ``project`` was forked from it."""
     seen = {project.id}
     current = project
-    for _ in range(MAX_ANCESTOR_STEPS if ancestors else 0):
+    for _ in range(MAX_ANCESTOR_STEPS):
         parent_id = current.forked_from_id
         if parent_id is None or parent_id in seen:
-            return False
+            return None
         if run.project_id == parent_id:
-            return True
+            return load_project_for_access(db, parent_id)
         seen.add(parent_id)
         parent = db.get(Project, parent_id)
         if parent is None:
-            return False
+            return None
         current = parent
-    return False
+    return None
 
 
 def build_run_view(

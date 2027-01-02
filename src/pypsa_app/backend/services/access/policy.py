@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ColumnElement, or_
+from sqlalchemy import ColumnElement, or_, true
 
 from pypsa_app.backend.errors import ForbiddenError
 from pypsa_app.backend.models import Project, ProjectMember, ProjectRole, UserRole
@@ -118,7 +118,7 @@ def visible_projects_clause(
 ) -> ColumnElement[bool]:
     """Memberships plus instance-visible projects. No admin bypass, ever.
 
-    Deliberately not the SQL twin of ``effective_role``, admin access stays
+    Deliberately narrower than ``readable_projects_clause``, as admin access stays
     scoped per project through ``require_project`` instead of widening every
     listing. Assumes the caller is already active. The ``instance_visible`` disjunct is
     dropped entirely when ``instance_visible_enabled`` is false.
@@ -129,12 +129,24 @@ def visible_projects_clause(
     return or_(membership, Project.instance_visible.is_(True))
 
 
+def readable_projects_clause(
+    user: User, *, instance_visible_enabled: bool
+) -> ColumnElement[bool]:
+    """Return the SQL twin of ``effective_role(...).role is not None``."""
+    if is_admin(user):
+        return true()
+    return visible_projects_clause(
+        user, instance_visible_enabled=instance_visible_enabled
+    )
+
+
 __all__ = [
     "ROLE_RANK",
     "Access",
     "effective_role",
     "is_admin",
     "membership_role",
+    "readable_projects_clause",
     "require",
     "resolved_role",
     "satisfies",

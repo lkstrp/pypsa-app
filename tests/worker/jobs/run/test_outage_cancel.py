@@ -9,7 +9,7 @@ import pytest
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.jobs import queue
-from pypsa_app.backend.models import Run, RunDelivery, RunStatus
+from pypsa_app.backend.models import Run, RunDelivery, RunStatus, UserRole
 from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.status import (
     REASON_BACKEND_UNREACHABLE,
@@ -54,7 +54,9 @@ DEADLINE = {"settled_exit_timeout": 5, "monitor_interval": 1}
 
 def _claimed_run(db: Session, world: RunWorld) -> Run:
     """A queued run with a user, its job held by a worker."""
-    run = _queued_run(db, world.project, world.backend, user_id=add_user(db).id)
+    run = _queued_run(
+        db, world.project, world.backend, user_id=add_user(db, role=UserRole.ADMIN).id
+    )
     _claim(db, run)
     return run
 
@@ -223,7 +225,10 @@ async def test_adopted_run_with_no_status_yet_ends_cancelled(
     reason: str,
 ) -> None:
     run = _running_run(
-        db, run_world.project, run_world.backend, user_id=add_user(db).id
+        db,
+        run_world.project,
+        run_world.backend,
+        user_id=add_user(db, role=UserRole.ADMIN).id,
     )
     _claim(db, run)
     fake = _OutageBackend([DOWN], cancel(run.id))

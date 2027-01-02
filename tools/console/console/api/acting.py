@@ -127,6 +127,10 @@ async def compose_stream(
                     and data["message"]["status"] not in _OPEN_STATUSES
                 ):
                     break
+            else:
+                # The app closes the stream when its access check fails.
+                detail = "The session stream closed before the turn finished."
+                yield "error", {"detail": detail}
         except AppError as exc:
             yield "error", {"detail": exc.detail}
         except httpx.HTTPError as exc:

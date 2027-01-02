@@ -12,6 +12,7 @@ from sqlalchemy import event, select, update
 from sqlalchemy.exc import OperationalError
 
 from pypsa_app.backend.auth import sign_ins
+from pypsa_app.backend.auth.authenticate import resolve_current_user
 from pypsa_app.backend.database import db_now, get_engine, new_session
 from pypsa_app.backend.models import SignIn, User, UserStatus
 from tests.support.settings import settings_override
@@ -217,3 +218,16 @@ def test_deleting_a_user_deletes_their_sign_ins(db: Session, user: User) -> None
     db.commit()
 
     assert _rows(db) == []
+
+
+def test_a_lookup_without_touch_resolves_but_does_not_stamp_the_use(
+    db: Session, user: User
+) -> None:
+    secret = sign_in(user.id)
+    _age(db, created=4 * _DAY, used=4 * _DAY)
+    before = _rows(db)[0].last_used_at
+
+    with new_session() as other:
+        assert resolve_current_user(other, secret, touch=False).id == user.id
+
+    assert _rows(db)[0].last_used_at == before

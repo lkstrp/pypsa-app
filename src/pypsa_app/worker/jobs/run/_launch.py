@@ -15,8 +15,10 @@ from pypsa_app.backend.errors import (
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Run, RunStatus, RunTransfer
 from pypsa_app.backend.services.runs import console
+from pypsa_app.backend.services.runs.access import may_launch
 from pypsa_app.backend.services.runs.compute import BackendBusyError
 from pypsa_app.backend.services.runs.status import (
+    REASON_ACCESS_LOST,
     TERMINAL_STATUSES,
     apply_backend_status,
     transition,
@@ -29,6 +31,7 @@ from pypsa_app.backend.workdir.paths import (
 )
 from pypsa_app.worker.jobs._runspec import RunNotFoundError, RunSpec, _spec_from
 from pypsa_app.worker.jobs._stopping import _read_stop_request, _StopRequest
+from pypsa_app.worker.jobs.attempts import open_attempts
 from pypsa_app.worker.jobs.run._outcome import (
     PreparationError,
     _CancelledBeforeCreateError,
@@ -168,7 +171,8 @@ async def launch(
     so the row takes that token's digest over one `_mint_store_token` replaced.
 
     A `BackendBusyError` keeps the run QUEUED and polling until it is admitted, settled
-    or cancelled. An `UnavailableError` is retried `LAUNCH_ATTEMPTS` times before it
+    or cancelled. A run whose user may no longer launch it is cancelled before
+    `create`. An `UnavailableError` is retried `LAUNCH_ATTEMPTS` times before it
     propagates. Settling or cancelling the run also ends that retry, and the ending
     stops the job, since a lost reply may hide a spawned VM. The stamp is that of the
     first attempt that may have created the VM, so an `UnavailableError` keeps it, while
@@ -194,6 +198,10 @@ async def launch(
                     unit_of(spec.transfer).before_launch, spec
                 )
                 launched_at = timing.now()
+            # On every turn, as an install or a busy host can take arbitrarily long.
+            await asyncio.to_thread(
+                _refuse_lost_access, spec.run_id, maybe_live=retries > 0
+            )
             status, created = await backend.create(
                 str(spec.run_id), _job_create(spec, commit)
             )
@@ -236,6 +244,24 @@ async def launch(
             transition(db, run.id, RunStatus.RUNNING)
         db.commit()
     return status
+
+
+def _refuse_lost_access(run_id: uuid.UUID, *, maybe_live: bool) -> None:
+    """Flag the job and raise when the run's user may no longer launch it.
+
+    A gone or settled row is left to the stop check. The error is raised directly, as
+    reading the flag back can fail silently.
+    """
+    with new_session() as db:
+        run = db.get(Run, run_id)
+        if run is None or run.status in TERMINAL_STATUSES or may_launch(db, run):
+            return
+        queue.request_cancel(db, "run", run_id, reason=REASON_ACCESS_LOST)
+        db.commit()
+    # An earlier worker's attempt may have created the job.
+    if maybe_live or open_attempts("run", run_id) > 1:
+        raise _CancelledMaybeLiveError
+    raise _CancelledBeforeCreateError
 
 
 def _raise_if_stopped(
