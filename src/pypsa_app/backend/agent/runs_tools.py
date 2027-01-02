@@ -249,8 +249,9 @@ async def get_run_status(
     lists its running and recent jobs. `run_folder` names the run's folder, null
     when it has none, and `board` lists that folder's inputs board as entry_id,
     title, origin. `log_lines` (0-200) adds the console tail. `job` (a snakemake job
-    id) adds `job_log`, that job's last 200 console lines, empty when it has none. A
-    watched live run allows one read per turn.
+    id) adds `job_log`, that job's last 200 console lines from the last 8 MiB of the
+    console, at most 64 KiB, empty when it has none there. A watched live run allows
+    one read per turn.
     """
     return await get_run_status_impl(ctx.deps, run_id, log_lines=log_lines, job=job)
 

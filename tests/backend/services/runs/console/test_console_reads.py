@@ -45,7 +45,7 @@ def test_a_read_with_the_local_file_gone_streams_the_blob(
 
     assert console.read(run.id, 5, 6) == BLOB[5:11]
     assert console.tail(run.id, 20) == "line 18\nline 19\n"
-    assert [line.text for line in console.lines(run.id, tail=2)] == [
+    assert [line.text for line in console.page(run.id, limit=2)] == [
         "line 18",
         "line 19",
     ]

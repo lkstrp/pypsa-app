@@ -200,6 +200,7 @@ class FakeComputeBackend:
             next_offset=offset + len(data),
             data=data,
             exited=exited,
+            filled=len(data) >= limit,
         )
 
     async def read_workdir_tail(

@@ -173,12 +173,13 @@ with three tiers of detail, plus a console.
   time, threads and peak memory, then its input files, an arrow and its output files as cards. A
   failed job adds its error line. Details opens the sheet.
 - **Inspect.** The job sheet slides in from the right with Summary (the job's facts and the folded
-  traceback), Data (the same file cards), Log (the job's lines, Copy and a link to the log file)
-  and Command (the shell command). The picked job is part of the page URL, so a link opens the
-  same sheet target.
-- **Console.** The toolbar button shows the line count and opens a bottom panel with the whole
-  console, job numbers in the gutter. Picking a row scopes it to that row's jobs. It starts open
-  while the run is live and closed otherwise.
+  traceback), Data (the same file cards), Log (the job's lines among the console lines the page
+  has loaded, Copy and a link to the log file) and Command (the shell command). The picked job is
+  part of the page URL, so a link opens the same sheet target.
+- **Console.** The toolbar button shows the line count and opens a bottom panel with the console,
+  job numbers in the gutter. For a finished run it holds the last 5,000 lines, at most 4 MiB, and
+  Download gives the whole log. Picking a row scopes it to that row's jobs. It starts open while
+  the run is live and closed otherwise.
 
 A file card shows a figure slot, the kind, name and size. A file still on the hub shows Fetch,
 a download in progress shows its progress, and an output a failed job removed says it was not

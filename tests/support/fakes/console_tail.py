@@ -31,4 +31,25 @@ class FakeTail:
             next_offset=offset + len(piece),
             data=piece.decode(),
             exited=self.exited,
+            filled=len(piece) >= limit,
+        )
+
+
+class LargeTail:
+    """An exited job's console of `size` bytes without a newline, built per read."""
+
+    def __init__(self, size: int) -> None:
+        self.size = size
+        self.calls: list[tuple[int, int]] = []
+
+    async def __call__(self, offset: int, limit: int) -> TailResponse:
+        self.calls.append((offset, limit))
+        length = max(0, min(limit, self.size - offset))
+        return TailResponse(
+            stream="console",
+            offset=offset,
+            next_offset=offset + length,
+            data="x" * length,
+            exited=True,
+            filled=length >= limit,
         )

@@ -275,6 +275,26 @@ async def test_events_tail_returns_the_fakes_lines_and_advances_offset(
     assert tail.next_offset > 0
 
 
+async def test_exited_events_tail_ends_on_a_line_and_says_if_it_filled(
+    make_backend: Callable[..., Awaitable[ComputeBackend]],
+    workdir: Path,
+    wait_budget: float,
+    job: JobCreate,
+) -> None:
+    backend = await make_backend(events=[progress(1, 2), progress(2, 2)], sleep=0.1)
+    await backend.create(JOB_ID, job)
+    await wait_for_state(backend, JOB_ID, str(workdir), "exited", timeout=wait_budget)
+    whole = await backend.tail(JOB_ID, str(workdir), "events", 0)
+    first_line = whole.data.splitlines(keepends=True)[0]
+
+    cut = await backend.tail(JOB_ID, str(workdir), "events", 0, len(first_line) + 5)
+    long_line = await backend.tail(JOB_ID, str(workdir), "events", 0, 10)
+
+    assert (whole.filled, cut.filled) == (False, True)
+    assert cut.data == first_line
+    assert long_line.data == whole.data
+
+
 async def test_status_of_an_unknown_job_raises_job_not_found(
     make_backend: Callable[..., Awaitable[ComputeBackend]], workdir: Path
 ) -> None:

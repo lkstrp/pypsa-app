@@ -255,7 +255,7 @@ export function useRereadOnSettled(
   }, [live, unpublished, projectId, queryClient])
 }
 
-/** A finished run's whole console as server-tagged lines, dropped from the cache on close because it can be large. */
+/** The last page of a finished run's console as server-tagged lines, dropped from the cache on close because it can be large. */
 const runConsoleLinesQuery = (id: string | undefined, logState?: RunLogState | null) =>
   queryOptions({
     queryKey: runKeys.consoleLines(id, logState),

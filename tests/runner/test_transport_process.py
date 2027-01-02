@@ -19,7 +19,8 @@ from runner._errors import TransportError
 from runner._transports.local_files import LocalFiles
 from runner._transports.process import ProcessTransport
 from tests.runner.helpers import write_executable
-from tests.support.procs import group_alive
+from tests.support.memory import peak_traced
+from tests.support.procs import group_alive, wait_dead
 from tests.support.waiting import async_wait_for
 
 JOB_ID = "job-1"
@@ -40,6 +41,33 @@ class TestRun:
     async def test_timeout_raises_transport_error(self, transport):
         with pytest.raises(TransportError):
             await transport.run("sleep 5", timeout=0.1)
+
+    async def test_a_timeout_kills_the_grandchild(self, transport, tmp_path):
+        pid_file = tmp_path / "pid"
+
+        with pytest.raises(TransportError, match="timed out"):
+            await transport.run(f"sleep 30 & echo $! > {pid_file}; wait", timeout=1)
+
+        wait_dead(int(pid_file.read_text()))
+
+    async def test_output_over_16_mib_is_an_error(self, transport):
+        with peak_traced() as peak, pytest.raises(TransportError, match="more than"):
+            await transport.run("exec head -c 100000000 /dev/zero")
+
+        assert peak.bytes < 32 * 1024 * 1024
+
+
+class TestReadPid:
+    async def test_a_huge_pid_file_is_not_read_whole(self, transport, tmp_path):
+        pid_path = Path(control.control_dir(str(tmp_path), JOB_ID)) / control.PID_FILE
+        pid_path.parent.mkdir(parents=True)
+        pid_path.write_bytes(b"12345" + b"\n" * 100_000_000)
+
+        with peak_traced() as peak:
+            pid = await transport.read_pid(JOB_ID, str(tmp_path))
+
+        assert pid == 12345
+        assert peak.bytes < 1024 * 1024
 
 
 class TestUsage:

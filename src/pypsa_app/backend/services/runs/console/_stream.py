@@ -1,4 +1,7 @@
-"""Console-tail generators over a run's console (``_reads.Reader``).
+"""Console-tail generators, pages and job logs over a run's console.
+
+Every reader takes the console (``_reads.Reader``) in chunks and cuts it into
+bounded lines (``_lines.LineSplitter``), so none holds the whole log.
 
 ``console_sse`` and ``console_text`` share one polling loop (``_tail_chunks``) that
 reads the console by byte offset. A run is done once its row reads terminal and one
@@ -9,7 +12,8 @@ job finished and that read catches a line written before the row settled.
 from __future__ import annotations
 
 import asyncio
-import re
+from bisect import bisect_left
+from collections import deque
 from typing import TYPE_CHECKING
 
 from pydantic import TypeAdapter
@@ -18,11 +22,16 @@ from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import Run
 from pypsa_app.backend.schemas.run import ConsoleLine
 from pypsa_app.backend.services.runs.console import _reads
+from pypsa_app.backend.services.runs.console._lines import (
+    LineSplitter,
+    LineTagger,
+    RawLine,
+)
 from pypsa_app.backend.services.runs.status import TERMINAL_STATUSES
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Iterator
 
 # How long a poll waits before re-reading a run whose log has nothing new yet.
 LOG_POLL_INTERVAL = 0.5
@@ -32,71 +41,12 @@ LOG_POLL_INTERVAL = 0.5
 _CHUNK_SIZE = 65536
 _CONSOLE_LINES = TypeAdapter(list[ConsoleLine])
 
-
-_BLOCK_OPEN = re.compile(r"^(?:(?:local)?rule \S+|checkpoint \S+|Error in rule \S+):$")
-_ERROR_OPEN = re.compile(r"^Error in rule \S+:$")
-_JOB_LINE = re.compile(r"^Job (\d+):")
-_FINISHED_LINE = re.compile(r"^Finished jobid: (\d+)")
-_JOBID_LINE = re.compile(r"^\s+jobid: (\d+)")
-
-
-class LineTagger:
-    r"""Tag console lines with their Snakemake job id by the block grammar.
-
-    A ``rule`` / ``checkpoint`` / ``Error in rule`` header opens a block of
-    indented lines whose job is only named by the block's ``jobid:`` line, so
-    the block is held until that line tags it whole, or until a non-indented
-    line closes it and releases it untagged. ``Job N:`` and ``Finished jobid:
-    N`` lines tag themselves. ``feed`` takes whole lines (one, or several
-    joined by ``\n`` with no trailing newline) and returns the lines that
-    became final, in order; ``flush`` releases a block still held at the end.
-    ``n`` counts from 1 per tagger.
-    """
-
-    def __init__(self) -> None:
-        self._n = 0
-        self._held: list[ConsoleLine] = []
-        self._in_block = False
-        self._block_job: int | None = None
-        self._error = False
-
-    def feed(self, text: str) -> list[ConsoleLine]:
-        out: list[ConsoleLine] = []
-        for raw in text.split("\n"):
-            self._n += 1
-            line = ConsoleLine(n=self._n, text=raw, job=None, error=False)
-            out.extend(self._feed_line(line))
-        return out
-
-    def flush(self) -> list[ConsoleLine]:
-        released, self._held = self._held, []
-        self._in_block = False
-        self._block_job = None
-        return released
-
-    def _feed_line(self, line: ConsoleLine) -> list[ConsoleLine]:
-        if self._in_block and re.match(r"\s", line.text):
-            line.error = self._error
-            if self._block_job is not None:
-                line.job = self._block_job
-                return [line]
-            self._held.append(line)
-            if m := _JOBID_LINE.match(line.text):
-                self._block_job = int(m.group(1))
-                for held in self._held:
-                    held.job = self._block_job
-                released, self._held = self._held, []
-                return released
-            return []
-        released = self.flush()
-        if _BLOCK_OPEN.match(line.text):
-            self._in_block = True
-            self._error = line.error = bool(_ERROR_OPEN.match(line.text))
-            self._held = [line]
-            return released
-        if m := _JOB_LINE.match(line.text) or _FINISHED_LINE.match(line.text):
-            line.job = int(m.group(1))
-        return [*released, line]
+# The most lines and bytes of text one JSON page holds.
+PAGE_LINES = 5000
+PAGE_BYTES = 4 * 1024 * 1024
+# A job log is tagged from this much of the console's end and cut to its last bytes.
+_JOB_LOG_WINDOW = 8 * 1024 * 1024
+_JOB_LOG_BYTES = 64 * 1024
 
 
 def sse_frame(message: str) -> bytes:
@@ -152,67 +102,132 @@ async def console_sse(run_id: uuid.UUID) -> AsyncIterator[bytes]:
     It has one frame per whole line, ``event: done`` once the run has settled and the
     log is drained.
 
-    A chunk boundary rarely lines up with a newline, so a partial trailing
-    line is buffered and carried into the next chunk rather than framed
-    early; whatever is left unterminated once the stream itself ends is
-    flushed as one final frame.
+    A partial trailing line is carried into the next chunk rather than framed early;
+    whatever is left unterminated once the stream itself ends is flushed as one
+    final frame. A line past 64 KiB is broken into several.
     """
     async for line in _tagged_lines(_tail_chunks(run_id)):
         yield sse_frame(line.model_dump_json())
     yield b"event: done\ndata: \n\n"
 
 
+def _feed(tagger: LineTagger, raw: RawLine) -> list[ConsoleLine]:
+    text = raw.data.decode("utf-8", errors="replace")
+    return tagger.feed(text, continues=raw.continues)
+
+
 async def _tagged_lines(chunks: AsyncIterator[bytes]) -> AsyncIterator[ConsoleLine]:
     """Split byte chunks into whole lines and tag them, flushing at the end."""
-    tagger = LineTagger()
-    buffer = b""
+    splitter, tagger = LineSplitter(), LineTagger()
     async for chunk in chunks:
-        buffer += chunk
-        *lines, buffer = buffer.split(b"\n")
-        for line in lines:
-            for tagged in tagger.feed(line.decode("utf-8", errors="replace")):
-                yield tagged
-    if buffer:
-        for tagged in tagger.feed(buffer.decode("utf-8", errors="replace")):
-            yield tagged
-    for tagged in tagger.flush():
-        yield tagged
+        for raw in splitter.push(chunk):
+            for line in _feed(tagger, raw):
+                yield line
+    last = splitter.finish()
+    if last is not None:
+        for line in _feed(tagger, last):
+            yield line
+    for line in tagger.flush():
+        yield line
 
 
-async def console_json(run_id: uuid.UUID) -> list[ConsoleLine]:
-    """Return the whole current console, tagged.
+def _index(
+    reader: _reads.Reader, before: int | None
+) -> tuple[list[tuple[int, int]], int, int]:
+    """Count the console's lines up to ``before``, or to its end.
 
-    It is a snapshot, never waiting for terminal.
+    Returns one ``(line_start, n)`` splitter state per chunk read, the number of
+    lines counted and the number of bytes read.
     """
-    return await asyncio.to_thread(lines, run_id)
-
-
-def lines(
-    run_id: uuid.UUID, *, job: int | None = None, tail: int | None = None
-) -> list[ConsoleLine]:
-    """Return the run's console tagged.
-
-    It is narrowed to ``job``, then cut to the last ``tail``.
-    """
-    tagger = LineTagger()
-    out: list[ConsoleLine] = []
-    buffer = b""
-    reader = _reads.Reader(run_id)
+    splitter = LineSplitter()
+    index: list[tuple[int, int]] = []
     offset = 0
+    while before is None or splitter.n < before - 1:
+        chunk = reader.read(offset, _CHUNK_SIZE)
+        if not chunk:
+            splitter.finish()
+            break
+        index.append((splitter.line_start, splitter.n))
+        splitter.skip(chunk)
+        offset += len(chunk)
+    return index, splitter.n, offset
+
+
+def _tagged_from(
+    reader: _reads.Reader, line_start: int, n: int
+) -> Iterator[ConsoleLine]:
+    """Tag the console from the line at ``line_start``, which has ``n`` before it."""
+    splitter, tagger = LineSplitter(line_start=line_start, n=n), LineTagger(n=n)
+    offset = line_start
     while chunk := reader.read(offset, _CHUNK_SIZE):
         offset += len(chunk)
-        buffer += chunk
-        *whole, buffer = buffer.split(b"\n")
-        for raw in whole:
-            out += tagger.feed(raw.decode("utf-8", errors="replace"))
-    if buffer:
-        out += tagger.feed(buffer.decode("utf-8", errors="replace"))
-    out += tagger.flush()
-    if job is not None:
-        out = [line for line in out if line.job == job]
-    if tail is not None:
-        out = out[-tail:] if tail > 0 else []
-    return out
+        for raw in splitter.push(chunk):
+            yield from _feed(tagger, raw)
+    last = splitter.finish()
+    if last is not None:
+        yield from _feed(tagger, last)
+    yield from tagger.flush()
+
+
+def page(
+    run_id: uuid.UUID, *, before: int | None = None, limit: int = PAGE_LINES
+) -> list[ConsoleLine]:
+    """Return the last ``limit`` tagged lines numbered below ``before``, oldest first.
+
+    ``before`` defaults to the end of the current console, never waiting for more.
+    ``n`` counts from the console's start, so a page's first ``n`` is the ``before``
+    of the page older than it. Past ``PAGE_BYTES`` of text the oldest lines are left
+    out, keeping at least one. Tagging starts one or two chunks above the first
+    line, so a block that opened earlier than that may be untagged at the top of a
+    page.
+    """
+    reader = _reads.Reader(run_id)
+    index, counted, _ = _index(reader, before)
+    end = counted + 1 if before is None else min(before, counted + 1)
+    if end <= 1:
+        return []
+    first = max(1, end - limit)
+    holding = bisect_left(index, first, key=lambda entry: entry[1]) - 1
+    kept: deque[tuple[ConsoleLine, int]] = deque()
+    size = 0
+    for line in _tagged_from(reader, *index[max(holding - 1, 0)]):
+        if line.n >= end:
+            break
+        if line.n >= first:
+            kept.append((line, len(line.text.encode())))
+            size += kept[-1][1]
+            while len(kept) > 1 and size > PAGE_BYTES:
+                size -= kept.popleft()[1]
+        if line.n == end - 1:
+            break
+    return [line for line, _ in kept]
+
+
+def job_log(run_id: uuid.UUID, job: int, *, tail: int) -> str:
+    """Return the job's last ``tail`` console lines, at most their last 64 KiB.
+
+    The whole console is scanned to count its lines and only its last 8 MiB are
+    tagged, so the result is empty when the job has no line there.
+    """
+    if tail <= 0:
+        return ""
+    reader = _reads.Reader(run_id)
+    index, _, size = _index(reader, None)
+    start = next((e for e in index if e[0] >= size - _JOB_LOG_WINDOW), None)
+    if start is None:
+        return ""
+    kept: deque[str] = deque()
+    chars = 0
+    for line in _tagged_from(reader, *start):
+        if line.job != job:
+            continue
+        kept.append(line.text)
+        chars += len(line.text) + 1
+        # A character is at least a byte, so what precedes 64 Ki of them is cut anyway.
+        while len(kept) > tail or chars - len(kept[0]) - 1 >= _JOB_LOG_BYTES:
+            chars -= len(kept.popleft()) + 1
+    text = "\n".join(kept).encode()[-_JOB_LOG_BYTES:]
+    return text.decode("utf-8", errors="ignore")
 
 
 async def console_text(run_id: uuid.UUID) -> AsyncIterator[bytes]:
@@ -225,18 +240,25 @@ async def console_text(run_id: uuid.UUID) -> AsyncIterator[bytes]:
         yield chunk
 
 
-async def console_json_bytes(run_id: uuid.UUID) -> bytes:
-    """`console_json` serialised, so routes need no schema call."""
-    return _CONSOLE_LINES.dump_json(await console_json(run_id))
+def _page_json(run_id: uuid.UUID, before: int | None, limit: int) -> bytes:
+    return _CONSOLE_LINES.dump_json(page(run_id, before=before, limit=limit))
+
+
+async def console_json_bytes(
+    run_id: uuid.UUID, *, before: int | None, limit: int
+) -> bytes:
+    """`page` serialised, so routes need no schema call."""
+    return await asyncio.to_thread(_page_json, run_id, before, limit)
 
 
 __all__ = [
     "LOG_POLL_INTERVAL",
-    "LineTagger",
-    "console_json",
+    "PAGE_BYTES",
+    "PAGE_LINES",
     "console_json_bytes",
     "console_sse",
     "console_text",
-    "lines",
+    "job_log",
+    "page",
     "sse_frame",
 ]

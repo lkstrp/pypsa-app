@@ -847,6 +847,10 @@ _FOUR = "😀".encode()
         (b"a" + _EURO[:2], True, True, "events", b"a"),
         (b"a" + _FOUR[:3], True, True, "console", b"a"),
         (b"a" + _FOUR, True, True, "console", b"a" + _FOUR),
+        # Exited and filled, events end at their last newline, console does not.
+        (b"a\nb\nc", True, True, "events", b"a\nb\n"),
+        (b"a\nb\nc", True, True, "console", b"a\nb\nc"),
+        (b"a\nb\nc", True, False, "events", b"a\nb\nc"),
         # Running, newline in the chunk: cut after the last one.
         (b"a\nb\nc", False, False, "console", b"a\nb\n"),
         (b"a\nb\nc", False, True, "console", b"a\nb\n"),

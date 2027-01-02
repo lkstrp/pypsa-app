@@ -86,7 +86,7 @@ export function LogPanel({
         <span className="min-w-0 max-w-3/5 shrink-0 truncate font-medium">{title}</span>
         <span className="min-w-0 truncate whitespace-nowrap text-muted-foreground">
           {streamLabel && `${streamLabel} · `}
-          {lines.length} of {total} lines
+          {lines.length.toLocaleString()} of {total.toLocaleString()} lines
           {saving && (
             <span>
               {" · "}

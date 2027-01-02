@@ -344,7 +344,9 @@ the blob the collector deletes.
 **Run log.** Every terminal status enqueues an `archive_log` job, held back a minute so the
 run's last console lines land first. It drains the rest of the backend's console into the
 local `stdout.log`, uploads the file as one blob, records its hash on the run and deletes the
-local file. A failed upload, or a backend it cannot reach, fails the job and the worker
+local file. The log holds at most `runs.log_max_bytes` (256 MiB by default). Past it a notice
+line closes the log, the monitor and this job stop reading the console, and the run reads as
+`partial` (`local` without a bucket). A failed upload, or a backend it cannot reach, fails the job and the worker
 retries. Past the runs' log archive window (`log_archive_window`, a day by default) it stops
 waiting for the backend. `Run.log_state` records the outcome: `archived`, `partial` when
 output is known to be missing, `lost` when a started run kept nothing, `none` when there was

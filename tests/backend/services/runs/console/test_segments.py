@@ -279,3 +279,14 @@ def test_a_chunked_log_upload_locks_the_runs_project(
         assert try_advisory_xact_lock(holder, lock)
         with pytest.raises(TooManyRequestsError):
             console.flush_segment(run.id)
+
+
+def test_a_reset_run_starts_uncapped(db: Session, run: Run) -> None:
+    settings_override(runs={"log_max_bytes": 4096})
+    console.append(run.id, "x" * 5000)
+
+    console.reset(run.id)
+
+    assert not console.capped(run.id)
+    console.append(run.id, FIRST)
+    assert console.local_path(run.id).read_text() == FIRST

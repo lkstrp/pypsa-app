@@ -141,6 +141,11 @@ def test_run_logs_serve_every_format_with_the_log_state(
             assert res.headers["X-Log-State"] == state, query
             assert res.text == expected, query
 
+    page = client.get(f"/runs/{run.id}/logs?format=json&before=3&limit=1")
+    assert page.text == f"[{lines[1]}]"
+    for query in ("limit=0", "limit=5001", "before=0"):
+        assert client.get(f"/runs/{run.id}/logs?format=json&{query}").status_code == 422
+
 
 def add_non_terminal_local_run(app: FastAPI, db: Session, project: Project) -> Run:
     """A RUNNING run on the local backend with its job open."""

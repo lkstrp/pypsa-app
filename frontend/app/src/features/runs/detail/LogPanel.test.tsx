@@ -104,6 +104,17 @@ describe("LogPanel", () => {
     )
   })
 
+  it("groups the digits of both header counts", () => {
+    const lines = Array.from({ length: 1000 }, (_, i) => ({
+      n: i + 1,
+      text: `line ${i}`,
+      job: null,
+      error: false,
+    }))
+    render(panel({ lines, total: 6200 }))
+    expect(screen.getByText(/1,000 of 6,200 lines/)).toBeInTheDocument()
+  })
+
   it("says so when there is nothing to show", () => {
     const { rerender } = render(panel({ lines: [], total: 0 }))
     expect(screen.getByText("No log output yet.")).toBeInTheDocument()

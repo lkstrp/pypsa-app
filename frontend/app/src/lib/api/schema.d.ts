@@ -2067,6 +2067,10 @@ export interface paths {
          *     It is SSE of tagged lines, plain text with ?format=text, or a one-shot array
          *     of tagged lines with ?format=json.
          *
+         *     The array is one page, oldest first: the last `limit` lines below `before`, at
+         *     most 4 MiB of text. `n` counts from the start of the console, so a first `n`
+         *     above 1 means older lines exist. Pass it as `before` to get them.
+         *
          *     A run that has not launched yet streams an empty file until its row turns terminal
          *     or lines land.
          */
@@ -12359,6 +12363,10 @@ export interface operations {
             query?: {
                 /** @description 'text' for plain text logs, 'json' for a tagged snapshot */
                 format?: ("text" | "json") | null;
+                /** @description With format=json, only lines numbered below this one */
+                before?: number | null;
+                /** @description With format=json, the most lines to return, newest kept */
+                limit?: number;
             };
             header?: never;
             path: {

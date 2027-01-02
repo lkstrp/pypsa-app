@@ -47,6 +47,25 @@ describe("useRunConsole", () => {
     expect(apiRequests(http).at(-1)?.url).toContain("format=json")
   })
 
+  it.each([
+    [1201, 1200],
+    [1, 0],
+  ])(
+    "reports the lines before a finished log that starts at n %i as %i dropped",
+    async (first, n) => {
+      http.route(
+        "/api/v1/runs/r1/logs",
+        consoleJson(["a", "b"]).map((line, i) => ({ ...line, n: first + i })),
+      )
+      const { result } = renderAppHook(
+        () => useRunConsole({ ...RUN, id: "r1", status: "COMPLETED" }, true),
+        { stub: http },
+      )
+      await waitFor(() => expect(result.current.status).toBe("done"))
+      expect(result.current.dropped).toBe(n)
+    },
+  )
+
   it("parses the stream's tagged lines", async () => {
     const { result } = renderAppHook(
       () => useRunConsole({ ...RUN, id: "r1", status: "RUNNING" }, true),

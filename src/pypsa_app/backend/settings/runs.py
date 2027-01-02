@@ -159,6 +159,16 @@ class RunsSettings(BaseModel):
         json_schema_extra={"scope": "both", "editable": "live", "category": "Runs"},
     )
 
+    log_max_bytes: int = Field(
+        default=268435456,
+        ge=4096,
+        description=(
+            "Console bytes kept per run. Later output is dropped after a notice "
+            "line, and the log is recorded as partial"
+        ),
+        json_schema_extra={"scope": "both", "editable": "live", "category": "Runs"},
+    )
+
     token_grace: int = Field(
         default=3600,
         ge=0,

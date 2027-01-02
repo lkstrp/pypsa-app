@@ -90,8 +90,7 @@ def build_run_view(
         log_tail = "\n".join(text.splitlines()[-log_lines:])
     job_log = None
     if job is not None:
-        tagged = console.lines(run.id, job=job, tail=JOB_LOG_LINES)
-        job_log = "\n".join(line.text for line in tagged)
+        job_log = console.job_log(run.id, job, tail=JOB_LOG_LINES)
     failed_jobs = status_failed_jobs(run)
     not_applied = run.files_not_applied
     return AgentRunStatusResponse(

@@ -77,15 +77,20 @@ def _utf8_boundary(raw: bytes) -> bytes:
 def cut_chunk(raw: bytes, *, exited: bool, filled: bool, stream: Stream) -> bytes:
     """Return the part of a read chunk `tail` may emit.
 
-    A running job's chunk ends at its last newline, because the events
-    parser drops a partial line for good. A full console chunk without a
-    newline is emitted anyway, since console text is only appended and a
-    split line joins up again. A chunk that filled its limit and is not cut
-    at a newline never ends inside a UTF-8 character; a short read is the
-    end of the file and is kept as it is.
+    A running job's chunk and a filled events chunk end at their last
+    newline, because the events parser drops a partial line for good. A full
+    chunk without a newline is emitted anyway, except a running job's events
+    one, as console text is only appended so a split line joins up again, and
+    an exited job's drain must advance. A chunk that filled its limit and is
+    not cut at a newline never ends inside a UTF-8 character; a short read
+    of an exited job is the end of the file and is kept as it is.
     """
     if exited:
-        return _utf8_boundary(raw) if filled else raw
+        if not filled:
+            return raw
+        if stream == "events" and b"\n" in raw:
+            return raw[: raw.rfind(b"\n") + 1]
+        return _utf8_boundary(raw)
     newline_at = raw.rfind(b"\n")
     if newline_at != -1:
         return raw[: newline_at + 1]
@@ -399,8 +404,8 @@ class ShellBackend:
     ) -> TailResponse:
         """One chunk of `stream`, cut by `cut_chunk`.
 
-        On events, a running job's line longer than `limit` is read whole, so
-        the response may carry more than `limit` bytes, up to 1 MiB.
+        On events, a line longer than `limit` is read whole, so the response
+        may carry more than `limit` bytes, up to 1 MiB.
         """
         capped_limit = max(0, min(limit, _MAX_TAIL_LIMIT))
         current = await self.status(job_id, workdir)
@@ -410,8 +415,7 @@ class ShellBackend:
         raw = await self._transport.read_range(path, offset, capped_limit)
         filled = capped_limit > 0 and len(raw) >= capped_limit
         if (
-            not exited
-            and stream == "events"
+            stream == "events"
             and filled
             and b"\n" not in raw
             and capped_limit < _MAX_TAIL_LIMIT
@@ -427,6 +431,7 @@ class ShellBackend:
             next_offset=offset + len(kept),
             data=kept.decode("utf-8", errors="replace"),
             exited=exited,
+            filled=filled,
         )
 
     async def _remove_storage_prefix(self, job_id: str) -> None:

@@ -135,6 +135,8 @@ class TailResponse(BaseModel):
     next_offset: int
     data: str
     exited: bool
+    filled: bool
+    """The read filled its limit, so more may follow."""
 
 
 class ViewRootStatus(BaseModel):

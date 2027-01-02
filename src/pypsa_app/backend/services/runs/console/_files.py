@@ -1,13 +1,15 @@
 """The local tier of a run's console: ``stdout.log`` under ``settings.runs_path``.
 
 The only module that reads ``settings.runs_path`` (``tests/structure/test_layering.py``
-pins it). The run job appends the compute backend's console tail to the file.
+pins it). The run job appends the compute backend's console tail to the file, up
+to ``runs.log_max_bytes``.
 """
 
 from __future__ import annotations
 
 import contextlib
 import os
+import re
 import shutil
 from typing import TYPE_CHECKING
 
@@ -21,6 +23,18 @@ _CONSOLE_LOG_NAME = "stdout.log"
 _REGROWN_MARKER = "stdout.log.regrown"
 # Present once a drain read the exited job's last chunk: the local log is whole.
 _COMPLETE_NAME = "stdout.complete"
+# Present once the log reached the size limit and takes no more output.
+_CAPPED_NAME = "stdout.capped"
+_NOTICE = (
+    "[pypsa-app] Console output stops here: the run reached the limit of {} bytes."
+    " Later output is not kept.\n"
+)
+# The notice as the log's last line, whatever the limit was when it was written.
+_ENDS_CAPPED = re.compile(
+    rb"(?:\A|\n)"
+    + re.escape(_NOTICE.encode()).replace(re.escape(b"{}"), rb"\d+")
+    + rb"\Z"
+)
 # "<offset> <size>": the backend offset the local log reaches and the log's size
 # there. The two differ once the backend replaced invalid UTF-8, which re-encodes
 # to more bytes.
@@ -45,7 +59,14 @@ def append(
     Creates the directory on first write and returns the file's new size in bytes.
     With ``cursor``, also records the backend offset the log now reaches. With
     ``complete``, ``text`` ends the backend's output, recorded last of all.
+
+    Text that would take the log past ``runs.log_max_bytes`` is cut there at a
+    character boundary and followed by one notice line. The log is then capped, never
+    complete, and later appends write nothing. The file passes the limit by the
+    newline and notice only.
     """
+    if capped(run_id):
+        return size(run_id)
     path = log_path(run_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     if cursor is not None and not (run_dir(run_id) / _CURSOR_NAME).exists():
@@ -53,23 +74,54 @@ def append(
         # log written without a marker so far starts from its file size.
         start = size(run_id)
         _write_marker(run_id, start, start)
+    data = text.encode()
+    limit = settings.runs.log_max_bytes
+    over = bool(data) and size(run_id) + len(data) > limit
+    if over:
+        data = _cut(run_id, data, limit)
     with path.open("ab") as f:
-        f.write(text.encode())
+        f.write(data)
         new_size = f.tell()
+    if over:
+        (run_dir(run_id) / _CAPPED_NAME).touch()
     if cursor is not None:
         # After the bytes: a crash between the two leaves bytes past the recorded
         # size, which `resume` truncates before re-reading them.
         _write_marker(run_id, cursor, new_size)
-    if complete:
+    if complete and not over:
         (run_dir(run_id) / _COMPLETE_NAME).touch()
     return new_size
+
+
+def _cut(run_id: uuid.UUID, data: bytes, limit: int) -> bytes:
+    """Return the part of ``data`` that fits the log, closed by the notice line."""
+    end = size(run_id)
+    # ``data`` is valid UTF-8, so only a character split at the end is ignored.
+    kept = data[: max(0, limit - end)].decode(errors="ignore").encode()
+    last = kept[-1:] or (read_at(log_path(run_id), end - 1, 1) if end else b"")
+    newline = b"" if last in (b"", None, b"\n") else b"\n"
+    return kept + newline + _NOTICE.format(limit).encode()
+
+
+def capped(run_id: uuid.UUID) -> bool:
+    """Whether the log reached its size limit and takes no more output."""
+    return (run_dir(run_id) / _CAPPED_NAME).exists()
+
+
+def restore_cap(run_id: uuid.UUID, rebuilt: Path) -> None:
+    """Mark the run capped when ``rebuilt``, a restored log, ends in the notice."""
+    with rebuilt.open("rb") as f:
+        f.seek(max(0, f.seek(0, 2) - 2 * len(_NOTICE)))
+        if _ENDS_CAPPED.search(f.read()):
+            (run_dir(run_id) / _CAPPED_NAME).touch()
 
 
 def resume(run_id: uuid.UUID) -> int:
     """Return the backend offset to resume the drain at.
 
     Truncates the log to the size recorded with the offset first, dropping bytes a
-    crash left past it. A log written without a marker resumes at its file size.
+    crash left past it, the limit notice and its mark included. A log written without
+    a marker resumes at its file size.
     """
     current = size(run_id)
     with contextlib.suppress(FileNotFoundError, NotADirectoryError, ValueError):
@@ -78,6 +130,7 @@ def resume(run_id: uuid.UUID) -> int:
         )
         if recorded and current > int(recorded):
             os.truncate(log_path(run_id), int(recorded))
+            (run_dir(run_id) / _CAPPED_NAME).unlink(missing_ok=True)
         return int(offset)
     return current
 
@@ -159,7 +212,7 @@ def is_complete(run_id: uuid.UUID) -> bool:
 def reset(run_id: uuid.UUID) -> None:
     """Unlink the local console log and its markers. A no-op when absent."""
     log_path(run_id).unlink(missing_ok=True)
-    for name in (_REGROWN_MARKER, _CURSOR_NAME, _COMPLETE_NAME):
+    for name in (_REGROWN_MARKER, _CURSOR_NAME, _COMPLETE_NAME, _CAPPED_NAME):
         (run_dir(run_id) / name).unlink(missing_ok=True)
 
 

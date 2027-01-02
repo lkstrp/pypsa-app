@@ -326,6 +326,36 @@ async def test_cancel_while_an_exited_job_fails_to_drain_sends_no_stop(
     assert not _stop_job_open(run)
 
 
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        pytest.param(DEADLINE, id="deadline"),
+        pytest.param(
+            {"max_monitor_errors": 3, "settled_exit_timeout": 1000}, id="poll-cap"
+        ),
+    ],
+)
+async def test_cancel_during_an_outage_after_the_exit_ends_by_the_exit_code(
+    db: Session, run_world: RunWorld, overrides: dict[str, int]
+) -> None:
+    run = _claimed_run(db, run_world)
+    exited = JobStatusResponse(job_id="x", state="exited", exit_code=0)
+
+    def cancel_on_the_next_outage(_session: Session) -> None:
+        fake.on_outage = _user_cancel(run.id)
+
+    fake = _OutageBackend(
+        [RUNNING, exited, DOWN], cancel_on_the_next_outage, console=[DOWN]
+    )
+    install_fake_backend(fake)
+
+    await _execute(run, fast_timing(**overrides))
+
+    assert _ending(run) == (RunStatus.COMPLETED, None)
+    assert fake.polls < 10
+    assert fake.cancelled == []
+
+
 # --- cancel during a launch outage ---------------------------------------------
 
 

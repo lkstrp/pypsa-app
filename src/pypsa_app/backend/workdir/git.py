@@ -35,6 +35,7 @@ from pypsa_app.backend.process.command import (
     GIT_APP_EMAIL,
     GIT_APP_NAME,
     GIT_TIMEOUT,
+    MAX_OUTPUT,
     run_git,
 )
 from pypsa_app.backend.utils.uploads import max_upload_bytes
@@ -74,6 +75,8 @@ _CHUNK_BYTES = 1 << 20
 # Blobs up to this size are stored together, a larger one by a process of its own.
 _SMALL_BLOB_BYTES = 1 << 20
 _SPOOL_BYTES = 64 << 20
+# The largest file `show_file` returns.
+_MAX_SHOWN_BYTES = 16 << 20
 
 _LFS_POINTER_BYTES = 1024
 _LFS_POINTER = re.compile(
@@ -1121,8 +1124,17 @@ def _holds_file(root: Path, path: str) -> bool:
 
 
 def show_file(project: Project, committish: str, path: str) -> str | None:
-    """File content at a commit or tree, or None when the path is absent."""
-    result = _git(project, "show", f"{committish}:{path}", check=False)
+    """File content at a commit or tree, or None when the path is absent.
+
+    A file of more than 16 MiB raises `OutputLimitError`.
+    """
+    result = _git(
+        project,
+        "show",
+        f"{committish}:{path}",
+        check=False,
+        max_output=_MAX_SHOWN_BYTES,
+    )
     if result.returncode != 0:
         return None
     return result.stdout
@@ -1220,15 +1232,24 @@ def clone_worktree(src: Path, dest: Path, ref: str | None) -> None:
 
 def _lacks_partial_objects(path: Path) -> bool:
     """Return True for a partial clone at `path` that is missing objects."""
-
-    def ask(*args: str) -> str:
-        return run_git(["--git-dir=.git", *args], cwd=path, check=False).stdout
-
-    if not ask("config", "--get-regexp", r"^remote\..*\.promisor$"):
+    promisor = run_git(
+        ["--git-dir=.git", "config", "--get-regexp", r"^remote\..*\.promisor$"],
+        cwd=path,
+        check=False,
+    )
+    if not promisor.stdout:
         return False
-    # Lists a missing object as `?<sha>` and fetches none.
-    found = ask("rev-list", "--objects", "--all", "--missing=print")
-    return any(line.startswith("?") for line in found.splitlines())
+    # A large repository's object list is more than the memory should hold.
+    with tempfile.TemporaryFile() as listed:
+        # Lists a missing object as `?<sha>` and fetches none.
+        run_git(
+            ["--git-dir=.git", "rev-list", "--objects", "--all", "--missing=print"],
+            cwd=path,
+            check=False,
+            stdout=listed,
+        )
+        listed.seek(0)
+        return any(line.startswith(b"?") for line in listed)
 
 
 def _copy_git_file(src: Path, dest: Path, name: str) -> None:
@@ -1239,7 +1260,7 @@ def _copy_git_file(src: Path, dest: Path, name: str) -> None:
         shutil.copyfile(found, target)
 
 
-def _git(
+def _git(  # noqa: PLR0913  # keyword-only options of one subprocess
     project: Project,
     *args: str,
     env: dict[str, str] | None = None,
@@ -1248,6 +1269,7 @@ def _git(
     stdin: bytes | BinaryIO | None = None,
     stdout: BinaryIO | None = None,
     isolated: bool = False,
+    max_output: int = MAX_OUTPUT,
 ) -> CommandResult:
     """Run a git command in the project's checkout, raising on failure.
 
@@ -1263,6 +1285,7 @@ def _git(
         stdin=stdin,
         stdout=stdout,
         isolated=isolated,
+        max_output=max_output,
     )
 
 

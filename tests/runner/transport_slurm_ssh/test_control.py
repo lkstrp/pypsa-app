@@ -27,6 +27,7 @@ from runner._transports.slurm_ssh import (
 from runner._transports.ssh import SshTarget
 from tests.runner.helpers import write_executable
 from tests.runner.transport_slurm_ssh.helpers import JOB_ID, _rctl
+from tests.support.memory import peak_traced
 from tests.support.slurm_shim import write_slurm_profile
 
 if TYPE_CHECKING:
@@ -385,6 +386,45 @@ async def test_resolve_profile_malformed_raises_the_prose(
     assert str(info.value) == REASON_PROFILE_INVALID.format(
         name="slurm", host="cluster"
     )
+
+
+async def test_resolve_profile_reads_a_sparse_terabyte_only_up_to_its_limit(
+    make_transport: Callable[..., SlurmSshTransport], tmp_path: Path
+) -> None:
+    path = write_slurm_profile(tmp_path / "xdg", partition="huge")
+    os.truncate(path, 1 << 40)
+
+    with peak_traced() as peak, pytest.raises(ProfileError) as info:
+        await make_transport().resolve_profile()
+
+    assert str(info.value) == REASON_PROFILE_INVALID.format(
+        name="slurm", host="cluster"
+    )
+    assert peak.bytes < 32 * 1024 * 1024
+
+
+@pytest.mark.parametrize(
+    ("size", "valid"),
+    [(1024 * 1024, True), (1024 * 1024 + 1, False)],
+    ids=["at-the-limit", "over"],
+)
+async def test_resolve_profile_takes_a_profile_of_at_most_1_mib(
+    make_transport: Callable[..., SlurmSshTransport],
+    tmp_path: Path,
+    *,
+    size: int,
+    valid: bool,
+) -> None:
+    path = write_slurm_profile(tmp_path / "xdg", partition="big")
+    # Padded with a comment, so that a cut profile would still parse.
+    text = path.read_text() + "#"
+    path.write_text(text + "x" * (size - len(text)))
+
+    if valid:
+        assert (await make_transport().resolve_profile()).partition == "big"
+    else:
+        with pytest.raises(ProfileError):
+            await make_transport().resolve_profile()
 
 
 @pytest.mark.parametrize(

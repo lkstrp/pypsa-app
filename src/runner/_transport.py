@@ -26,6 +26,9 @@ from runner import _control as control
 if TYPE_CHECKING:
     from runner._models import JobCreate, UsageSample, ViewRootStatus
 
+# A pid and its newline are far shorter.
+_PID_FILE_MAX_BYTES = 64
+
 
 @dataclass(frozen=True)
 class VmHealth:
@@ -54,8 +57,8 @@ class Transport(ABC):
     """Where a command runs and files live.
 
     Every method is async. `TransportError` is reserved for connection,
-    timeout or remote failures. A command that ran and exited non-zero comes
-    back as a `CommandResult`, never an exception.
+    timeout or remote failures and for output past its limit. A command that ran
+    and exited non-zero comes back as a `CommandResult`, never an exception.
     """
 
     @abstractmethod
@@ -64,7 +67,7 @@ class Transport(ABC):
         cmd: str,
         *,
         cwd: str | None = None,
-        timeout: float | None = None,  # noqa: ASYNC109 implementations pass this to asyncio.wait_for
+        timeout: float | None = None,  # noqa: ASYNC109 the deadline of the command
     ) -> CommandResult:
         """Run `cmd` and capture its exit status, stdout and stderr."""
         ...
@@ -213,14 +216,11 @@ class Transport(ABC):
     async def read_pid(self, job_id: str, workdir: str) -> int | None:
         """Read the pid the wrapper wrote for this run, or `None` before it has.
 
-        Built only from `file_size`/`read_range`, so every transport gets it
-        for free. A transport whose runs never map onto a host pid (the
-        microVM one) does not need it and never calls it.
+        Built only from `read_range`, so every transport gets it for free, and
+        no more than 64 bytes of the file are read. A transport whose runs never
+        map onto a host pid (the microVM one) does not need it and never calls it.
         """
         path = str(control.control_file(workdir, job_id, control.PID_FILE))
-        size = await self.file_size(path)
-        if size is None:
-            return None
-        data = await self.read_range(path, 0, size)
+        data = await self.read_range(path, 0, _PID_FILE_MAX_BYTES)
         text = data.decode("utf-8", errors="replace").strip()
         return int(text) if text else None

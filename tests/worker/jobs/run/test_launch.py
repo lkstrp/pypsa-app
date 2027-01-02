@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 import pytest
 import sqlalchemy as sa
 
+from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import (
     ConflictError,
     NotFoundError,
@@ -91,10 +92,12 @@ if TYPE_CHECKING:
 from tests.worker.jobs.run.helpers import (
     RunWorld,
     _backend,
+    _claim,
     _execute,
     _make_checkout_dir,
     _project,
     _queued_run,
+    _user_cancel,
     bucket_mode,  # noqa: F401 fixture
 )
 
@@ -1176,6 +1179,7 @@ class _ByteMismatchTailBackend:
             next_offset=offset + consumed,
             data=text,
             exited=False,
+            filled=consumed >= limit,
         )
 
 
@@ -1202,11 +1206,11 @@ async def test_drain_measures_consumed_bytes_not_characters() -> None:
         keep=[],
     )
 
-    text, offset, _ = await _monitor._drain(backend, spec, "console", 0)
+    batch = await _monitor._drain(backend, spec, "console", 0)
 
-    assert text == first + second
+    assert batch.text == first + second
     assert backend.calls == 2
-    assert offset == len(first.encode("utf-8")) + len(second.encode("utf-8"))
+    assert batch.next_offset == len(first.encode("utf-8")) + len(second.encode("utf-8"))
 
 
 async def test_drain_returns_an_event_line_over_the_tail_limit_whole() -> None:
@@ -1235,14 +1239,14 @@ async def test_drain_returns_an_event_line_over_the_tail_limit_whole() -> None:
         keep=[],
     )
 
-    text, offset, _ = await _monitor._drain(backend, spec, "events", 0)
+    batch = await _monitor._drain(backend, spec, "events", 0)
 
-    assert text == content
-    assert parse_events(text) == ParsedEvents([job_started(1)], 1)
-    assert offset == len(content.encode())
+    assert batch.text == content
+    assert parse_events(batch.text) == ParsedEvents([job_started(1)], 1)
+    assert batch.next_offset == len(content.encode())
 
 
-async def _drain_console(output: bytes, *, running: bool) -> tuple[str, int, bool]:
+async def _drain_console(output: bytes, *, running: bool) -> console.Batch:
     """`_drain` of a job's console through a real `ShellBackend` on a fake transport."""
     run_id = uuid.uuid4()
     workdir, job_id = "/work/project", str(run_id)
@@ -1281,16 +1285,288 @@ async def test_drain_reads_an_exited_console_past_a_utf8_boundary_cut() -> None:
     """A character across the chunk boundary shortens that chunk, not the log."""
     output = b"a" * (console.TAIL_LIMIT - 1) + "€".encode() + b"b" * 200_000
 
-    text, offset, _ = await _drain_console(output, running=False)
+    batch = await _drain_console(output, running=False)
 
-    assert text == output.decode()
-    assert offset == len(output)
+    assert batch.text == output.decode()
+    assert batch.next_offset == len(output)
 
 
 async def test_drain_of_a_running_console_stops_after_its_chunk_budget() -> None:
     """Steady newline-free output yields the monitor after one bounded drain."""
-    output = b"a" * (console.TAIL_LIMIT * (_monitor._LIVE_DRAIN_CHUNKS + 4))
+    output = b"a" * (console.TAIL_LIMIT * (_monitor._DRAIN_CHUNKS + 4))
 
-    _, offset, _ = await _drain_console(output, running=True)
+    batch = await _drain_console(output, running=True)
 
-    assert offset == console.TAIL_LIMIT * _monitor._LIVE_DRAIN_CHUNKS
+    assert batch.next_offset == console.TAIL_LIMIT * _monitor._DRAIN_CHUNKS
+
+
+# --- the drain of an exited run ----------------------------------------------
+
+
+class _ExitedFilesBackend(FakeComputeBackend):
+    """An exited job whose streams a real `ShellBackend` tails off fake files.
+
+    `outage_at` makes that console tail call, counted from 1, fail once.
+    """
+
+    def __init__(
+        self, *, console_log: bytes = b"", events: bytes = b"", outage_at: int = 0
+    ) -> None:
+        super().__init__(
+            [JobStatusResponse(job_id="x", state="exited", exit_code=0)],
+        )
+        self._files = {
+            control.RUN_SCRIPT: b"#!/bin/bash\n",
+            control.EXIT_FILE: b"0",
+            control.CONSOLE_LOG: console_log,
+            control.STREAM_FILES["events"]: events,
+        }
+        self._outage_at = outage_at
+        self._console_tails = 0
+
+    async def tail(
+        self,
+        job_id: str,
+        workdir: str,
+        stream: str,
+        offset: int,
+        limit: int = 65536,
+    ) -> TailResponse:
+        self.tail_calls.append((stream, offset))
+        if stream == "console":
+            self._console_tails += 1
+            if self._console_tails == self._outage_at:
+                msg = "gone for a moment"
+                raise UnavailableError(msg)
+        transport = FakeTransport()
+        for name, data in self._files.items():
+            transport.files[str(control.control_file(workdir, job_id, name))] = data
+        shell = ShellBackend(transport, RunnerConfig())
+        return await shell.tail(job_id, workdir, stream, offset, limit)
+
+
+async def _run_exited_files(
+    db: Session, run_world: RunWorld, fake: _ExitedFilesBackend
+) -> tuple[Run, list[float]]:
+    """Execute a run on `fake`, returning its row and the monitor's sleeps."""
+    run = _queued_run(db, *run_world)
+    install_fake_backend(fake)
+    sleeps: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    await _execute(run, fast_timing(sleep=sleep))
+    db.expire_all()
+    return db.get(Run, run.id), sleeps
+
+
+async def test_an_exited_console_is_appended_in_bounded_batches_without_sleeping(
+    db: Session, run_world: RunWorld
+) -> None:
+    run = _queued_run(db, *run_world)
+    stored: list[tuple[int, bool]] = []  # the log's size and completeness at each read
+
+    class _ObservesTheLog(_ExitedFilesBackend):
+        async def tail(self, *args: object, **kwargs: object) -> TailResponse:
+            if args[2] == "console":
+                stored.append((_files.size(run.id), _files.is_complete(run.id)))
+            return await super().tail(*args, **kwargs)
+
+    output = b"a" * (console.TAIL_LIMIT * 40 - 1)
+    install_fake_backend(_ObservesTheLog(console_log=output))
+    sleeps: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    await _execute(run, fast_timing(sleep=sleep))
+
+    batch = console.TAIL_LIMIT * 16
+    assert (
+        stored == [(0, False)] * 16 + [(batch, False)] * 16 + [(2 * batch, False)] * 8
+    )
+    assert (_files.size(run.id), _files.is_complete(run.id)) == (len(output), True)
+    assert sleeps == []
+    db.expire_all()
+    assert db.get(Run, run.id).status is RunStatus.COMPLETED
+
+
+async def test_an_outage_between_batches_duplicates_no_byte(
+    db: Session, run_world: RunWorld
+) -> None:
+    output = b"".join(b"%07d\n" % i for i in range(console.TAIL_LIMIT * 40 // 8))
+    fake = _ExitedFilesBackend(console_log=output, outage_at=17)
+
+    row, sleeps = await _run_exited_files(db, run_world, fake)
+
+    assert len(sleeps) == 1
+    assert _files.log_path(row.id).read_bytes() == output
+
+
+@pytest.mark.parametrize(
+    ("cancel_at", "outage", "expected"),
+    [
+        pytest.param(1, False, RunStatus.CANCELLED, id="still-running"),
+        pytest.param(1, True, RunStatus.CANCELLED, id="still-running-outage"),
+        pytest.param(17, False, RunStatus.COMPLETED, id="after-exit"),
+        pytest.param(17, True, RunStatus.COMPLETED, id="after-exit-outage"),
+    ],
+)
+async def test_only_a_cancel_seen_by_the_first_exited_tick_cancels(
+    db: Session,
+    run_world: RunWorld,
+    *,
+    cancel_at: int,
+    outage: bool,
+    expected: RunStatus,
+) -> None:
+    """Console tail call 1 is in the first exited tick, call 17 in the second."""
+    run = _queued_run(db, *run_world)
+    _claim(db, run)
+
+    class _CancelsDuringTail(_ExitedFilesBackend):
+        async def tail(self, *args: object, **kwargs: object) -> TailResponse:
+            if args[2] == "console" and self._console_tails + 1 == cancel_at:
+                with new_session() as other:
+                    _user_cancel(run.id)(other)
+            return await super().tail(*args, **kwargs)
+
+    output = b"a" * (console.TAIL_LIMIT * 20)
+    install_fake_backend(
+        _CancelsDuringTail(console_log=output, outage_at=cancel_at if outage else 0)
+    )
+
+    await _execute(run, fast_timing())
+
+    db.expire_all()
+    assert db.get(Run, run.id).status is expected
+
+
+@pytest.mark.parametrize("outage_at", [0, 3], ids=["no-outage", "outage"])
+async def test_a_stop_deadline_does_not_cut_off_the_events_of_an_exited_job(
+    db: Session, run_world: RunWorld, outage_at: int
+) -> None:
+    """Console tail call 3 is in the second exited tick, past the first deadline."""
+    run = _queued_run(db, *run_world)
+    _claim(db, run)
+
+    class _ExitsAtTheDeadline(_ExitedFilesBackend):
+        async def tail(self, *args: object, **kwargs: object) -> TailResponse:
+            if not self.tail_calls:
+                with new_session() as other:
+                    _user_cancel(run.id)(other)
+            return await super().tail(*args, **kwargs)
+
+    lines = jsonl(*(job_info(i, shellcmd="x" * 1500) for i in range(1, 1501)))
+    fake = _ExitsAtTheDeadline(events=lines.encode(), outage_at=outage_at)
+    running = JobStatusResponse(job_id="x", state="running")
+    fake._statuses = [running, running, *fake._statuses]
+    install_fake_backend(fake)
+
+    await _execute(run, fast_timing(settled_exit_timeout=1, monitor_interval=1))
+
+    assert len(job_rows(db, run.id)) == 1500
+
+
+async def test_events_crossing_batch_borders_are_each_applied_once(
+    db: Session, run_world: RunWorld
+) -> None:
+    lines = jsonl(*(job_info(i, shellcmd="x" * 1500) for i in range(1, 1501)))
+    assert len(lines) > 2 * 16 * console.TAIL_LIMIT
+    fake = _ExitedFilesBackend(events=lines.encode())
+
+    row, sleeps = await _run_exited_files(db, run_world, fake)
+
+    assert [job.snakemake_job_id for job in job_rows(db, row.id)] == list(
+        range(1, 1501)
+    )
+    assert row.telemetry_dropped == 0
+    assert sleeps == []
+
+
+async def test_an_exited_event_line_of_the_tail_limit_is_applied(
+    db: Session, run_world: RunWorld
+) -> None:
+    empty = len(jsonl(job_info(2, shellcmd="")).rstrip("\n"))
+    long_line = jsonl(job_info(2, shellcmd="x" * (console.TAIL_LIMIT - empty)))
+    assert len(long_line) == console.TAIL_LIMIT + 1
+    events = jsonl(job_info(1)) + long_line + jsonl(job_info(3))
+
+    row, _ = await _run_exited_files(
+        db, run_world, _ExitedFilesBackend(events=events.encode())
+    )
+
+    assert [job.snakemake_job_id for job in job_rows(db, row.id)] == [1, 2, 3]
+
+
+class _LongEventsBackend(FakeComputeBackend):
+    """An exited job whose events file, generated chunk by chunk, passes 256 MiB.
+
+    Chunk 1 holds job 1, chunk 4097, the first past 256 MiB, holds job 2, and the
+    rest are blank lines.
+    """
+
+    def __init__(self) -> None:
+        super().__init__([JobStatusResponse(job_id="x", state="exited", exit_code=0)])
+
+    async def tail(
+        self,
+        job_id: str,
+        workdir: str,
+        stream: str,
+        offset: int,
+        limit: int = 65536,
+    ) -> TailResponse:
+        if stream != "events":
+            return await super().tail(job_id, workdir, stream, offset, limit)
+        self.tail_calls.append((stream, offset))
+        chunk = offset // limit + 1
+        job = {1: 1, 4097: 2}.get(chunk)
+        line = jsonl(job_info(job)) if job else ""
+        return TailResponse(
+            stream=stream,
+            offset=offset,
+            data=line + " " * (limit - len(line) - 1) + "\n",
+            next_offset=offset + limit,
+            exited=True,
+            filled=chunk < 4100,
+        )
+
+
+async def test_events_past_256_mib_are_not_read(
+    db: Session, caplog: pytest.LogCaptureFixture, run_world: RunWorld
+) -> None:
+    caplog.set_level("WARNING", logger=_monitor.logger.name)
+    run = _queued_run(db, *run_world)
+    fake = _LongEventsBackend()
+    install_fake_backend(fake)
+
+    await _execute(run, fast_timing())
+
+    db.expire_all()
+    assert [job.snakemake_job_id for job in job_rows(db, run.id)] == [1]
+    assert _events_tail_calls(fake) == 4096
+    assert db.get(Run, run.id).telemetry_missing is False
+    warnings = [r for r in caplog.records if "events limit" in r.getMessage()]
+    assert len(warnings) == 1
+
+
+async def test_a_tail_that_never_reads_exited_does_not_hold_the_monitor(
+    db: Session, run_world: RunWorld
+) -> None:
+    class _TailStillRunning(FakeComputeBackend):
+        async def tail(self, *args: object, **kwargs: object) -> TailResponse:
+            chunk = await super().tail(*args, **kwargs)
+            return chunk.model_copy(update={"exited": False})
+
+    fake = _TailStillRunning(
+        [JobStatusResponse(job_id="x", state="exited", exit_code=0)],
+        console=["still here\n"],
+    )
+    run = _queued_run(db, *run_world)
+    install_fake_backend(fake)
+    monitored = await asyncio.wait_for(_execute(run), 10)
+
+    db.expire_all()
+    assert db.get(Run, run.id).status is RunStatus.COMPLETED, monitored

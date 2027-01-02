@@ -22753,7 +22753,7 @@
   },
   "/api/v1/runs/{run_id}/logs": {
    "get": {
-    "description": "Stream the run's console log.\n\nIt is SSE of tagged lines, plain text with ?format=text, or a one-shot array\nof tagged lines with ?format=json.\n\nA run that has not launched yet streams an empty file until its row turns terminal\nor lines land.",
+    "description": "Stream the run's console log.\n\nIt is SSE of tagged lines, plain text with ?format=text, or a one-shot array\nof tagged lines with ?format=json.\n\nThe array is one page, oldest first: the last `limit` lines below `before`, at\nmost 4 MiB of text. `n` counts from the start of the console, so a first `n`\nabove 1 means older lines exist. Pass it as `before` to get them.\n\nA run that has not launched yet streams an empty file until its row turns terminal\nor lines land.",
     "operationId": "stream_run_logs_api_v1_runs__run_id__logs_get",
     "parameters": [
      {
@@ -22788,6 +22788,39 @@
        ],
        "description": "'text' for plain text logs, 'json' for a tagged snapshot",
        "title": "Format"
+      }
+     },
+     {
+      "description": "With format=json, only lines numbered below this one",
+      "in": "query",
+      "name": "before",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "minimum": 1,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "With format=json, only lines numbered below this one",
+       "title": "Before"
+      }
+     },
+     {
+      "description": "With format=json, the most lines to return, newest kept",
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 5000,
+       "description": "With format=json, the most lines to return, newest kept",
+       "maximum": 5000,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
       }
      }
     ],

@@ -6,10 +6,25 @@ the stock default, as dotted paths.
 
 from __future__ import annotations
 
+import shutil
+from typing import TYPE_CHECKING
+
 import pytest
 
-from pypsa_app.backend.errors import UnprocessableError
-from pypsa_app.backend.services.runs.config_deviations import compute_deviations
+from pypsa_app.backend.errors import OutputLimitError, UnprocessableError
+from pypsa_app.backend.models import Project, Run, RunStatus
+from pypsa_app.backend.services.runs.config_deviations import (
+    compute_deviations,
+    run_config_deviations,
+)
+from pypsa_app.backend.workdir.paths import project_dir
+from tests.support.git import git
+from tests.support.study import local_git_repo
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from sqlalchemy.orm import Session
 
 
 @pytest.mark.parametrize(
@@ -96,3 +111,27 @@ def test_unparseable_yaml_raises_config_parse_error() -> None:
 def test_non_mapping_top_level_raises_config_parse_error() -> None:
     with pytest.raises(UnprocessableError, match="config must be a YAML mapping"):
         compute_deviations("- just\n- a\n- list\n", "a: 1\n")
+
+
+def test_an_oversized_default_config_is_refused(db: Session, tmp_path: Path) -> None:
+    project = Project(name="huge", workflow_url="https://example.invalid/w.git")
+    db.add(project)
+    db.flush()
+    root = project_dir(project)
+    shutil.copytree(local_git_repo(tmp_path), root)
+    default = root / "config" / "config.default.yaml"
+    default.write_text("#" * (16 * 1024**2 + 1))
+    git("commit", "-am", "a huge default", cwd=root)
+    project.workflow_sha = git("rev-parse", "HEAD", cwd=root)
+    run = Run(
+        project=project,
+        workflow=project.workflow_url,
+        config_snapshot="a: 1\n",
+        status=RunStatus.COMPLETED,
+    )
+
+    with pytest.raises(OutputLimitError) as refused:
+        run_config_deviations(run)
+
+    assert refused.value.status_code == 422
+    assert refused.value.detail == "git printed more than 16777216 bytes"

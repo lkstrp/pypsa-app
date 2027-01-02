@@ -26,6 +26,7 @@ from runner import (
     apply_one,
     retire,
 )
+from runner._mirror import list_mirror, present_files
 from runner._transports.ssh import SshSession, SshTarget
 from tests.support.slurm_shim import cut_rsync
 
@@ -800,3 +801,31 @@ async def test_a_round_after_an_edit_sends_only_the_edit(cluster: Cluster) -> No
         {"note.txt"},
     ]
     assert (cluster.mirror / "note.txt").read_text() == "edited"
+
+
+async def test_a_mirror_listing_over_16_mib_is_read(cluster: Cluster) -> None:
+    # In place of the `find`, 5,000 records of 4,000 character names, 20 MB.
+    listing = (
+        """perl -e 'for (1..5000) { print join("\\0", "x" x 4000 . $_, """
+        """qw(f 1 0 0 1 - f)), "\\0" }'"""
+    )
+    real = cluster.session.run
+
+    async def run(_command: str, **kwargs: object) -> object:
+        return await real(listing, **kwargs)
+
+    cluster.session.run = run
+
+    entries = await list_mirror(cluster.site)
+
+    assert entries is not None
+    assert len(entries) == 5000
+
+
+async def test_present_files_over_16_mib_are_all_reported(cluster: Cluster) -> None:
+    name = "x" * 200
+    write(cluster.mirror, name, "")
+
+    present = await present_files(cluster.site, [name] * 100_000)
+
+    assert present == [name] * 100_000

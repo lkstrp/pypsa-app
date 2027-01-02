@@ -29,6 +29,7 @@ __all__ = [
     "GoneError",
     "LocalTokenRequiredError",
     "NotFoundError",
+    "OutputLimitError",
     "PayloadTooLargeError",
     "PaymentRequiredError",
     "RunVersionGoneError",
@@ -62,6 +63,7 @@ class ErrorCode(StrEnum):
     EXEC_HOST_MISSING = "exec_host_missing"
     TURN_RUNNING = "turn_running"
     PROJECT_FILE_REFUSED = "project_file_refused"
+    OUTPUT_LIMIT = "output_limit"
     LOCAL_TOKEN_REQUIRED = "local_token_required"  # noqa: S105
 
 
@@ -220,6 +222,12 @@ class RunVersionGoneError(NotFoundError):
 
     def extras(self) -> dict[str, Any]:
         return {"run_id": str(self.run_id)}
+
+
+class OutputLimitError(UnprocessableError):
+    """A subprocess printed more than its caller may hold."""
+
+    code = ErrorCode.OUTPUT_LIMIT
 
 
 class BlobCorruptError(BadGatewayError):

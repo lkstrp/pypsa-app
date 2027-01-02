@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import contextlib
 import hashlib
 import os
 import shlex
@@ -15,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from runner._errors import ConnectionLost, TransportError
+from runner._process import DEFAULT_MAX_OUTPUT, OutputLimitExceeded, communicate
 from runner._transport import CommandResult
 
 if TYPE_CHECKING:
@@ -74,13 +74,6 @@ def ssh_control_root() -> Path:
     return root
 
 
-async def _reap(proc: asyncio.subprocess.Process) -> None:
-    """Kill `proc` and wait for it to exit."""
-    with contextlib.suppress(ProcessLookupError):
-        proc.kill()
-    await proc.wait()
-
-
 class SshSession:
     """A ControlMaster ssh session to one `SshTarget`, socket kept in `control_dir`."""
 
@@ -121,11 +114,17 @@ class SshSession:
         self,
         argv: Sequence[str],
         *,
-        timeout: float,  # noqa: ASYNC109 passed to asyncio.wait_for
+        timeout: float,  # noqa: ASYNC109 the deadline of `communicate`
         check: bool = True,
         stdin: bytes | None = None,
+        max_output: int = DEFAULT_MAX_OUTPUT,
     ) -> CommandResult:
-        """Run `argv` in `control_dir`, raising `TransportError` on 255 or timeout."""
+        """Run `argv` in `control_dir`, raising `TransportError` on 255 or timeout.
+
+        Stdout past `max_output` bytes raises `TransportError` too, `check` or not,
+        and of stderr the last 64 KiB are kept. A timeout, the limit and a
+        cancellation kill the command with all it started, save the ControlMaster.
+        """
         try:
             proc = await asyncio.create_subprocess_exec(
                 *argv,
@@ -135,20 +134,22 @@ class SshSession:
                 else asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                # So that a kill takes along what the command started.
+                start_new_session=True,
             )
         except OSError as exc:
             msg = f"cannot start {argv[0]}: {exc}"
             raise TransportError(msg) from exc
         try:
-            out, err = await asyncio.wait_for(proc.communicate(stdin), timeout)
+            out, err = await communicate(
+                proc, stdin=stdin, timeout=timeout, max_output=max_output
+            )
         except TimeoutError as exc:
-            await _reap(proc)
             msg = f"{argv[0]} timed out after {timeout}s"
             raise ConnectionLost(msg) from exc
-        except BaseException:
-            # An outer cancellation must not leave the ssh or rsync child running.
-            await asyncio.shield(_reap(proc))
-            raise
+        except OutputLimitExceeded as exc:
+            msg = f"{argv[0]} {exc}"
+            raise TransportError(msg) from exc
         result = CommandResult(
             exit_status=proc.returncode if proc.returncode is not None else -1,
             stdout=out.decode(errors="replace"),
@@ -167,9 +168,10 @@ class SshSession:
         self,
         command: str,
         *,
-        timeout: float = DEFAULT_RUN_TIMEOUT,  # noqa: ASYNC109 passed to asyncio.wait_for
+        timeout: float = DEFAULT_RUN_TIMEOUT,  # noqa: ASYNC109 the deadline of `communicate`
         check: bool = True,
         stdin: bytes | None = None,
+        max_output: int = DEFAULT_MAX_OUTPUT,
     ) -> CommandResult:
         """Run `command` on the target through ssh. See `_invoke`."""
         return await self._invoke(
@@ -177,6 +179,7 @@ class SshSession:
             timeout=timeout,
             check=check,
             stdin=stdin,
+            max_output=max_output,
         )
 
     async def file_size(self, path: str) -> int | None:
@@ -206,12 +209,14 @@ class SshSession:
         self,
         args: Sequence[str],
         *,
-        timeout: float,  # noqa: ASYNC109 passed to asyncio.wait_for
+        timeout: float,  # noqa: ASYNC109 the deadline of `communicate`
         check: bool = True,
+        max_output: int = DEFAULT_MAX_OUTPUT,
     ) -> CommandResult:
         """Run `rsync` over this session's ssh transport. See `_invoke`."""
         return await self._invoke(
             ["rsync", "-e", shlex.join(["ssh", *self.ssh_options()]), *args],
             timeout=timeout,
             check=check,
+            max_output=max_output,
         )

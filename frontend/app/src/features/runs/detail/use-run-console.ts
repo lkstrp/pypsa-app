@@ -44,15 +44,10 @@ export function useRunConsole(
     return lines
   }, [stream.lines])
 
-  if (!terminal) {
-    // The ring buffer drops from the front, so the first held line's number says how many went.
-    const dropped = streamed.length > 0 ? streamed[0]!.n - 1 : 0
-    return { lines: streamed, live: true, dropped, status: stream.status }
-  }
-  return {
-    lines: loaded.data ?? NONE,
-    live: false,
-    dropped: 0,
-    status: loaded.isSuccess ? "done" : "loading",
-  }
+  const lines = terminal ? (loaded.data ?? NONE) : streamed
+  // Both the stream's ring buffer and the json page hold the end of the console, so the first held
+  // line's number says how many came before.
+  const dropped = lines.length > 0 ? lines[0]!.n - 1 : 0
+  if (!terminal) return { lines, live: true, dropped, status: stream.status }
+  return { lines, live: false, dropped, status: loaded.isSuccess ? "done" : "loading" }
 }

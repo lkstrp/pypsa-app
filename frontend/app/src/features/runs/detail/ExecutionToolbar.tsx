@@ -68,7 +68,8 @@ export function ExecutionToolbar({
           onClick={onConsole}
         >
           Console
-          {consoleLines !== null && ` · ${consoleLines} ${consoleLines === 1 ? "line" : "lines"}`}
+          {consoleLines !== null &&
+            ` · ${consoleLines.toLocaleString()} ${consoleLines === 1 ? "line" : "lines"}`}
         </Button>
       </span>
     </div>

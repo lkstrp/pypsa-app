@@ -13,7 +13,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from pypsa_app.backend.errors import UnavailableError, UnprocessableError
+from pypsa_app.backend.errors import (
+    OutputLimitError,
+    UnavailableError,
+    UnprocessableError,
+)
 from pypsa_app.backend.process.command import (
     WatchedResult,
     physical_memory,
@@ -22,9 +26,11 @@ from pypsa_app.backend.process.command import (
     run_watched,
 )
 from tests.support.git import git
+from tests.support.memory import peak_traced
 from tests.support.procs import wait_dead
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 
@@ -101,6 +107,95 @@ def test_timeout_raises_unavailable_and_kills_the_child(
 
     pid = int(pidfile.read_text().strip())
     wait_dead(pid)
+
+
+def test_output_at_the_limit_returns(tmp_path: Path) -> None:
+    result = run_command(["printf", "12345"], cwd=tmp_path, timeout=5, max_output=5)
+
+    assert result.stdout == "12345"
+
+
+@pytest.mark.parametrize("check", [True, False])
+def test_output_past_the_limit_raises(tmp_path: Path, *, check: bool) -> None:
+    with pytest.raises(OutputLimitError, match="sh printed more than 5 bytes"):
+        run_command(
+            ["sh", "-c", "printf 123456"],
+            cwd=tmp_path,
+            timeout=5,
+            check=check,
+            max_output=5,
+        )
+
+
+def test_endless_output_is_not_held_in_memory(tmp_path: Path) -> None:
+    argv = ["head", "-c", str(100 * 1024**2), "/dev/zero"]
+
+    with peak_traced() as peak, pytest.raises(OutputLimitError):
+        run_command(argv, cwd=tmp_path, timeout=30, max_output=8 * 1024**2)
+
+    assert peak.bytes < 32 * 1024**2
+
+
+def test_much_stderr_does_not_block_and_keeps_its_end(tmp_path: Path) -> None:
+    code = (
+        "import sys; sys.stderr.write('x' * (10 * 1024**2) + 'the end'); print('done')"
+    )
+
+    with peak_traced() as peak:
+        result = run_command([sys.executable, "-c", code], cwd=tmp_path, timeout=30)
+
+    assert result.stdout == "done\n"
+    assert result.stderr == "x" * (64 * 1024 - 7) + "the end"
+    assert peak.bytes < 8 * 1024**2
+
+
+def test_captured_text_has_universal_newlines(tmp_path: Path) -> None:
+    result = run_command(
+        ["sh", "-c", r"printf 'a\r\nb\rc\377'; printf 'd\r\n' >&2"],
+        cwd=tmp_path,
+        timeout=5,
+    )
+
+    assert result.stdout == "a\nb\nc\ufffd"
+    assert result.stderr == "d\n"
+
+
+def test_captured_text_is_utf8_in_utf8_mode(tmp_path: Path) -> None:
+    code = (
+        "from pathlib import Path; "
+        "from pypsa_app.backend.process.command import run_command; "
+        r"out = run_command(['printf', r'\303\274'], cwd=Path('.'), timeout=5); "
+        "print(ascii(out.stdout))"
+    )
+
+    result = run_command(
+        [sys.executable, "-X", "utf8", "-c", code],
+        cwd=tmp_path,
+        timeout=60,
+        env={"LC_ALL": "C"},
+    )
+
+    assert result.stdout.strip() == r"'\xfc'"
+
+
+def test_timeout_kills_a_grandchild_that_holds_the_pipe(tmp_path: Path) -> None:
+    pidfile = tmp_path / "pid"
+    argv = ["sh", "-c", f"sleep 30 & echo $! > {pidfile}"]
+
+    with pytest.raises(UnavailableError):
+        run_command(argv, cwd=tmp_path, timeout=0.5)
+
+    wait_dead(int(pidfile.read_text()), timeout=2)
+
+
+def test_the_limit_kills_the_whole_group(tmp_path: Path) -> None:
+    pidfile = tmp_path / "pid"
+    argv = ["sh", "-c", f"sleep 30 & echo $! > {pidfile}; printf 123456; wait"]
+
+    with pytest.raises(OutputLimitError):
+        run_command(argv, cwd=tmp_path, timeout=10, max_output=5)
+
+    wait_dead(int(pidfile.read_text()), timeout=2)
 
 
 def test_env_overrides_are_layered_over_the_inherited_environment(
@@ -248,13 +343,24 @@ class _Interrupted(BaseException):
     pass
 
 
-def test_run_watched_leaves_no_child_when_the_parent_is_interrupted(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    "run",
+    [
+        pytest.param(
+            lambda code, cwd: run_command(
+                [sys.executable, "-c", code], cwd=cwd, timeout=20
+            ),
+            id="run_command",
+        ),
+        pytest.param(watched, id="run_watched"),
+    ],
+)
+def test_an_interrupt_leaves_no_child(
+    tmp_path: Path, run: Callable[[str, Path], object]
 ) -> None:
     def interrupt(*_: object) -> None:
         raise _Interrupted
 
-    pidfile = tmp_path / "pid"
     code = (
         "import os, signal, time; open('pid', 'w').write(str(os.getpid())); "
         "time.sleep(0.2); os.kill(os.getppid(), signal.SIGUSR1); time.sleep(30)"
@@ -262,11 +368,11 @@ def test_run_watched_leaves_no_child_when_the_parent_is_interrupted(
     previous = signal.signal(signal.SIGUSR1, interrupt)
     try:
         with pytest.raises(_Interrupted):
-            watched(code, tmp_path)
+            run(code, tmp_path)
     finally:
         signal.signal(signal.SIGUSR1, previous)
 
-    wait_dead(int(pidfile.read_text()), timeout=2)
+    wait_dead(int((tmp_path / "pid").read_text()), timeout=2)
 
 
 def test_physical_memory_is_the_memory_of_the_machine() -> None:

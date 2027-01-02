@@ -34,6 +34,7 @@ from pypsa_app.backend.services.runs.backends import user_backends
 from pypsa_app.backend.services.runs.config_deviations import run_config_deviations
 from pypsa_app.backend.services.runs.config_snapshot import read_config_snapshot
 from pypsa_app.backend.services.runs.console import (
+    PAGE_LINES,
     console_json_bytes,
     console_sse,
     console_text,
@@ -205,11 +206,30 @@ async def stream_run_logs(
             description="'text' for plain text logs, 'json' for a tagged snapshot",
         ),
     ] = None,
+    before: Annotated[
+        int | None,
+        Query(
+            ge=1,
+            description="With format=json, only lines numbered below this one",
+        ),
+    ] = None,
+    limit: Annotated[
+        int,
+        Query(
+            ge=1,
+            le=PAGE_LINES,
+            description="With format=json, the most lines to return, newest kept",
+        ),
+    ] = PAGE_LINES,
 ) -> Response:
     """Stream the run's console log.
 
     It is SSE of tagged lines, plain text with ?format=text, or a one-shot array
     of tagged lines with ?format=json.
+
+    The array is one page, oldest first: the last `limit` lines below `before`, at
+    most 4 MiB of text. `n` counts from the start of the console, so a first `n`
+    above 1 means older lines exist. Pass it as `before` to get them.
 
     A run that has not launched yet streams an empty file until its row turns terminal
     or lines land.
@@ -220,7 +240,7 @@ async def stream_run_logs(
     await run_in_threadpool(release_db, db)
     if output_format == "json":
         return Response(
-            await console_json_bytes(run_id),
+            await console_json_bytes(run_id, before=before, limit=limit),
             media_type="application/json",
             headers=headers,
         )

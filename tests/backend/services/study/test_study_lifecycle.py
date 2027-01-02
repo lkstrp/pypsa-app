@@ -169,12 +169,11 @@ def test_a_failing_git_stores_no_study_so_that_a_retry_records_the_base(
 ) -> None:
     session = _registered_session(db, local_git_repo(tmp_path))
 
-    def timing_out(argv: list[str], *, timeout: float | None, **_: object) -> None:
-        assert timeout is not None
-        raise subprocess.TimeoutExpired(argv, timeout)
+    def timing_out(argv: list[str], **_: object) -> None:
+        raise subprocess.TimeoutExpired(argv, 1)
 
     with monkeypatch.context() as patch:
-        patch.setattr(subprocess, "run", timing_out)
+        patch.setattr(subprocess, "Popen", timing_out)
         with pytest.raises(UnavailableError):
             open_study(db, session)
 

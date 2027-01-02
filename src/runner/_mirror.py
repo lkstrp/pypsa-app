@@ -25,6 +25,8 @@ if TYPE_CHECKING:
 # Over a whole project, as rsync's own timeout ends a stalled connection earlier.
 _TRANSFER_TIMEOUT = 6 * 3600.0
 _LIST_TIMEOUT = 900.0
+# A large mirror lists many paths.
+_MAX_LISTING = 64 * 1024 * 1024
 _COMMON_FLAGS = ("-0", f"--partial-dir={PARTIAL_DIR}", "--timeout=60")
 # Some listed files were not transferred, or vanished on the way.
 _INCOMPLETE = frozenset({23, 24})
@@ -70,7 +72,10 @@ def _parse_listing(text: str) -> dict[str, RemoteItem]:
 async def list_mirror(site: Site) -> dict[str, RemoteItem] | None:
     """List the files and links of the mirror, None when it does not exist."""
     result = await site.session.run(
-        _find_command(site.mirror), check=False, timeout=_LIST_TIMEOUT
+        _find_command(site.mirror),
+        check=False,
+        timeout=_LIST_TIMEOUT,
+        max_output=_MAX_LISTING,
     )
     if result.exit_status == _MIRROR_GONE:
         return None
@@ -96,6 +101,7 @@ async def _on_paths(site: Site, script: str, paths: Iterable[str]) -> str:
         f"cd {shlex.quote(site.mirror)} && xargs -0 sh -c {shlex.quote(script)} sh",
         stdin=_nul(paths),
         timeout=_LIST_TIMEOUT,
+        max_output=_MAX_LISTING,
     )
     return result.stdout
 

@@ -6,6 +6,7 @@ import asyncio
 import logging
 import shutil
 import uuid
+from contextlib import aclosing
 from typing import TYPE_CHECKING
 
 from sqlalchemy import delete, select, update
@@ -90,7 +91,8 @@ def _restore_segments(run_id: uuid.UUID, *, replayable: bool) -> None:
     The rebuilt file's bytes stop at the last trusted segment and the backend drain
     fills in the rest from the backend offset that segment recorded. Local bytes
     outnumber backend ones once invalid UTF-8 was replaced, so the rebuilt size is
-    only the fallback for a segment cut without a drain marker. A fetch error other
+    only the fallback for a segment cut without a drain marker. A rebuilt log ending
+    in the limit notice is capped again. A fetch error other
     than a missing blob propagates, so the job retries. A regrown local log holds
     shifted bytes, so it is dropped first when segments or a ``replayable`` backend
     can stand in for it. Otherwise it is the only copy and is kept, never complete.
@@ -121,6 +123,7 @@ def _restore_segments(run_id: uuid.UUID, *, replayable: bool) -> None:
         last = prefix[-1][0]
         if last.cursor is not None:
             _files.set_cursor(run_id, last.cursor, last.offset + last.length)
+        _files.restore_cap(run_id, tmp)
         tmp.replace(_files.log_path(run_id))
     finally:
         tmp.unlink(missing_ok=True)
@@ -131,23 +134,27 @@ async def _drain(
 ) -> bool:
     """Append the backend's remaining output to the local log.
 
-    Marks the log complete on the exited job's last chunk. False to retry later:
-    the backend is unavailable or its job still running inside the window. Past
-    the window, and with the backend gone, the log stays as far as it got.
+    Marks the log complete on the exited job's last chunk. A capped log takes no
+    more, so the tail is not read. False to retry later: the backend is unavailable
+    or its job still running inside the window. Past the window, and with the
+    backend gone, the log stays as far as it got.
     """
     if tail is None or _files.is_complete(run_id):
         return True
     offset = _files.resume(run_id)
+    if _files.capped(run_id):
+        return True
     try:
         # Append chunk by chunk: memory stays flat and a later failure keeps them.
-        async for chunk in chunks(tail, offset, live_chunks=_LIVE_CHUNKS):
-            # A job still running (a stop job retrying) may write more, so only an
-            # exited job's short chunk ends the output.
-            last = reached_end(chunk, offset)
-            offset = chunk.next_offset
-            _files.append(run_id, chunk.data, cursor=offset, complete=last)
-            if last:
-                return True
+        async with aclosing(chunks(tail, offset, live_chunks=_LIVE_CHUNKS)) as read:
+            async for chunk in read:
+                # A job still running (a stop job retrying) may write more, so only
+                # an exited job's unfilled chunk ends the output.
+                last = reached_end(chunk)
+                offset = chunk.next_offset
+                _files.append(run_id, chunk.data, cursor=offset, complete=last)
+                if last or _files.capped(run_id):
+                    return True
     except NotFoundError:
         return True
     except UnavailableError:

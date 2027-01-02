@@ -217,15 +217,18 @@ function LogTab({
   run,
   job,
   lines,
+  dropped,
   loading,
 }: {
   run: RunResponse
   job: RunJob
   lines: TaggedLine[]
+  dropped: number
   loading: boolean
 }) {
   const own = useMemo(() => scopeLines(lines, new Set([job.snakemake_job_id])), [lines, job])
   const logHref = jobLogHref(run.project_id, run.id, job.log_path ?? "")
+  const emptyCopy = dropped > 0 ? "No loaded log lines for this job." : "No log lines for this job."
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
       <div className="flex items-center justify-end gap-2">
@@ -248,14 +251,18 @@ function LogTab({
           Copy
         </Button>
       </div>
+      {dropped > 0 && (
+        <p className="text-xs text-muted-foreground">
+          {dropped.toLocaleString()} earlier console lines are not loaded and may include lines of
+          this job. Download the log from the console for the full output.
+        </p>
+      )}
       <Card
         variant="code"
         className="scrollbar-slim min-h-0 flex-1 overflow-auto whitespace-pre p-2 font-mono text-xs leading-5"
       >
         {own.length === 0 ? (
-          <span className="text-muted-foreground">
-            {loading ? "Loading log…" : "No log lines for this job."}
-          </span>
+          <span className="text-muted-foreground">{loading ? "Loading log…" : emptyCopy}</span>
         ) : (
           own.map((l) => (
             <div key={l.n} className={l.error ? "text-destructive" : undefined}>
@@ -278,6 +285,7 @@ export function JobSheet({
   onTab,
   onClose,
   lines,
+  dropped = 0,
   logLoading = false,
   now,
   live,
@@ -290,6 +298,8 @@ export function JobSheet({
   onTab(tab: SheetTab): void
   onClose(): void
   lines: TaggedLine[]
+  /** Console lines before the first of `lines`. */
+  dropped?: number
   /** The console has not delivered its first lines yet. */
   logLoading?: boolean
   now: number
@@ -351,7 +361,7 @@ export function JobSheet({
               />
             </TabsContent>
             <TabsContent value="log" className="flex min-h-0 flex-1 flex-col">
-              <LogTab run={run} job={shown} lines={lines} loading={logLoading} />
+              <LogTab run={run} job={shown} lines={lines} dropped={dropped} loading={logLoading} />
             </TabsContent>
             <TabsContent value="command">
               {shown.shellcmd ? (

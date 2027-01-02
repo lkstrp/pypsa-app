@@ -5,15 +5,21 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import shlex
 import shutil
+import signal
+import sys
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
 
-from runner._errors import TransportError
+from runner._errors import ConnectionLost, TransportError
 from runner._transports.ssh import SshSession, SshTarget, ssh_control_root
 from tests.runner.helpers import prepend_path, write_executable
+from tests.support.memory import peak_traced
+from tests.support.procs import wait_dead
 from tests.support.slurm_shim import write_slurm_shims
 from tests.support.waiting import async_wait_for
 
@@ -373,3 +379,102 @@ class TestControlRoot:
 
         with pytest.raises(TransportError, match="owned by uid"):
             ssh_control_root()
+
+
+class TestBoundedOutput:
+    async def test_output_at_the_limit_returns(self, session: SshSession) -> None:
+        result = await session.run("printf 12345678", max_output=8)
+
+        assert result.stdout == "12345678"
+
+    async def test_one_byte_over_the_limit_is_an_error_not_a_lost_connection(
+        self, session: SshSession
+    ) -> None:
+        with pytest.raises(TransportError, match="more than 8 bytes") as info:
+            await session.run("printf 123456789", max_output=8)
+
+        assert not isinstance(info.value, ConnectionLost)
+
+    async def test_100_mb_of_output_raises_in_bounded_memory_and_kills_the_command(
+        self, session: SshSession, tmp_path: Path
+    ) -> None:
+        pid_file = tmp_path / "pid"
+
+        with peak_traced() as peak, pytest.raises(TransportError):
+            await session.run(
+                f"head -c 100000000 /dev/zero; sleep 30 & echo $! > {pid_file}; wait"
+            )
+        assert peak.bytes < 32 * 1024 * 1024
+
+        with pytest.raises(TransportError):
+            await session.run(f"echo $$ > {pid_file}; exec yes")
+        wait_dead(int(pid_file.read_text()))
+
+    async def test_only_the_end_of_stderr_is_kept(self, session: SshSession) -> None:
+        result = await session.run("head -c 10000000 /dev/zero >&2; echo END >&2")
+
+        assert len(result.stderr) == 64 * 1024
+        assert result.stderr.endswith("\0END\n")
+
+    async def test_large_input_and_output_do_not_deadlock(
+        self, session: SshSession
+    ) -> None:
+        text = "0123456789abcdef" * 512 * 1024
+
+        result = await session.run("cat", stdin=text.encode(), timeout=30)
+
+        assert result.stdout == text
+
+    async def test_a_command_that_ignores_its_input_succeeds(
+        self, session: SshSession
+    ) -> None:
+        result = await session.run("echo done", stdin=b"x" * 8 * 1024 * 1024)
+
+        assert result.stdout == "done\n"
+
+    async def test_a_timeout_kills_the_grandchild(
+        self, session: SshSession, tmp_path: Path
+    ) -> None:
+        pid_file = tmp_path / "pid"
+
+        with pytest.raises(ConnectionLost, match="timed out"):
+            await session.run(f"sleep 30 & echo $! > {pid_file}; wait", timeout=1)
+
+        wait_dead(int(pid_file.read_text()))
+
+    async def test_a_cancellation_kills_the_grandchild(
+        self, session: SshSession, tmp_path: Path
+    ) -> None:
+        pid_file = tmp_path / "pid"
+        running = asyncio.create_task(
+            session.run(f"sleep 30 & echo $! > {pid_file}; wait")
+        )
+        await async_wait_for(
+            lambda: (pid_file.exists() and pid_file.read_text().strip()) or None,
+            timeout=10.0,
+            message="the command never started",
+        )
+
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+
+        wait_dead(int(pid_file.read_text()))
+
+    async def test_a_timeout_returns_though_a_detached_process_holds_the_pipes(
+        self, session: SshSession, tmp_path: Path
+    ) -> None:
+        pid_file = tmp_path / "pid"
+        detached = (
+            f"import os, time; os.setsid(); "
+            f"open('{pid_file}', 'w').write(str(os.getpid())); time.sleep(60)"
+        )
+        command = f"{shlex.quote(sys.executable)} -c {shlex.quote(detached)} & wait"
+        started = time.monotonic()
+
+        try:
+            with pytest.raises(ConnectionLost):
+                await session.run(command, timeout=2)
+            assert time.monotonic() - started < 20
+        finally:
+            os.kill(int(pid_file.read_text()), signal.SIGKILL)

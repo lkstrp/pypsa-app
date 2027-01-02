@@ -3,21 +3,28 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
+import uuid
 from typing import TYPE_CHECKING
 
 import pytest
 
 from pypsa_app.backend.bucket import client as bucket_client
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.models import Project, Run, RunStatus
+from pypsa_app.backend.jobs import queue
+from pypsa_app.backend.models import Project, Run, RunLogState, RunStatus
+from pypsa_app.backend.services.assistant.run_view import build_run_view
 from pypsa_app.backend.services.runs import console
+from pypsa_app.worker.jobs.archive_log import entry as archive_entry
 from pypsa_app.worker.jobs.run._monitor import CUT_TASK_PREFIX
 from runner._models import JobStatusResponse
 from tests.support.bucket import FailingBucket, WrappedBucket
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
+from tests.support.fakes.console_tail import FakeTail, LargeTail
 from tests.support.hubstore import hub_bucket
 from tests.support.log_segments import segment_rows
+from tests.support.memory import peak_traced
 from tests.support.settings import settings_override
 from tests.support.timing import FakeClock, fast_timing
 from tests.support.waiting import async_wait_for, wait_for
@@ -31,7 +38,6 @@ from tests.worker.jobs.run.helpers import (
 )
 
 if TYPE_CHECKING:
-    import uuid
     from collections.abc import Iterator
 
     from sqlalchemy.orm import Session
@@ -369,3 +375,75 @@ async def test_a_hung_bucket_does_not_hold_up_the_terminal(world) -> None:
     finally:
         hung.release.set()
         await async_wait_for(lambda: not _cut_running() or None, timeout=5)
+
+
+class _ByOffset(FakeComputeBackend):
+    """Serves the console from `log` by offset, exited as the last status says."""
+
+    def __init__(self, *a: object, log: FakeTail | LargeTail, **k: object) -> None:
+        super().__init__(*a, **k)
+        self.log = log
+
+    async def tail(self, job_id: str, workdir: str, stream, offset: int, limit=65536):
+        if stream != "console":
+            return await super().tail(job_id, workdir, stream, offset, limit)
+        chunk = await self.log(offset, limit)
+        exited = self._current is not None and self._current.state == "exited"
+        return chunk.model_copy(update={"exited": exited})
+
+
+async def _run_capped(db, project, log: FakeTail | LargeTail) -> Run:
+    """Execute and archive a run that prints `log` under a 1 MiB console limit."""
+    settings_override(mode="server", runs={"log_max_bytes": 1 << 20})
+    backend = _ByOffset([RUNNING] * 4 + [EXITED], log=log, shares_storage=False)
+    install_fake_backend(backend)
+    run = _queued_run(db, project, _backend(db))
+
+    await _execute(run, _timing())
+    assert await asyncio.to_thread(archive_entry, run.id) == queue.Outcome.SETTLED
+
+    db.expire_all()
+    return db.get(Run, run.id)
+
+
+async def test_a_capped_run_reads_the_same_through_every_reader(world) -> None:
+    db, project, _bkt = world
+    printed = "rule a:\n    jobid: 1\n    " + "y" * 5_000_000 + "\n" + "short\n" * 2000
+
+    run = await _run_capped(db, project, FakeTail(printed))
+
+    assert (run.status, run.log_state) == (RunStatus.COMPLETED, RunLogState.PARTIAL)
+    frames = [frame async for frame in console.console_sse(run.id)]
+    assert frames[-1] == b"event: done\ndata: \n\n"
+    streamed = [json.loads(f.removeprefix(b"data: ")) for f in frames[:-1]]
+    assert streamed[-1]["text"] == (
+        "[pypsa-app] Console output stops here: the run reached the limit of"
+        " 1048576 bytes. Later output is not kept."
+    )
+    page = json.loads(
+        await console.console_json_bytes(run.id, before=None, limit=console.PAGE_LINES)
+    )
+    assert 0 < len(page) <= 5000
+    assert page == streamed[-len(page) :]
+    view = build_run_view(run, session_id=uuid.uuid4(), log_lines=0, job=1)
+    # The job's lines pass 64 KiB, so its log is cut to the last of them.
+    assert len(view.job_log.encode()) == 64 * 1024
+
+
+@pytest.mark.slow
+async def test_the_monitor_stops_reading_a_2_gb_console_once_capped(world) -> None:
+    db, project, _bkt = world
+    log = LargeTail(2 << 30)
+
+    with peak_traced() as peak:
+        run = await _run_capped(db, project, log)
+
+    assert run.log_state is RunLogState.PARTIAL
+    notice = (
+        "\n[pypsa-app] Console output stops here: the run reached the limit of"
+        " 1048576 bytes. Later output is not kept.\n"
+    )
+    assert console.tail(run.id, 2 << 20) == "x" * (1 << 20) + notice
+    # The first tick's batch fills the log, the second caps it, none follows.
+    assert len(log.calls) == 32
+    assert peak.bytes < 32 * 1024 * 1024

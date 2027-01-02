@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.database import new_session
@@ -49,34 +49,94 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-# Chunks one drain of a running job reads at most, 1 MiB; the next tick goes on.
-_LIVE_DRAIN_CHUNKS = 16
+# Chunks one drain reads at most, 1 MiB, the next tick goes on.
+_DRAIN_CHUNKS = 16
+
+# Bytes of events read per run, past which telemetry is no longer read.
+_EVENTS_LIMIT = 256 * 1024 * 1024
 
 
 async def _drain(
     backend: ComputeBackend, spec: RunSpec, stream: Stream, offset: int
-) -> tuple[str, int, bool]:
-    """Drain `stream` from `offset`, a running job at most `_LIVE_DRAIN_CHUNKS`."""
+) -> console.Batch:
+    """Drain one batch of `stream` from `offset`."""
     return await console.drain(
-        _tail_of(backend, spec, stream), offset, live_chunks=_LIVE_DRAIN_CHUNKS
+        _tail_of(backend, spec, stream), offset, max_chunks=_DRAIN_CHUNKS
     )
 
 
 async def _drain_console(
     backend: ComputeBackend, spec: RunSpec, offset: int
-) -> tuple[int, int]:
-    """Append the console from `offset` to the local log.
+) -> tuple[console.Batch, int]:
+    """Append one batch of the console from `offset` to the local log, none once capped.
 
-    Return the next offset and the log's size.
+    Return the batch and the log's size.
     """
-    text, next_offset, ended = await _drain(backend, spec, "console", offset)
-    if not (text or ended):
-        return next_offset, console.size(spec.run_id)
-    # The final drain marks the log whole, so the archiver skips the tail.
+    if console.capped(spec.run_id):
+        batch = console.Batch("", offset, ended=False, more=False)
+        return batch, console.size(spec.run_id)
+    batch = await _drain(backend, spec, "console", offset)
+    if not (batch.text or batch.ended):
+        return batch, console.size(spec.run_id)
+    # The final batch marks the log whole, so the archiver skips the tail.
     size = console.append(
-        spec.run_id, text, offset=offset, cursor=next_offset, complete=ended
+        spec.run_id,
+        batch.text,
+        offset=offset,
+        cursor=batch.next_offset,
+        complete=batch.ended,
     )
-    return next_offset, size
+    return batch, size
+
+
+async def _drain_events(
+    backend: ComputeBackend, spec: RunSpec, offset: int
+) -> console.Batch:
+    """Drain one batch of events from `offset`, none once `_EVENTS_LIMIT` is read."""
+    if offset >= _EVENTS_LIMIT:
+        return console.Batch("", offset, ended=False, more=False)
+    batch = await _drain(backend, spec, "events", offset)
+    if batch.next_offset < _EVENTS_LIMIT:
+        return batch
+    logger.warning(
+        "run %s reached the events limit of %d bytes; later events are not read",
+        spec.run_id,
+        _EVENTS_LIMIT,
+    )
+    return replace(batch, more=False)
+
+
+@dataclass
+class _Telemetry:
+    """What the monitor knows of a run's events across its ticks."""
+
+    seen: int = 0  # parsed events
+    stopped: bool = False  # the header carried another schema version
+    jobs_capped: bool = False
+
+    async def apply(
+        self,
+        db: Session,
+        run: Run,
+        backend: ComputeBackend,
+        spec: RunSpec,
+        text: str,
+        *,
+        from_start: bool,
+    ) -> None:
+        """Apply a drained events chunk, logging once what the run ran into."""
+        parsed, applied = await _apply_event_text(
+            db, run, backend, spec, text, from_start=from_start
+        )
+        self.seen += parsed
+        self.stopped = applied.schema_mismatch is not None
+        if applied.jobs_capped and not self.jobs_capped:
+            self.jobs_capped = True
+            logger.warning(
+                "run %s reached the limit of %d job rows; new jobs are dropped",
+                spec.run_id,
+                MAX_JOB_ROWS,
+            )
 
 
 async def _apply_event_text(
@@ -202,6 +262,8 @@ class _Stop:
     cancel_requested: bool = False
     confirmed: bool = False
     deadline: float | None = None
+    # A flag set after a tick saw the job exited no longer counts.
+    exit_seen: bool = False
 
     async def begin(
         self, spec: RunSpec, backend: ComputeBackend, timing: Timing, *, exited: bool
@@ -226,6 +288,11 @@ class _Stop:
             if self.confirmed:
                 self.deadline = timing.monotonic() + timing.settled_exit_timeout
 
+    def extend(self, timing: Timing) -> None:
+        """Give a drain that advances the whole timeout again to ride out an outage."""
+        if self.deadline is not None:
+            self.deadline = timing.monotonic() + timing.settled_exit_timeout
+
     def expired(self, timing: Timing) -> bool:
         return self.deadline is not None and timing.monotonic() >= self.deadline
 
@@ -245,10 +312,17 @@ async def monitor(
     backend cursor (console) plus 0 (events), the event log replaying onto
     idempotent upserts.
 
+    Each tick persists at most one batch per stream. While an exited job has more
+    to read, the next tick starts at once, until both streams are drained, past a
+    requested stop's deadline too, which each such tick restarts. Events are read up
+    to `_EVENTS_LIMIT` bytes, the console until its log is capped.
+
     A terminal row or a job row's cancel flag asks a job that has not exited to stop
     and gives it `timing.settled_exit_timeout` to exit. Both are read on every tick, a
-    failed one included. An unconfirmed cancel is resent on each good tick, and its
-    confirmation restarts the timeout.
+    failed one included, but a cancel flag first set after a tick has seen the job
+    exited leaves the outcome to the exit code and only bounds the wait in an outage.
+    An unconfirmed cancel is resent on each good tick, and its confirmation restarts
+    the timeout.
 
     An `UnavailableError` is retried in place, even once the job has exited, so the
     final drain is not dropped. Past `timing.max_monitor_errors` in a row it
@@ -284,13 +358,16 @@ async def _final_status(
     Raises instead at the poll cap without a cancel, or with no status read yet.
     """
     request = _read_stop_request(spec.run_id)
-    if request is _StopRequest.CANCELLED:
+    exited = status is not None and status.state == "exited"
+    cancelled = request is _StopRequest.CANCELLED
+    if cancelled and not stop.exit_seen:
         stop.cancel_requested = True
+    stop.exit_seen = stop.exit_seen or exited
+    # A late cancel leaves the outcome to the exit code but still ends the wait.
     if request is not None:
-        exited = status is not None and status.state == "exited"
         await stop.begin(spec, backend, timing, exited=exited)
     capped = errors >= timing.max_monitor_errors
-    if capped and not stop.cancel_requested:
+    if capped and not (stop.cancel_requested or cancelled):
         raise _BackendUnreachableError from exc
     if not capped and not stop.expired(timing):
         return None
@@ -312,9 +389,7 @@ async def _poll(
 ) -> MonitorResult:
     """Run `monitor`'s loop, starting a segment cut at the end of each tick."""
     consecutive_errors = 0
-    events_seen = 0
-    events_stopped = False
-    jobs_capped = False
+    telemetry = _Telemetry()
     stop = _Stop()
     status: JobStatusResponse | None = None
     while True:
@@ -324,13 +399,13 @@ async def _poll(
             if status.state == "exited":
                 # Stamped before the drains, so a drain retry never moves it later.
                 _commit_stop(spec, timing)
-            console_offset, size = await _drain_console(backend, spec, console_offset)
-            events_text = ""
+            console_batch, size = await _drain_console(backend, spec, console_offset)
+            console_offset = console_batch.next_offset
             from_start = events_offset == 0
-            if not events_stopped:
-                events_text, events_offset, _ = await _drain(
-                    backend, spec, "events", events_offset
-                )
+            events = console.Batch("", events_offset, ended=False, more=False)
+            if not telemetry.stopped:
+                events = await _drain_events(backend, spec, events_offset)
+                events_offset = events.next_offset
         except UnavailableError as exc:
             # Any other `DomainError` (`NotFoundError` included) propagates, only an
             # `UnavailableError` is retried in place.
@@ -341,8 +416,8 @@ async def _poll(
             if final_status is not None:
                 return MonitorResult(
                     final_status,
-                    events_seen,
-                    events_stopped,
+                    telemetry.seen,
+                    telemetry.stopped,
                     stop.cancel_requested,
                     stop.confirmed,
                 )
@@ -358,22 +433,14 @@ async def _poll(
             # Only `finalize` writes a terminal, so one here was settled elsewhere.
             settled_elsewhere = run.status in TERMINAL_STATUSES
             job = queue.open_job(db, "run", spec.run_id)
-            stop.cancel_requested = stop.cancel_requested or (
-                job is not None and job.cancel_requested
-            )
-            if events_text:
-                parsed, applied = await _apply_event_text(
-                    db, run, backend, spec, events_text, from_start=from_start
+            if not stop.exit_seen:
+                stop.cancel_requested = stop.cancel_requested or (
+                    job is not None and job.cancel_requested
                 )
-                events_seen += parsed
-                events_stopped = applied.schema_mismatch is not None
-                if applied.jobs_capped and not jobs_capped:
-                    jobs_capped = True
-                    logger.warning(
-                        "run %s reached the limit of %d job rows; new jobs are dropped",
-                        spec.run_id,
-                        MAX_JOB_ROWS,
-                    )
+            if events.text:
+                await telemetry.apply(
+                    db, run, backend, spec, events.text, from_start=from_start
+                )
             apply_backend_status(db, run, status)
             await _meter_tick(
                 db, run, backend, spec, timing, meter, exited=status.state == "exited"
@@ -381,16 +448,21 @@ async def _poll(
             db.commit()
 
         exited = status.state == "exited"
+        stop.exit_seen = stop.exit_seen or exited
         if (settled_elsewhere or stop.cancel_requested) and not exited:
             await stop.ask(spec, backend, timing)
-        if exited or stop.expired(timing):
+        backlog = exited and (console_batch.more or events.more)
+        if (not exited and stop.expired(timing)) or (exited and not backlog):
             return MonitorResult(
                 status,
-                events_seen,
-                events_stopped,
+                telemetry.seen,
+                telemetry.stopped,
                 stop.cancel_requested,
                 stop.confirmed,
             )
+        if backlog:
+            stop.extend(timing)
+            continue
         # Finalize cuts the rest of an exited or stopped job.
         cutter.tick(size)
         await timing.sleep(timing.monitor_interval)

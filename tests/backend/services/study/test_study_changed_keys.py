@@ -662,14 +662,14 @@ def test_each_baseline_file_is_loaded_once_for_many_keys(
     _edit(project, "scripts/solve.py", "c['other']\n")
     _edit(project, "scripts/old.py", "c['other']\n")
     loads: Counter[str] = Counter()
-    run = subprocess.run
+    popen = subprocess.Popen
 
     def counting(argv: list[str], *args: Any, **kwargs: Any) -> Any:
         if "show" in argv:
             loads[argv[-1].partition(":")[2]] += 1
-        return run(argv, *args, **kwargs)
+        return popen(argv, *args, **kwargs)
 
-    monkeypatch.setattr(subprocess, "run", counting)
+    monkeypatch.setattr(subprocess, "Popen", counting)
 
     verdict = _check(project, {"solar": {f"nobody{i}": i for i in range(300)}})
 
@@ -708,6 +708,20 @@ def test_more_workflow_code_than_the_cap_is_refused(project: Project) -> None:
     verdict = _check(project, {"solar": {"cap": 2}})
 
     assert fail_codes(verdict) == ["workflow-too-large"]
+
+
+def test_a_baseline_file_too_large_to_read_is_refused(project: Project) -> None:
+    assert project.path is not None
+    script = Path(project.path) / "scripts/solve.py"
+    script.write_text("#" * (16 * 1024**2 + 1))
+    git("commit", "-am", "huge", cwd=Path(project.path))
+    base = git("rev-parse", "HEAD", cwd=Path(project.path))
+    script.write_text("c['solar']\n")
+
+    # Only a key the schema does not know asks what the edits newly read.
+    verdict = _check(project, {"solar": {"nobody": 2}}, workflow_base=base)
+
+    assert "workflow-too-large" in fail_codes(verdict)
 
 
 def test_as_many_changed_keys_as_the_cap_are_checked(project: Project) -> None:

@@ -21,7 +21,8 @@ async def get_run_status(
 ) -> dict[str, Any]:
     """Return a run's status, error and failed jobs with their tracebacks.
 
-    `job` (a snakemake job id) adds `job_log`, that job's console lines.
+    `job` (a snakemake job id) adds `job_log`, that job's console lines from the
+    last 8 MiB of the console, at most 64 KiB.
     """
     return await runs_tools.get_run_status_impl(ctx.deps, run_id, job=job, passive=True)
 

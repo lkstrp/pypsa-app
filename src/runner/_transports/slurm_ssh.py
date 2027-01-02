@@ -81,6 +81,8 @@ SYSTEM_PROFILE_ROOT = "/etc/xdg/snakemake"
 # Snakemake >= 8 reads the v8+ file in preference to `config.yaml`.
 _PROFILE_FILES = ("config.v8+.yaml", "config.yaml")
 _PROFILE_MISSING_EXIT = 3
+# The run's own workflow can write the profile, so no more than this is read.
+_PROFILE_MAX_BYTES = 1024 * 1024
 
 # `timeout` exits 124 on expiry. 137 is any SIGKILL, an OOM kill included.
 _TIMEOUT_EXIT = 124
@@ -626,7 +628,7 @@ class SlurmSshTransport(Transport):
             'for d in "${XDG_CONFIG_HOME:-$HOME/.config}"/snakemake/'
             f"{name} {shlex.quote(SYSTEM_PROFILE_ROOT)}/{name}; do "
             f'for f in {files}; do if [ -f "$d/$f" ]; then '
-            'cat "$d/$f"; exit 0; fi; done; '
+            f'head -c {_PROFILE_MAX_BYTES + 1} "$d/$f"; exit 0; fi; done; '
             "done; exit 3",
             check=False,
         )
@@ -638,9 +640,13 @@ class SlurmSshTransport(Transport):
         if result.exit_status != 0:
             msg = result.stderr.strip() or "slurm profile probe failed"
             raise TransportError(msg)
-        try:
-            return parse_profile_resources(result.stdout)
-        except ProfileError as exc:
-            raise ProfileError(
-                REASON_PROFILE_INVALID.format(name=self._profile, host=host)
-            ) from exc
+        cause = None
+        # Read one byte past the limit, so a longer profile is never parsed cut.
+        if len(result.stdout.encode()) <= _PROFILE_MAX_BYTES:
+            try:
+                return parse_profile_resources(result.stdout)
+            except ProfileError as exc:
+                cause = exc
+        raise ProfileError(
+            REASON_PROFILE_INVALID.format(name=self._profile, host=host)
+        ) from cause

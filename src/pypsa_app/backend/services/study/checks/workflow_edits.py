@@ -6,6 +6,7 @@ import logging
 from functools import cached_property
 from typing import TYPE_CHECKING, NamedTuple
 
+from pypsa_app.backend.errors import OutputLimitError
 from pypsa_app.backend.services.study.checks.config_static import consumer_name
 from pypsa_app.backend.services.study.checks.workflow_code import (
     MAX_CODE_SIZE,
@@ -91,7 +92,11 @@ class WorkflowEdits:
         for path in edits:
             if not is_workflow_code(path) or (now := self._code.source(path)) is None:
                 continue
-            before = show_file(project, baseline, path) or ""
+            try:
+                before = show_file(project, baseline, path) or ""
+            except OutputLimitError:
+                refuse_oversized(verdict)
+                return []
             held += len(before)
             if held > MAX_CODE_SIZE:
                 refuse_oversized(verdict)

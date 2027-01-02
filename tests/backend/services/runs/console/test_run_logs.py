@@ -11,6 +11,8 @@ import asyncio
 import json
 from typing import TYPE_CHECKING
 
+import pytest
+
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import Run, RunLogState, RunStatus
 from pypsa_app.backend.schemas.run import ConsoleLine
@@ -22,7 +24,6 @@ if TYPE_CHECKING:
     import uuid
     from collections.abc import Callable
 
-    import pytest
     from sqlalchemy.orm import Session
 
 
@@ -136,6 +137,49 @@ async def test_console_text_streams_bytes_incrementally_and_stops_on_terminal(
     assert len(chunks) >= 2
 
 
+# --- line splitting ------------------------------------------------------
+
+LIMIT = 64 * 1024
+
+
+def _split(data: bytes, step: int) -> list[bytes]:
+    splitter = console.LineSplitter()
+    out = []
+    for i in range(0, len(data), step):
+        out += splitter.push(data[i : i + step])
+    last = splitter.finish()
+    return [line.data for line in (out if last is None else [*out, last])]
+
+
+@pytest.mark.parametrize("step", [1, 7, LIMIT, 10 * LIMIT])
+def test_a_line_breaks_at_64_kib_whatever_the_chunk_borders(step: int) -> None:
+    data = b"a" * LIMIT + b"\n" + b"b" * (LIMIT + 1) + b"\n\nc"
+
+    assert _split(data, step) == [b"a" * LIMIT, b"b" * LIMIT, b"b", b"", b"c"]
+
+
+def test_a_full_line_at_the_end_of_the_console_stays_one_line() -> None:
+    assert _split(b"a" * LIMIT, LIMIT) == [b"a" * LIMIT]
+    assert _split(b"a" * LIMIT + b"\n", LIMIT) == [b"a" * LIMIT]
+
+
+@pytest.mark.parametrize("step", [1, 7, LIMIT, 10 * LIMIT])
+def test_skip_counts_the_lines_and_line_starts_that_push_yields(step: int) -> None:
+    data = b"a" * LIMIT + b"\n\n" + b"b" * (2 * LIMIT + 5) + b"\nc\nx\ntail"
+    pushed, skipped = console.LineSplitter(), console.LineSplitter()
+
+    for i in range(0, len(data), step):
+        pushed.push(data[i : i + step])
+        skipped.skip(data[i : i + step])
+        assert (skipped.n, skipped.line_start) == (pushed.n, pushed.line_start)
+
+    assert (pushed.n, pushed.line_start) == (7, len(data) - len(b"tail"))
+    pushed.finish()
+    skipped.finish()
+    assert (skipped.n, skipped.line_start) == (pushed.n, pushed.line_start)
+    assert (pushed.n, pushed.line_start) == (8, len(data))
+
+
 # --- block grammar -------------------------------------------------------
 
 CONSOLE = """\
@@ -201,7 +245,72 @@ def test_line_tagger_holds_block_lines_until_jobid_and_flushes_an_open_block() -
     assert [(x.n, x.job, x.error) for x in tagger.flush()] == [(5, None, False)]
 
 
-async def test_console_json_tags_a_block_split_across_read_chunks(
+def test_line_tagger_releases_an_open_block_of_1000_lines_untagged() -> None:
+    tagger = console.LineTagger()
+    held = []
+    for text in ["rule a:", *["    x"] * 998]:
+        held += tagger.feed(text)
+    assert held == []
+
+    released = tagger.feed("    x")
+
+    assert [(x.n, x.job) for x in released] == [(n, None) for n in range(1, 1001)]
+    assert [(x.n, x.job) for x in tagger.feed("    jobid: 3")] == [(1001, None)]
+    assert tagger.flush() == []
+
+
+def test_line_tagger_releases_a_block_holding_1_mib_of_text() -> None:
+    tagger = console.LineTagger()
+    long = " " * (64 * 1024)
+    assert tagger.feed("rule a:") == []
+    for _ in range(15):
+        assert tagger.feed(long) == []
+
+    assert [x.n for x in tagger.feed(long)] == list(range(1, 18))
+
+
+def test_a_page_tags_a_block_with_a_line_over_64_kib(
+    db: Session, make_run: Callable[..., Run]
+) -> None:
+    run = make_run(status=RunStatus.COMPLETED)
+    files = "x" * (2 * LIMIT)
+    console.append(
+        run.id, f"Error in rule a:\n    input: {files}\n    jobid: 7\n    more\nplain\n"
+    )
+
+    assert [(x.n, x.job, x.error) for x in console.page(run.id)] == [
+        *((n, 7, True) for n in range(1, 7)),
+        (7, None, False),
+    ]
+
+
+def test_a_piece_of_a_broken_line_names_no_job_for_its_block() -> None:
+    tagger = console.LineTagger()
+    tagger.feed("rule a:")
+    tagger.feed("    input: x")
+    assert tagger.feed("  jobid: 99", continues=True) == []
+
+    assert [x.job for x in tagger.feed("    jobid: 7")] == [7] * 4
+
+
+@pytest.mark.parametrize(
+    ("line", "jobs"),
+    [
+        pytest.param("Job 3: " + "x" * 2 * LIMIT, [3, 3, 3], id="tagged"),
+        pytest.param("x" * LIMIT + "Job 7: y", [None, None], id="like-a-job-line"),
+        pytest.param("x" * LIMIT + "rule a:", [None, None], id="like-a-block"),
+    ],
+)
+def test_the_pieces_of_a_broken_line_outside_a_block_share_its_job(
+    db: Session, make_run: Callable[..., Run], line: str, jobs: list[int | None]
+) -> None:
+    run = make_run(status=RunStatus.COMPLETED)
+    console.append(run.id, f"{line}\n    jobid: 9\n")
+
+    assert [x.job for x in console.page(run.id)] == [*jobs, None]
+
+
+def test_a_page_tags_a_block_split_across_read_chunks(
     db: Session, make_run: Callable[..., Run]
 ) -> None:
     run = make_run(status=RunStatus.COMPLETED)
@@ -209,7 +318,7 @@ async def test_console_json_tags_a_block_split_across_read_chunks(
     count = _stream._CHUNK_SIZE // len(body) + 10  # the block spans two read chunks
     console.append(run.id, "rule a:\n" + body * count + "    jobid: 3\n")
 
-    lines = await console.console_json(run.id)
+    lines = console.page(run.id)
 
     assert len(lines) == count + 2
     assert {line.job for line in lines} == {3}
@@ -230,21 +339,89 @@ async def test_console_sse_frames_parse_to_the_same_objects(
         for f in frames[:-1]
     ]
     assert _tuples(parsed) == EXPECTED
-    assert _tuples(await console.console_json(run.id)) == EXPECTED
+    assert _tuples(console.page(run.id)) == EXPECTED
 
 
-def test_console_lines_filters_by_job_then_keeps_the_tail(
+# --- pages and the job log -----------------------------------------------
+
+
+def test_a_page_holds_the_lines_before_a_number_up_to_its_limit(
     db: Session, make_run: Callable[..., Run]
 ) -> None:
     run = make_run(status=RunStatus.COMPLETED)
     console.append(run.id, CONSOLE)
 
-    assert _tuples(console.lines(run.id)) == EXPECTED
-    assert [line.n for line in console.lines(run.id, job=3)] == [2, 3, 4, 5, 6, 14]
-    assert [line.n for line in console.lines(run.id, job=3, tail=2)] == [6, 14]
-    assert [line.n for line in console.lines(run.id, tail=1)] == [15]
-    assert console.lines(run.id, job=99) == []
-    assert console.lines(make_run().id, job=1) == []
+    assert _tuples(console.page(run.id, limit=4)) == EXPECTED[-4:]
+    assert _tuples(console.page(run.id, before=7, limit=4)) == EXPECTED[2:6]
+    assert _tuples(console.page(run.id, before=3)) == EXPECTED[:2]
+    assert _tuples(console.page(run.id, before=99)) == EXPECTED
+    assert console.page(run.id, before=1) == []
+    assert console.page(make_run().id) == []
+
+
+def test_pages_joined_equal_the_tagged_console(
+    db: Session, make_run: Callable[..., Run]
+) -> None:
+    run = make_run(status=RunStatus.COMPLETED)
+    block = "rule a:\n" + ("    p: " + "x" * 100 + "\n") * 300 + "    jobid: 5\n"
+    text = (block + "plain\n" * 1000) * 3 + "unterminated"
+    console.append(run.id, text)
+    tagger = console.LineTagger()
+    full = [line for part in text.split("\n") for line in tagger.feed(part)]
+    full += tagger.flush()
+
+    newer = console.page(run.id, limit=len(full) // 2)
+    older = console.page(run.id, before=newer[0].n)
+
+    assert older + newer == full
+    assert console.page(run.id, before=1500, limit=700) == full[799:1499]
+
+
+def test_a_page_past_4_mib_of_text_leaves_out_the_oldest_lines(
+    db: Session, make_run: Callable[..., Run]
+) -> None:
+    run = make_run(status=RunStatus.COMPLETED)
+    console.append(run.id, ("x" * (64 * 1024) + "\n") * 70)
+
+    assert [line.n for line in console.page(run.id)] == list(range(7, 71))
+
+
+def test_the_job_log_keeps_the_jobs_last_lines(
+    db: Session, make_run: Callable[..., Run]
+) -> None:
+    run = make_run(status=RunStatus.COMPLETED)
+    console.append(run.id, CONSOLE)
+
+    assert console.job_log(run.id, 3, tail=2) == (
+        "Job 3: solving\nFinished jobid: 3 (Rule: solve)"
+    )
+    assert console.job_log(run.id, 3, tail=0) == ""
+    assert console.job_log(run.id, 99, tail=200) == ""
+    assert console.job_log(make_run().id, 1, tail=200) == ""
+
+
+def test_the_job_log_is_cut_to_its_last_64_kib(
+    db: Session, make_run: Callable[..., Run]
+) -> None:
+    run = make_run(status=RunStatus.COMPLETED)
+    console.append(run.id, "Job 1: " + "\u00e9" * (100 * 1024) + "\nJob 1: end\n")
+
+    text = console.job_log(run.id, 1, tail=200)
+
+    assert 64 * 1024 - 4 <= len(text.encode()) <= 64 * 1024
+    # The line's last piece starts inside a character, and is the job's too.
+    assert text.endswith("\ufffd" + "\u00e9" * 4099 + "\nJob 1: end")
+
+
+def test_the_job_log_reads_only_the_last_8_mib(
+    db: Session, make_run: Callable[..., Run]
+) -> None:
+    run = make_run(status=RunStatus.COMPLETED)
+    filler = ("x" * 1023 + "\n") * (9 * 1024)
+    console.append(run.id, "Job 1: old\n" + filler + "Job 2: new\n")
+
+    assert console.job_log(run.id, 1, tail=200) == ""
+    assert console.job_log(run.id, 2, tail=200) == "Job 2: new"
 
 
 def test_first_append_sets_live(db: Session, make_run: Callable[..., Run]) -> None:

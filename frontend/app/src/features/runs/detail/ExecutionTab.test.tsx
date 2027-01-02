@@ -157,6 +157,18 @@ describe("ExecutionTab", () => {
     expect(screen.queryByRole("button", { name: "Close log" })).toBeNull()
   })
 
+  it("counts the lines dropped from the view into the button and header totals", async () => {
+    http.route(
+      `/api/v1/runs/${RUN_ID}/logs`,
+      CONSOLE.map((l) => ({ ...l, n: l.n + 1200 })),
+    )
+    renderApp(<Harness run={COMPLETED_RUN} />, { stub: http })
+    await screen.findByRole("button", { name: /^fetch1$/ })
+    fireEvent.click(screen.getByRole("button", { name: /Console/ }))
+    expect(await screen.findByText("4 of 1,204 lines")).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Console · 1,204 lines" })).toBeTruthy()
+  })
+
   it("closes a stored selection that is not in the payload", async () => {
     renderApp(<Harness run={COMPLETED_RUN} initialJob="99" />, {
       stub: http,

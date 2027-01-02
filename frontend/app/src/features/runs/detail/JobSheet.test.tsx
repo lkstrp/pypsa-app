@@ -141,6 +141,18 @@ describe("JobSheet", () => {
     expect(screen.getByRole("button", { name: /copy/i })).toBeInTheDocument()
   })
 
+  it("says on the Log tab that earlier console lines are not loaded", () => {
+    mount({ tab: "log", dropped: 1200 })
+    expect(screen.getByText(/1,200 earlier console lines are not loaded/)).toBeInTheDocument()
+    expect(screen.getByText("own line")).toBeInTheDocument()
+  })
+
+  it("does not claim a job has no log lines while earlier console lines are not loaded", () => {
+    mount({ tab: "log", lines: [], dropped: 1200 })
+    expect(screen.queryByText("No log lines for this job.")).toBeNull()
+    expect(screen.getByText("No loaded log lines for this job.")).toBeInTheDocument()
+  })
+
   it.each(["../../x", "logs/../x", "/abs/x.log"])("shows no log link for %s", (log_path) => {
     mount({ tab: "log", job: { ...job, log_path } })
     expect(screen.getByRole("button", { name: "Copy" })).toBeInTheDocument()

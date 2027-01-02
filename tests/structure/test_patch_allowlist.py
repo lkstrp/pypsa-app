@@ -42,6 +42,8 @@ BOUNDARY: frozenset[tuple[str, str]] = frozenset(
         ("pypsa_app.backend.spa", "SPA_DIR"),
         ("pypsa_app.backend.spa", "SPA_INDEX"),
         ("pypsa_app.backend.agent.model", "build_model"),
+        # The console's storage, swapped for generated logs too large to write.
+        ("pypsa_app.backend.services.runs.console._reads", "Reader"),
         # The process-cached S3 client, swapped for a moto-backed one.
         ("pypsa_app.backend.services.projects.publish", "bucket"),
         ("pypsa_app.backend.services.projects.file_links", "bucket"),

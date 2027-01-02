@@ -8,7 +8,6 @@ subclasses.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import os
 import shutil
 import time
@@ -18,6 +17,7 @@ from typing import TYPE_CHECKING
 from runner import _control as control
 from runner._env import ceiling_env, subprocess_env
 from runner._errors import TransportError
+from runner._process import DEFAULT_MAX_OUTPUT, OutputLimitExceeded, communicate
 from runner._transport import CommandResult, Transport
 
 if TYPE_CHECKING:
@@ -40,8 +40,13 @@ class LocalFiles(Transport):
         cmd: str,
         *,
         cwd: str | None = None,
-        timeout: float | None = None,  # noqa: ASYNC109 passed to asyncio.wait_for, not a context manager
+        timeout: float | None = None,  # noqa: ASYNC109 the deadline of `communicate`
     ) -> CommandResult:
+        """Run `cmd` in bash, keeping the last 64 KiB of stderr.
+
+        A timeout, stdout past 16 MiB and a cancellation kill the command with all
+        it started. The first two raise `TransportError`.
+        """
         env = dict(self._env)
         if cwd is not None:
             env |= ceiling_env(cwd)
@@ -53,14 +58,18 @@ class LocalFiles(Transport):
             env=env,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            # So that a kill takes along what the command started.
+            start_new_session=True,
         )
         try:
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+            stdout, stderr = await communicate(
+                proc, stdin=None, timeout=timeout, max_output=DEFAULT_MAX_OUTPUT
+            )
         except TimeoutError as exc:
-            with contextlib.suppress(ProcessLookupError):
-                proc.kill()
-            await proc.wait()
             msg = f"command timed out after {timeout}s: {cmd}"
+            raise TransportError(msg) from exc
+        except OutputLimitExceeded as exc:
+            msg = f"command {exc}: {cmd}"
             raise TransportError(msg) from exc
         exit_status = proc.returncode if proc.returncode is not None else -1
         return CommandResult(

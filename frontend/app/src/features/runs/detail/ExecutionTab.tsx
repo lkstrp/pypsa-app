@@ -84,7 +84,8 @@ export function ExecutionTab({
   // A finished run's log is fetched only when read.
   const wantLog = state.sheet === "log" && selectedJob !== null
   const consoleState = useRunConsole(run, !terminal || consoleOpen || wantLog)
-  const lineCount = !terminal || consoleOpen || wantLog ? consoleState.lines.length : null
+  const totalLines = consoleState.lines.length + consoleState.dropped
+  const lineCount = !terminal || consoleOpen || wantLog ? totalLines : null
 
   const staleJob = jobs !== undefined && job !== "" && !selectedJob
   const staleRow = jobs !== undefined && state.row !== "" && !selectedRow
@@ -193,7 +194,7 @@ export function ExecutionTab({
               runId={run.id}
               title={title}
               lines={shown}
-              total={consoleState.lines.length}
+              total={totalLines}
               live={consoleState.live}
               logState={run.log_state ?? null}
               terminal={terminal}
@@ -214,6 +215,7 @@ export function ExecutionTab({
         onTab={(sheet) => onChange({ sheet })}
         onClose={() => onChange({ sheet: "" })}
         lines={consoleState.lines}
+        dropped={consoleState.dropped}
         logLoading={consoleState.status === "loading" || consoleState.status === "connecting"}
         now={now}
         live={!terminal}

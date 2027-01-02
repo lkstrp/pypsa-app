@@ -560,13 +560,13 @@ def test_many_new_files_take_a_fixed_number_of_git_calls(
 ) -> None:
     project, wd = owned
     calls = []
-    real = subprocess.run
+    real = subprocess.Popen
 
     def counted(argv, **kwargs):
         calls.append(argv)
         return real(argv, **kwargs)
 
-    monkeypatch.setattr(subprocess, "run", counted)
+    monkeypatch.setattr(subprocess, "Popen", counted)
     history.pending_paths(project)
     clean = len(calls)
     calls.clear()

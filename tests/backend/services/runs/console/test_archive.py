@@ -32,8 +32,9 @@ from pypsa_app.backend.services.runs.console import _files
 from pypsa_app.backend.services.store import collect
 from runner import TailResponse
 from tests.support.bucket import FailingBucket, evict_local
-from tests.support.fakes.console_tail import FakeTail
+from tests.support.fakes.console_tail import FakeTail, LargeTail
 from tests.support.log_segments import segment_rows
+from tests.support.memory import peak_traced
 from tests.support.settings import settings_override
 
 if TYPE_CHECKING:
@@ -513,6 +514,7 @@ async def test_a_live_chatty_backend_does_not_hold_the_archive(
             next_offset=offset + limit,
             data="x" * limit,
             exited=False,
+            filled=True,
         )
 
     done = await asyncio.wait_for(console.archive(run.id, tail, window=WINDOW), 3)
@@ -532,6 +534,7 @@ def _raw_tail(data: bytes, *, exited: bool = True) -> Callable[[int, int], Any]:
             next_offset=offset + len(piece),
             data=piece.decode("utf-8", errors="replace"),
             exited=exited,
+            filled=len(piece) >= limit,
         )
 
     return tail
@@ -620,3 +623,68 @@ async def test_a_chunked_archive_upload_locks_the_runs_project(
         assert try_advisory_xact_lock(holder, lock)
         with pytest.raises(TooManyRequestsError):
             await console.archive(run.id, FakeTail(TEXT), window=WINDOW)
+
+
+CAPPED = (
+    b"x" * 4096
+    + b"\n[pypsa-app] Console output stops here: the run reached the limit of 4096"
+    + b" bytes. Later output is not kept.\n"
+)
+
+
+async def test_a_capped_log_is_archived_as_partial(
+    db: Session, bucket: Bucket, make_run: Callable[..., Run]
+) -> None:
+    settings_override(runs={"log_max_bytes": 4096})
+    run = make_run()
+
+    assert await console.archive(run.id, FakeTail("x" * 5000), window=WINDOW) is True
+
+    run = _reload(db, run)
+    assert (run.log_state, run.log_hash) == (
+        RunLogState.PARTIAL,
+        hashlib.sha256(CAPPED).hexdigest(),
+    )
+    assert console.read(run.id, 0, 10_000) == CAPPED
+
+
+async def test_a_capped_log_rebuilt_from_segments_stays_capped(
+    db: Session, bucket: Bucket, make_run: Callable[..., Run]
+) -> None:
+    settings_override(runs={"log_max_bytes": 4096})
+    run = make_run()
+    console.append(run.id, "x" * 5000, cursor=5000)
+    console.flush_segment(run.id)
+    console.delete(run.id)
+    # A raised limit does not reopen the log.
+    settings_override(runs={"log_max_bytes": 8192})
+    tail = FakeTail("x" * 6000)
+
+    assert await console.archive(run.id, tail, window=WINDOW) is True
+
+    assert _reload(db, run).log_state is RunLogState.PARTIAL
+    assert console.read(run.id, 0, 10_000) == CAPPED
+    assert tail.calls == []
+
+
+@pytest.mark.slow
+async def test_a_2_gb_console_is_read_only_up_to_the_limit(
+    db: Session, bucket: Bucket, make_run: Callable[..., Run]
+) -> None:
+    settings_override(runs={"log_max_bytes": 1 << 20})
+    run = make_run()
+    tail = LargeTail(2 << 30)
+
+    with peak_traced() as peak:
+        assert await console.archive(run.id, tail, window=WINDOW) is True
+
+    assert _reload(db, run).log_state is RunLogState.PARTIAL
+    stored = console.read(run.id, 0, 2 << 20)
+    notice = (
+        b"\n[pypsa-app] Console output stops here: the run reached the limit of"
+        b" 1048576 bytes. Later output is not kept.\n"
+    )
+    assert stored == b"x" * (1 << 20) + notice
+    # 16 chunks fill the log, the next one caps it.
+    assert len(tail.calls) == 17
+    assert peak.bytes < 32 * 1024 * 1024
